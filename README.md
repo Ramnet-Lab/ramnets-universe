@@ -23,6 +23,7 @@ Live: https://ghzgod.github.io/ramnets-universe/
 | G | Open or close the galaxy chart |
 | F or Enter | Fly to the selected repository |
 | F in the cockpit | Stand up and walk the cabin (W A S D, mouse to look, Shift to run, click what the centre dot is on); F again to sit down |
+| Chart table | The holographic cartography table behind the pilot chair: walk up to it, point at a planet to see its name, click to select it; wheel over the table zooms, Q / E (or a drag with the free mouse) turn it, double-click or FIT frames the predicted path and the target |
 | T | Orbit autopilot: fly a transfer to the target (the selected planet) and match its orbit. Any flight key, or T again, takes back the controls |
 | N | Place a maneuver node at the next periapsis or apoapsis (press again to cycle); X deletes it. The NODE button on the NAV screen does the same, and a click on the predicted path in the zoomed NAV screen puts the node there |
 | V, = / - | Pick the node's handle (prograde, normal, radial) and add or take away delta-v; a new node has none until you do. The NAV screen's - / + buttons do the same, and it shows the planned path dashed |
