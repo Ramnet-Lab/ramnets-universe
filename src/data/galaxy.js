@@ -1,21 +1,23 @@
-// Galaxy of accounts: the bundled snapshot ( the daily data workflow trims the live graph.json to about a fifth of
-// its size ), with the live graph.json as the fallback.
+// Galaxy of accounts: the bundled snapshot ( public/data/graph.json, tools/snapshot.mjs ), with the live graph.json as the
+// fallback. Embedded in ramnet-lab.github.io the site's own /graph.json is the full galaxy instead, so the counts here match
+// the site's ( every account in that file ), and galaxy.refresh() follows its new builds ( the host's ramnet:graph ).
 
 const LIVE_URL = 'https://ramnet-lab.github.io/graph.json';
+const SITE_URL = '/graph.json';
 const SNAPSHOT_URL = './data/graph.json';
 const HOME_URL = './data/galaxy-home.json';
 const SYSTEMS_KEY = 'ru-systems';
 const MAX_WORMHOLES = 8;
 const MAX_UNCHARTED = 4;
 
-async function fetchJson( url, timeoutMs ) {
+async function fetchJson( url, timeoutMs, cache ) {
 
 	const ctl = new AbortController();
 	const timer = setTimeout( () => ctl.abort(), timeoutMs );
 
 	try {
 
-		const res = await fetch( url, { signal: ctl.signal } );
+		const res = await fetch( url, { signal: ctl.signal, cache: cache || 'default' } );
 		if ( ! res.ok ) throw new Error( 'HTTP ' + res.status + ' for ' + url );
 		return await res.json();
 
@@ -24,6 +26,63 @@ async function fetchJson( url, timeoutMs ) {
 		clearTimeout( timer );
 
 	}
+
+}
+
+// repos as the worker sends them: each one its JSON text until it is first read. Only get() and the iterators parse;
+// keys(), has() and size never do, so a search over repo names costs no parsing
+export class LazyRepos extends Map {
+
+	get( k ) {
+
+		let v = super.get( k );
+		if ( typeof v === 'string' ) { v = JSON.parse( v ); super.set( k, v ); }
+		return v;
+
+	}
+
+	* values() { for ( const k of this.keys() ) yield this.get( k ); }
+	* entries() { for ( const k of this.keys() ) yield [ k, this.get( k ) ]; }
+	[ Symbol.iterator ]() { return this.entries(); }
+	forEach( cb, self ) { for ( const [ k, v ] of this.entries() ) cb.call( self, v, k, this ); }
+
+}
+
+// A whole graph.json as { root, built, accounts ( object ), repos ( Map, values JSON text or objects ), count, timing }.
+// Parsed in a worker ( graphWorker.js ): the 30 MB site graph blocks a phone's main thread about 0.5 s when parsed there.
+// Without workers it falls back to the main thread
+function loadGraph( url, cache, timeoutMs = 60000 ) {
+
+	const abs = new URL( url, document.baseURI ).href;
+	const t0 = performance.now();
+	const onMain = async () => {
+
+		const json = await fetchJson( abs, timeoutMs, cache );
+		return { root: json.root, built: json.built, accounts: json.accounts || {}, repos: new Map( Object.entries( json.repos || {} ) ), count: Object.keys( json.accounts || {} ).length, timing: { worker: false, fetchParseMs: performance.now() - t0 } };
+
+	};
+
+	let worker;
+	try { worker = new Worker( new URL( './graphWorker.js', import.meta.url ), { type: 'module' } ); } catch { return onMain(); }
+
+	return new Promise( ( resolve, reject ) => {
+
+		const timer = setTimeout( () => { worker.terminate(); reject( new Error( 'timeout for ' + abs ) ); }, timeoutMs );
+		const done = () => { clearTimeout( timer ); worker.terminate(); };
+		worker.onmessage = ( e ) => {
+
+			done();
+			const d = e.data;
+			if ( ! d.ok ) { reject( new Error( d.error ) ); return; }
+			d.timing.worker = true;
+			d.timing.totalMs = performance.now() - t0;
+			resolve( d );
+
+		};
+		worker.onerror = ( e ) => { e.preventDefault(); done(); onMain().then( resolve, reject ); }; // the worker itself failed to load
+		worker.postMessage( { id: 1, url: abs, cache } );
+
+	} );
 
 }
 
@@ -41,7 +100,7 @@ function stubRepo( full ) {
 export function indexGraph( json ) {
 
 	const accounts = new Map( Object.entries( json.accounts || {} ) );
-	const repos = new Map( Object.entries( json.repos || {} ) );
+	const repos = new LazyRepos( Object.entries( json.repos || {} ) );
 	const communities = new Map();
 
 	for ( const a of accounts.values() ) {
@@ -131,7 +190,7 @@ export function indexGraph( json ) {
 
 	}
 
-	const g = { root: json.root, built: json.built, accounts, repos, communities, system, search, full: true, total: accounts.size, ensureFull: () => Promise.resolve( g ), onFull: () => {} };
+	const g = { root: json.root, built: json.built, accounts, repos, communities, system, search, full: true, total: accounts.size, ensureFull: () => Promise.resolve( g ), onFull: () => {}, onChange: () => {}, refresh: () => Promise.resolve( g ) };
 	return g;
 
 }
@@ -151,56 +210,88 @@ function communitiesOf( accounts ) {
 
 }
 
+// the site's count and the snapshot's are kept apart: the standalone app on the same origin must not stand in for the site
+const systemsKey = ( g ) => SYSTEMS_KEY + ( g && g.site ? '-site' : '' );
+
 // The count the chart announces while it loads: the last live count this browser saw, else the slice's own total.
 export function knownSystems( g ) {
 
 	let n = 0;
-	try { n = Number( localStorage.getItem( SYSTEMS_KEY ) ) || 0; } catch { /* storage blocked */ }
+	try { n = Number( localStorage.getItem( systemsKey( g ) ) ) || 0; } catch { /* storage blocked */ }
 	return n > 0 ? n : g.total;
 
 }
 
 // The small boot slice as a galaxy with the same interface as indexGraph; full is false until ensureFull() resolves.
-export function indexSlice( slice ) {
+export function indexSlice( slice, { site = false } = {} ) {
 
 	const g = indexGraph( { root: slice.root, built: slice.built, accounts: slice.accounts, repos: slice.repos } );
 	const sliceAccounts = new Set( g.accounts.keys() );
 	const sliceRepos = new Set( g.repos.keys() );
-	const listeners = [];
+	const once = [];
+	const always = [];
+	const sources = site ? [ SITE_URL, SNAPSHOT_URL, LIVE_URL ] : [ SNAPSHOT_URL, LIVE_URL ];
+	let fullAccounts = new Set();
+	let fullRepos = new Set();
 	let pending = null;
+	let queue = Promise.resolve();
 
 	g.full = false;
+	g.site = site;
 	g.total = ( slice.totals && slice.totals.systems ) || g.accounts.size;
-	g.onFull = ( cb ) => { if ( g.full ) cb(); else listeners.push( cb ); };
+	if ( site ) g.total = knownSystems( g ); // the site's last count this browser saw, until its graph is in
+	g.onFull = ( cb ) => { if ( g.full ) cb(); else once.push( cb ); };
+	g.onChange = ( cb ) => { always.push( cb ); }; // after every merge: the first full graph and each refresh
+
+	// merge a loaded graph in place, in its order; systems added since boot ( registerSystem ) stay
+	function merge( d, source ) {
+
+		const t0 = performance.now();
+		const extraA = [ ...g.accounts.keys() ].filter( ( l ) => ! sliceAccounts.has( l ) && ! fullAccounts.has( l ) && ! ( l in d.accounts ) ).map( ( l ) => [ l, g.accounts.get( l ) ] );
+		const extraR = [ ...g.repos.keys() ].filter( ( f ) => ! sliceRepos.has( f ) && ! fullRepos.has( f ) && ! d.repos.has( f ) ).map( ( f ) => [ f, g.repos.get( f ) ] );
+		g.accounts.clear();
+		g.repos.clear();
+		for ( const l in d.accounts ) g.accounts.set( l, d.accounts[ l ] );
+		for ( const [ f, r ] of d.repos ) g.repos.set( f, r );
+		fullAccounts = new Set( g.accounts.keys() );
+		fullRepos = new Set( g.repos.keys() );
+		for ( const [ l, a ] of extraA ) g.accounts.set( l, a );
+		for ( const [ f, r ] of extraR ) g.repos.set( f, r );
+		g.communities.clear();
+		for ( const [ c, n ] of communitiesOf( g.accounts ) ) g.communities.set( c, n );
+		g.root = d.root || g.root;
+		g.built = d.built || g.built;
+		g.source = source;
+		g.total = d.count; // every account in that graph.json, as the site counts them
+		g.timing = { ...d.timing, mergeMs: performance.now() - t0 };
+		const first = ! g.full;
+		g.full = true;
+		try { localStorage.setItem( systemsKey( g ), String( g.total ) ); } catch { /* storage blocked */ }
+		if ( first ) for ( const cb of once.splice( 0 ) ) { try { cb(); } catch { /* a listener must not break the others */ } }
+		for ( const cb of always ) { try { cb(); } catch { /* as above */ } }
+
+	}
+
 	g.ensureFull = () => {
 
 		if ( g.full ) return Promise.resolve( g );
 		if ( pending ) return pending;
 		pending = ( async () => {
 
-			let json;
-			let source = 'snapshot';
+			let err;
+			for ( const url of sources ) {
 
-			try { json = await fetchJson( SNAPSHOT_URL, 20000 ); } catch { json = await fetchJson( LIVE_URL, 20000 ); source = 'live'; }
+				try {
 
-			// merge in place, in the full graph's order; systems added since boot ( registerSystem ) stay
-			const extraA = [ ...g.accounts ].filter( ( [ l ] ) => ! sliceAccounts.has( l ) && ! ( l in json.accounts ) );
-			const extraR = [ ...g.repos ].filter( ( [ f ] ) => ! sliceRepos.has( f ) && ! ( f in json.repos ) );
-			g.accounts.clear();
-			g.repos.clear();
-			for ( const [ l, a ] of Object.entries( json.accounts || {} ) ) g.accounts.set( l, a );
-			for ( const [ f, r ] of Object.entries( json.repos || {} ) ) g.repos.set( f, r );
-			for ( const [ l, a ] of extraA ) g.accounts.set( l, a );
-			for ( const [ f, r ] of extraR ) g.repos.set( f, r );
-			g.communities.clear();
-			for ( const [ c, n ] of communitiesOf( g.accounts ) ) g.communities.set( c, n );
-			g.built = json.built || g.built;
-			g.source = source;
-			g.total = g.accounts.size;
-			g.full = true;
-			try { localStorage.setItem( SYSTEMS_KEY, String( g.total ) ); } catch { /* storage blocked */ }
-			for ( const cb of listeners.splice( 0 ) ) { try { cb(); } catch { /* a listener must not break the others */ } }
-			return g;
+					const d = await loadGraph( url );
+					merge( d, url === SITE_URL ? 'site' : url === LIVE_URL ? 'live' : 'snapshot' );
+					return g;
+
+				} catch ( e ) { err = e; }
+
+			}
+
+			throw err;
 
 		} )();
 		pending.catch( () => { pending = null; } ); // a failed load can be tried again
@@ -208,17 +299,40 @@ export function indexSlice( slice ) {
 
 	};
 
+	// the host saw a new build of its graph.json: fetch it past the HTTP cache and merge it in place once canApply() allows
+	// ( not mid-jump or mid-opening ). The fetch and the parse run meanwhile, off the main thread. Calls run one after another
+	g.refresh = ( built, { canApply = () => true } = {} ) => {
+
+		const run = async () => {
+
+			if ( ! g.full ) await g.ensureFull();
+			if ( built && built === g.built ) return g;
+			const d = await loadGraph( sources[ 0 ], 'no-cache' );
+			if ( d.built && d.built === g.built && d.count === g.total ) return g;
+			while ( ! canApply() ) await new Promise( ( r ) => setTimeout( r, 250 ) );
+			merge( d, g.source );
+			return g;
+
+		};
+
+		queue = queue.then( run, run );
+		return queue;
+
+	};
+
 	return g;
 
 }
 
-export async function loadGalaxy() {
+export async function loadGalaxy( { site = false } = {} ) {
 
-	// the home slice, a few tens of KB; the full graph waits for ensureFull()
+	// the home slice, a few tens of KB; the full graph waits for ensureFull(). On the site it follows soon after, in idle
+	// time, since the cockpit shows its count
 	try {
 
-		const g = indexSlice( await fetchJson( HOME_URL, 12000 ) );
+		const g = indexSlice( await fetchJson( HOME_URL, 12000 ), { site } );
 		g.source = 'slice';
+		if ( site ) ( window.requestIdleCallback || ( ( f ) => setTimeout( f, 1500 ) ) )( () => g.ensureFull().catch( () => {} ), { timeout: 4000 } );
 		return g;
 
 	} catch { /* no slice on this deploy: load the whole graph as before */ }
@@ -228,7 +342,8 @@ export async function loadGalaxy() {
 
 	try {
 
-		json = await fetchJson( SNAPSHOT_URL, 12000 );
+		json = await fetchJson( site ? SITE_URL : SNAPSHOT_URL, 12000 );
+		if ( site ) source = 'site';
 
 	} catch {
 
