@@ -12,7 +12,11 @@
 //   phone     on a 390 x 844 view the zoomed screen prints at a readable scale and pans with a drag
 //   travel    during a jump no screen prints garbage; after it the worlds, nav and galaxy screens show the new system
 //   embed     the embedded cockpit ( ?embed=1 ) runs the same live screens after ramnet:resume
-//   opening   the screens print no garbage while the opening plays in the cockpit
+//   opening   the screens print no garbage while the opening plays in the cockpit; the NAV plot answers no pointer then
+//   navpick   the NAV plot's markers: hovering one rings and names it on the plot ( and from the seat shows the holo HUD's popup ),
+//             a click from the seat zooms and selects, on the zoomed plot a click selects as a click on the planet does ( the
+//             app's selection, the worlds list, the card ) and a click on the empty plot clears it; on a phone a tap selects once
+//             zoomed and a drag still pans; embedded, a NAV click posts ramnet:selected
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
 const wait = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
@@ -76,6 +80,151 @@ async function screenXY( app, k ) {
 	let xy = ck.screenCenter( k, W.innerWidth, W.innerHeight );
 	if ( ! xy ) { const q = ck.quads[ k ]; ck.yawT = Math.atan2( - q.center.x, - q.center.z ); await wait( 900 ); xy = ck.screenCenter( k, W.innerWidth, W.innerHeight ); }
 	return xy;
+
+}
+
+// css px of a point ( u, v ) on a screen for the current head pose, or null when behind the eye
+function screenUV( app, k, u, v ) {
+
+	const W = app.engine.canvas.ownerDocument.defaultView, ck = app.cockpit, q = ck.quads[ k ];
+	const p = q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h ).sub( ck.eye ).applyQuaternion( ck.headQuat.clone().invert() );
+	if ( p.z > - 1e-3 ) return null;
+	const f = W.innerHeight / 2 / ck.th;
+	return [ W.innerWidth / 2 + p.x / - p.z * f, W.innerHeight / 2 - p.y / - p.z * f ];
+
+}
+
+// the NAV marker farthest from its neighbours ( and from the craft ), skipping some: a clean target for the pointer
+function loneMarker( nav, skip = [] ) {
+
+	let best = null, bd = - 1;
+	for ( const b of nav.bodies ) {
+
+		if ( skip.includes( b.name ) ) continue;
+		const m = nav.markerUV( b.name );
+		let d = Infinity;
+		for ( const o of nav.bodies ) if ( o !== b ) { const n = nav.markerUV( o.name ); d = Math.min( d, Math.hypot( ( m.u - n.u ) * nav.width, ( m.v - n.v ) * nav.height ) ); }
+		if ( d > bd ) { bd = d; best = b.name; }
+
+	}
+
+	return best;
+
+}
+
+const selName = ( app ) => app.selected >= 0 ? app._bodyName( app.world.bodies[ app.selected ] ) : null;
+
+async function navpick() {
+
+	const fr = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5' );
+	const app = await start( fr );
+	if ( ! app ) throw new Error( 'navpick: app did not start' );
+	app.adaptive = false;
+	const ck = app.cockpit, s = ck.screens, nav = s.nav, cv = app.engine.canvas;
+	fr.contentWindow.__resetFlight();
+	await wait( 600 );
+	await screenXY( app, 'nav' );
+	await until( () => nav.pickable && nav.bodies.length > 1, 5000 );
+
+	// from the seat: hover a marker, the plot rings and names it, the holo HUD shows its popup, the cursor is a hand
+	const a = loneMarker( nav );
+	let m = nav.markerUV( a ), xy = screenUV( app, 'nav', m.u, m.v );
+	pointer( app, 'pointermove', xy[ 0 ], xy[ 1 ] );
+	await wait( 250 );
+	const pop = app.holo.pop;
+	check( 'navpick: from the seat, hovering a NAV marker names it on the plot and in the holo popup', nav.hoverBody && nav.hoverBody.name === a && ! pop.hidden && pop.textContent.includes( a ) && cv.style.cursor === 'pointer',
+		`hover ${ nav.hoverBody && nav.hoverBody.name }, popup ${ pop.hidden ? 'hidden' : pop.textContent }, cursor ${ cv.style.cursor }` );
+
+	// a click on it from the seat zooms onto NAV and selects the planet
+	m = nav.markerUV( a ); xy = screenUV( app, 'nav', m.u, m.v );
+	await click( app, xy[ 0 ], xy[ 1 ] );
+	await until( () => ck.zoomK >= 1, 4000 );
+	await wait( 400 );
+	check( 'navpick: a click on a NAV marker from the seat zooms onto NAV and selects it', ck.zoomName === 'nav' && selName( app ) === a && nav.selected === a && s.worlds.sel === a && app._cardName === a,
+		`zoom ${ ck.zoomName }, app ${ selName( app ) }, nav ${ nav.selected }, worlds ${ s.worlds.sel }, card ${ app._cardName }` );
+
+	// zoomed: hover another marker, then the empty plot ( hand, then plain cursor )
+	const b = loneMarker( nav, [ a ] );
+	m = nav.markerUV( b ); xy = screenUV( app, 'nav', m.u, m.v );
+	pointer( app, 'pointermove', xy[ 0 ], xy[ 1 ] );
+	await wait( 150 );
+	const hov = nav.hoverBody && nav.hoverBody.name, cur = cv.style.cursor;
+	const exy = screenUV( app, 'nav', 0.5, 0.06 ); // the header: on the screen, no marker
+	pointer( app, 'pointermove', exy[ 0 ], exy[ 1 ] );
+	await wait( 150 );
+	check( 'navpick: zoomed, hovering a marker names it and shows the hand, elsewhere the plain cursor', hov === b && cur === 'pointer' && ! nav.hoverBody && cv.style.cursor === 'default', `hover ${ hov } ${ cur }, off ${ nav.hoverBody && nav.hoverBody.name } ${ cv.style.cursor }` );
+
+	// zoomed: a click selects it, the same state as a click on the planet ( selectByName )
+	m = nav.markerUV( b ); xy = screenUV( app, 'nav', m.u, m.v );
+	await click( app, xy[ 0 ], xy[ 1 ] );
+	await wait( 500 );
+	const got = { app: selName( app ), nav: nav.selected, worlds: s.worlds.sel, card: app._cardName, ui: app.ui.selected, zoom: ck.zoomName };
+	app.selectByName( null ); await wait( 100 );
+	app.selectByName( b ); await wait( 500 );
+	const ref = { app: selName( app ), nav: nav.selected, worlds: s.worlds.sel, card: app._cardName, ui: app.ui.selected, zoom: ck.zoomName };
+	check( 'navpick: zoomed, a click on a marker selects it as a click on the planet does, and keeps the zoom', got.app === b && JSON.stringify( got ) === JSON.stringify( ref ), `${ JSON.stringify( got ) } vs ${ JSON.stringify( ref ) }` );
+
+	// zoomed: a click on the empty plot clears the selection, as a click on nothing in the view
+	let empty = null;
+	for ( const [ u, v ] of [ [ 0.2, 0.25 ], [ 0.8, 0.25 ], [ 0.2, 0.33 ], [ 0.8, 0.33 ], [ 0.12, 0.5 ], [ 0.88, 0.5 ] ] ) if ( nav.onPlot( u, v ) && ! nav.bodyAt( u, v, { px: 1 } ) ) { empty = [ u, v ]; break; }
+	if ( empty ) {
+
+		xy = screenUV( app, 'nav', empty[ 0 ], empty[ 1 ] );
+		await click( app, xy[ 0 ], xy[ 1 ] );
+		await wait( 400 );
+
+	}
+
+	check( 'navpick: zoomed, a click on the empty plot clears the selection and keeps the zoom', empty && app.selected < 0 && ! app._cardName && ck.zoomName === 'nav', `spot ${ empty }, selected ${ app.selected }, zoom ${ ck.zoomName }` );
+	key( app, 'Escape' );
+	await until( () => ck.zoomName === null, 4000 );
+	fr.remove();
+
+	// a phone: the first tap zooms, a tap on a marker selects, a drag pans and selects nothing
+	const pf = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5', 390, 844 );
+	const pa = await start( pf );
+	if ( ! pa ) throw new Error( 'navpick: phone app did not start' );
+	pa.adaptive = false;
+	const pk = pa.cockpit, pn = pk.screens.nav;
+	pf.contentWindow.__resetFlight();
+	await wait( 500 );
+	const pxy = await screenXY( pa, 'nav' );
+	const tap = async ( x, y ) => { pointer( pa, 'pointerdown', x, y, 1, 'touch' ); await wait( 30 ); pointer( pa, 'pointerup', x, y, 0, 'touch' ); };
+	await until( () => pn.pickable && pn.bodies.length > 1, 5000 );
+	await tap( pxy[ 0 ], pxy[ 1 ] );
+	await until( () => pk.zoomK >= 1, 4000 );
+	await wait( 300 );
+	const c = loneMarker( pn );
+	let pm = pn.markerUV( c ), pp = screenUV( pa, 'nav', pm.u, pm.v );
+	const W = pf.contentWindow;
+	if ( pp[ 0 ] < 10 || pp[ 0 ] > W.innerWidth - 10 ) {
+
+		// off the view on the panned screen: pan there first ( the content follows the finger )
+		const dx = Math.max( - 300, Math.min( 300, W.innerWidth / 2 - pp[ 0 ] ) );
+		pointer( pa, 'pointerdown', 195, 420, 1, 'touch' );
+		for ( let i = 1; i <= 10; i ++ ) { pointer( pa, 'pointermove', 195 + dx * i / 10, 420, 1, 'touch' ); await wait( 16 ); }
+		pointer( pa, 'pointerup', 195 + dx, 420, 0, 'touch' );
+		await wait( 300 );
+		pm = pn.markerUV( c ); pp = screenUV( pa, 'nav', pm.u, pm.v );
+
+	}
+
+	pa.selectByName( null );
+	await wait( 100 );
+	await tap( pp[ 0 ], pp[ 1 ] );
+	await wait( 500 );
+	check( 'navpick phone: once zoomed, a tap on a NAV marker selects it', pk.zoomName === 'nav' && selName( pa ) === c && pn.selected === c, `zoom ${ pk.zoomName }, selected ${ selName( pa ) }, want ${ c } at ${ pp.map( Math.round ) }` );
+	const p0 = pk.zoomPan;
+	pa.selectByName( null );
+	await wait( 100 );
+	pm = pn.markerUV( c ); pp = screenUV( pa, 'nav', pm.u, pm.v );
+	const dir = p0 > - pk.zoomPanMax + 0.01 ? 1 : - 1; // drag toward the side with room to pan
+	pointer( pa, 'pointerdown', pp[ 0 ], pp[ 1 ], 1, 'touch' );
+	for ( let i = 1; i <= 8; i ++ ) { pointer( pa, 'pointermove', pp[ 0 ] + dir * i * 20, pp[ 1 ], 1, 'touch' ); await wait( 16 ); }
+	pointer( pa, 'pointerup', pp[ 0 ] + dir * 160, pp[ 1 ], 0, 'touch' );
+	await wait( 300 );
+	check( 'navpick phone: a drag that starts on a marker pans and selects nothing', pk.zoomPan !== p0 && pa.selected < 0 && pk.zoomName === 'nav', `pan ${ p0.toFixed( 3 ) } -> ${ pk.zoomPan.toFixed( 3 ) } of ${ pk.zoomPanMax.toFixed( 3 ) }, selected ${ selName( pa ) }` );
+	pf.remove();
 
 }
 
@@ -406,6 +555,11 @@ async function travel() {
 	const names = app.world.bodies.filter( ( b ) => b.kind === 'planet' || b.kind === 'fork' ).map( ( b ) => b.repo.name ).sort().join( ',' );
 	check( 'travel: worlds, nav and galaxy show the new system', app.world.login === dest && s.worlds.worlds.map( ( w ) => w.name ).sort().join( ',' ) === names && s.nav.system === dest && s.galaxy.g.system === dest && /FLYING/.test( s.flight.key ),
 		`${ dest }: worlds ${ s.worlds.worlds.length }, nav ${ s.nav.system }, galaxy ${ s.galaxy.g.system }, ${ s.flight.f.status }` );
+	const nav = s.nav, t = loneMarker( nav ), tm = t && nav.markerUV( t );
+	const act = tm && nav.hit( tm.u, tm.v, { zoomed: true, px: 1 } );
+	app._cockpitAction( act );
+	await wait( 400 );
+	check( 'travel: the NAV plot picks the new system\'s planets', nav.pickable && nav.bodies.length === names.split( ',' ).length && t && names.split( ',' ).includes( t ) && selName( app ) === t, `pick ${ t }, selected ${ selName( app ) }, markers ${ nav.bodies.length }` );
 	fr.remove();
 
 }
@@ -432,6 +586,20 @@ async function embed() {
 	await until( () => app.cockpit.zoomK >= 1, 4000 );
 	const q = app.cockpit.quads.flight, dist = app.cockpit.eye.clone().sub( q.center ).dot( q.normal );
 	check( 'embed: a zoomed screen sits in front of the near plane', app.cockpit.zoomName === 'flight' && app.camera.near * 300 < dist * 0.9, `eye ${ ( dist * 100 ).toFixed( 1 ) } cm, near ${ ( app.camera.near * 30000 ).toFixed( 1 ) } cm` );
+	key( app, 'Escape' );
+	await until( () => app.cockpit.zoomName === null, 4000 );
+	app.cockpit.yawT = 0;
+	await wait( 400 );
+	const nav = s.nav, nxy = await screenXY( app, 'nav' );
+	await click( app, nxy[ 0 ], nxy[ 1 ] );
+	await until( () => app.cockpit.zoomK >= 1 && nav.pickable, 4000 );
+	await wait( 300 );
+	const pick = loneMarker( nav, [ selName( app ) ] ), m = nav.markerUV( pick ), mxy = screenUV( app, 'nav', m.u, m.v );
+	const n0 = msgs.length;
+	await click( app, mxy[ 0 ], mxy[ 1 ] );
+	await until( () => msgs.slice( n0 ).some( ( x ) => x.type === 'ramnet:selected' ), 3000 );
+	const sel = msgs.slice( n0 ).find( ( x ) => x.type === 'ramnet:selected' );
+	check( 'embed: a click on a NAV marker selects the planet and posts ramnet:selected to the host', sel && sel.repo === pick && selName( app ) === pick, `posted ${ sel ? sel.repo : 'nothing' }, want ${ pick }, app ${ selName( app ) }` );
 	fr.remove();
 
 }
@@ -456,6 +624,8 @@ async function opening() {
 
 	}, 15000 );
 	check( 'opening: the screens print no garbage while the opening plays', seen > 0 && ! bad, bad || `${ seen } samples, ${ app.cockpit ? app.cockpit.screens.flight.f.status : 'no cockpit' }` );
+	const nav = app.cockpit && app.cockpit.screens.nav;
+	check( 'opening: the NAV plot answers no pointer while the opening plays', nav && ( ! app._prologue || ( ! nav.pickable && ! nav.hit( 0.5, 0.5, { zoomed: true } ) ) ), `pickable ${ nav && nav.pickable }, prologue ${ !! app._prologue }` );
 	fr.remove();
 
 }
@@ -467,6 +637,7 @@ try {
 	await midzoom();
 	await glass();
 	await phone();
+	await navpick();
 	await travel();
 	await embed();
 	await opening();

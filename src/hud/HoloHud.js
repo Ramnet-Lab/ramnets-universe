@@ -213,6 +213,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		}
 
 		this._popIndex = p.index;
+		this._popFree = !! p.free; // shown off the glass ( a cockpit screen's marker ): the cockpit's clip lets it through
 		this.pop.hidden = false;
 		const W = window.innerWidth;
 		let x = p.x + p.r + 14, y = p.y - p.r - 12;
@@ -348,6 +349,12 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		const loop = ( p ) => { key += 'M' + p[ 0 ].toFixed( 0 ) + ' ' + p[ 1 ].toFixed( 0 ); for ( let k = 2; k < p.length; k += 2 ) key += 'L' + p[ k ].toFixed( 0 ) + ' ' + p[ k + 1 ].toFixed( 0 ); key += 'Z'; };
 		for ( const p of f.clip ) loop( p );
 		if ( q ) loop( q );
+		if ( this._popFree && ! this.pop.hidden ) {
+
+			const [ x, y ] = this._popXY, w = this.pop.offsetWidth, h = this.pop.offsetHeight;
+			if ( Number.isFinite( x ) ) loop( [ x, y, x + w, y, x + w, y + h, x, y + h ] );
+
+		}
 		key += '\')';
 		if ( key !== this._clipKey ) { this._clipKey = key; this.el.style.clipPath = key; }
 

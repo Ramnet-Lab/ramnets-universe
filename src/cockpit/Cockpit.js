@@ -110,7 +110,9 @@ export class Cockpit {
 		this.nearM = SEAT_NEAR; // the camera's near plane, ship metres: closer while a screen is zoomed ( ShipCamera reads it )
 
 		this.down = null; // { x, y, moved }
+		this.touch = false; // the pointer is a finger ( the App sets it on pointerdown ): screens pick with a wider radius
 		this.hoverName = null;
+		this.hoverXY = [ 0, 0 ]; // css px of the last hover over a screen ( the NAV marker's holo popup sits there )
 		this.cursor = 'grab';
 		this.time = 0;
 		this.ms = 0;
@@ -590,7 +592,9 @@ export class Cockpit {
 			const lx = _v.dot( q.right ), ly = _v.dot( q.up );
 			if ( Math.abs( lx ) > q.w / 2 || Math.abs( ly ) > q.h / 2 ) continue;
 			bt = t;
-			best = { name: k, u: lx / q.w + 0.5, v: 0.5 - ly / q.h, t, body: false };
+			// px: the screen's canvas px per css px here ( a css px spans t * 2 th / h metres across the ray, stretched by the slant )
+			const px = this.screens[ k ].canvas.width / q.w * t * 2 * this.th / h / Math.max( 0.3, - dn );
+			best = { name: k, u: lx / q.w + 0.5, v: 0.5 - ly / q.h, t, body: false, px };
 
 		}
 
@@ -618,11 +622,19 @@ export class Cockpit {
 
 	}
 
-	_hover( name, u, v ) {
+	_hover( name, u, v, px ) {
 
 		if ( this.hoverName && this.hoverName !== name ) this.screens[ this.hoverName ].hover( - 1, - 1 );
 		this.hoverName = name;
-		if ( name ) this.screens[ name ].hover( u, v );
+		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: this.zoomName === name && this.zoomDir > 0 } );
+
+	}
+
+	// the NAV plot's marker under the pointer ( { index, name, sub, x, y }: its body and the css px of the hover ), or null
+	navHover() {
+
+		const b = this.hoverName === 'nav' && ! this.down ? this.screens.nav.hoverBody : null;
+		return b ? { index: b.index, name: b.name, sub: b.sub, x: this.hoverXY[ 0 ], y: this.hoverXY[ 1 ] } : null;
 
 	}
 
@@ -666,9 +678,19 @@ export class Cockpit {
 		}
 
 		const hit = this._pick( x, y, w, h );
-		if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v ); else this._hover( null, 0, 0 );
-		this.cursor = hit ? 'pointer' : this.zoomName ? 'default' : 'grab';
+		this.hoverXY[ 0 ] = x; this.hoverXY[ 1 ] = y;
+		if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+		// the zoomed NAV plot shows the hand over a marker only ( a click there picks; elsewhere on it does nothing much )
+		const plain = hit && hit.name === 'nav' && this.zoomName === 'nav' && this.zoomDir > 0 && ! this.screens.nav.pointsAt;
+		this.cursor = hit && ! plain ? 'pointer' : this.zoomName ? 'default' : 'grab';
 		return { action: null, consumed: true, cursor: this.cursor };
+
+	}
+
+	// the pointer left the view: no screen is hovered
+	pointerLeave() {
+
+		if ( ! this.down ) this._hover( null, 0, 0 );
 
 	}
 
@@ -690,8 +712,15 @@ export class Cockpit {
 
 		if ( ! hit.body ) {
 
-			const action = this.screens[ hit.name ].hit( hit.u, hit.v );
-			if ( action ) return { action, consumed: true };
+			// a screen's action. One with zoom ( a NAV marker clicked from the seat ) also zooms onto the screen
+			const zoomed = this.zoomName === hit.name && this.zoomDir > 0;
+			const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
+			if ( action ) {
+
+				if ( action.zoom && ! zoomed ) this.zoomTo( hit.name );
+				return { action, consumed: true };
+
+			}
 
 		}
 

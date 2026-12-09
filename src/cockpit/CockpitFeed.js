@@ -181,9 +181,9 @@ export class CockpitFeed {
 
 			const b = bodies[ i ];
 			if ( b.kind !== 'planet' && b.kind !== 'fork' ) continue;
-			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0, fork: false } );
+			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0, fork: false, index: - 1, sub: '' } );
 			const name = app._bodyName( b );
-			if ( e.name !== name ) { e.name = name; e.fork = b.kind === 'fork'; moved = true; }
+			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.index = i; e.sub = app._popSub( b ); moved = true; }
 			e.angle = Math.atan2( b.position.z, b.position.x );
 			e.r = Math.hypot( b.position.x, b.position.z );
 			const rb = plotRadius( e.r ) * NAV_S;
@@ -195,6 +195,7 @@ export class CockpitFeed {
 
 		if ( list.length !== n ) { list.length = n; pos.length = n * 2; moved = true; }
 		if ( moved ) nav.setBodies( list );
+		nav.setPickable( ! this.transit && ! app.world.isPrologue && n > 0 );
 
 		nav.setCourse( app.course );
 		const b = this.target;

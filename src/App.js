@@ -1541,6 +1541,7 @@ export class App {
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
 			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) { this.input.requestLock(); return; } // on foot a click first takes the mouse back
 			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
+			c.touch = e.pointerType === 'touch';
 			const [ x, y ] = this._pointerAt( c, e );
 			c.pointerDown( x, y, window.innerWidth, window.innerHeight, e.button );
 
@@ -1593,7 +1594,7 @@ export class App {
 
 		} );
 		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons || e.pointerType === 'touch' ? null : [ e.clientX, e.clientY ]; } );
-		canvas.addEventListener( 'pointerleave', () => { this._hoverXY = null; this.hoverId = - 1; this._pickHover = - 1; canvas.style.cursor = ''; } );
+		canvas.addEventListener( 'pointerleave', () => { if ( this.cockpit ) this.cockpit.pointerLeave(); this._hoverXY = null; this.hoverId = - 1; this._pickHover = - 1; canvas.style.cursor = ''; } );
 
 	}
 
@@ -1955,7 +1956,9 @@ export class App {
 		const f = this._holoF || ( this._holoF = { tagged: new Set(), lens: [ 0, 0 ] } );
 		f.show = show; f.dt = dt; f.camera = this.camera; f.width = window.innerWidth; f.height = window.innerHeight;
 		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.rings = this._rings;
-		f.selected = this.selected; f.hover = this.hoverId;
+		f.selected = this.selected;
+		const navHover = this.mode === 'cockpit' && this.cockpit ? this.cockpit.navHover() : null;
+		f.hover = navHover ? navHover.index : this.hoverId; // a NAV marker hovered lights its planet's ring too
 		f.tagged.clear();
 		for ( const t of this.tags ) f.tagged.add( t.index );
 		f.avoid = this.mode === 'cockpit' ? this._panelRects().concat( this._cockpitRects() ) : this._panelRects();
@@ -1965,16 +1968,23 @@ export class App {
 		this.holo.frame( f );
 		if ( ! show ) return;
 		// the popup: the hovered planet ( mouse ), or the first tap's ( touch ); not over the open card's own planet
+		// a marker hovered on the cockpit's NAV plot ( from the seat ) gets the same popup, beside the pointer
+		const nav = navHover;
+		if ( nav && nav.index !== this.selected && this.world.bodies[ nav.index ] ) { this.holo.hoverPopup( { index: nav.index, name: nav.name, sub: nav.sub, x: nav.x, y: nav.y, r: 6, free: true }, false ); return; }
 		const pi = this._touchPop >= 0 ? this._touchPop : this.hoverId;
 		const b = this.world.bodies[ pi ];
 		const g = b && pi !== this.selected && ( b.kind === 'planet' || b.kind === 'fork' ) ? this._rings.find( ( t ) => t.index === pi ) : null;
-		if ( g ) {
+		if ( g ) this.holo.hoverPopup( { index: pi, name: this._bodyName( b ), sub: this._popSub( b ), x: g.x, y: g.y, r: Math.min( 60, Math.max( 8, g.r ) ) }, this._touchPop >= 0 );
+		else this.holo.hoverPopup( null );
 
-			const r = b.repo || {};
-			const lang = this.world.login === HOME ? ( this.ui.byName.get( r.name ) || {} ).language || r.lang : r.lang || r.language;
-			this.holo.hoverPopup( { index: pi, name: this._bodyName( b ), sub: [ b.kind === 'fork' ? 'fork' : 'planet', lang, 'r ' + b.params.orbitRadius.toFixed( 1 ) + ' M' ].filter( Boolean ).join( ' · ' ), x: g.x, y: g.y, r: Math.min( 60, Math.max( 8, g.r ) ) }, this._touchPop >= 0 );
+	}
 
-		} else this.holo.hoverPopup( null );
+	// the hover popup's second line for a planet or fork: kind, language, orbit ( the holo HUD's and the NAV plot's )
+	_popSub( b ) {
+
+		const r = b.repo || {};
+		const lang = this.world.login === HOME ? ( this.ui.byName.get( r.name ) || {} ).language || r.lang : r.lang || r.language;
+		return [ b.kind === 'fork' ? 'fork' : 'planet', lang, 'r ' + b.params.orbitRadius.toFixed( 1 ) + ' M' ].filter( Boolean ).join( ' · ' );
 
 	}
 
