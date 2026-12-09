@@ -12,7 +12,8 @@
 //
 // In the cockpit the card is projected on the windshield glass, a combiner HUD: a fixed patch of the glass ( Cockpit.glassQuad )
 // carries the card's DOM, mapped with a CSS matrix3d every frame, so it stays crisp, keeps its links clickable ( the browser hit
-// tests the transformed box ) and moves with the glass when the head turns. The layer is clipped to the windshield.
+// tests the transformed box ) and moves with the glass when the head turns. The layer is clipped to the cabin's windows
+// ( f.clip: one CSS px loop per window, Cockpit.windowPolygon ) and the card's own patch.
 //
 // Orbits are drawn in world space from the same circle World places the planets on ( radius orbitRadius, plane tilted by
 // orbitTilt ), projected with the camera ( the off-axis lens shift included ) on the CPU: nothing goes to the GPU, so the
@@ -260,12 +261,18 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		const avoid = f.avoid || [];
 		const clip = f.clip;
 		ctx.save();
-		if ( clip && clip.length >= 6 ) {
+		if ( clip ) {
 
+			// the union of the window loops ( nonzero: every loop of a convex pane winds the same way once projected )
 			ctx.beginPath();
-			ctx.moveTo( clip[ 0 ], clip[ 1 ] );
-			for ( let k = 2; k < clip.length; k += 2 ) ctx.lineTo( clip[ k ], clip[ k + 1 ] );
-			ctx.closePath();
+			for ( const p of clip ) {
+
+				ctx.moveTo( p[ 0 ], p[ 1 ] );
+				for ( let k = 2; k < p.length; k += 2 ) ctx.lineTo( p[ k ], p[ k + 1 ] );
+				ctx.closePath();
+
+			}
+
 			ctx.clip();
 
 		}
@@ -304,24 +311,36 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		}
 
 		if ( ! glass ) return;
-		const c = f.clip;
-		let key = 'polygon(';
-		for ( let k = 0; k < c.length; k += 2 ) key += ( k ? ',' : '' ) + c[ k ].toFixed( 0 ) + 'px ' + c[ k + 1 ].toFixed( 0 ) + 'px';
-		key += ')';
-		if ( key !== this._clipKey ) { this._clipKey = key; this.el.style.clipPath = key; }
-		if ( this.card.hidden ) return;
+		let q = null;
+		if ( ! this.card.hidden ) {
 
-		// the card's place as seen from the seat looking ahead: right of centre above the dashboard ( a phone: across the top, under the touch hint )
-		const W = f.width, H = f.height, phone = W < 768;
-		const cw = phone ? Math.min( 360, W - 24 ) : Math.min( 344, W / 2 - 60 );
-		if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
-		const ch = this.card.offsetHeight || 300;
-		const x = phone ? ( W - cw ) / 2 : Math.min( W - cw - 24, W / 2 + 96 ), y = phone ? 136 : Math.max( 56, H * 0.46 - ch );
-		const q = f.glass.glassQuad( x, y, cw, ch, W, H, f.camera.fov, this._quad );
-		if ( ! q ) { this.card.style.visibility = 'hidden'; this._cardRect = [ 0, 0, 0, 0 ]; return; }
-		this.card.style.visibility = '';
-		this.card.style.transform = quadMatrix( cw, ch, q );
-		this._cardRect = [ Math.min( q[ 0 ], q[ 6 ] ), Math.min( q[ 1 ], q[ 3 ] ), Math.max( q[ 2 ], q[ 4 ] ), Math.max( q[ 5 ], q[ 7 ] ) ];
+			// the card's place as seen from the seat looking ahead: right of centre, its foot on the lower part of the forward window
+			// band ( a phone: centred ), so it reads against the sky over the dash; laid on the band's plane by glassQuad
+			const W = f.width, H = f.height, phone = W < 768;
+			const cw = phone ? Math.min( 360, W - 24 ) : Math.min( 344, W / 2 - 60 );
+			if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
+			const ch = this.card.offsetHeight || 300;
+			const band = f.glass.glassBand ? f.glass.glassBand( W, H, f.camera.fov ) : [ 0, 0, W, H * 0.46 ];
+			const x = phone ? ( W - cw ) / 2 : Math.min( W - cw - 24, W / 2 + 96, band[ 2 ] - cw ); // over the band, clear of Mars and his screen
+			const y = Math.max( phone ? 136 : 56, band[ 3 ] - 0.15 * ( band[ 3 ] - band[ 1 ] ) - ch );
+			q = f.glass.glassQuad( x, y, cw, ch, W, H, f.camera.fov, this._quad );
+			if ( ! q ) { this.card.style.visibility = 'hidden'; this._cardRect = [ 0, 0, 0, 0 ]; } else {
+
+				this.card.style.visibility = '';
+				this.card.style.transform = quadMatrix( cw, ch, q );
+				this._cardRect = [ Math.min( q[ 0 ], q[ 6 ] ), Math.min( q[ 1 ], q[ 3 ] ), Math.max( q[ 2 ], q[ 4 ] ), Math.max( q[ 5 ], q[ 7 ] ) ];
+
+			}
+
+		}
+
+		// the layer shows through the windows, plus the card's own patch ( a combiner plate: it may reach past the band's frame )
+		let key = 'path(\'';
+		const loop = ( p ) => { key += 'M' + p[ 0 ].toFixed( 0 ) + ' ' + p[ 1 ].toFixed( 0 ); for ( let k = 2; k < p.length; k += 2 ) key += 'L' + p[ k ].toFixed( 0 ) + ' ' + p[ k + 1 ].toFixed( 0 ); key += 'Z'; };
+		for ( const p of f.clip ) loop( p );
+		if ( q ) loop( q );
+		key += '\')';
+		if ( key !== this._clipKey ) { this._clipKey = key; this.el.style.clipPath = key; }
 
 	}
 

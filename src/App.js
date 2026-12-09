@@ -17,6 +17,7 @@ import { World } from './world/World.js';
 import { ShipFlight } from './flight/ShipFlight.js';
 import { setTideUniforms } from './ship/ShipMaterials.js';
 import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
+import { MarsVoice } from './audio/MarsVoice.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { startFeed } from './data/feed.js';
@@ -83,6 +84,8 @@ const VIEW_KEYS = [ [ 'Digit1', 'cockpit' ], [ 'Numpad1', 'cockpit' ], [ 'Digit2
 const TRAVEL_DIVE = 1.6, TRAVEL_THROAT = 0.3, TRAVEL_EMERGE = 1.6, TRAVEL_ABORT = 0.6; // s: about 3.5 s in all
 const TRAVEL_FOV = 0.45; // the field of view at the throat, as a fraction of the mode's own
 const TRAVEL_DIM = 0.35; // exposure at the midpoint
+const SPACE_REF_LUM = 0.012, SPACE_MAX_EXPOSURE = 2.0; // SpacePost's own auto exposure defaults
+const COCKPIT_REF_LUM = 0.08, COCKPIT_MAX_EXPOSURE = 24; // the lit cabin meters like an interior
 const WORMHOLE_TRIGGER = 1.5; // body radii
 // the opening scene ( World.setPrologue ): a slow drift toward its wormhole, ending where the usual dive takes over
 const PROLOGUE_DRIFT = 16; // s
@@ -210,6 +213,7 @@ export class App {
 		this._touchPop = - 1; // touch: the planet whose popup the first tap opened
 		this._ckScreen = false; // the pointer is on a cockpit screen
 		this.cockpit = null;
+		this.marsVoice = null;
 		this.course = null; // name of the laid-in course
 		this._courseIdx = - 1;
 		this._courseS = { name: '', bearingDeg: 0 };
@@ -277,7 +281,7 @@ export class App {
 		this.shipCamera = new ShipCamera( camera, this.ship );
 		// the first-person cockpit: its screens are drawn by src/cockpit/screens and uploaded when they repaint
 		this.galaxy = galaxy;
-		// built on first need ( _ensureCockpit ): in idle time after the reveal, or at once on entering cockpit mode
+		// built only on entering cockpit mode ( _ensureCockpit ): nothing of the cockpit is made or uploaded before it is needed
 		this.mode = 'explore';
 		this.setMode( qs.get( 'mode' ) || 'explore' ); // a first visit opens in the free-fly view; ?mode=cockpit or ?mode=chase starts aboard
 		// the opening scene: every visit, unless ?prologue=0 or the system asks for reduced motion
@@ -406,7 +410,7 @@ export class App {
 		if ( on ) {
 
 			this.engine.stop();
-			this._musicWas = !! ( a && a.musicPlaying );
+			this._musicWas = !! ( a && ( a.musicPlaying || a.musicWanted ) ); // a SoundCloud widget still loading counts: it would start behind the pause
 			if ( this._musicWas ) a.pauseMusic();
 			if ( ctx && ctx.state === 'running' ) ctx.suspend().catch( () => {} );
 
@@ -437,18 +441,22 @@ export class App {
 
 		const a = this.audio;
 		a.start().catch( () => {} );
-		a.setTrack( TRACKS[ this.ui.track ] || TRACKS.immersed );
+		a.setTrack( TRACKS[ this.ui.track ] || TRACKS.main );
 		if ( this.ui.musicOn ) a.playMusic();
 
 	}
 
-	// audio: created at boot, started on the first pointer or key press ( browsers need a gesture ), fed every frame
+	// audio: created at boot, the engine sounds start on the first pointer or key press ( browsers need a gesture ), fed every frame
 	_initAudio() {
 
 		const a = this.audio = new SpaceAudio();
+		if ( this.marsVoice ) this.marsVoice.audio = a; // a cockpit opened at boot ( ?mode=cockpit ) is built before the audio
 		this._audioS = { proximity: 0, thrust: 0, stress: 0, inside: false };
 		a.mountMusic( this.ui.$.sndhost );
 		a.onMusicError( () => this.ui.setMusicError( true ) );
+		// music is on by default: try now ( browsers that allow autoplay start it at once ), the first gesture starts it otherwise.
+		// Embedded it waits for the host's first ramnet:resume ( _autoAudio )
+		if ( this.ui.musicOn && ! EMBED ) a.playMusic();
 		const idle = window.requestIdleCallback || ( ( f ) => setTimeout( f, 1500 ) );
 		idle( () => { try { a.prepare(); } catch { /* no audio device: start() retries on the first gesture */ } } );
 		const first = () => {
@@ -474,7 +482,7 @@ export class App {
 		const r = shipMode ? f.radiusM : this.camera.position.length();
 		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - f.rHorizon ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
-		st.thrust = ! shipMode ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.input.down( 'KeyS' ) ? 0.55 : 0 ) );
+		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.input.down( 'KeyS' ) ? 0.55 : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
 		st.inside = shipMode && !! t && t.phase !== 'outside';
 		a.update( st );
@@ -496,7 +504,7 @@ export class App {
 
 	_onTrack( key ) {
 
-		this.audio.setTrack( TRACKS[ key ] || TRACKS.immersed );
+		this.audio.setTrack( TRACKS[ key ] || TRACKS.main );
 
 	}
 
@@ -614,8 +622,6 @@ export class App {
 		this._startPrologue();
 
 		this._judgeAt = performance.now() + JUDGE_DELAY_MS;
-		// the cockpit is built in idle time so entering it is usually instant; its feed still waits for the first entry
-		( window.requestIdleCallback || ( ( f ) => setTimeout( f, 2000 ) ) )( () => { try { this._ensureCockpit(); } catch { /* built on entry instead */ } }, { timeout: 8000 } );
 
 	}
 
@@ -628,6 +634,13 @@ export class App {
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
 		this.cockpit.setActive( this.mode === 'cockpit' );
+		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
+		this.marsVoice = new MarsVoice( this.audio );
+		this.marsVoice.attach( this.cockpit.screens.mars );
+		// embedded, the site opens in the cockpit on every visit: the model ( about 90 MB ) loads only on a click on Mars, and until then
+		// his lines stay text
+		this.cockpit.screens.mars.onSay = ( text ) => { if ( this.mode === 'cockpit' && ( ! EMBED || this.marsVoice.state !== 'idle' ) ) this.marsVoice.say( text ); };
+		this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
 		this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login );
 		this._galaxyScreen();
 		this.galaxy.onChange( () => this._galaxyScreen() );
@@ -737,6 +750,7 @@ export class App {
 			onSkip: () => this.skipPrologue(),
 			onHolo: ( on ) => this.setHolo( on ),
 			onReturn: () => this.onReturn(),
+			onReset: () => this.onReturn(), // R, confirmed: the same way back as from the lost screen, in the current view
 			onSound: ( on ) => this._onSound( on ),
 			onMusic: ( on ) => this._onMusic( on ),
 			onTrack: ( key ) => this._onTrack( key ),
@@ -1445,6 +1459,11 @@ export class App {
 
 	onReturn() {
 
+		if ( this._travel && ! this._prologue ) return; // R during a jump: the jump finishes first
+		if ( this._prologue ) this.skipPrologue(); // the opening ends: home, at the start pose
+		if ( this.cockpit && this.cockpit.walking ) { this.cockpit.setWalking( false ); this.ui.setWalking( false ); }
+		this._centre = null; // a centring turn or a fly-to glide in progress would pull the reset view away
+		this._fly = null;
 		this.flight.respawn();
 		this.ship.velocity.set( 0, 0, 0 );
 		this.ship.position.set( 0, 4, 40 );
@@ -1483,6 +1502,13 @@ export class App {
 
 	}
 
+	// where a cockpit pointer event points: the centre dot while walking under pointer lock, else the cursor
+	_pointerAt( c, e ) {
+
+		return c.walking && this.input.locked ? [ window.innerWidth / 2, window.innerHeight / 2 ] : [ e.clientX, e.clientY ];
+
+	}
+
 	_bindPointer( canvas ) {
 
 		// chase: a click on a planet's ring picks it, anywhere else takes the pointer for steering
@@ -1501,15 +1527,18 @@ export class App {
 
 			const c = ck();
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
+			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) { this.input.requestLock(); return; } // on foot a click first takes the mouse back
 			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
-			c.pointerDown( e.clientX, e.clientY, window.innerWidth, window.innerHeight, e.button );
+			const [ x, y ] = this._pointerAt( c, e );
+			c.pointerDown( x, y, window.innerWidth, window.innerHeight, e.button );
 
 		} );
 		canvas.addEventListener( 'pointermove', ( e ) => {
 
 			const c = ck();
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
-			const cur = c.pointerMove( e.clientX, e.clientY, window.innerWidth, window.innerHeight ).cursor || '';
+			const [ x, y ] = this._pointerAt( c, e );
+			const cur = c.pointerMove( x, y, window.innerWidth, window.innerHeight ).cursor || '';
 			this._ckScreen = cur === 'pointer' || !! c.down;
 			this._ckCursor = cur;
 			canvas.style.cursor = cur === 'grab' && this.hoverId >= 0 ? 'pointer' : cur;
@@ -1519,9 +1548,10 @@ export class App {
 
 			const c = ck();
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
-			const r = c.pointerUp( e.clientX, e.clientY, window.innerWidth, window.innerHeight, e.button );
+			const [ x, y ] = this._pointerAt( c, e );
+			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
-			else if ( r.empty ) this._sceneTap( e.clientX, e.clientY, e.pointerType === 'touch' );
+			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
 
 		} );
 		canvas.addEventListener( 'wheel', ( e ) => {
@@ -1687,14 +1717,29 @@ export class App {
 
 		} else this.shipCamera.setMode( mode );
 		this.fly.enabled = mode === 'explore';
+		this.shipRenderer.enabled = mode !== 'explore'; // the free camera has no ship: the craft is only drawn in chase and cockpit
 		if ( mode === 'explore' ) this._plungeFrom = null; // leaving a ship view by hand cancels the way back
 		this._havePrevCam = false;
 		this.shipControl.mouseSteer = mode !== 'cockpit'; // the cockpit moves the pilot's head with the mouse
-		if ( mode === 'cockpit' ) { this._ensureCockpit(); this._startFeed(); }
+		if ( mode !== 'chase' && document.pointerLockElement ) document.exitPointerLock(); // only the chase view steers by a locked mouse: the cockpit drags to look
+		if ( mode === 'cockpit' ) { this._ensureCockpit(); this._startFeed(); if ( ! EMBED ) this.marsVoice.enter(); }
 		if ( this.cockpit ) this.cockpit.setActive( mode === 'cockpit' );
 		this.input.consumeLook();
 		if ( this.ui ) this.ui.setView( mode );
+		if ( this.ui ) this.ui.setWalking( !! this.cockpit && this.cockpit.walking );
 		if ( this.ui && ( this.ui.mode === 'explore' || this.ui.mode === 'ship' ) ) this.ui.setMode( mode === 'explore' ? 'explore' : 'ship' );
+
+	}
+
+	// F in the cockpit: stand up and walk the cabin ( mouse look under pointer lock, a click uses what the centre dot is on ), or sit back down
+	setWalking( on ) {
+
+		const c = this.cockpit;
+		if ( ! c || this.mode !== 'cockpit' ) return;
+		c.setWalking( on );
+		if ( c.walking ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
+		this.input.consumeLook();
+		if ( this.ui ) this.ui.setWalking( c.walking );
 
 	}
 
@@ -1764,7 +1809,8 @@ export class App {
 		if ( this.mode !== 'explore' ) { this.input.consumeDolly(); this.input.consumePan(); } // touch gestures steer only the free camera
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
-		this.shipControl.update( dt, shipMode );
+		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
+		this.shipControl.update( dt, shipMode && ! walking );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
 		this._prologueStep( dt );
@@ -1775,7 +1821,21 @@ export class App {
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		if ( shipMode ) {
 
-			if ( this.mode === 'cockpit' ) { this._cockpitFeed( dt ); this.cockpit.update( dt ); } // before the camera: it reads the head pose
+			if ( this.mode === 'cockpit' ) {
+
+				if ( this.input.hit( 'KeyF' ) ) this.setWalking( ! this.cockpit.walking );
+				if ( this.cockpit.walking ) {
+
+					const inp = this.input, l = inp.consumeLook();
+					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
+						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
+
+				}
+
+				this._cockpitFeed( dt );
+				this.cockpit.update( dt ); // before the camera: it reads the head pose
+
+			}
 			this.shipCamera.update( dt );
 
 		}
@@ -2053,8 +2113,9 @@ export class App {
 		_tmp.set( 0, 1, 0 ).applyQuaternion( ship.quaternion ).toArray( this._upA );
 		const forced = this.shipControl.forced;
 		const ctl = this._flightCtl;
-		ctl.throttle = forced ? forced.throttle : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ); // S: reverse thrust
-		ctl.afterburner = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
+		const onFoot = this.mode === 'cockpit' && this.cockpit && this.cockpit.walking; // walking keys never fire the engines
+		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ); // S: reverse thrust
+		ctl.afterburner = ! onFoot && ( inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) );
 		f.update( dt, ctl );
 		ship.position.set( f.positionOut[ 0 ], f.positionOut[ 1 ], f.positionOut[ 2 ] );
 
@@ -2093,6 +2154,10 @@ export class App {
 		let lift = 1;
 		if ( shipMode && this.world.isPrologue ) lift = T && T.prologue ? 1 + ( PROLOGUE_SHIP_EXPOSURE - 1 ) * ( 1 - T.s ) : PROLOGUE_SHIP_EXPOSURE;
 		this.post.params.exposure.value = ( shipMode ? this.flight.fade ** 4 : 1 ) * ( T ? T.dim : 1 ) * lift;
+		// a lit cabin is an interior, not space: meter it to a mid-grey with room to open up, the disk's peak cap still holds
+		const inside = this.mode === 'cockpit';
+		this.post.autoExposure.ref.value = inside ? COCKPIT_REF_LUM : SPACE_REF_LUM;
+		this.post.autoExposure.max.value = inside ? COCKPIT_MAX_EXPOSURE : SPACE_MAX_EXPOSURE;
 		if ( this._travel ) { this._fovBase = this.camera.fov; this.camera.fov = this._fovBase * this._travel.mul; }
 		this._lensShift( shipMode, dt );
 

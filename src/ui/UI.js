@@ -11,7 +11,7 @@ export { formatDate, formatClock };
 function trackButtons( kind ) {
 
 	return Object.entries( TRACKS ).filter( ( [ , t ] ) => t.kind === kind ).map( ( [ key, t ] ) =>
-		`<button type="button" data-track="${ esc( key ) }" aria-pressed="${ key === 'immersed' ? 'true' : 'false' }">${ esc( t.label ) }</button>` ).join( '' );
+		`<button type="button" data-track="${ esc( key ) }" aria-pressed="${ key === 'sc_main' ? 'true' : 'false' }">${ esc( t.label ) }</button>` ).join( '' );
 
 }
 
@@ -37,7 +37,7 @@ export class UI {
 		this.spin = 0.94;
 		this._last = {};
 		this.musicOn = true; // the lo-fi theme starts on the first key or pointer press
-		this.track = 'immersed';
+		this.track = 'sc_main';
 		this.view = 'explore';
 		this.login = 'Ramnet-Lab';
 		this._lostTimer = 0;
@@ -75,7 +75,7 @@ export class UI {
    <div class="grab"></div>
    <aside class="panel card" hidden data-card></aside>
    <aside class="panel list">
-    <header><span class="lbl" data-listlbl>Bodies in orbit</span><span data-count>${ this.repos.length }</span></header>
+    <header><span class="lbl" data-listlbl>Bodies in orbit</span><span class="hr"><span data-count>${ this.repos.length }</span><button type="button" class="fold" data-a="fold" aria-expanded="true" aria-label="Collapse the project list">${ icon( 'chev' ) }</button></span></header>
     <label class="search">${ icon( 'search' ) }<input type="text" data-search placeholder="Find a project" aria-label="Find a project" autocomplete="off" spellcheck="false"></label>
     <div class="seg"><button type="button" class="on" data-seg="orig">Original <span data-n="orig">${ nOrig }</span></button><button type="button" data-seg="fork">Forks <span data-n="fork">${ nFork }</span></button></div>
     <div class="rows" data-rows></div>
@@ -92,6 +92,11 @@ export class UI {
   <div class="sub" style="margin-top:12px" data-lostcount>Returning in 5 s</div></div></div>
  <div class="chart" data-chart></div>
 </div>
+ <div class="reticle" aria-hidden="true"></div>
+ <!-- outside the fade layer: R works with the interface hidden -->
+ <div class="panel confirm" data-confirm role="dialog" aria-modal="true" aria-labelledby="ru-cf-t" hidden>
+  <h3 id="ru-cf-t">Reset to the start?</h3><p>The ship goes back to its starting orbit and the view to its opening pose.</p>
+  <div class="acts"><button type="button" class="btn pri" data-a="resetok">Reset<kbd>Enter</kbd></button><button type="button" class="btn" data-a="resetno">Cancel<kbd>Esc</kbd></button></div></div>
  <aside class="panel snd" data-snd id="ru-snd" aria-label="Sound">
   <div class="srow"><span class="lbl">Sound</span><button type="button" class="tog" data-a="soundmute" aria-pressed="true">On</button></div>
   <div class="srow"><span class="lbl">Music</span><button type="button" class="tog" data-a="music" aria-pressed="true">On</button></div>
@@ -119,7 +124,7 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
@@ -147,6 +152,12 @@ export class UI {
 		let keysOn = true;
 		try { keysOn = localStorage.getItem( 'ru.keys' ) !== '0'; } catch { /* default shown */ }
 		this.setKeys( keysOn );
+		let listOpen = true;
+		try { listOpen = localStorage.getItem( 'ru.list' ) !== '0'; } catch { /* default open */ }
+		this.setListOpen( listOpen );
+		// the project list stops above the hotkey legend, whatever its length in this view ( or none, with K )
+		this._keysRO = new ResizeObserver( () => this.el.style.setProperty( '--keys-h', this.$.hotkeys.offsetHeight + 'px' ) );
+		this._keysRO.observe( this.$.hotkeys );
 		this._out = ( e ) => { if ( this.$.snd.classList.contains( 'open' ) && ! this.$.snd.contains( e.target ) && ! this.$.sound.contains( e.target ) ) this.setSoundPanel( false, false ); };
 		window.addEventListener( 'pointerdown', this._out, true );
 		this._renderList();
@@ -246,13 +257,16 @@ export class UI {
 
 		}
 
-		const rows = ( v === 'explore' ? [
+		const rows = ( this._walking && v === 'cockpit' ? [
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down' ],
+			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
-			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
 			[ [ 'W' ], 'Thrust' ], [ [ 'S' ], 'Reverse thrust' ], [ [ 'Shift' ], 'Afterburner' ],
-			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Mouse' ], 'Look around' ] : null,
-			[ [ 'A', 'D' ], 'Roll' ], [ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null,
+			[ [ 'A', 'D' ], 'Roll' ], [ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
 		const el = this.$.hotkeys;
 		el.replaceChildren();
@@ -285,6 +299,16 @@ export class UI {
 
 		const v = on ? 'on' : 'off';
 		if ( this.el.dataset.zoom !== v ) this.el.dataset.zoom = v;
+
+	}
+
+	// the project list folds to its header ( desktop ); kept in localStorage 'ru.list'
+	setListOpen( open ) {
+
+		this.el.dataset.list = open ? 'open' : 'closed';
+		this.$.fold.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
+		this.$.fold.setAttribute( 'aria-label', open ? 'Collapse the project list' : 'Expand the project list' );
+		try { localStorage.setItem( 'ru.list', open ? '1' : '0' ); } catch { /* private mode */ }
 
 	}
 
@@ -426,6 +450,36 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 	}
 
+	// R: a confirmation before the ship and the view go back to the start ( Enter or the button resets, Esc or Cancel keeps flying )
+	openReset() {
+
+		const d = this.el.querySelector( '[data-confirm]' );
+		if ( ! d.hidden ) return;
+		this._resetFocus = document.activeElement;
+		if ( document.pointerLockElement ) document.exitPointerLock(); // the chase view's locked mouse: free the cursor for the buttons
+		d.hidden = false;
+		d.querySelector( '[data-a=resetok]' ).focus( { preventScroll: true } );
+
+	}
+
+	get resetOpen() {
+
+		return ! this.el.querySelector( '[data-confirm]' ).hidden;
+
+	}
+
+	closeReset( ok ) {
+
+		const d = this.el.querySelector( '[data-confirm]' );
+		if ( d.hidden ) return;
+		d.hidden = true;
+		const f = this._resetFocus;
+		this._resetFocus = null;
+		if ( f && f.focus && f !== document.body ) f.focus( { preventScroll: true } ); else document.activeElement?.blur?.();
+		if ( ok && this.cb.onReset ) this.cb.onReset();
+
+	}
+
 	_return() {
 
 		clearInterval( this._lostTimer );
@@ -488,9 +542,21 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	setView( mode ) {
 
 		this.view = mode;
+		this.el.dataset.camera = mode; // the cockpit legend gets a backing panel over the lit cabin
 		if ( mode === 'explore' ) this._releaseAll();
 		this._renderKeys();
 		for ( const b of this.el.querySelectorAll( '[data-view]' ) ) b.setAttribute( 'aria-pressed', b.dataset.view === mode ? 'true' : 'false' );
+
+	}
+
+	// on foot in the cabin ( F in the cockpit ): walking keys in the legend and the centre dot that clicks aim with
+	setWalking( on ) {
+
+		on = !! on;
+		if ( on === !! this._walking ) return;
+		this._walking = on;
+		this.el.dataset.walk = on ? 'on' : 'off';
+		this._renderKeys();
 
 	}
 
@@ -665,9 +731,12 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 			case 'controls': this._selReHide = false; this.setHidden( ! this._hidden ); break;
 			case 'sound': this.setSoundPanel( ! this.$.snd.classList.contains( 'open' ) ); break;
 			case 'soundmute': { const on = this.$.soundmute.getAttribute( 'aria-pressed' ) !== 'true'; this.setSound( on ); if ( this.cb.onSound ) this.cb.onSound( on ); break; }
+			case 'fold': this.setListOpen( this.el.dataset.list === 'closed' ); break;
 			case 'theme': this.setTheme( this.theme === 'light' ? 'dark' : 'light' ); break;
 			case 'fly': if ( this.selected && this.cb.onFly ) this.cb.onFly( this.selected ); break;
 			case 'return': this._return(); break;
+			case 'resetok': this.closeReset( true ); break;
+			case 'resetno': this.closeReset( false ); break;
 			case 'home': if ( this.cb.onHome ) this.cb.onHome(); break;
 			case 'skip': if ( this.cb.onSkip ) this.cb.onSkip(); break;
 			case 'holo': if ( this.cb.onHolo ) this.cb.onHolo( this.el.dataset.holo !== 'on' ); break;
@@ -689,6 +758,22 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 		if ( k === 'Escape' && this.$.snd.classList.contains( 'open' ) ) { this.setSoundPanel( false ); return; }
 
+		if ( this.resetOpen ) {
+
+			// the dialog owns the keyboard while it is open: Enter resets, Esc cancels, Tab moves between its two buttons
+			if ( k === 'Enter' ) { e.preventDefault(); this.closeReset( ! ( onButton && t.dataset.a === 'resetno' ) ); } else if ( k === 'Escape' ) { e.preventDefault(); this.closeReset( false ); } else if ( k === 'Tab' ) {
+
+				e.preventDefault();
+				const b = [ ...this.el.querySelectorAll( '[data-confirm] .btn' ) ];
+				b[ ( b.indexOf( document.activeElement ) + 1 ) % b.length ].focus();
+
+			}
+
+			e.stopImmediatePropagation();
+			return;
+
+		}
+
 		if ( this.mode === 'lost' ) {
 
 			if ( k === ' ' && ! onButton ) { e.preventDefault(); this._return(); }
@@ -696,6 +781,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 		}
 
+		if ( ( k === 'r' || k === 'R' ) && ! e.repeat && ( this.mode === 'explore' || this.mode === 'ship' ) ) { this.openReset(); return; }
 		if ( ( k === 'k' || k === 'K' ) && ! e.repeat ) { this.setKeys( this.el.dataset.keys !== 'on' ); return; }
 		if ( k === 'h' || k === 'H' ) { if ( ! e.repeat ) { this._selReHide = false; this.setHidden( ! this._hidden ); } return; }
 

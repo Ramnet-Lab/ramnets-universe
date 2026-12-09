@@ -3,10 +3,11 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, WIND_R, cockpitView, dirOf } from './layout.js';
+import { MARS, DEG, cockpitView } from './layout.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
-import { buildMarsSlab, buildMarsCue, windshieldLoop } from './CockpitBuild.js';
+import * as SHIP_GEO from '../ship/ShipGeometry.js';
+import { buildMarsSlab, buildMarsCue } from './CockpitBuild.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ];
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
@@ -21,9 +22,24 @@ const SEAT_NEAR = 0.12, MIN_NEAR = 0.015; // m: the seat's near plane, and the f
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
+
+// walking the cabin ( F ): metres per second, and the mouse's turn under pointer lock
+const WALK_SPEED = 1.4, RUN_SPEED = 2.6, WALK_LOOK = 0.0022, WALK_PITCH = 80 * DEG;
+
+// the walkable floor: the ship's CABIN_WALK ( boxes of allowed feet positions, ship-local metres; min.y is the floor ),
+// else a small standing area beside the pilot seat
+function walkSpec() {
+
+	const c = SHIP_GEO.CABIN_WALK;
+	if ( c && c.areas && c.areas.length ) return c;
+	const e = COCKPIT_EYE, floor = e.y - 1.2;
+	return { eye: 1.65, seat: [ e.x, floor, e.z + 0.5 ], areas: [ { min: [ e.x - 0.5, floor, e.z + 0.2 ], max: [ e.x + 0.5, floor + 2, e.z + 1.6 ] } ] };
+
+}
 const _m = new Matrix4();
 const _q = new Quaternion();
 const _q2 = new Quaternion();
+const Z_CUT = 0.02; // metres: window loops are cut this far ahead of the eye before projecting
 const _dir = new Vector3();
 const _o = new Vector3();
 
@@ -59,6 +75,7 @@ export class Cockpit {
 
 	constructor( { ship, camera } ) {
 
+		ship.ensureInterior();
 		this.ship = ship;
 		this.camera = camera;
 		this.screens = createScreens();
@@ -69,6 +86,10 @@ export class Cockpit {
 		this.yawT = 0; this.pitchT = 0; this.yaw = 0; this.pitch = 0;
 		this.eye = COCKPIT_EYE.clone(); // camera position, ship space metres ( the seat, or the zoom pose )
 		this.headQuat = new Quaternion(); // camera orientation relative to the ship
+		this.walking = false; // on foot in the cabin ( F ): the eye follows feet + eye height, the mouse turns the head
+		this.feet = new Vector3();
+		this.walkYaw = 0; this.walkPitch = 0;
+		this._walk = null;
 		this.seatQuat = new Quaternion();
 
 		// zoom: toward a screen along its normal, 1.2 s cubic ease
@@ -210,6 +231,8 @@ export class Cockpit {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
 			this._hover( null, 0, 0 );
+			this.walking = false; // leaving the cockpit view puts the pilot back in the seat
+			this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0;
 
 		} else {
 
@@ -271,6 +294,14 @@ export class Cockpit {
 
 	_updateHead( dt ) {
 
+		if ( this.walking ) {
+
+			this.headQuat.setFromEuler( _e.set( this.walkPitch, this.walkYaw, 0 ) );
+			this.eye.set( this.feet.x, this.feet.y + this._walk.eye, this.feet.z );
+			return;
+
+		}
+
 		const k = dt > 0 ? 1 - Math.exp( - dt * 12 ) : 1;
 		this.yaw += ( this.yawT - this.yaw ) * k;
 		this.pitch += ( this.pitchT - this.pitch ) * k;
@@ -289,6 +320,50 @@ export class Cockpit {
 		// the near plane comes in to half the eye's distance from the screen's plane while zoomed
 		const q = this.zoomName !== null && this.zoomK > 0 ? this.quads[ this.zoomName ] : null;
 		this.nearM = q ? Math.max( MIN_NEAR, Math.min( SEAT_NEAR, 0.5 * _v.copy( this.eye ).sub( q.center ).dot( q.normal ) ) ) : SEAT_NEAR;
+
+	}
+
+	// stand up from the seat and walk the cabin, or sit back down facing forward
+	setWalking( on ) {
+
+		on = !! on && this.active;
+		if ( on === this.walking ) return;
+		this.walking = on;
+		this.down = null;
+		this.zoomName = null; this.zoomDir = 0; this.zoomK = 0;
+		if ( on ) {
+
+			const w = this._walk = walkSpec();
+			this.feet.set( w.seat[ 0 ], w.seat[ 1 ], w.seat[ 2 ] );
+			this.walkYaw = this.yaw;
+			this.walkPitch = 0;
+
+		} else { this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0; }
+
+		this._updateHead( 0 );
+
+	}
+
+	// one frame on foot: fwd / strafe in -1..1 ( W S / D A ), run ( Shift ), look in mouse pixels ( pointer lock )
+	walkStep( dt, fwd, strafe, run, lookX, lookY ) {
+
+		if ( ! this.walking ) return;
+		this.walkYaw -= lookX * WALK_LOOK;
+		this.walkPitch = Math.min( WALK_PITCH, Math.max( - WALK_PITCH, this.walkPitch - lookY * WALK_LOOK ) );
+		const v = ( run ? RUN_SPEED : WALK_SPEED ) * dt, sy = Math.sin( this.walkYaw ), cy = Math.cos( this.walkYaw );
+		const dx = ( - sy * fwd + cy * strafe ) * v, dz = ( - cy * fwd - sy * strafe ) * v;
+		const f = this.feet;
+		// slide along the walls: the whole step if it stays on the floor, else the part along one axis
+		for ( const [ mx, mz ] of [ [ dx, dz ], [ dx, 0 ], [ 0, dz ] ] ) if ( ( mx || mz ) && this._floorAt( f.x + mx, f.z + mz ) ) { f.x += mx; f.z += mz; break; }
+		const a = this._floorAt( f.x, f.z );
+		if ( a ) f.y += ( a.min[ 1 ] - f.y ) * Math.min( 1, dt * 10 ); // steps and ramps ease the eye up or down
+
+	}
+
+	_floorAt( x, z ) {
+
+		for ( const a of this._walk.areas ) if ( x >= a.min[ 0 ] && x <= a.max[ 0 ] && z >= a.min[ 2 ] && z <= a.max[ 2 ] ) return a;
+		return null;
 
 	}
 
@@ -334,43 +409,111 @@ export class Cockpit {
 
 	}
 
-	// the windshield opening on screen ( CSS px, [ x0, y0, x1, y1, ... ] into out ), for the camera's fov, this head pose and the
-	// eye ( which moves up to a metre toward a zoomed screen ); points behind the eye are pushed far out along their direction
+	// the glass the pilot sees out through on screen: one CSS px loop [ x0, y0, x1, y1, ... ] per window of the cabin ( the forward
+	// band, the side bays, the canopy panes: ShipGeometry.cockpitWindows ), for the camera's fov, this head pose and the eye ( which
+	// moves toward a zoomed screen, or walks ). Each loop is cut at a plane just ahead of the eye; loops wholly behind it are left
+	// out. out is an array of arrays, reused
 	windowPolygon( w, h, fov, out = [] ) {
 
-		const loop = this._win || ( this._win = windshieldLoop( 72 ).map( ( p ) => dirOf( p[ 0 ], p[ 1 ] ).multiplyScalar( WIND_R ) ) );
+		const wins = SHIP_GEO.cockpitWindows();
 		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
 		_q.copy( this.headQuat ).invert();
-		out.length = 0;
-		for ( const d of loop ) {
+		let n = 0;
+		for ( const win of wins ) {
 
-			_v.copy( d ).sub( this.eye ).applyQuaternion( _q );
-			const z = Math.min( _v.z, - 0.02 );
-			out.push( w / 2 + _v.x / - z * f, h / 2 - _v.y / - z * f );
+			const cam = this._winCam || ( this._winCam = [] );
+			cam.length = 0;
+			for ( const p of win.pts ) cam.push( _v.copy( p ).sub( this.eye ).applyQuaternion( _q ).toArray() );
+			const loop = out[ n ] || ( out[ n ] = [] );
+			loop.length = 0;
+			// clip against z = -Z_CUT ( keep z <= -Z_CUT ), then project
+			for ( let k = 0; k < cam.length; k ++ ) {
+
+				const a = cam[ k ], b = cam[ ( k + 1 ) % cam.length ];
+				const ina = a[ 2 ] <= - Z_CUT, inb = b[ 2 ] <= - Z_CUT;
+				if ( ina ) loop.push( w / 2 + a[ 0 ] / - a[ 2 ] * f, h / 2 - a[ 1 ] / - a[ 2 ] * f );
+				if ( ina !== inb ) {
+
+					const t = ( - Z_CUT - a[ 2 ] ) / ( b[ 2 ] - a[ 2 ] );
+					const x = a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * t, y = a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * t;
+					loop.push( w / 2 + x / Z_CUT * f, h / 2 - y / Z_CUT * f );
+
+				}
+
+			}
+
+			if ( loop.length < 6 ) continue;
+			// one winding for all ( the card's corner order's ): the HUD's clip is their nonzero union, opposite loops would cancel
+			let area = 0;
+			for ( let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2 ) area += loop[ j ] * loop[ i + 1 ] - loop[ i ] * loop[ j + 1 ];
+			if ( area < 0 ) for ( let i = 0, j = loop.length - 2; i < j; i += 2, j -= 2 ) { [ loop[ i ], loop[ j ] ] = [ loop[ j ], loop[ i ] ]; [ loop[ i + 1 ], loop[ j + 1 ] ] = [ loop[ j + 1 ], loop[ i + 1 ] ]; }
+			n ++;
 
 		}
 
+		out.length = n;
 		return out;
 
 	}
 
-	// A patch of the windshield glass for the holo card ( a combiner HUD ): the rect ( left, top, width, height, CSS px ) as seen
-	// from the seat looking straight ahead, laid on the glass WIND_R in front of the eye and facing it, then projected for the
-	// current head pose. Its four corners ( top left, top right, bottom right, bottom left ) go into out, or null when one is
-	// behind the eye. Fixed in the craft: the card stays on the glass while the head turns.
+	// is the CSS px point ( x, y ) on any of the loops windowPolygon returned
+	static inWindow( loops, x, y ) {
+
+		for ( const p of loops ) {
+
+			let c = false;
+			for ( let i = 0, j = p.length - 2; i < p.length; j = i, i += 2 ) {
+
+				const xi = p[ i ], yi = p[ i + 1 ], xj = p[ j ], yj = p[ j + 1 ];
+				if ( ( yi > y ) !== ( yj > y ) && x < ( xj - xi ) * ( y - yi ) / ( yj - yi ) + xi ) c = ! c;
+
+			}
+
+			if ( c ) return true;
+
+		}
+
+		return false;
+
+	}
+
+	// the forward window band as seen from the seat looking ahead ( no head turn, no zoom ): [ x0, y0, x1, y1 ] CSS px. The holo card
+	// is placed against it ( HoloHud )
+	glassBand( w, h, fov ) {
+
+		const front = SHIP_GEO.cockpitWindows().find( ( x ) => x.name === 'front' );
+		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th;
+		_q.setFromEuler( _e.set( cockpitView( w / h ).pitch, 0, 0 ) ).invert();
+		let x0 = Infinity, y0 = Infinity, x1 = - Infinity, y1 = - Infinity;
+		for ( const p of front.pts ) {
+
+			_v.copy( p ).sub( COCKPIT_EYE ).applyQuaternion( _q );
+			const x = w / 2 + _v.x / - _v.z * f, y = h / 2 - _v.y / - _v.z * f;
+			x0 = Math.min( x0, x ); x1 = Math.max( x1, x ); y0 = Math.min( y0, y ); y1 = Math.max( y1, y );
+
+		}
+
+		return [ x0, y0, x1, y1 ];
+
+	}
+
+	// A combiner HUD for the holo card: the rect ( left, top, width, height, CSS px ) as seen from the seat looking straight ahead,
+	// laid on the plane of the forward window band ( each corner's sight line meets the plane ), then projected for the current head
+	// pose and eye. Its four corners ( top left, top right, bottom right, bottom left ) go into out, or null when one is behind the
+	// eye. Fixed in the craft: the card stays on the glass while the head turns or the pilot walks.
 	glassQuad( x, y, wPx, hPx, w, h, fov, out = [] ) {
 
 		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th, a = w / h;
+		const zg = SHIP_GEO.cockpitWindows().find( ( q ) => q.name === 'front' ).pts[ 0 ].z - COCKPIT_EYE.z; // the band's plane, ahead of the seat
 		_q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
-		const cx = x + wPx / 2, cy = y + hPx / 2;
-		_dir.set( ( cx / w * 2 - 1 ) * th * a, ( 1 - cy / h * 2 ) * th, - 1 ).normalize().multiplyScalar( WIND_R );
-		const m = - _dir.z / f; // metres per CSS px at the patch
 		_q2.copy( this.headQuat ).invert();
 		out.length = 0;
 		for ( let k = 0; k < 4; k ++ ) {
 
-			const sx = k === 1 || k === 2 ? 1 : - 1, sy = k >= 2 ? - 1 : 1;
-			_v.set( _dir.x + sx * wPx / 2 * m, _dir.y + sy * hPx / 2 * m, _dir.z ).applyQuaternion( _q ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
+			const px = k === 1 || k === 2 ? x + wPx : x, py = k >= 2 ? y + hPx : y;
+			_dir.set( ( px / w * 2 - 1 ) * th * a, ( 1 - py / h * 2 ) * th, - 1 ).applyQuaternion( _q );
+			if ( _dir.z > - 1e-3 ) return null;
+			_v.copy( _dir ).multiplyScalar( zg / _dir.z ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
 			if ( _v.z > - 0.05 ) return null;
 			out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
 
@@ -484,7 +627,7 @@ export class Cockpit {
 
 			}
 
-			if ( ! this.zoomName && d.moved >= 3 ) {
+			if ( ! this.zoomName && ! this.walking && d.moved >= 3 ) {
 
 				// grab the view: dragging right turns the head left, like a panorama
 				this.yawT = Math.min( YAW_LIM, Math.max( - YAW_LIM, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
@@ -528,6 +671,7 @@ export class Cockpit {
 
 		}
 
+		if ( hit.name === 'mars' && this.onMarsClick ) this.onMarsClick(); // a tap on Mars: he says something
 		if ( this.zoomName !== hit.name || this.zoomDir < 0 ) this.zoomTo( hit.name );
 		return { action: null, consumed: true };
 

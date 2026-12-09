@@ -64,13 +64,16 @@ export class ShipRenderer {
 		} );
 		this.shadows.layerMask = 1 << LAYERS.OPAQUE;
 		this.enabled = true;
-
+		// Precision far from the hole: the engine's floating render origin ( Frame.setRenderOrigin, set to the camera by SpacePost
+		// each frame ) shifts the craft's model matrices, the shadow lookups and the view in f64 before they reach the GPU, so the
+		// cockpit's millimetre detail stays put at r ~ 1500 too. This pass draws with the app camera and the main frame uniforms.
 	}
 
 	render( camera, width, height ) {
 
 		if ( ! this.enabled ) return;
-		const { mr, scene } = this;
+		const { mr, scene, ship } = this;
+		ship.ensureExterior();
 		this.mask.resize( width, height );
 		this.scene.updateMatrixWorld();
 

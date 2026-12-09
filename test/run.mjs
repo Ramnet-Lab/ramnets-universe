@@ -6,6 +6,7 @@ import { siteGraph } from './site-graph.mjs';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+const RESULT_MS = Number( process.env.RESULT_MS ) || 120000; // a suite that runs long ( flight on a busy machine ) can raise it
 
 const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const names = process.argv.slice( 2 );
@@ -17,7 +18,7 @@ if ( ! names.length ) {
 }
 
 const PORT = Number( process.env.TEST_PORT || 5195 );
-const server = await createServer( { root, logLevel: 'error', plugins: [ siteGraph() ], server: { host: '127.0.0.1', port: PORT, strictPort: true } } );
+const server = await createServer( { root, logLevel: 'error', plugins: [ siteGraph() ], server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } ); // no hot reload: an edit elsewhere must not restart a running suite
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 let failed = 0;
@@ -37,11 +38,14 @@ try {
 		await page.goto( `http://127.0.0.1:${ PORT }/test/${ name }.html` );
 		try {
 
-			await page.waitForFunction( () => window.__result, null, { timeout: 120000 } );
+			await page.waitForFunction( () => window.__result, null, { timeout: RESULT_MS } );
 
 		} catch {
 
-			console.log( `FAIL ${ name }: no result within 120 s` );
+			console.log( `FAIL ${ name }: no result within ${ RESULT_MS / 1000 } s` );
+			// the checks recorded so far ( suites that keep a live list ) show where it stopped
+			const partial = await page.evaluate( () => window.__live || window.__checks || [] ).catch( () => [] );
+			for ( const c of partial ) console.log( `  ${ c.pass ? 'ok' : 'FAIL' } ${ c.name }${ c.detail ? ': ' + c.detail : '' }` );
 			failed ++;
 			await page.close();
 			continue;
