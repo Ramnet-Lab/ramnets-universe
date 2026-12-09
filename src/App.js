@@ -708,6 +708,7 @@ export class App {
 			case 'fly': this.setCourse( a.name ); break;
 			case 'open': if ( /^https?:\/\//i.test( a.url || '' ) ) window.open( a.url, '_blank', 'noopener' ); break;
 			case 'chart': this.ui.openChart(); break;
+			case 'orbit': this.orbit.action( a ); break;
 
 		}
 
@@ -2161,7 +2162,7 @@ export class App {
 
 		const c = this.orbit.command;
 		if ( ! c ) { this._autoSteer.reset(); return; }
-		if ( c.aim ) this._autoSteer.update( this.ship.quaternion, c.aim, dt );
+		if ( c.aim ) { this._centre = null; this._autoSteer.update( this.ship.quaternion, c.aim, dt ); } // a selection's centring turn would fight it
 		if ( c.throttle > 0 ) this.ship.update( 0, { throttle: Math.max( this.ship.throttle, c.throttle ) } );
 
 	}

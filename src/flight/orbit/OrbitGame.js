@@ -55,6 +55,7 @@ export class OrbitGame {
 		this._t = 0;
 		this._lastPredict = - Infinity;
 		this._busy = false;
+		this._predId = 0;
 		this._dirty = true;
 		this._epoch = flight.epoch;
 		this._held = 0;
@@ -135,7 +136,7 @@ export class OrbitGame {
 		if ( this.autopilot.phase === 'done' && this.autopilot.kind === 'node' ) { this.node = null; this._dirty = true; this.autopilot.clear(); this.say( 'Node burn complete', 'info', 4 ); }
 		if ( this.autopilot.phase === 'failed' ) { this.say( this.autopilot.text, 'warn' ); this.autopilot.clear(); }
 		this._goal( ctx );
-		this._predict( ctx );
+		if ( this.active ) this._predict( ctx ); else { this.prediction = null; this._dirty = true; } // off: nothing drawn, nothing planned
 		this._view( ctx );
 
 	}
@@ -169,6 +170,43 @@ export class OrbitGame {
 		if ( inp.hit( ORBIT_KEYS.burn ) ) {
 
 			if ( ap.active && ap.kind === 'node' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else this.executeNode();
+
+		}
+
+	}
+
+	// a NAV screen button or a click on the path ( Cockpit -> App._cockpitAction ): the same as the keys
+	action( a ) {
+
+		if ( ! this.active ) return;
+		const ap = this.autopilot;
+		switch ( a.op ) {
+
+			case 'transfer':
+				if ( ap.active && ap.kind === 'transfer' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else if ( ! this.target ) this.say( 'Pick a target first: click a planet, or choose one on the WORLDS screen', 'warn' );
+				else { ap.startTransfer( this.target ); this.node = null; this._dirty = true; }
+				break;
+			case 'node': this.placeNode(); break;
+			case 'del': if ( this.node ) { this.node = null; if ( ap.active && ap.kind === 'node' ) ap.cancel( 'node deleted' ); this._dirty = true; } break;
+			case 'burn': if ( ap.active && ap.kind === 'node' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else this.executeNode(); break;
+			case 'axis': this.axis = a.axis; break;
+			case 'adj':
+				if ( ! this.node && ! this.placeNode() ) break;
+				this.axis = a.axis;
+				this.adjustNode( a.axis, a.sign * STEP * 5 );
+				break;
+			case 'nodeAt': {
+
+				const pr = this.prediction;
+				if ( ! pr || ( ap.active && ap.kind === 'transfer' ) ) break;
+				const tau = pr.base.tau[ Math.max( 0, Math.min( pr.base.n - 1, a.index ) ) ];
+				if ( tau < this.flight.s.tau + NODE_LEAD ) break;
+				this.node = { tau, dv: this.node ? this.node.dv : [ 0, 0, 0 ], afterburner: true, left: null };
+				this._nodeKind = null;
+				this._dirty = true;
+				break;
+
+			}
 
 		}
 
@@ -299,6 +337,7 @@ export class OrbitGame {
 			this._busy = false;
 			if ( epoch !== f.epoch ) return;
 			r.timeM0 = timeM0;
+			r.id = ++ this._predId;
 			r.auto = nodes.length && nodes[ 0 ].auto;
 			this.prediction = r;
 			if ( r.node && this.node && ! r.auto ) this.node.startTau = r.node.startTau;
@@ -319,6 +358,7 @@ export class OrbitGame {
 		v.rHorizon = f.rHorizon; v.rIsco = f.rIsco;
 		v.axis = AXES[ this.axis ];
 		v.path = pr ? pr.base.pts : null;
+		v.pathId = pr ? pr.id : 0;
 		v.plan = pr && pr.plan ? pr.plan.pts : null;
 		v.planAuto = !! ( pr && pr.auto );
 		const B = pr ? pr.base : null;
@@ -360,8 +400,8 @@ export class OrbitGame {
 		const n = v.node;
 		if ( n ) {
 
-			if ( n.inS > 0 ) return `Node in ${ fmtS( n.inS ) }: ${ fmtDv( n.left ) }, align ${ n.alignDeg.toFixed( 0 ) } deg, Shift to burn ( B: autopilot )`;
-			return `Burn: ${ fmtDv( n.left ) } left, align ${ n.alignDeg.toFixed( 0 ) } deg`;
+			if ( n.inS > 0 ) return `Node ${ fmtS( n.inS ) }: ${ fmtDv( n.left ) }, align ${ n.alignDeg.toFixed( 0 ) }°, B autopilot`;
+			return `Burn now: ${ fmtDv( n.left ) } left, align ${ n.alignDeg.toFixed( 0 ) }°`;
 
 		}
 
