@@ -10,28 +10,31 @@ import { CANVAS, screenQuads } from '../src/cockpit/layout.js';
 const ship = buildShipGeometry(), ck = ship.cockpit;
 const triangles = g => ( g.index?.count || g.attributes.position.count ) / 3;
 const exterior = [ 'hull', 'armor', 'practicals', 'tiles', 'carbon', 'glass', 'edge', 'metal', 'nozzle' ].map( k => ship[ k ] ).concat( Object.values( ship.lights ), shipLabelGeometry( false ) );
-const interior = [ 'frame', 'wall', 'glass', 'dash', 'seat', 'lamps', 'mars' ].map( k => ck[ k ] ).concat( Object.values( ck.cabin ), shipLabelGeometry( true ) );
+const interior = [ 'frame', 'wall', 'glass', 'dash', 'seat', 'lamps', 'mars' ].map( k => ck[ k ] ).concat( Object.values( ck.cabin ), shipLabelGeometry( true ), ck.doors );
 for ( const g of [ ...exterior, ...interior ] ) {
 	for ( const k of [ 'position', 'normal', 'uv' ] ) assert( Array.from( g.attributes[ k ].array ).every( Number.isFinite ), `finite ${ k }` );
 }
-assert.equal( EXIT_Z, 9.4 ); assert.equal( HULL[ 0 ].z, -9 );
+assert.equal( EXIT_Z, 24.6 ); assert.equal( HULL[ 0 ].z, -9 );
 for(const [x,z] of RING_P) assert(Math.abs(Math.hypot(x-DISC.x,z-DISC.z)-DISC.cabinRadius)<1e-8,'bridge perimeter is circular');
-assert.equal(NOZZLES.length,2,'two recessed main engines');
-const nozzle=ship.nozzle.attributes.position.array;
-for(let i=0;i<nozzle.length;i+=3) assert(Math.hypot(nozzle[i]-DISC.x,nozzle[i+2]-DISC.z)<=DISC.radius,'engine geometry is contained by the circular dish');
+assert.equal(NOZZLES.length,2,'two tangent main engines');
+assert.equal(NOZZLES[0].x,-NOZZLES[1].x,'engines sit on opposite sides');
+for(const n of NOZZLES){
+ assert(Math.abs(n.x)>DISC.radius*0.9,'engine axis follows the saucer tangent');
+ assert(n.exitZ>DISC.z+DISC.radius+5,'engine exits project behind the saucer');
+}
 for(const g of exterior) {
  const p=g.attributes.position.array;
- for(let i=0;i<p.length;i+=3) assert(Math.hypot(p[i]-DISC.x,p[i+2]-DISC.z)<=DISC.radius+0.10,'every hull component stays in the circular dish envelope');
+ for(let i=0;i<p.length;i+=3) assert(Math.abs(p[i])<14.5 && p[i+2]>=-9.1 && p[i+2]<24.8,'bounded saucer, aft hull and tangent engines');
 }
-console.log('Circular bridge footprint and integrated engine envelope pass');
+console.log('Circular bridge footprint, tangent engines and aft envelope pass');
 
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
-assert( extN < 20000 && intN < 20000, 'geometry stays inside the review budget' );
+assert( extN < 20000 && intN < 23000, 'geometry stays inside the review budget' );
 console.log( `Static geometry: exterior ${ extN } triangles / ${ exterior.length } draws; interior ${ intN } triangles / ${ interior.length } draws` );
 
 const windows = cockpitWindows();
-assert.equal( windows.length, 19 );
+assert.equal( windows.length, 25 );
 for ( const w of windows ) {
 	const [ a, b, c, d ] = w.pts;
 	const n = b.clone().sub( a ).cross( c.clone().sub( a ) ).normalize();
@@ -42,7 +45,7 @@ const eye = new Vector3( 0, CABIN_WALK.floor + CABIN_WALK.eye, -7.65 - SEAT.z );
 const rays = windows.flatMap( w => w.pts.map( p => p.clone().sub( eye ) ) );
 assert( Math.max( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) > Math.PI / 2, 'starboard glazing wraps past 90 degrees at the bow' );
 assert( Math.min( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) < -Math.PI / 2, 'port glazing wraps past 90 degrees at the bow' );
-console.log( 'Nineteen planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
+console.log( 'Twenty-five planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
 
 const walk = Object.create( Cockpit.prototype );
 Object.assign( walk, { _walk: CABIN_WALK, feet: new Vector3( ...CABIN_WALK.seat ), walking: true, walkYaw: 0, walkPitch: 0 } );

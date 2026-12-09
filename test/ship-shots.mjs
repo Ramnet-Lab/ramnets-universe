@@ -13,9 +13,10 @@ const PREFIX = process.env.OUT || '/tmp/ramnets_ship_';
 const S = [ 0, 4, 40 ];
 const at = ( dx, dy, dz ) => [ S[ 0 ] + dx, S[ 1 ] + dy, S[ 2 ] + dz ];
 const VIEWS = {
+	exterior_hero: { mode:'explore', ship:[...S,0,0,0], cam:at(-0.065,0.033,-0.062), target:at(0,0.002,0.025), throttle:0.35 },
 	// A tiny Z offset avoids the free camera's exactly vertical look-at singularity.
-	disc_top: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.085,0.0121), target: at(0,0,0.012), throttle: 0 },
-	disc_front: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.008,-0.072), throttle: 0.3 },
+	disc_top: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.15,0.0451), target: at(0,0,0.045), throttle: 0 },
+	disc_front: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.012,-0.11), throttle: 0.3 },
 	chase_far: { mode: 'chase', ship: [0,150,1492.48,0,0,0], throttle: 0.3 },
 	chase_idle: { mode: 'chase', throttle: 0 },
 	chase_full: { mode: 'chase', throttle: 1 },
@@ -24,8 +25,8 @@ const VIEWS = {
 	chase_idle_away: { mode: 'chase', ship: [ ...S, 180, 0, 0 ], throttle: 0 },
 	chase_full_away: { mode: 'chase', ship: [ ...S, 180, 0, 0 ], throttle: 1 },
 	cockpit_away: { mode: 'cockpit', ship: [ ...S, 180, 0, 0 ], throttle: 0.3 },
-	exterior_side: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.07, 0.015, 0.01 ), throttle: 0.15 },
-	exterior_front_quarter: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.052, 0.027, -0.06 ), throttle: 0 },
+	exterior_side: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.12, 0.025, 0.04 ), throttle: 0.15 },
+	exterior_front_quarter: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.085, 0.05, -0.09 ), throttle: 0 },
 	orbit_side: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.03, 0.025, - 0.035 ), throttle: 0.5 },
 	orbit_lit_front: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.06, 0.03, - 0.06 ), throttle: 0 },
 	orbit_dark_side: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( 0.03, 0.03, 0.05 ), throttle: 0 },
@@ -36,7 +37,7 @@ const VIEWS = {
 	tail_close: { mode: 'explore', ship: [ S[ 0 ] - 6 / 300, S[ 1 ], S[ 2 ], 90, 0, 0 ], cam: at( 0.012, 0.008, - 0.012 ), throttle: 0.4 },
 	nose_close: { mode: 'explore', ship: [ S[ 0 ] + 7 / 300, S[ 1 ], S[ 2 ], 90, 0, 0 ], cam: at( - 0.01, 0.006, - 0.01 ), throttle: 0 },
 	orbit_belly: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.03, - 0.045, - 0.05 ), throttle: 0 },
-	aft_full: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( 0.02, 0.012, 0.06 ), throttle: 1 },
+	aft_full: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( 0.065, 0.035, 0.14 ), throttle: 1 },
 	rcs_yaw: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.025, 0.02, - 0.03 ), throttle: 0, rcs: [ 0, 1, 0 ] },
 	motion: { mode: 'explore', ship: [ S[ 0 ] + 0.04, S[ 1 ], S[ 2 ], 90, 0, 0 ], cam: at( - 0.0, 0.02, - 0.1 ), throttle: 1, vel: [ - 0.03, 0, 0 ] },
 	// a plunge into the hole, then Return: the respawned hull must be sharp (no stale tide motion vectors); keep this view last
@@ -47,10 +48,11 @@ const names = process.argv.slice( 2 );
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: 5211, strictPort: true } } );
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
+const gpuErrors=[];
 try {
 
 	const page = await browser.newPage( { viewport: { width: W, height: H } } );
-	page.on( 'console', ( m ) => { if ( m.type() === 'error' || m.type() === 'warning' ) console.log( `[page ${ m.type() }] ${ m.text() }` ); } );
+	page.on( 'console', ( m ) => { if (/WebGPU:|WGSL error|pipeline.*failed/i.test(m.text())) gpuErrors.push(m.text()); if ( m.type() === 'error' || m.type() === 'warning' ) console.log( `[page ${ m.type() }] ${ m.text() }` ); } );
 	page.on( 'response', ( r ) => { if ( r.status() >= 400 ) console.log( `[http ${ r.status() }] ${ r.url() }` ); } );
 	page.on( 'pageerror', ( e ) => console.log( `[page exception] ${ e.message }` ) );
 	await page.goto( 'http://127.0.0.1:5211/?scale=1&prologue=0' );
@@ -60,12 +62,12 @@ try {
 		if ( names.length && ! names.includes( name ) ) continue;
 		if ( v.plunge ) {
 
-			await page.evaluate( () => { const a = __app; a.shipControl.forced = null; a.flight.update = a.flight.__update ?? a.flight.update; a.setMode( 'chase' ); a.flight.setPose( { world: [ 0, 0, 2.2 ], beta: 0.2, dir: [ 0, 0, - 1 ] } ); } );
+			await page.evaluate( () => { const a = __app; clearInterval(window.__pin); a.shipControl.forced = null; a.flight.update = a.flight.__update ?? a.flight.update; a.setMode( 'chase' ); a.flight.setPose( { world: [ 0, 0, 2.2 ], beta: 0.2, dir: [ 0, 0, - 1 ] } ); } );
 			await page.waitForFunction( () => __app.ui.mode === 'lost', null, { timeout: 90000 } );
 			await page.evaluate( () => document.querySelector( '[data-a=return]' ).click() );
 			await page.waitForTimeout( 2000 );
 			const out = `${ PREFIX }${ name }.png`;
-			await page.screenshot( { path: out } );
+			await page.screenshot( { path: out, timeout: 60000 } );
 			console.log( 'saved', out, await page.evaluate( () => JSON.stringify( { mode: __app.ui.mode, state: __app.flight.state } ) ) );
 			continue;
 
@@ -104,6 +106,7 @@ try {
 			if ( v.mode === 'explore' && ! v.vel ) { const P = s.position.clone(); window.__pin = setInterval( () => { s.position.copy( P ); s.velocity.set( 0, 0, 0 ); }, 4 ); }
 
 		}, v );
+		if(process.env.CLEAN)await page.evaluate(()=>{__app.ui.setHidden(true);__app.ui.setKeys(false,false);});
 		await page.waitForTimeout( 1800 );
 		if ( process.env.PERF ) {
 
@@ -164,11 +167,12 @@ try {
 		}
 
 		const out = `${ PREFIX }${ name }.png`;
-		await page.screenshot( { path: out } );
+		await page.screenshot( { path: out, timeout: 60000 } );
 		console.log( 'saved', out, await page.evaluate( () => JSON.stringify( { frame: __app.engine.frame, scale: __app.renderScale, pos: __app.ship.position.toArray().map( ( x ) => +x.toFixed( 3 ) ) } ) ) );
 
 	}
 
+if(gpuErrors.length)throw Error('GPU validation failed: '+gpuErrors[0]);
 } finally {
 
 	await browser.close();

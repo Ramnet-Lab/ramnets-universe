@@ -1,45 +1,48 @@
 # Asterline 07
 
-Asterline is an original observatory launch built entirely inside one circular dish, 18.4 metres in diameter. The circular bridge spans 17.8 metres at the floor. Nineteen planar windows wrap around its forward and side perimeter, leaning into a smooth, shallow ceramic dome. Circular armour courses, a central sensor island, flush radiator wells, a docking collar and folded landing gear follow the same footprint. Two heat-tinted engine bells are recessed into the aft rim; the surrounding armour joins them directly to the dish. Attitude jets and running lights sit along the circular edge. There are no separate propulsion pods or projecting aft fuselage.
+Asterline is an original observation ship with a 25.6 m circular saucer, a shallow ceramic dome, two tangent engine bodies and an inhabited aft spine. The two engine axes sit at X = ±12.35 m and their exits extend to Z = 24.6 m. The nose remains at Z = -9 m, giving a 33.6 m overall length. Swept roots blend the propulsion bodies into the saucer and aft hull. Dark radiator recesses, layered cowls, a raised command spine, sensor island, folded landing gear, running lights and orange practical strips give the exterior depth and scale.
 
-The interior has a freestanding central helm, a bow promenade reached by either side aisle, a starboard Mars service bay, and a compact aft cabin inside the dish with a port lounge bench, systems lockers and docking hatch. A sealed engineering bulkhead separates the walking area from the recessed engines. The complete pilot chair has separate cushions, shoulder bolsters, arm controllers, a rear service shell, swivel pedestal and floor plate. The console has closed housings, access covers, vents and a central pedestal; its surfaces are visible from walking positions on every side. Blue bridge lights and warm aft task lights separate the spaces.
+The 24.9 m circular bridge has twenty-five planar panoramic window facets. The pilot chair and freestanding helm retain all six screen IDs, physical sizes, resolutions and zoom targets. Mars remains in its starboard service bay. The bow promenade remains accessible around either side of the helm.
 
-Everything is procedural. The exterior uses baked albedo/roughness and height-gradient/AO maps, procedural brushed metal and carbon surfaces, amber practical lights, running lights and animated exhaust. Ship markings use a single original canvas atlas. There are no downloaded models or image assets.
+Behind the bridge, a central corridor connects a port crew lounge, a starboard systems room, an engineering vestibule and an aft common room. All floors are step-free. Five automatic sliding doors open from either approach, hold while a person occupies the threshold and close after departure. Their actual opening fraction controls collision. Every leaf shares one mesh and one material draw; movement happens in local coordinates in the vertex shader.
 
-## Geometry contracts
+## Materials
 
-- Coordinates are local metres, forward along -Z. `SEAT` converts hull coordinates to the eye-centred ship group. The existing engine handles floating-origin GPU uploads.
-- The tidal endpoints remain -9 m and +9.4 m, matching the flight model. The outer dish is a radius-9.2 m circle centred at Z = 0.2 m. Engine exits are independently positioned at Z = 8.65 m; throat glow and exhaust use the same local coordinates as their bells.
-- `shell()` and `cockpitWindows()` share nineteen planar openings. Each cached window includes its normal. `Cockpit.glassQuad()` intersects its rays with the actual tilted front plane, rather than assuming a constant Z plane.
-- The six screen IDs, physical sizes and canvas resolutions remain unchanged. The console and bezels are lowered once, together. The complete chair and console clear every screen throughout the 30 cm lens zoom. Mars remains available by turning the seated view toward its side bay.
-- `CABIN_WALK` follows the pressure-shell footprint at standing head height, with 23 cm wall clearance and expanded furniture obstacles. This prevents a standing observer from clipping through the inward-leaning glass. Movement uses small swept steps. The floor is continuous at one height.
-- Practical cabin lights use local attenuation without additional shadow maps. Exterior shadows continue through the existing renderer.
+All assets are original and procedural. The exterior uses 2048×2048 albedo/roughness and height-gradient/AO maps, plus repeating heat-shield maps. Neutral ceramic panels have staggered radial joints, panel-to-panel roughness variation, fine wear and localized engine soot. Brushed metal, dark radiator surfaces, heat-tinted bells and animated exhaust provide contrasting finishes. The coated panoramic glass uses a shallow parallax deck treatment and subdued blue interior light.
 
-## Geometry budget
+The cabin uses acoustic panel perforations, brushed door leaves, upholstered seating and finer floor seams. Warm aft fixtures and cool bridge light use local attenuation and specular highlights. Analytic contact occlusion grounds furniture without additional shadow passes. Exterior shadows continue through the existing renderer. These are efficient realtime materials, not an offline path-traced render.
+
+## Integration contracts
+
+- Hull geometry stays in local metres. The seat offset converts it into eye-centred ship coordinates. The engine's floating render origin handles GPU model uploads.
+- `shell()` and `cockpitWindows()` share twenty-five planar openings and cached normals. `Cockpit.glassQuad()` continues to intersect the tilted front pane.
+- Screen IDs, dimensions, phone framing and 30 cm lens zoom are unchanged. CPU tests trace the full zoom path against opaque furniture.
+- `CABIN_WALK` combines the circular head-clearance boundary with the aft extension. Static wall and furniture boxes include shoulder clearance; `ShipDoors` supplies moving threshold collision.
+- `Cockpit.js` changes are limited to the floor extension, door collision and the door update hook. Picking, screen content and flight code are untouched.
+- The flight model retains its reference length and dimensionless stretch progression. `ShipMaterials` maps that progression and proportional slide to the longer visual hull span, keeping the visible engine tails at the deformation anchor. Flight readouts remain based on the existing reference model.
+
+## Geometry and validation
 
 | Version | Exterior triangles / static draws | Interior triangles / static draws |
 | --- | ---: | ---: |
-| Original ship | 6,702 / 10 | 16,235 / 12 |
-| First Asterline pass | 7,502 / 11 | 17,634 / 12 |
-| Earlier elliptical saucer and complete furniture | 15,170 / 13 | 16,394 / 12 |
-| Circular dish with integrated engines | 16,558 / 13 | 19,064 / 12 |
+| Previous circular dish | 16,558 / 13 | 19,064 / 12 |
+| Tangent engines and aft deck | 19,714 / 13 | 21,614 / 13 |
 
-Counts include markings and the combined Mars mesh, which the live cockpit replaces with animated slabs. The smooth dome adds geometry without adding draw calls. Both views remain below 20,000 static triangles; the exterior remains below the 14-draw review limit.
+Counts include markings and the combined Mars geometry, which the live cockpit replaces with animated slabs. The one additional interior draw renders all ten sliding leaves. The exterior remains below 20,000 triangles; the expanded inhabited deck uses a 23,000-triangle regression budget. The final live cockpit submits 21,640 triangles in 24 draws; chase submits 42,902–61,978 triangles in 29–37 draws, including shadows and exhaust.
 
-The final live cockpit submitted 19,090 triangles in 23 draws. Chase view submitted 36,734–52,798 triangles in 29–37 draws, including shadow cascades and exhaust. On the development MacBook M2 Max, the 1440×900 review measured 59.9–60.2 fps at scale 1 across cockpit/chase at 40 M and 1500 M. Origin-relative model uploads matched at both distances, with zero static matrix drift. These are local measurements, not a guarantee for every GPU.
+On the development M2 Max at 1440×900, repeated full-resolution measurements were 59.2–60.2 fps across cockpit/chase at 40 M and 1500 M. Adaptive mode held 59.9–60.2 fps at scale 1. An earlier run during other GPU activity fell to 42–45 fps near the hole; these are local measurements rather than a guarantee under concurrent workloads. Near/far origin-relative matrices match, with zero measured static drift. The larger chase offset remains below 0.3 world units in the GPU upload.
 
-The final build and all 357 requested integration checks passed. Desktop and phone screenshots verified all six completed real-click zooms.
+Run `node test/ship-bridge.mjs` for geometry, silhouette bounds, window planarity, walking clearance and screen sightlines. `node test/ship-corridors.mjs` traverses every room and returns to the seat, then verifies door collision, both approach directions, hold-open behaviour and delayed closure. `test/ship-metrics.mjs` measures actual renderer submissions, presentation cadence and near/far GPU matrix stability.
 
-## Validation and review
-
-Run `node test/ship-bridge.mjs` for the circular bridge perimeter, containment of engines and every exterior component within the dish, pane planarity, collision routes, tilted-window metadata, screen sightlines, outward console top faces and finished floor bounds. Run `node test/ship-metrics.mjs` for live draw counts, frame cadence and near/far GPU matrix checks. It compares origin-relative model uploads at 40 M and 1500 M and checks static matrix drift.
-
-Build with `npx vite build`. The integration check is:
+Build and integration command:
 
 ```sh
+npx vite build
 TEST_PORT=5381 timeout 1200 node test/run.mjs flight physics host prologue travel galaxy-sync hud screens cockpit-live trace ui
 ```
 
-`test/ship-shots.mjs` includes top and front silhouette checks, near and far chase, front three-quarter, side, engine and belly views. `test/cockpit-shots.mjs` includes desktop and phone seating, every screen zoom, the front promenade, aft cabin, actual opening, console front/side, chair rear and Mars bay. Phone screenshot clicks first centre each screen above the thrust controls and assert that the real click completed its zoom. Set `SCREENS=none` to capture only architectural views; use `QS='&scale=1'` for full-resolution reviews.
+Screenshot scripts include the top silhouette, front quarter, rear engines, near/far chase, desktop/phone seating, every screen zoom, front promenade, opening, door open/closed, corridor, crew room, systems room, engineering and aft common. Corridor screenshots use the real walking collision and door controller. `CLEAN=1` hides the ship screenshot legend; `QS='&scale=1'` captures full-resolution cockpit views.
 
-Reviewed artifacts for this pass are in `/tmp/asterline-circle/`. Check logs use `/tmp/asterline-circle-*-final.log`. No integration expectations changed in this pass. The geometry test adds circular footprint and engine containment assertions; the existing nineteen tilted panes, screen sizes, zoom sightlines and walking checks remain intact.
+The final build and all 357 requested integration checks passed. All twelve real-click desktop/phone zooms completed. The extended deck traversal, five-door safety checks and plunge/return review also passed.
+
+Artifacts for this revision are in `/tmp/asterline-tangent/`; final check logs use `/tmp/asterline-tangent-*-final.log`. Geometry expectations changed for the actual new engine positions, larger envelope, twenty-five panes and expanded interior budget. The flight suite replaces its old equality between the engine exit and the shorter flight reference with checks of actual shader endpoints, proportional slide and reset history. No integration assertion was weakened.

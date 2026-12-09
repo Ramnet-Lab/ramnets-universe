@@ -1,16 +1,16 @@
 import { Texture } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
-import { RING_P } from './ShipGeometry.js';
+import { RING_P, DISC } from './ShipGeometry.js';
 
 // plan-view window of the top map ( x, z metres ) and the metres one repeat of the tile map covers ( 8 x 8 tiles of 0.3 m )
-export const TOP_MAP = { x0: - 9.3, x1: 9.3, z0: - 9.2, z1: 9.6 };
+export const TOP_MAP = { x0: - 14.5, x1: 14.5, z0: - 9.2, z1: 25.0 };
 export const TILE_METRES = 2.4;
 
 // The hull's baked PBR maps, drawn once on the GPU by fullscreen fragment passes the first time the ship is drawn
 // ( about 2 ms of GPU, no CPU pixel work ), then mipmapped.
 //
-//   top   1024 x 2048, plan view of the deck ( u = x, v = z, see TOP_MAP ): panel layout, quilting-free ceramic blankets,
+//   top   2048 x 2048, plan view of the deck ( u = x, v = z, see TOP_MAP ): panel layout, quilting-free ceramic blankets,
 //         seams, rivets, grime, scorch aft, scuffs.  albedo ( sRGB ) + roughness in alpha;  normal gradient ( x, z ) + AO
 //   tile  1024 x 1024, a square 2.4 m patch of 0.3 m heat-shield tiles, repeating: per tile tone, gaps, bevel,
 //         soot and scratches.  albedo + roughness;  normal gradient ( x, y ) + a spare channel
@@ -44,8 +44,8 @@ const TOP = /* wgsl */`
 ${ ringWgsl }
 // Deck half width by z
 fn deckW( z: f32 ) -> f32 {
- let t = (z - 0.2) / 8.9;
- return 8.9*sqrt(max(0.0,1.0-t*t));
+ let t = (z - ${f(DISC.z)}) / ${f(DISC.cabinRadius)};
+ return ${f(DISC.cabinRadius)}*sqrt(max(0.0,1.0-t*t));
 }
 struct Pan { line: f32, id: vec2f, heavy: f32, rivet: f32 }
 fn panelGrid( p: vec2f ) -> Pan {
@@ -66,16 +66,16 @@ fn panelGrid( p: vec2f ) -> Pan {
 	o.line = max( lz, lx );
 	o.id = vec2f( floor( cx + 0.5 ), row );
 	// Circular armour courses and staggered radial joints follow the saucer's shallow dome.
-	{
-	 let v=vec2f(p.x/8.9,(p.y-0.2)/8.9);
-	 let radius=length(v)*8.9;
-	 let ring=floor(radius/0.75);
+	if(length(p-vec2f(0.0,${f(DISC.z)}))<${f(DISC.cabinRadius)}) {
+	 let v=p-vec2f(0.0,${f(DISC.z)});
+	 let radius=length(v);
+	 let ring=floor(radius/1.1);
 	 let angle=atan2(v.y,v.x)+3.14159265;
 	 let sectors=48.0;
 	 let angular=angle/6.2831853*sectors+0.5*fract(ring*0.5);
-	 let radialGap=abs(fract(radius/0.75+0.5)-0.5)*0.75;
+	 let radialGap=abs(fract(radius/1.1+0.5)-0.5)*1.1;
 	 let jointGap=abs(fract(angular+0.5)-0.5)*6.2831853*max(radius,0.2)/sectors;
-	 o.line=1.0-smoothstep(0.004,0.013,min(radialGap,jointGap));
+	 o.line=1.0-smoothstep(0.0025,0.008,min(radialGap,jointGap));
 	 o.id=vec2f(floor(angular),ring);
 	}
 	// the one transverse seam, a wider step, at z = 1.0, plus the outline of a hatch panel on the aft deck
@@ -109,7 +109,7 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let streak = mx_fractal_noise_float3( vec3f( p.x * 5.0, p.y * 0.18, 9.3 ), 3, 2.0, 0.55 );
 	let fine = mx_noise_float2( p * 160.0 );
 	let tone = hash21( g.id + vec2f( 2.0, 7.0 ) );
-	var alb = vec3f( 0.19, 0.27, 0.3 ) * ( 0.95 + 0.1 * tone );
+	var alb = vec3f( 0.28, 0.295, 0.30 ) * ( 0.95 + 0.1 * tone );
 	// Copper maintenance bands and ceramic registration bars are baked into the same map.
  let band = step( 1.8, p.y ) * step( p.y, 4.9 ) * step( 0.09, abs( p.x ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( abs( p.x ) - 1.35 ) ) );
  alb = mix( alb, vec3f( 0.58, 0.25, 0.095 ), band * 0.88 );
@@ -119,7 +119,7 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	alb *= mix( vec3f( 1.0 ), mix( vec3f( 1.03, 1.0, 0.95 ), vec3f( 0.96, 0.99, 1.04 ), step( 0.5, hash21( g.id.yx + 13.0 ) ) ), 0.6 * step( 0.7, tone ) );
 	alb *= 1.0 - 0.1 * sat( n1 * 1.4 + 0.25 ) - 0.05 * sat( n2 * 1.6 );
 	// soot and scorch: heavy aft, streaked along the flow, along the deck edges
-	let aft = smoothstep( 1.5, 8.6, p.y );
+	let aft = smoothstep( 17.0, 25.0, p.y );
 	alb *= 1.0 - aft * ( 0.14 + 0.22 * sat( streak * 1.6 + 0.4 ) );
 	let edge = deckW( p.y ) - abs( p.x );
 	alb *= 1.0 - 0.08 * exp( - max( edge, 0.0 ) / 0.22 ) * sat( n2 * 1.5 + 0.55 );
@@ -132,9 +132,9 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let sc2 = mx_noise_float3( vec3f( p.x * 4.0, p.y * 40.0, 8.8 ) );
 	let scuff = smoothstep( 0.44, 0.62, sc ) + smoothstep( 0.46, 0.66, sc2 );
 	alb *= 1.0 + 0.1 * scuff * ( fine * 0.5 + 0.8 ) * ( 1.0 - 0.8 * aft );
-	var rough = 0.62 + 0.1 * n1 + 0.05 * fine - 0.1 * scuff * 0.5;
+	var rough = 0.40 + 0.12 * tone + 0.07 * n1 + 0.025 * fine - 0.1 * scuff * 0.5;
 	rough = mix( rough, 0.9, g.line * 0.6 );
-	rough = clamp( rough, 0.4, 0.92 );
+	rough = clamp( rough, 0.28, 0.85 );
 
 	// slope of the height field
 	let e = 0.012;
@@ -223,12 +223,12 @@ function bake( label, width, height, code ) {
 export function bakeShipTextures() {
 
 	const t0 = performance.now();
-	const top = bake( 'ship top', 1024, 2048, TOP );
+	const top = bake( 'ship top', 2048, 2048, TOP );
 	const tile = bake( 'ship tile', 1024, 1024, TILE );
 	const bytes = ( w, h ) => Math.round( w * h * 4 * 4 / 3 );
 	return {
 		topAlb: top.alb, topNrm: top.nrm, tileAlb: tile.alb, tileNrm: tile.nrm,
-		bytes: 2 * bytes( 1024, 2048 ) + 2 * bytes( 1024, 1024 ),
+		bytes: 2 * bytes( 2048, 2048 ) + 2 * bytes( 1024, 1024 ),
 		recordMs: performance.now() - t0,
 	};
 
