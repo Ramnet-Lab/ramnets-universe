@@ -1,26 +1,44 @@
 # Asterline 07
 
-Asterline is an original observatory launch built around a broad, seven-pane observation bow. Slate composite armour, copper service bands, exposed aft cooling beds and three short fusion bells form its exterior design. The interior has a freestanding central helm, a bow promenade reached by either side aisle, a port lounge bench, a starboard systems bay and an aft docking hatch. Blue bridge lights and warm aft task lights separate the two spaces.
+Asterline is an original observatory launch with a broad, shallow saucer and nineteen planar window facets around its rim. The bridge spans 20 metres at the floor; the upper glass leans inward into a long, shallow ceramic dome. A narrow lower rim and tapered underside replace the original vertical cabin and projecting bumper. Elliptical armour courses, a raised command deck, a sensor dome, antenna comb, docking collar, swept propulsion pods, radiator leaves, folded landing gear and three heat-tinted engine bells form its exterior.
 
-Everything is procedural. The exterior uses baked albedo/roughness and height-gradient/AO maps, procedural metal and carbon surfaces, emissive running lights and animated exhaust. Ship markings use a single original canvas atlas. There are no downloaded models or image assets.
+The interior has a freestanding central helm, a bow promenade reached by either side aisle, a starboard Mars service bay, and a compact aft cabin with a port lounge bench, systems lockers and docking hatch. The complete pilot chair has separate cushions, shoulder bolsters, arm controllers, a rear service shell, swivel pedestal and floor plate. The console has closed housings, access covers, vents and a central pedestal; its surfaces are visible from walking positions on every side. Blue bridge lights and warm aft task lights separate the spaces.
+
+Everything is procedural. The exterior uses baked albedo/roughness and height-gradient/AO maps, procedural brushed metal and carbon surfaces, amber practical lights, running lights and animated exhaust. Ship markings use a single original canvas atlas. There are no downloaded models or image assets.
 
 ## Geometry contracts
 
 - Coordinates are local metres, forward along -Z. `SEAT` converts hull coordinates to the eye-centred ship group. The existing engine handles floating-origin GPU uploads.
-- The tidal endpoints remain -9 m and +9.4 m. Do not change them independently of the flight model.
-- `shell()` and `cockpitWindows()` share the same seven planar openings. The front pane has constant Z for `Cockpit.glassQuad()`.
-- The six screen IDs, physical sizes and canvas resolutions remain unchanged. The console and bezels are lowered once, together. The armrest clears every screen through the 30 cm lens zoom.
-- `CABIN_WALK` follows the concave pressure-shell perimeter with 23 cm wall clearance and expanded furniture obstacles. Movement uses small swept steps. The floor is continuous at one height.
+- The tidal endpoints remain -9 m and +9.4 m, matching the flight model. The wider saucer changes the transverse footprint, not those endpoints.
+- `shell()` and `cockpitWindows()` share nineteen planar openings. Each cached window includes its normal. `Cockpit.glassQuad()` intersects its rays with the actual tilted front plane, rather than assuming a constant Z plane.
+- The six screen IDs, physical sizes and canvas resolutions remain unchanged. The console and bezels are lowered once, together. The complete chair and console clear every screen throughout the 30 cm lens zoom. Mars remains available by turning the seated view toward its side bay.
+- `CABIN_WALK` follows the pressure-shell footprint at standing head height, with 23 cm wall clearance and expanded furniture obstacles. This prevents a standing observer from clipping through the inward-leaning glass. Movement uses small swept steps. The floor is continuous at one height.
 - Practical cabin lights use local attenuation without additional shadow maps. Exterior shadows continue through the existing renderer.
 
-## Budget and validation
+## Geometry budget
 
-Static exterior geometry grew from 6,702 triangles in 10 draws to 7,502 triangles in 11 draws, including the markings. Static interior geometry grew from 16,235 triangles in 12 draws to 17,634 triangles in 12 draws. These counts include the combined Mars mesh, which the live cockpit replaces with its animated slabs.
+| Version | Exterior triangles / static draws | Interior triangles / static draws |
+| --- | ---: | ---: |
+| Original ship | 6,702 / 10 | 16,235 / 12 |
+| First Asterline pass | 7,502 / 11 | 17,634 / 12 |
+| Saucer and complete furniture | 15,170 / 13 | 16,394 / 12 |
 
-The live cockpit submitted 17,660 triangles in 23 draws. Chase view submitted 20,990–28,310 triangles in 30–37 draws, including the updated shadow cascades and idle exhaust. On the development MacBook's M2 Max, the 1440×900 review measured approximately 60 fps at resolution scale 1 at both 40 M and 1500 M. These are local measurements, not a guarantee for every GPU.
+Counts include markings and the combined Mars mesh, which the live cockpit replaces with animated slabs. Simplifying the millimetre-scale screen bezel bevels makes room for the complete chair and console without increasing the interior triangle budget.
 
-Run `node test/ship-bridge.mjs` for geometry, pane planarity, collision routes and screen sightlines. Run `node test/ship-metrics.mjs` for live draw counts, frame cadence and near/far GPU matrix checks. The latter confirmed zero static matrix drift and matching origin-relative model uploads at 40 M and 1500 M.
+The final live cockpit submitted 16,420 triangles in 23 draws. Chase view submitted 36,062–50,786 triangles in 33–41 draws, including shadow cascades and exhaust. On the development MacBook M2 Max, the 1440×900 review measured 59.5–60.6 fps at scale 1 across cockpit/chase at 40 M and 1500 M. Origin-relative model uploads matched at both distances, with zero static matrix drift. These are local measurements, not a guarantee for every GPU.
 
-`test/ship-shots.mjs` includes near and far chase views and enables the exterior for its free-camera review shots. `test/cockpit-shots.mjs` includes desktop and phone seating, all screen zooms, the front promenade, aft cabin and the actual opening. Set `SCREENS=none` to capture only architectural views.
+The final build and all 357 requested integration checks passed. Desktop and phone screenshots verified all six completed real-click zooms.
 
-The existing glass-card motion assertion in `test/cockpit-live.js` now checks a smaller vertical displacement together with a perspective scale change. The taller front pane changes the card's initial position, so yaw and pitch partly cancel vertically; the old cabin's fixed 5 px threshold no longer describes that projection.
+## Validation and review
+
+Run `node test/ship-bridge.mjs` for geometry, pane planarity, collision routes, tilted-window metadata, screen sightlines, outward console top faces and finished floor bounds. Run `node test/ship-metrics.mjs` for live draw counts, frame cadence and near/far GPU matrix checks. It compares origin-relative model uploads at 40 M and 1500 M and checks static matrix drift.
+
+Build with `npx vite build`. The integration check is:
+
+```sh
+TEST_PORT=5381 timeout 1200 node test/run.mjs flight physics host prologue travel galaxy-sync hud screens cockpit-live trace ui
+```
+
+`test/ship-shots.mjs` includes near and far chase, front three-quarter, side, engine and belly views. `test/cockpit-shots.mjs` includes desktop and phone seating, every screen zoom, the front promenade, aft cabin, actual opening, console front/side, chair rear and Mars bay. Phone screenshot clicks first centre each screen above the thrust controls and assert that the real click completed its zoom. Set `SCREENS=none` to capture only architectural views; use `QS='&scale=1'` for full-resolution reviews.
+
+Reviewed artifacts for this pass are in `/tmp/asterline2/`. Check logs use `/tmp/asterline2-*-final.log`. The earlier glass-card motion assertion adjustment remains in place: it checks vertical displacement and perspective scaling together. No live integration expectation was weakened in this follow-up; the geometry test now expects nineteen tilted panes instead of seven vertical panes and uses head clearance at the front glass.

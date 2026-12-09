@@ -66,8 +66,9 @@ export class Ship {
 		this.stats.textureBytes = tex.bytes + Math.round( 1024 * 512 * 4 * 4 / 3 ); // shared marking atlas, including mips
 		const geo = this.geometry = buildExteriorGeometry();
 		const mat = this.materials = {
-			hull: hullMaterial( tex ), tiles: tileMaterial( tex ), carbon: carbonMaterial(), edge: edgeMaterial(), glass: glassMaterial(),
+			hull: hullMaterial( tex ), armor: hullMaterial( tex, true ), tiles: tileMaterial( tex ), carbon: carbonMaterial(), edge: edgeMaterial(), glass: glassMaterial(),
 			metal: metalMaterial(), nozzle: nozzleMaterial(),
+			practicals: lampMaterial( 'hull practicals', new Color().setRGB( 1.8, 0.42, 0.08 ) ),
 			port: lampMaterial( 'port light', new Color().setRGB( 0, 0, 0 ) ),
 			starboard: lampMaterial( 'starboard light', new Color().setRGB( 0, 0, 0 ) ),
 			strobe: lampMaterial( 'strobe', new Color().setRGB( 0, 0, 0 ) ),
@@ -85,6 +86,8 @@ export class Ship {
 		};
 
 		solid( 'hull', geo.hull, mat.hull );
+		solid( 'armor', geo.armor, mat.armor );
+		solid( 'practicals', geo.practicals, mat.practicals ).castShadow = false;
 		solid( 'glass', geo.glass, mat.glass );
 		solid( 'tiles', geo.tiles, mat.tiles );
 		solid( 'carbon', geo.carbon, mat.carbon );

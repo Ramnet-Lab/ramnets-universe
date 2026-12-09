@@ -51,10 +51,10 @@ try {
 
 			await page.evaluate( () => window.__resetFlight() ); // keep clear of the hole for the whole run
 			let xy = await page.evaluate( ( k ) => __app.cockpit.screenCenter( k, innerWidth, innerHeight ), k );
-			if ( ! xy ) {
+			if ( s.touch || ! xy ) {
 
-				// off the view ( a phone's narrow one ): turn the head toward it first, as a drag would
-				await page.evaluate( ( k ) => { const c = __app.cockpit, q = c.quads[ k ]; c.yawT = Math.atan2( - q.center.x, - q.center.z ); }, k );
+				// Centre phone targets above the thrust-button overlay; otherwise turn only for offscreen targets.
+				await page.evaluate( async ( k ) => { const { cockpitView } = await import('/src/cockpit/layout.js'); const c = __app.cockpit, q = c.quads[ k ]; c.yawT = Math.atan2( - q.center.x, - q.center.z ); c.pitchT = Math.atan2(q.center.y,Math.hypot(q.center.x,q.center.z))-cockpitView(c.aspect).pitch; }, k );
 				await page.waitForTimeout( 900 );
 				xy = await page.evaluate( ( k ) => __app.cockpit.screenCenter( k, innerWidth, innerHeight ), k );
 
@@ -67,6 +67,7 @@ try {
 			await page.screenshot( { path: `${ out }/ck_${ name }_zoom_${ k }.png` } );
 			const info = await page.evaluate( () => ( { mode: __app.mode, zoom: __app.cockpit.zoomName, k: +__app.cockpit.zoomK.toFixed( 2 ), near: __app.camera.near, feedMs: +( __app._ckFeed?.ms || 0 ).toFixed( 3 ), screensMs: +__app.cockpit.ms.toFixed( 3 ) } ) );
 			console.log( `${ name } ${ k }: ${ JSON.stringify( info ) } ${ out }/ck_${ name }_zoom_${ k }.png` );
+			if(info.zoom!==k || info.k<0.99) throw new Error(`${name} ${k}: screenshot must show a completed real-click zoom`);
 			if ( s.touch && info.zoom && await page.evaluate( () => __app.cockpit.zoomPanMax > 0 ) ) {
 
 				// pan across a screen wider than the phone's view: a swipe to the left
@@ -82,7 +83,7 @@ try {
 
 			}
 			await page.keyboard.press( 'Escape' );
-			await page.evaluate( () => { __app.cockpit.yawT = 0; } );
+			await page.evaluate( () => { __app.cockpit.yawT = 0; __app.cockpit.pitchT = 0; } );
 			await page.waitForTimeout( 1600 );
 
 		}
@@ -107,6 +108,22 @@ try {
 			await page.waitForTimeout( 1200 );
 			await page.screenshot( { path: `${ out }/ck_desktop_front.png` } );
 			console.log( 'standing front', await page.evaluate( () => __app.cockpit.feet.toArray() ) );
+			// Furniture must hold up from walking views, including the console's formerly open back.
+			for ( const view of [
+				{ name: 'helm_front', feet: [0,-1.66,-3.45], target: [0,-0.75,-0.9] },
+				{ name: 'helm_side', feet: [-1.9,-1.66,-1.6], target: [0,-0.65,-0.3] },
+				{ name: 'chair_rear', feet: [1.65,-1.66,2], target: [0,-0.65,-0.3] },
+				{ name: 'mars_bay', feet: [0,-1.66,0], target: [7.15,-0.5,-0.45] },
+			] ) {
+				await page.evaluate( v => {
+					const c=__app.cockpit; c.feet.set(...v.feet);
+					const d=v.target.map((x,i)=>x-v.feet[i]-(i===1?1.65:0));
+					c.walkYaw=Math.atan2(-d[0],-d[2]); c.walkPitch=Math.asin(d[1]/Math.hypot(...d));
+				}, view );
+				await page.waitForTimeout(900);
+				await page.screenshot({path:`${out}/ck_desktop_${view.name}.png`});
+			}
+
 			await page.evaluate( () => {
 				const c = __app.cockpit;
 				c.feet.set( ...c._walk.seat ); c.walkYaw = Math.PI; c.walkPitch = 0;

@@ -155,7 +155,7 @@ const rgb = ( r, g, b ) => new Color().setRGB( r, g, b );
 // Upper surfaces: slate ceramic-metal composite from the baked plan-view map ( panel lines, seams, rivets, grime, scorch aft, ambient
 // occlusion ), sampled by ship-space x, z. Steep faces ( the canopy facets seen edge on, the sides ) fall back to a plain
 // panel grid in the same slate so nothing smears.
-export function hullMaterial( tex ) {
+export function hullMaterial( tex, armor = false ) {
 
 	return tideMaterial( {
 		name: 'ship hull', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.6, metalness: 0,
@@ -176,7 +176,7 @@ export function hullMaterial( tex ) {
 	let g = ( tn.xy - 0.5 ) / ${ GRAD.toFixed( 3 ) };
 	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up );
 	s.normal = shRot( draw.model ) * nc;
-	s.albedo = mix( alb2, ta.rgb, up );
+	s.albedo = mix( alb2, ta.rgb, up ) * ${ armor ? 'vec3f(1.95,1.78,1.55)' : 'vec3f(1.0)' };
 	s.roughness = mix( 0.6, ta.a, up );
 	s.metalness = 0.38;
 	s.ao = mix( 1.0 - 0.3 * panels.x, tn.z, up );
@@ -417,7 +417,7 @@ export function paneMaterial() {
 export function glassMaterial() {
 
 	return tideMaterial( {
-		name: 'ship glass', roughness: 0.04, metalness: 0.5,
+		name: 'ship glass', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.04, metalness: 0.5,
 		surface: /* wgsl */`
 	s.albedo = vec3f( 0.05, 0.085, 0.115 );
 	s.metalness = 0.5;
@@ -425,7 +425,11 @@ export function glassMaterial() {
 	s.clearcoat = 1.0;
 	s.clearcoatRoughness = 0.03;
 	let fr = pow( 1.0 - sat( dot( in.N, in.V ) ), 3.0 );
-	s.emissive = vec3f( 0.0035, 0.007, 0.011 ) * ( 1.0 - fr );
+	let p = in.vs.vL;
+	let strip = exp(-pow((p.y - 1.52) / 0.025, 2.0)) + 0.5 * exp(-pow((p.y - 0.04) / 0.035, 2.0));
+	let glow = exp(-pow((p.y - 1.6) / 0.35, 2.0));
+	let ribs = smoothstep(0.03,0.07,abs(fract((p.x+p.z)*1.8)-0.5));
+	s.emissive = (vec3f(0.018,0.045,0.065) + vec3f(0.10,0.27,0.35)*strip*ribs + vec3f(0.025,0.04,0.055)*glow) * (1.0-fr);
 `,
 	} );
 
@@ -455,14 +459,14 @@ export function nozzleMaterial() {
 		uniforms: { heat: [ 'f32', 0 ] },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let t = sat( ( p.z - 8.35 ) / 1.05 );
+	let t = sat( ( p.z - 8.15 ) / 1.25 );
 	let n = mx_fractal_noise_float3( p * 5.0, 2, 2.0, 0.5 );
-	let temper = mix( vec3f( 0.11, 0.115, 0.125 ), vec3f( 0.1, 0.12, 0.18 ), smoothstep( 0.6, 1.0, t ) );
-	s.albedo = temper * ( 0.92 + 0.12 * n );
+	let temper = mix( vec3f( 0.11, 0.115, 0.125 ), vec3f( 0.23, 0.15, 0.09 ), smoothstep( 0.6, 1.0, t ) );
+	s.albedo = mix(temper, vec3f(0.12,0.18,0.30), exp(-pow((t-0.72)/0.13,2.0))) * ( 0.92 + 0.12 * n );
 	s.metalness = 0.92;
 	s.roughness = 0.38 + 0.08 * n + 0.1 * t;
 	// thin hot rim right at the throat
-	let rim = exp( - ( p.z - 8.58 ) * ( p.z - 8.58 ) / 0.012 );
+	let rim = exp( - ( p.z - 9.37 ) * ( p.z - 9.37 ) / 0.008 );
 	s.emissive = vec3f( 1.0, 0.45, 0.16 ) * ( 0.25 + 0.75 * mat.heat ) * 0.5 * rim * ( 0.7 + 0.5 * n );
 `,
 	} );

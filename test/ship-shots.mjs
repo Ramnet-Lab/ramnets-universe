@@ -21,6 +21,8 @@ const VIEWS = {
 	chase_idle_away: { mode: 'chase', ship: [ ...S, 180, 0, 0 ], throttle: 0 },
 	chase_full_away: { mode: 'chase', ship: [ ...S, 180, 0, 0 ], throttle: 1 },
 	cockpit_away: { mode: 'cockpit', ship: [ ...S, 180, 0, 0 ], throttle: 0.3 },
+	exterior_side: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.07, 0.015, 0.01 ), throttle: 0.15 },
+	exterior_front_quarter: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at( -0.052, 0.027, -0.06 ), throttle: 0 },
 	orbit_side: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.03, 0.025, - 0.035 ), throttle: 0.5 },
 	orbit_lit_front: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( - 0.06, 0.03, - 0.06 ), throttle: 0 },
 	orbit_dark_side: { mode: 'explore', ship: [ ...S, 90, 0, 0 ], cam: at( 0.03, 0.03, 0.05 ), throttle: 0 },
