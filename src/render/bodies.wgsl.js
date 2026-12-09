@@ -15,6 +15,8 @@ import { kerrModule } from '../physics/kerr.js';
 // 24 bits (a float32 holds those exactly). `hue` is 0..1: the palette position inside the archetype's own range.
 // `flags` is a packed integer ( exact in a float32 ): bit 0 ring, bits 1..4 ring inner radius index, bits 5..8 ring
 // outer radius index, bits 9..12 the variant ( inner = 1.4 + 0.4 i / 15, outer = 2.0 + 0.6 j / 15 body radii ); seed.js ringFlags() writes it.
+// Bit 13 ( BODY_FLAG_HOME_PORTAL ) marks a wormhole that leads to the home black hole ( the opening scene's portal ): its throat is
+// radius / 2 instead of radius / 3 and its view is tinted toward the accretion disk's colour.
 //
 // Lighting: the accretion disk is the only real light. The CPU hands the tracer a ring of
 // LIGHT_COUNT point lights sampling the disk (traceParams.lightPos / lightCol, colour already times
@@ -25,6 +27,7 @@ import { kerrModule } from '../physics/kerr.js';
 export const BODY_KIND = { ROCKY: 0, GAS: 1, ICE: 2, OCEAN: 3, LAVA: 4, MOON: 5, WORMHOLE: 6, WATER: 7, DESERT: 8, HAZE: 9, ICEGIANT: 10, CITY: 11, CRYSTAL: 12, EYEBALL: 13 };
 export const MAX_BODIES = 64;
 export const LIGHT_COUNT = 16;
+export const BODY_FLAG_HOME_PORTAL = 1 << 13;
 export const BODY_BINS = 32; // radial bins of the tracer's broad phase (two u32 body masks each)
 
 export function createBodiesModule( { params, buffer, aux, blackbody } ) {
@@ -51,6 +54,7 @@ const BODY_CRYSTAL: u32 = ${ BODY_KIND.CRYSTAL }u;
 const BODY_EYEBALL: u32 = ${ BODY_KIND.EYEBALL }u;
 const LIGHT_COUNT: u32 = ${ LIGHT_COUNT }u;
 const AMBIENT: f32 = 0.002;
+const BODY_FLAG_HOME_PORTAL: u32 = ${ BODY_FLAG_HOME_PORTAL }u;
 
 // Rodrigues rotation of v about a unit axis
 fn bodyRotate( v: vec3f, axis: vec3f, ang: f32 ) -> vec3f {
@@ -106,6 +110,28 @@ fn bodyAxis( seed: u32 ) -> vec3f {
 
 fn bodyRingInner( flags: u32 ) -> f32 { return 1.4 + 0.4 * f32( ( flags >> 1u ) & 15u ) / 15.0; }
 fn bodyRingOuter( flags: u32 ) -> f32 { return 2.0 + 0.6 * f32( ( flags >> 5u ) & 15u ) / 15.0; }
+
+// a wormhole's Ellis throat radius: a third of the influence radius, half for the portal home
+fn bodyThroat( i: u32 ) -> f32 {
+	let flags = u32( bodies[ 2u * i + 1u ].w + 0.5 );
+	return bodies[ 2u * i ].w * select( 1.0 / 3.0, 0.5, ( flags & BODY_FLAG_HOME_PORTAL ) != 0u );
+}
+
+// The ring's dust opacity at rr body radii, as bodyRing works it out ( kept in step with it by hand: bodyRing runs inside the
+// march, where a shared function would be kept out of line and cost the whole kernel ). For the ring's shadow on its planet.
+fn bodyRingShadowDust( seed: u32, flags: u32, rr: f32 ) -> f32 {
+	let inner = bodyRingInner( flags );
+	let outer = bodyRingOuter( flags );
+	let u = clamp( ( rr - inner ) / ( outer - inner ), 0.0, 1.0 );
+	let off = hash33( vec3f( f32( seed ), 5.0, 29.0 ) ) * 61.0;
+	let vr = hash33( vec3f( f32( seed ), 7.0, 43.0 ) );
+	let n = mx_fractal_noise_float3( vec3f( rr * 13.0, off.x, off.y ), 3, 2.3, 0.55 );
+	let gapAt = 0.3 + 0.4 * vr.x;
+	let gap = 1.0 - 0.9 * ( 1.0 - smoothstep( 0.0, 0.05, abs( u - gapAt ) ) );
+	let edge = smoothstep( 0.0, 0.05, u ) * ( 1.0 - smoothstep( 0.9, 1.0, u ) );
+	let dens = clamp( 0.25 + 0.75 * smoothstep( - 0.4, 0.45, n ), 0.0, 1.0 );
+	return clamp( dens * gap * edge * mix( 0.45, 0.8, vr.y ), 0.0, 0.9 );
+}
 
 // Spiral storm at ( lat0 = height q.y, lon0 ) of the unit sphere point qc: x = cloud density with a clear eye, y = 0..1 inside
 fn bodyCyclone( qc: vec3f, lat0: f32, lon0: f32, size: f32, arms: f32 ) -> vec2f {
@@ -182,12 +208,20 @@ fn bodySurfRocky( q: vec3f, off: vec3f, p: f32, moon: bool, vr: vec3f, v: u32 ) 
 // Gas giant: latitude bands warped by fractal noise, fine streaks, storms. The variant picks the palette and the storms:
 // 0 cream and rust with two red ovals, 1 pale gold and smooth with one small oval, 2 brick red with pale zones and white
 // ovals, 3 slate teal with one dark spot. vr: x = band count, y = contrast
-fn bodySurfGas( q: vec3f, off: vec3f, seed: u32, p: f32, vr: vec3f, v: u32 ) -> BodySurf {
+fn bodySurfGas( q: vec3f, off: vec3f, seed: u32, p: f32, vr: vec3f, v: u32, fp: f32 ) -> BodySurf {
 	var s = bodySurfNew();
 	let vm = v & 3u;
 	let warp = mx_fractal_noise_float3( q * vec3f( 2.4, 1.1, 2.4 ) + off, 4, 2.0, 0.55 );
-	let streak = mx_fractal_noise_float3( q * vec3f( 2.0, 16.0, 2.0 ) + off * 0.7, 3, 2.0, 0.5 );
-	let y = q.y * mix( 4.0, 10.0, vr.x ) * select( 1.0, 0.7, vm == 1u ) + 0.9 * warp;
+	var streak = mx_fractal_noise_float3( q * vec3f( 2.0, 16.0, 2.0 ) + off * 0.7, 3, 2.0, 0.5 );
+	var y = q.y * mix( 4.0, 10.0, vr.x ) * select( 1.0, 0.7, vm == 1u ) + 0.9 * warp;
+	// up close ( fp = pixel footprint on the unit sphere ) two finer octaves fade in: eddies along the band edges and thin
+	// streaks, so a giant filling the view reads sharp instead of soft. Far away they cost nothing and change nothing
+	let detail = 1.0 - smoothstep( 0.006, 0.016, fp );
+	if ( detail > 0.0 ) {
+		let eddy = mx_fractal_noise_float3( q * vec3f( 9.0, 11.0, 9.0 ) + off * 0.4, 3, 2.1, 0.55 );
+		y += detail * 0.16 * eddy;
+		streak += detail * 0.55 * mx_fractal_noise_float3( q * vec3f( 6.0, 110.0, 6.0 ) + vec3f( 0.0, 3.0 * eddy, 0.0 ) + off * 1.3, 2, 2.0, 0.5 );
+	}
 	var contrast = mix( 0.5, 0.95, vr.y );
 	if ( vm == 1u ) { contrast = 0.7; }
 	if ( vm == 2u ) { contrast = 1.0; }
@@ -744,9 +778,32 @@ fn bodyShade( i: u32, P: vec3f, N: vec3f, V: vec3f ) -> vec3f {
 	let pxAng = 2.0 / ( frame.proj[ 1 ][ 1 ] * frame.resolution.y );
 	let cellPx = ( 1.0 / mix( 26.0, 46.0, vr.z ) ) * bodies[ 2u * i ].w / max( camD * pxAng, 1e-6 );
 
+	// the body's own ring shades it: one ray toward the brightness weighted light direction through the ring plane ( the
+	// lights sit close together seen from any body, so one ray stands for all of them ). Worked out first, while little else
+	// is live, and kept as one factor on the direct light ( not on the night side test: no city lights under a ring )
+	var ringSh = 1.0;
+	let flags = u32( pr.w + 0.5 );
+	if ( ( flags & 1u ) != 0u ) {
+		var lSum = vec3f( 0.0 );
+		for ( var k = 0u; k < LIGHT_COUNT; k ++ ) {
+			let Lv = traceParams.lightPos[ k ].xyz - P;
+			let lc = traceParams.lightCol[ k ].rgb;
+			let d2 = max( dot( Lv, Lv ), 1.0 );
+			lSum += Lv * ( ( lc.r + lc.g + lc.b ) * inverseSqrt( d2 ) / d2 );
+		}
+		let Ld = normalize( lSum + vec3f( 0.0, 1e-20, 0.0 ) );
+		let dn = dot( Ld, axis );
+		let tr = dot( C - P, axis ) / select( dn, 1e-4, abs( dn ) < 1e-4 );
+		let rr = length( P + Ld * tr - C ) / bodies[ 2u * i ].w;
+		if ( tr > 0.0 && rr > bodyRingInner( flags ) && rr < bodyRingOuter( flags ) ) {
+			// the dust as seen from here, softened a little: the shadow falls a ring width away from the dust
+			ringSh = 1.0 - 0.92 * bodyRingShadowDust( seed, flags, rr );
+		}
+	}
+
 	var s: BodySurf;
 	switch kind {
-		case BODY_GAS: { s = bodySurfGas( q, off, seed, hue, vr, variant ); }
+		case BODY_GAS: { s = bodySurfGas( q, off, seed, hue, vr, variant, camD * pxAng / bodies[ 2u * i ].w ); }
 		case BODY_ICE: { s = bodySurfIce( q, off, hue, vr, variant ); }
 		case BODY_OCEAN: { s = bodySurfTerran( q, qCloud, off, hue, vr ); }
 		case BODY_LAVA: { s = bodySurfLava( q, off, hue, vr, variant ); }
@@ -789,15 +846,32 @@ fn bodyShade( i: u32, P: vec3f, N: vec3f, V: vec3f ) -> vec3f {
 		spec += E * ( D * F * 0.25 / ( ldh * ldh ) );
 	}
 
+	// night side: how little of the possible disk light reaches this point ( the geometric N: the terminator ), before the
+	// ring's shadow, so city lights do not come on under a ring
+	var litFrac = 0.0;
+	if ( irrMax > 0.0 ) { litFrac = ( irr.r + irr.g + irr.b ) / irrMax; }
+
+	irr *= ringSh;
+	spec *= ringSh;
+
 	let mu = max( dot( N, V ), 0.0 );
 	let rim = s.rimCol * pow( 1.0 - mu, s.rimPow ) * ( irr + vec3f( AMBIENT ) * 20.0 ) * INV_PI;
 	let ambient = vec3f( 0.7, 0.85, 1.0 ) * AMBIENT;
-	// night side: how little of the possible disk light reaches this point ( the geometric N: the terminator )
-	var litFrac = 0.0;
-	if ( irrMax > 0.0 ) { litFrac = ( irr.r + irr.g + irr.b ) / irrMax; }
 	let nightW = 1.0 - smoothstep( 0.0, 0.16, litFrac );
 	var col = s.albedo * ( irr * INV_PI + ambient ) + spec * s.specMask + rim + s.emissive + s.night * nightW;
 	if ( kind == BODY_GAS || kind == BODY_ICEGIANT || kind == BODY_HAZE ) { col = col * ( 0.45 + 0.55 * mu ); } // limb darkening
+	if ( ( kind == BODY_GAS || kind == BODY_ICEGIANT ) && mu < 0.6 ) {
+		// a thin atmosphere at the limb, added after the limb darkening: a pale glow of the planet's light colours a few pixels
+		// wide, lit with a wrapped cosine so it runs a little past the terminator ( its own loop, so the main one stays lean )
+		var irrWrap = vec3f( 0.0 );
+		for ( var k = 0u; k < LIGHT_COUNT; k ++ ) {
+			let Lv = traceParams.lightPos[ k ].xyz - P;
+			let d2 = max( dot( Lv, Lv ), 1.0 );
+			irrWrap += traceParams.lightCol[ k ].rgb * ( max( dot( N, Lv ) * inverseSqrt( d2 ) + 0.35, 0.0 ) / ( 1.35 * d2 ) );
+		}
+		let tintA = select( mix( s.albedo, vec3f( 0.9, 0.85, 0.75 ), 0.6 ), vec3f( 0.55, 0.8, 1.0 ), kind == BODY_ICEGIANT );
+		col += tintA * ( pow( 1.0 - mu, 6.0 ) * 1.1 * ringSh ) * irrWrap * INV_PI;
+	}
 	return col;
 }
 `,

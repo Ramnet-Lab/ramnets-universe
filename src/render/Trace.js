@@ -46,10 +46,13 @@ import { seedRotation } from './Starfield.js';
 //
 // Bodies: broad phase on the radial range, then the straight step segment against each sphere. The
 // nearest opaque hit shades the surface and stops. A wormhole (kind WORMHOLE) is an Ellis throat of
-// radius rho0 = radius / 3 inside an influence sphere of the full radius: a ray with impact
-// parameter b < rho0 sees the destination sky (rotated by a seed-derived rotation, deflected by
-// pi ( 1 - b / rho0 )), one with rho0 <= b < radius is bent toward the centre once, at its closest
-// approach, by ( pi / 4 ) ( rho0 / b )^2 and keeps integrating.
+// radius rho0 = radius / 3 ( radius / 2 for the portal home, see bodyThroat ) inside an influence sphere
+// of the full radius: a ray with impact parameter b < rho0 sees the destination sky (rotated by a
+// seed-derived rotation, deflected by pi ( 1 - b / rho0 )), one with rho0 <= b < radius is bent toward
+// the centre once, at its closest approach, by ( pi / 4 ) ( rho0 / b )^2 and keeps integrating. The bend
+// turns the rest of the step about the closest approach point ( far out a step is longer than the whole
+// sphere ), and a wormhole never bends a ray twice in a row ( the bent line approaches the centre again ). A
+// camera inside the influence sphere gives its rays only the part of the bend still ahead of them.
 //
 // bodyRMin / bodyRMax already include the body radii (they bound |centre| - radius .. |centre| +
 // radius over all bodies), so the broad phase is a plain overlap of the step's radial range. Inside
@@ -173,12 +176,15 @@ struct TrHit {
 	toC: vec3f, // portal: unit vector from the closest approach to the centre
 	bendAxis: vec3f, // unit axis of the strongest wormhole bend this step
 	bendAngle: f32,
+	bendId: u32, // the wormhole of that bend
+	bendT: f32, // step fraction of its closest approach; below 0 ( behind a camera inside the sphere ) the step is not turned
 	ringT: f32, // step fraction of the nearest planetary ring crossing, 2 = none
 	ringId: u32,
 };
 
-// the straight step w0 -> w1 (world) against the bodies in the radial bins it spans
-fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32 ) -> TrHit {
+// the straight step w0 -> w1 (world) against the bodies in the radial bins it spans. cam: the camera ( world ), first: this is the
+// ray's first step ( w0 = cam ), bent: the wormhole that last bent this ray ( it does not bend it again )
+fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32, cam: vec3f, first: bool, bent: u32 ) -> TrHit {
 	var hit: TrHit;
 	hit.t = 2.0;
 	hit.id = NO_BODY;
@@ -187,6 +193,8 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32 ) -> TrHit {
 	hit.toC = vec3f( 0.0, 1.0, 0.0 );
 	hit.bendAxis = vec3f( 0.0, 1.0, 0.0 );
 	hit.bendAngle = 0.0;
+	hit.bendId = NO_BODY;
+	hit.bendT = - 1.0;
 	hit.ringT = 2.0;
 	hit.ringId = NO_BODY;
 	let d = w1 - w0;
@@ -218,12 +226,16 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32 ) -> TrHit {
 			if ( dot( oc, oc ) >= Rb * Rb ) { continue; }
 			let kind = u32( bodies[ 2u * i + 1u ].x + 0.5 );
 			if ( kind == BODY_WORMHOLE ) {
-				// the closest approach of the whole line must fall inside this step: once per ray
-				if ( tc < 0.0 || tc >= 1.0 ) { continue; }
-				let b = length( oc );
-				let rho = R / 3.0;
-				let toC = oc / max( b, 1e-4 );
-				if ( b < rho ) {
+				// the closest approach of the whole line must fall inside this step: once per ray. A camera inside the sphere
+				// also takes rays whose closest approach is behind it, on their first step ( then w0 is the camera )
+				if ( tc >= 1.0 || i == bent ) { continue; }
+				if ( tc < 0.0 && ! ( first && dot( oc, oc ) < R * R ) ) { continue; }
+				let ocl = cr.xyz - ( w0 + d * tc );
+				let b = length( ocl );
+				if ( b >= R ) { continue; }
+				let rho = bodyThroat( i );
+				let toC = ocl / max( b, 1e-4 );
+				if ( b < rho && tc >= 0.0 ) {
 					if ( tc < hit.t ) {
 						hit.t = tc;
 						hit.id = i;
@@ -234,10 +246,17 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32 ) -> TrHit {
 				} else {
 					// bent once toward the centre at the closest approach; the bend fades to nothing at the influence sphere
 					// so the lens has no visible outline. No glow is added: the rim is the sky's own light
-					let alpha = 0.7853982 * pow2( rho / b ) * ( 1.0 - smoothstep( 0.0, 1.0, ( b - rho ) / ( R - rho ) ) );
+					var alpha = 0.7853982 * pow2( rho / max( b, rho ) ) * ( 1.0 - smoothstep( 0.0, 1.0, ( b - rho ) / ( R - rho ) ) );
+					if ( dot( cam - cr.xyz, cam - cr.xyz ) < R * R ) {
+						// only the bend still ahead: the Ellis bend builds up symmetrically about the closest approach
+						let xs = dot( w0 + d * tc - cam, dh );
+						alpha *= 0.5 + 0.5 * xs * inverseSqrt( xs * xs + b * b + 1e-6 );
+					}
 					if ( alpha > hit.bendAngle ) {
 						hit.bendAngle = alpha;
 						hit.bendAxis = normalize( cross( dh, toC ) );
+						hit.bendId = i;
+						hit.bendT = tc;
 					}
 				}
 			} else {
@@ -282,7 +301,7 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32 ) -> TrHit {
 // dxPix: impact parameter change per pixel over rho0, it sets the sky mip where the sky is compressed.
 fn trPortalSky( i: u32, dh: vec3f, b: f32, toC: vec3f, gD: f32, dxPix: f32 ) -> vec3f {
 	let pr = bodies[ 2u * i + 1u ];
-	let rho = bodies[ 2u * i ].w / 3.0;
+	let rho = bodyThroat( i );
 	let x = clamp( b / rho, 0.0, 0.9995 );
 	let alpha = 0.9 * ( inverseSqrt( 1.0 - x * x ) - 1.0 );
 	let slope = 0.9 * x * pow( 1.0 - x * x, - 1.5 );
@@ -296,7 +315,19 @@ fn trPortalSky( i: u32, dh: vec3f, b: f32, toC: vec3f, gD: f32, dxPix: f32 ) -> 
 	let hn = hc / max( max( hc.x, hc.y ), max( hc.z, 1e-3 ) );
 	let tint = mix( vec3f( 1.0 ), hn, 0.3 );
 	// a faint wash of the destination's diffuse light ( its Milky Way, mip 5 ) on top of the sharp stars
-	return ( trSky( dir, gD, lod ) * 2.5 + trSky( dir, gD, 5.0 ) * 12.0 + vec3f( 0.01, 0.012, 0.016 ) * min( pow4( gD ), 50.0 ) ) * tint;
+	var col = trSky( dir, gD, lod ) * 2.5 + trSky( dir, gD, 5.0 ) * 12.0 + vec3f( 0.01, 0.012, 0.016 ) * min( pow4( gD ), 50.0 );
+	if ( ( u32( pr.w + 0.5 ) & BODY_FLAG_HOME_PORTAL ) != 0u ) {
+		// the portal home: the destination is the black hole system, so its light leans toward the accretion disk's colour
+		// ( the warm body of the disk, about 0.4 of its outer radius, not its blue-white inner edge ) in place of the hue tint:
+		// a warm wash over the whole view and the disk's own light crowding into the Einstein-ring-like edge
+		let dc = blackbodyColor( kerrDiskTemperature( 0.4 * kerrParams.rDiskOut ) );
+		let dn = dc / max( max( dc.x, dc.y ), max( dc.z, 1e-6 ) );
+		let dw = pow( dn, vec3f( 1.8 ) ); // a little richer than the blackbody, as the disk reads on screen
+		col = col * dw + dw * ( 0.008 + 0.12 * smoothstep( 0.7, 1.0, x ) ) * min( pow4( gD ), 50.0 );
+	} else {
+		col *= tint;
+	}
+	return col;
 }
 
 @compute @workgroup_size( WG_X, WG_Y, 1 )
@@ -329,13 +360,20 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	var pickId = NO_BODY;
 	var velBody = NO_BODY; // the body that set the depth ( its own motion goes into the velocity )
 	var escaped = false;
+	var bent = NO_BODY; // the wormhole that last bent this ray
+	var endKind = HIT_NONE; // the surface or portal that ended the ray, shaded after the loop
+	var endId = NO_BODY;
+	var endT = 0.0; // the transmittance in front of it
+	var endP = vec3f( 0.0 ); // surface: the hit point; portal: toC
+	var endV = vec3f( 0.0 ); // surface: towards the viewer; portal: the ray direction
+	var endB = 0.0; // portal: the impact parameter
 
 	for ( var i = 0u; i < select( traceParams.maxSteps, 0u, dark ); i ++ ) {
 		// far from the hole the field is weak and the step may grow: the shadow and the photon ring ( r < 12 ) keep the
 		// original step, the far sky gets up to 2.2x
 		let h = kerrStepSize( st.P, traceParams.quality ) * ( 1.0 + traceParams.farStep * smoothstep( 12.0, 30.0, rPrev ) );
 		var nx = kerrStepRK4( st.P, st.p, 1.0, h );
-		let r1 = kerrR( nx.P );
+		var r1 = kerrR( nx.P );
 		let seg = length( nx.P - st.P );
 		var stop = false;
 
@@ -348,7 +386,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		let w0 = kerrFromKS( st.P );
 		let w1 = kerrFromKS( nx.P );
 		if ( hasBodies && max( rPrev, r1 ) >= traceParams.bodyRMin && min( rPrev, r1 ) <= traceParams.bodyRMax ) {
-			hit = trBodies( w0, w1, min( rPrev, r1 ), max( rPrev, r1 ) );
+			hit = trBodies( w0, w1, min( rPrev, r1 ), max( rPrev, r1 ), C, i == 0u, bent );
 		}
 
 		// the disk plane Z = 0, unless an opaque body is in front of the crossing
@@ -407,24 +445,37 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 			if ( T < 0.01 ) { stop = true; }
 		}
 
+		// a surface or a portal ends the ray: it is shaded after the loop, so the march itself stays lean ( the kernel is register
+		// bound, and the shading's registers would otherwise count inside the loop too )
 		if ( hit.kind == HIT_SURFACE ) {
-			let cr = bodies[ 2u * hit.id ];
-			let Pw = mix( w0, w1, hit.t );
-			let N = normalize( Pw - cr.xyz );
-			acc += T * bodyShade( hit.id, Pw, N, normalize( w0 - w1 ) );
+			endKind = HIT_SURFACE;
+			endId = hit.id;
+			endT = T;
+			endP = mix( w0, w1, hit.t );
+			endV = normalize( w0 - w1 );
 			T = 0.0;
 			if ( pickId == NO_BODY ) { pickId = hit.id; }
 			if ( sDepth < 0.0 || ( s + seg * hit.t ) < sDepth ) { sDepth = s + seg * hit.t; velBody = hit.id; }
-			stop = true;
+			break;
 		} else if ( hit.kind == HIT_PORTAL ) {
-			let cw = bodies[ 2u * hit.id ];
-			let dxPix = pxAng * length( cw.xyz - C ) / ( cw.w / 3.0 );
-			acc += T * trPortalSky( hit.id, normalize( w1 - w0 ), hit.b, hit.toC, gCam, dxPix );
+			endKind = HIT_PORTAL;
+			endId = hit.id;
+			endT = T;
+			endP = hit.toC;
+			endV = normalize( w1 - w0 );
+			endB = hit.b;
 			T = 0.0;
 			pickId = hit.id;
-			stop = true;
+			break;
 		} else if ( hit.bendAngle > 0.0 ) {
 			nx.p = bodyRotate( nx.p, kerrToKS( hit.bendAxis ), hit.bendAngle );
+			if ( hit.bendT >= 0.0 ) {
+				// the ray turned at the closest approach, not at the step's end
+				let Pc = mix( w0, w1, hit.bendT );
+				nx.P = kerrToKS( Pc + bodyRotate( w1 - Pc, hit.bendAxis, hit.bendAngle ) );
+				r1 = kerrR( nx.P );
+			}
+			bent = hit.bendId;
 		}
 
 		let outward = r1 > rPrev;
@@ -436,6 +487,13 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 			escaped = true;
 			break;
 		}
+	}
+
+	if ( endKind == HIT_SURFACE ) {
+		acc += endT * bodyShade( endId, endP, normalize( endP - bodies[ 2u * endId ].xyz ), endV );
+	} else if ( endKind == HIT_PORTAL ) {
+		let dxPix = pxAng * length( bodies[ 2u * endId ].xyz - C ) / bodyThroat( endId );
+		acc += endT * trPortalSky( endId, endV, endB, endP, gCam, dxPix );
 	}
 
 	if ( escaped ) {
