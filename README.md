@@ -21,6 +21,10 @@ Live: https://ghzgod.github.io/ramnets-universe/
 | G | Open or close the galaxy chart |
 | F or Enter | Fly to the selected repository |
 | F in the cockpit | Stand up and walk the cabin (W A S D, mouse to look, Shift to run, click what the centre dot is on); F again to sit down |
+| T | Orbit autopilot: fly a transfer to the target (the selected planet) and match its orbit. Any flight key, or T again, takes back the controls |
+| N | Place a maneuver node at the next periapsis or apoapsis (press again to cycle); X deletes it |
+| V, = / - | Pick the node's handle (prograde, normal, radial) and add or take away delta-v. The NAV screen shows the planned path dashed |
+| B | Let the autopilot fly the node's burn (or burn it yourself with W and Shift on the guide) |
 | R | Reset: after a confirmation, the ship returns to its starting orbit and the view to its opening pose |
 | Up / Down | Step through the repository list (explore view) |
 | Esc | Clear the selection, or leave the galaxy chart |

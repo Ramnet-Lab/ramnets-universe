@@ -43,7 +43,8 @@ export class CockpitFeed {
 		this.worldsN = - 1;
 		this.galaxyKey = '';
 		this.followed = 0;
-		this.flightQ = { speedC: NaN, radiusM: NaN, rHorizon: NaN, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false, status: 'STANDBY', target: null, targetDist: NaN, bearing: NaN, closing: NaN };
+		this.flightQ = { speedC: NaN, radiusM: NaN, rHorizon: NaN, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false, status: 'STANDBY', target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '' };
+		this.orbitKey = '';
 		this.navShip = { angle: 0, r: 12, heading: NaN };
 		this.navShipPx = [ NaN, NaN, NaN ];
 		this.navList = [];
@@ -154,6 +155,12 @@ export class CockpitFeed {
 		q.targetDist = this.dist;
 		q.bearing = transit ? NaN : this.bearing;
 		q.closing = this.closing;
+		// the orbit game: the autopilot's, a burn's or a success's line takes the target line's place
+		const ov = app.orbit && ! transit && ! app.world.isPrologue ? app.orbit.view : null;
+		const busy = ov && ( ov.autopilot || ov.message || ( ov.node && ov.node.inS < 30 ) );
+		q.orbitLine = busy ? ov.status : '';
+		q.orbitKind = ! busy ? '' : ov.message && ov.message.kind === 'success' ? 'success' : 'warn';
+		if ( ov && ov.autopilot && q.status === 'FLYING' ) q.status = 'AUTOPILOT';
 		screen.setFlight( q );
 
 	}
@@ -197,6 +204,7 @@ export class CockpitFeed {
 		if ( moved ) nav.setBodies( list );
 		nav.setPickable( ! this.transit && ! app.world.isPrologue && n > 0 );
 
+		this._orbit( nav );
 		nav.setCourse( app.course );
 		const b = this.target;
 		nav.setReadout( b || app.course ? [ formatDist( this.dist ), this.transit ? '' : formatBearing( this.bearing ) ].filter( Boolean ).join( ' ' ) : '', app.world.login || '' );
@@ -247,4 +255,41 @@ export class CockpitFeed {
 
 	}
 
+
+	// the orbit game's layer on the NAV plot ( src/flight/orbit/OrbitGame.js view ), passed on only when what it draws changed
+	_orbit( nav ) {
+
+		const app = this.app, o = app.orbit;
+		const v = o && ! this.transit && ! app.world.isPrologue ? o.view : null;
+		if ( ! v || ! ( v.path || v.active ) ) { if ( this.orbitKey !== '' ) { this.orbitKey = ''; nav.setOrbit( null ); } return; }
+		const r = ( x ) => Number.isFinite( x ) ? Math.round( x * 10 ) / 10 : 'x';
+		const ro = ( q ) => q ? `Pe ${ fmtR( q.rPeri ) }  Ap ${ fmtR( q.rApo ) }  e ${ q.ecc.toFixed( 2 ) }${ Number.isFinite( q.periodS ) ? '  T ' + fmtT( q.periodS ) : '' }${ q.fate === 'plunge' ? '  PLUNGE' : q.fate === 'escape' ? '  ESCAPE' : q.isco ? '  ISCO' : '' }` : '';
+		const q = this.orbitQ || ( this.orbitQ = {} );
+		q.active = v.active;
+		q.path = v.path; q.plan = v.plan; q.planAuto = v.planAuto;
+		q.readout = ro( v.orbit );
+		q.planReadout = v.plan ? ro( v.planOrbit ) : '';
+		q.warn = !! ( v.orbit && ( v.orbit.fate !== 'orbit' || v.orbit.isco ) ) || !! ( v.planOrbit && ( v.planOrbit.fate !== 'orbit' || v.planOrbit.isco ) );
+		q.apsides = v.orbit ? v.orbit.apsides.slice( 0, 2 ) : null;
+		q.target = v.target;
+		q.closest = v.closest;
+		q.node = v.node;
+		q.nodeDv = v.node && v.node.dv ? v.node.dv : null;
+		q.axis = [ 'prograde', 'normal', 'radial' ].indexOf( v.axis );
+		q.autopilot = v.autopilot ? v.autopilot.kind : null;
+		q.status = v.status ? v.status.toUpperCase() : '';
+		q.statusKind = v.message ? v.message.kind : '';
+		const t = v.target, c = v.closest, n = v.node;
+		const key = [ v.active, v.pathId, q.planAuto, q.status, q.statusKind, q.axis, q.autopilot, q.readout, q.planReadout,
+			t ? `${ t.name }:${ r( t.pos[ 0 ] ) }:${ r( t.pos[ 2 ] ) }` : '', c ? `${ r( c.dist ) }:${ Math.ceil( c.inS ) }:${ c.encounter }` : '',
+			n ? `${ n.dv ? n.dv.join( ',' ) : '' }:${ r( n.pos[ 0 ] ) }:${ r( n.pos[ 2 ] ) }:${ n.auto }` : '' ].join( '|' );
+		if ( key === this.orbitKey ) return;
+		this.orbitKey = key;
+		nav.setOrbit( q );
+
+	}
+
 }
+
+const fmtR = ( x ) => ! Number.isFinite( x ) ? 'inf' : x < 100 ? x.toFixed( 1 ) : x.toFixed( 0 );
+const fmtT = ( s ) => s < 60 ? `${ Math.round( s ) }s` : `${ Math.floor( s / 60 ) }m${ String( Math.round( s % 60 ) ).padStart( 2, '0' ) }s`;

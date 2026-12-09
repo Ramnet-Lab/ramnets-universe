@@ -31,7 +31,7 @@ export class FlightScreen extends Screen {
 
 		super( 616, 352 );
 		this.f = { speedC: NaN, radiusM: NaN, rHorizon: NaN, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false, status: 'STANDBY',
-			target: null, targetDist: NaN, bearing: NaN, closing: NaN };
+			target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '' };
 		this.key = '';
 
 	}
@@ -41,7 +41,7 @@ export class FlightScreen extends Screen {
 		Object.assign( this.f, f );
 		const v = this.f;
 		const key = [ formatSpeed( v.speedC ), formatRadius( v.radiusM ), formatRadius( v.rHorizon ), formatTide( v.tideGPerM ), v.hull, Number( v.spin ).toFixed( 2 ),
-			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ) ].join( '|' );
+			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind ].join( '|' );
 		if ( key === this.key ) return;
 		this.key = key;
 		this.dirty = true;
@@ -73,9 +73,17 @@ export class FlightScreen extends Screen {
 		ctx.fillStyle = val;
 		ctx.fillRect( 8, 61, 138 * Math.max( 0, Math.min( 1, f.proximity || 0 ) ), 3 );
 
-		// the target line
+		// the target line ( the orbit game's line instead while the autopilot flies, a burn is near or a goal was reached )
 		ctx.fillStyle = C.rule;
 		ctx.fillRect( 8, 68, 138, 0.5 );
+		if ( f.orbitLine ) {
+
+			ctx.font = font( 5.2 );
+			text( ctx, fit( ctx, f.orbitLine.toUpperCase(), 138 ), 8, 79, { size: 5.2, color: f.orbitKind === 'success' ? C.bright : C.amber } );
+			return;
+
+		}
+
 		const right = [ formatBearing( f.bearing ), formatClosing( f.closing ) ].filter( Boolean ).join( '  ' );
 		text( ctx, right, 146, 80, { size: 6.2, color: C.text, align: 'right' } );
 		ctx.font = font( 6.2 );

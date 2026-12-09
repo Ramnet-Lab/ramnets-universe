@@ -15,6 +15,8 @@ import { ShipCamera } from './ship/ShipCamera.js';
 import { ShipControl } from './ship/ShipControl.js';
 import { World } from './world/World.js';
 import { ShipFlight } from './flight/ShipFlight.js';
+import { OrbitGame } from './flight/orbit/OrbitGame.js';
+import { AutoSteer } from './flight/orbit/steer.js';
 import { setTideUniforms } from './ship/ShipMaterials.js';
 import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { MarsVoice } from './audio/MarsVoice.js';
@@ -278,6 +280,9 @@ export class App {
 		this.shipControl = new ShipControl( this.ship, this.input );
 		// relativistic flight model: owns the craft's position in ship modes ( ShipControl keeps the steering )
 		this.flight = new ShipFlight( { startWorld: [ 0, 4, 40 ], timeRate: TIME_RATE } );
+		// the orbit game: predicted orbit, target, maneuver node, autopilot transfer ( src/flight/orbit, its own worker )
+		this.orbit = new OrbitGame( { flight: this.flight, timeRate: TIME_RATE } );
+		this._autoSteer = new AutoSteer();
 		this.shipCamera = new ShipCamera( camera, this.ship );
 		// the first-person cockpit: its screens are drawn by src/cockpit/screens and uploaded when they repaint
 		this.galaxy = galaxy;
@@ -323,6 +328,7 @@ export class App {
 		await GPU.pipelinesReady();
 		window.__app = this;
 		window.__flight = this.flight;
+		window.__orbit = this.orbit;
 		window.__resetFlight = () => this.onReturn();
 		engine.start( ( dt ) => this._frame( dt ) );
 		if ( EMBED ) this._bindHost();
@@ -702,6 +708,7 @@ export class App {
 			case 'fly': this.setCourse( a.name ); break;
 			case 'open': if ( /^https?:\/\//i.test( a.url || '' ) ) window.open( a.url, '_blank', 'noopener' ); break;
 			case 'chart': this.ui.openChart(); break;
+			case 'orbit': this.orbit.action( a ); break;
 
 		}
 
@@ -1477,6 +1484,7 @@ export class App {
 		this._centre = null; // a centring turn or a fly-to glide in progress would pull the reset view away
 		this._fly = null;
 		this.flight.respawn();
+		this.orbit.reset(); // maneuver nodes and the autopilot go with the old orbit
 		this.ship.velocity.set( 0, 0, 0 );
 		this.ship.position.set( 0, 4, 40 );
 		this.ship.lookAt( new Vector3( 0, 0, 0 ) );
@@ -1823,7 +1831,9 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
+		this._orbitFrame( dt, shipMode, walking );
 		this.shipControl.update( dt, shipMode && ! walking );
+		this._orbitSteer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
 		this._prologueStep( dt );
@@ -2127,6 +2137,36 @@ export class App {
 
 	}
 
+	// the orbit game ( src/flight/orbit/OrbitGame.js ): keys, the target from the selection, predictions, the autopilot. Live only in a
+	// ship view in the pilot seat while flying; never during the opening, a jump or on foot in the cabin ( the autopilot lets go there ).
+	// The autopilot's turn is _orbitSteer's, its throttle goes to _flightStep.
+	_orbitFrame( dt, shipMode, walking ) {
+
+		const o = this.orbit;
+		const reason = this._prologue || this.world.isPrologue ? 'the opening' : this._travel ? 'a jump' : walking ? 'out of the pilot seat' : ! shipMode ? 'the explore view' : null;
+		_tmp.set( 0, 0, - 1 ).applyQuaternion( this.ship.quaternion ).toArray( this._noseA || ( this._noseA = [ 0, 0, - 1 ] ) );
+		const ctx = this._orbitCtx || ( this._orbitCtx = { input: this.input, nameOf: ( i ) => this._bodyName( this.world.bodies[ i ] ) } );
+		ctx.active = ! reason; // the keys themselves are off while typing or with the chart up ( Input.enabled )
+		ctx.reason = reason;
+		ctx.timeM = this.timeM;
+		ctx.spin = K.cpuParams.spin;
+		ctx.nose = this._noseA;
+		ctx.world = this.world;
+		ctx.selected = this._prologue || this._travel ? - 1 : this.selected;
+		o.update( dt, ctx );
+
+	}
+
+	// after ShipControl: the autopilot turns the nose to its aim and lights the plume while it burns
+	_orbitSteer( dt ) {
+
+		const c = this.orbit.command;
+		if ( ! c ) { this._autoSteer.reset(); return; }
+		if ( c.aim ) { this._centre = null; this._autoSteer.update( this.ship.quaternion, c.aim, dt ); } // a selection's centring turn would fight it
+		if ( c.throttle > 0 ) this.ship.update( 0, { throttle: Math.max( this.ship.throttle, c.throttle ) } );
+
+	}
+
 	// ship modes: throttle and afterburner from the keys ( W / S / Shift, or the forced test command ), flight step,
 	// the craft is drawn where the flight model puts it ( outgoing chart, world axes )
 	_flightStep( dt ) {
@@ -2139,6 +2179,8 @@ export class App {
 		const onFoot = this.mode === 'cockpit' && this.cockpit && this.cockpit.walking; // walking keys never fire the engines
 		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ); // S: reverse thrust
 		ctl.afterburner = ! onFoot && ( inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) );
+		const ap = this.orbit.command; // the orbit autopilot flies: its throttle, along the nose it turns ( any flight key cancels it first )
+		if ( ap && ! forced ) { ctl.throttle = ap.throttle; ctl.afterburner = ap.afterburner && ap.throttle > 0; }
 		f.update( dt, ctl );
 		ship.position.set( f.positionOut[ 0 ], f.positionOut[ 1 ], f.positionOut[ 2 ] );
 

@@ -423,6 +423,15 @@ export class Cockpit {
 
 		}
 
+		// the NAV plot's part in view ( a zoomed screen wider than the view shows a slice of it ): its labels stay inside
+		const nq = this.quads.nav;
+		if ( nq && this.zoomName === 'nav' && this.zoomDir > 0 && this.zoomPanMax > 0 ) {
+
+			const half = ( nq.w / 2 - this.zoomPanMax ) / nq.w, mid = 0.5 + this.zoomPan / nq.w;
+			this.screens.nav.setView( mid - half, mid + half );
+
+		} else this.screens.nav.setView( 0, 1 );
+
 		this._updateHead( dt );
 		this._marsIdle( dt );
 		if ( this.cueLit ) {
