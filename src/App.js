@@ -82,6 +82,14 @@ const REVEAL_FRAMES = 3, REVEAL_MAX_MS = 6000;
 const HOME = 'Ramnet-Lab';
 // a GitHub username: 1 to 39 letters, digits and single inner hyphens
 const GH_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+// the throttle: W / S thrust at this level, not full. [ / ] step it through THROTTLE_LEVELS ( a click on the FLIGHT screen's bar sets it ),
+// Caps Lock on gives a tenth of it for fine burns, Shift is the afterburner at full. A tap of W or S fires for at least PULSE_S.
+// Kept for the visit in sessionStorage. Full thrust is 0.5 c per second ( ShipFlight THRUST x TIME_RATE ) against an orbital speed near
+// 0.16 c, so the default is 10 %: a one second burn changes the orbit by 0.05 c, a Caps Lock tap by a few thousandths
+export const THROTTLE_LEVELS = [ 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1 ];
+export const THROTTLE_DEFAULT = 0.1, THROTTLE_FINE = 0.1;
+const THROTTLE_KEY = 'ru.throttle';
+const PULSE_S = 0.15;
 const VIEW_KEYS = [ [ 'Digit1', 'cockpit' ], [ 'Numpad1', 'cockpit' ], [ 'Digit2', 'chase' ], [ 'Numpad2', 'chase' ], [ 'Digit3', 'explore' ], [ 'Numpad3', 'explore' ] ];
 const TRAVEL_DIVE = 1.6, TRAVEL_THROAT = 0.3, TRAVEL_EMERGE = 1.6, TRAVEL_ABORT = 0.6; // s: about 3.5 s in all
 const TRAVEL_FOV = 0.45; // the field of view at the throat, as a fraction of the mode's own
@@ -181,6 +189,9 @@ export class App {
 		this._fwdA = [ 0, 0, 0 ];
 		this._upA = [ 0, 0, 0 ];
 		this._flightCtl = { forward: this._fwdA, up: this._upA, throttle: 0, afterburner: false };
+		this.throttleLevel = loadThrottle();
+		this.thrustCmd = { throttle: 0, afterburner: false, level: this.throttleLevel, fine: false }; // _throttleFrame's, for the engine and the plume
+		this._pulseW = 0; this._pulseS = 0;
 		this._shipS = { speedC: 0, radiusM: 0, rHorizon: 0, rPhoton: 0, rIsco: 0, thrust: 0, shipClock: 0, outsideClock: 0, warn: 'none', nearest: null, bearingDeg: 0, course: null, tide: null, fpm: null, cockpit: false };
 		this._nearest = { name: '', dist: 0 };
 		this._fpm = { x: 0, y: 0 };
@@ -488,7 +499,7 @@ export class App {
 		const r = shipMode ? f.radiusM : this.camera.position.length();
 		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - f.rHorizon ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
-		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.input.down( 'KeyS' ) ? 0.55 : 0 ) );
+		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
 		st.inside = shipMode && !! t && t.phase !== 'outside';
 		a.update( st );
@@ -709,6 +720,7 @@ export class App {
 			case 'open': if ( /^https?:\/\//i.test( a.url || '' ) ) window.open( a.url, '_blank', 'noopener' ); break;
 			case 'chart': this.ui.openChart(); break;
 			case 'orbit': this.orbit.action( a ); break;
+			case 'throttle': this.setThrottle( a.level ); break;
 
 		}
 
@@ -1578,7 +1590,9 @@ export class App {
 		canvas.addEventListener( 'wheel', ( e ) => {
 
 			const c = ck();
-			if ( c && c.wheel( e.clientX, e.clientY, e.deltaY, window.innerWidth, window.innerHeight ) ) e.preventDefault();
+			// px: lines ( a Firefox mouse wheel ) and pages turned to css px, so the NAV zoom feels the same on a wheel and a trackpad
+			const px = e.deltaY * ( e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1 );
+			if ( c && c.wheel( e.clientX, e.clientY, e.deltaY, window.innerWidth, window.innerHeight, { px, pinch: e.ctrlKey } ) ) e.preventDefault();
 
 		}, { passive: false } );
 		window.addEventListener( 'keydown', ( e ) => {
@@ -1832,6 +1846,8 @@ export class App {
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		this._orbitFrame( dt, shipMode, walking );
+		this._throttleFrame( dt, shipMode, walking );
+		this.shipControl.cmd = this.thrustCmd;
 		this.shipControl.update( dt, shipMode && ! walking );
 		this._orbitSteer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
@@ -2081,7 +2097,7 @@ export class App {
 		this._prevShipPos.copy( pos );
 		this._hasPrevShip = true;
 
-		const target = this.input.down( 'KeyW' ) || this.input.down( 'KeyS' ) || ( this.shipControl.forced && this.shipControl.forced.throttle > 0 ) ? ( this.shipControl.forced ? this.shipControl.forced.throttle : 1 ) : 0;
+		const target = this.shipControl.forced ? Math.max( 0, this.shipControl.forced.throttle ) : Math.abs( this.thrustCmd.throttle );
 		this._thrust += ( target - this._thrust ) * ( 1 - Math.exp( - dt * 5 ) );
 
 		// bearing of the hole relative to the nose, in the craft's horizontal plane ( degrees, right positive )
@@ -2157,6 +2173,35 @@ export class App {
 
 	}
 
+	// W / S at the set throttle ( THROTTLE_LEVELS ), [ / ] step it, Caps Lock a tenth of it, Shift the afterburner at full; a tap fires a
+	// PULSE_S pulse. Only in the pilot seat of a ship view ( never on foot, in the opening or a jump ). The autopilot's own throttle wins
+	// in _flightStep while it flies ( a flight key cancels it first, OrbitGame._keys )
+	_throttleFrame( dt, shipMode, walking ) {
+
+		const inp = this.input, c = this.thrustCmd;
+		const live = shipMode && ! walking && ! this._travel && ! this._prologue;
+		if ( live && inp.hit( 'BracketRight' ) ) this.setThrottle( stepThrottle( this.throttleLevel, 1 ) );
+		if ( live && inp.hit( 'BracketLeft' ) ) this.setThrottle( stepThrottle( this.throttleLevel, - 1 ) );
+		this._pulseW = inp.hit( 'KeyW' ) ? PULSE_S : Math.max( 0, this._pulseW - dt );
+		this._pulseS = inp.hit( 'KeyS' ) ? PULSE_S : Math.max( 0, this._pulseS - dt );
+		const fwd = inp.down( 'KeyW' ) || this._pulseW > 0, rev = inp.down( 'KeyS' ) || this._pulseS > 0;
+		const boost = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
+		c.fine = !! inp.caps && ! boost;
+		c.level = boost ? 1 : this.throttleLevel * ( c.fine ? THROTTLE_FINE : 1 );
+		c.throttle = live ? ( ( fwd ? 1 : 0 ) - ( rev ? 1 : 0 ) ) * c.level : 0;
+		c.afterburner = live && boost;
+
+	}
+
+	// the throttle setting ( 0.01 .. 1 ), kept for the visit
+	setThrottle( v ) {
+
+		if ( ! Number.isFinite( v ) ) return;
+		this.throttleLevel = Math.min( 1, Math.max( 0.01, Math.round( v * 100 ) / 100 ) );
+		try { sessionStorage.setItem( THROTTLE_KEY, String( this.throttleLevel ) ); } catch { /* storage off: this visit's value only */ }
+
+	}
+
 	// after ShipControl: the autopilot turns the nose to its aim and lights the plume while it burns
 	_orbitSteer( dt ) {
 
@@ -2171,14 +2216,14 @@ export class App {
 	// the craft is drawn where the flight model puts it ( outgoing chart, world axes )
 	_flightStep( dt ) {
 
-		const f = this.flight, ship = this.ship, inp = this.input;
+		const f = this.flight, ship = this.ship;
 		_tmp.set( 0, 0, - 1 ).applyQuaternion( ship.quaternion ).toArray( this._fwdA );
 		_tmp.set( 0, 1, 0 ).applyQuaternion( ship.quaternion ).toArray( this._upA );
 		const forced = this.shipControl.forced;
 		const ctl = this._flightCtl;
 		const onFoot = this.mode === 'cockpit' && this.cockpit && this.cockpit.walking; // walking keys never fire the engines
-		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ); // S: reverse thrust
-		ctl.afterburner = ! onFoot && ( inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) );
+		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : this.thrustCmd.throttle; // the set level; S: reverse thrust
+		ctl.afterburner = ! onFoot && this.thrustCmd.afterburner;
 		const ap = this.orbit.command; // the orbit autopilot flies: its throttle, along the nose it turns ( any flight key cancels it first )
 		if ( ap && ! forced ) { ctl.throttle = ap.throttle; ctl.afterburner = ap.afterburner && ap.throttle > 0; }
 		f.update( dt, ctl );
@@ -2311,5 +2356,21 @@ export class App {
 		this._winStart = now;
 
 	}
+
+}
+
+function loadThrottle() {
+
+	try { const v = Number( sessionStorage.getItem( THROTTLE_KEY ) ); return v > 0 && v <= 1 ? v : THROTTLE_DEFAULT; } catch { return THROTTLE_DEFAULT; }
+
+}
+
+// the next level up ( dir 1 ) or down from v
+export function stepThrottle( v, dir ) {
+
+	const L = THROTTLE_LEVELS;
+	if ( dir > 0 ) return L.find( ( x ) => x > v + 1e-6 ) ?? L[ L.length - 1 ];
+	for ( let i = L.length - 1; i >= 0; i -- ) if ( L[ i ] < v - 1e-6 ) return L[ i ];
+	return L[ 0 ];
 
 }

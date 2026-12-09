@@ -23,6 +23,7 @@ export class ShipControl {
 		this.omega = new Vector3(); // local angular rate (rad/s): x pitch, y yaw, z roll
 		this.rcs = new Vector3();
 		this.forced = null; // tests: { throttle, rcs: [ x, y, z ] }
+		this.cmd = null; // the App's throttle ( App._throttleFrame: { throttle -1..1 at the set level, afterburner } ); null: W / S / Shift at full
 		this.mouseSteer = true; // false: the mouse does not steer (the cockpit moves the pilot's head with it); keys still work
 		this._tgt = new Vector3();
 		this._lookX = 0; // pending mouse angle (rad) not yet turned
@@ -39,9 +40,9 @@ export class ShipControl {
 
 			const look = inp.consumeLook();
 			if ( ! this.mouseSteer ) { look.x = 0; look.y = 0; this._lookX = this._lookY = 0; }
-			cmd = ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 );
+			cmd = this.cmd ? this.cmd.throttle : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 );
 			roll = ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 );
-			fast = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) ? 2 : 1;
+			fast = ( this.cmd ? this.cmd.afterburner : inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) ) ? 2 : 1;
 			// the mouse delivers an angle per frame, not a rate. Pending angle is spent through an exponential low-pass ( 1 - exp( - dt k ) ):
 			// the same total angle at any frame time, and a jittery frame does not jerk the turn
 			const a = 1 - Math.exp( - dt * LOOK_K );
@@ -77,7 +78,8 @@ export class ShipControl {
 		_f.set( 0, 0, - 1 ).applyQuaternion( s.quaternion );
 		s.velocity.addScaledVector( _f, ( this.forced ? 0 : cmd ) * ACCEL * fast * dt );
 		s.position.addScaledVector( s.velocity, dt );
-		const throttle = this.forced ? this.forced.throttle : Math.max( cmd, 0 ) * ( fast > 1 ? 1 : 0.55 );
+		// the plume: full with the afterburner, else 0.55 at full throttle down to a glow at a low setting
+		const throttle = this.forced ? this.forced.throttle : cmd > 0 ? ( fast > 1 ? 1 : 0.15 + 0.4 * cmd ) : 0;
 		s.update( dt, { throttle: s.throttle + ( throttle - s.throttle ) * ( 1 - Math.exp( - dt * 5 ) ), rcs: this.rcs } );
 
 	}

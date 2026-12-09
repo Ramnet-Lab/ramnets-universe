@@ -161,6 +161,10 @@ export class CockpitFeed {
 		q.orbitLine = busy ? ov.status : '';
 		q.orbitKind = ! busy ? '' : ov.message && ov.message.kind === 'success' ? 'success' : 'warn';
 		if ( ov && ov.autopilot && q.status === 'FLYING' ) q.status = 'AUTOPILOT';
+		const tc = app.thrustCmd;
+		q.throttle = transit || ! tc ? NaN : app.throttleLevel;
+		q.fine = !! ( tc && tc.fine );
+		q.firing = !! ( tc && tc.throttle !== 0 ) || !! ( ov && ov.autopilot && app.orbit.command && app.orbit.command.throttle > 0 );
 		screen.setFlight( q );
 
 	}
@@ -171,7 +175,7 @@ export class CockpitFeed {
 		ns.angle = Math.atan2( p.z, p.x );
 		ns.r = Math.hypot( p.x, p.z );
 		ns.heading = Math.atan2( _fwd.z, _fwd.x );
-		const rho = plotRadius( ns.r ) * NAV_S;
+		const rho = plotRadius( ns.r, nav.rOut ) * NAV_S;
 		const sx = NAV_CX * NAV_S + rho * Math.cos( ns.angle ), sy = NAV_CY * NAV_S + rho * NAV_SQ * Math.sin( ns.angle );
 		const px = this.navShipPx;
 		if ( ! ( Math.hypot( sx - px[ 0 ], sy - px[ 1 ] ) <= NAV_PX ) || ! ( Math.abs( ns.heading - px[ 2 ] ) < 0.05 ) ) { // NaN counts as moved
@@ -193,7 +197,7 @@ export class CockpitFeed {
 			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.index = i; e.sub = app._popSub( b ); moved = true; }
 			e.angle = Math.atan2( b.position.z, b.position.x );
 			e.r = Math.hypot( b.position.x, b.position.z );
-			const rb = plotRadius( e.r ) * NAV_S;
+			const rb = plotRadius( e.r, nav.rOut ) * NAV_S;
 			const x = NAV_CX * NAV_S + rb * Math.cos( e.angle ), y = NAV_CY * NAV_S + rb * NAV_SQ * Math.sin( e.angle );
 			if ( ! ( Math.hypot( x - ( pos[ n * 2 ] ?? NaN ), y - ( pos[ n * 2 + 1 ] ?? NaN ) ) <= NAV_PX ) ) { pos[ n * 2 ] = x; pos[ n * 2 + 1 ] = y; moved = true; }
 			n ++;

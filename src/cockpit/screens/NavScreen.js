@@ -5,14 +5,31 @@ const CX = 127, CY = 42;
 const SQ = 22 / 96;
 const MIN_R = 10, MOUSE_R = 12, TOUCH_R = 22; // pick radius: canvas px at least, else css px for a mouse and a finger
 
-// Plot radius in screen units from a radius in M: log scale, 2 M at 12, 40 M at 96.
-export const plotRadius = ( r ) => Math.max( 12, Math.min( 100, 12 + 84 * Math.log( Math.max( r, 0.01 ) / 2 ) / Math.log( 20 ) ) );
+// Plot radius in screen units from a radius in M: log scale, rOut / 20 at 12 and rOut at 96 ( the outer ring ); 2 M and 40 M at the
+// default scale. The wheel over the screen changes rOut ( zoomWheel ), FIT frames the predicted path and the target ( fit )
+export const R_OUT = 40, R_OUT_MIN = 6, R_OUT_MAX = 20000;
+export const plotRadius = ( r, rOut = R_OUT ) => Math.max( 12, Math.min( 100, 12 + 84 * Math.log( Math.max( r, 1e-3 ) * 20 / rOut ) / Math.log( 20 ) ) );
+const WHEEL_K = 0.0015, PINCH_K = 0.01; // log scale per px of wheel; a trackpad pinch ( ctrlKey wheel ) sends small deltas
+const ZOOM_RATE = 14; // 1/s: the scale eases to its target
+const DBL_MS = 400;
+const OUT_K = 1.15; // past rOut * OUT_K a point would sit past the plot's edge: paths break there, the orbit game's marks are not
+// drawn, and planets and the craft stay pinned to the edge ( dimmed, still pickable: which way they are )
+const hyp = ( p ) => Math.hypot( p[ 0 ], p[ 2 ] );
 
 // a world point ( x, z: the disk plane; height is not drawn ) on the plot, like the markers
-const proj = ( x, z ) => {
+const proj = ( x, z, rOut ) => {
 
-	const rho = plotRadius( Math.hypot( x, z ) ), a = Math.atan2( z, x );
+	const rho = plotRadius( Math.hypot( x, z ), rOut ), a = Math.atan2( z, x );
 	return [ CX + rho * Math.cos( a ), CY + rho * SQ * Math.sin( a ) ];
+
+};
+
+// the round radius ( 1, 2, 5 x 10^k M ) for the labelled scale ring: the largest that sits well inside the outer ring
+const niceRadius = ( rOut ) => {
+
+	let best = 1;
+	for ( let k = - 1; k < 6; k ++ ) for ( const m of [ 1, 2, 5 ] ) { const v = m * 10 ** k; if ( plotRadius( v, rOut ) <= 84 ) best = v; }
+	return best;
 
 };
 
@@ -22,6 +39,7 @@ const ACTIONS = [ { op: 'transfer', label: 'XFER', key: 'T' }, { op: 'node', lab
 const HANDLES = [ 'P', 'N', 'R' ]; // prograde, normal, radial: [ - ][ P+.020 ][ + ], the middle picks the handle
 const buttons = [];
 ACTIONS.forEach( ( a, i ) => buttons.push( { ...a, x: 3, y: 18 + i * 10, w: BTN_W, h: BTN_H } ) );
+const FIT_BTN = { op: 'fit', label: 'FIT', key: '', x: 228, y: 48, w: 25, h: BTN_H }; // always there: frames the path ( zoom, not the game )
 HANDLES.forEach( ( l, i ) => {
 
 	buttons.push( { op: 'adj', axis: i, sign: - 1, label: '-', x: 228, y: 18 + i * 10, w: 5, h: BTN_H } );
@@ -33,9 +51,9 @@ const fmtS = ( s ) => ! Number.isFinite( s ) ? '--' : s < 60 ? `${ Math.max( 0, 
 const fmtR = ( r ) => ! Number.isFinite( r ) ? 'inf' : r < 100 ? r.toFixed( 1 ) : r.toFixed( 0 );
 const fmtV = ( v ) => `${ v >= 0 ? '+' : '-' }${ Math.abs( v ).toFixed( 3 ).replace( /^0/, '' ) }`;
 
-const place = ( b ) => {
+const place = ( b, rOut ) => {
 
-	const rho = plotRadius( b.r );
+	const rho = plotRadius( b.r, rOut );
 	return [ CX + rho * Math.cos( b.angle ), CY + rho * SQ * Math.sin( b.angle ) ];
 
 };
@@ -56,6 +74,57 @@ export class NavScreen extends Screen {
 		this.orbit = null; // the orbit game's layer ( setOrbit ), or null
 		this.hoverBtn = null;
 		this.view = [ 0, 1 ]; // the u range in view ( a zoomed screen on a phone shows part of it ): labels stay inside
+		this.rOut = R_OUT; // the plot's scale: the radius on the outer ring ( M ), easing to rOutT
+		this.rOutT = R_OUT;
+		this._lastClick = - 1e9;
+
+	}
+
+	// the wheel or a two-finger scroll over the screen ( dy in css px, positive: away from the user, zooms out ); pinch: a trackpad pinch
+	zoomWheel( dy, pinch = false ) {
+
+		const k = Math.max( - 0.6, Math.min( 0.6, dy * ( pinch ? PINCH_K : WHEEL_K ) ) );
+		this.setScale( this.rOutT * Math.exp( k ) );
+
+	}
+
+	setScale( rOut, now = false ) {
+
+		this.rOutT = Math.min( R_OUT_MAX, Math.max( R_OUT_MIN, rOut ) );
+		if ( now ) this._applyScale( this.rOutT );
+
+	}
+
+	// the scale that frames the predicted path ( and the plan ), the target and its orbit, the craft and the planets ( a little margin )
+	fit( now = false ) {
+
+		let m = 0;
+		const pts = ( P ) => { if ( P ) for ( let i = 0; i < P.length; i += 3 ) { const r = Math.hypot( P[ i ], P[ i + 2 ] ); if ( Number.isFinite( r ) && r > m ) m = r; } };
+		const O = this.orbit;
+		if ( O ) { pts( O.path ); pts( O.plan ); if ( O.target ) { pts( O.target.orbit ); pts( O.target.pos ); } }
+		if ( this.ship && Number.isFinite( this.ship.r ) ) m = Math.max( m, this.ship.r );
+		if ( ! O || ! O.path ) for ( const b of this.bodies ) if ( Number.isFinite( b.r ) ) m = Math.max( m, b.r );
+		this.setScale( m > 0 ? m * 1.08 : R_OUT, now );
+
+	}
+
+	update( dt ) {
+
+		if ( this.rOut === this.rOutT ) return;
+		const a = Math.log( this.rOut ), b = Math.log( this.rOutT );
+		const r = Math.abs( b - a ) < 0.002 ? this.rOutT : Math.exp( a + ( b - a ) * ( 1 - Math.exp( - Math.min( 0.1, dt ) * ZOOM_RATE ) ) );
+		this._applyScale( r );
+
+	}
+
+	_applyScale( r ) {
+
+		if ( r === this.rOut ) return;
+		this.rOut = r;
+		this._path = projectPath( this._pathSrc, r );
+		this._plan = projectPath( this._planSrc, r );
+		this._tgt = projectPath( this._tgtSrc, r );
+		this.dirty = true;
 
 	}
 
@@ -65,9 +134,9 @@ export class NavScreen extends Screen {
 	setOrbit( o ) {
 
 		this.orbit = o;
-		if ( o && o.path !== this._pathSrc ) { this._pathSrc = o.path; this._path = projectPath( o.path ); }
-		if ( o && o.plan !== this._planSrc ) { this._planSrc = o.plan; this._plan = projectPath( o.plan ); }
-		if ( o && o.target && o.target.orbit !== this._tgtSrc ) { this._tgtSrc = o.target.orbit; this._tgt = projectPath( o.target.orbit ); }
+		if ( o && o.path !== this._pathSrc ) { this._pathSrc = o.path; this._path = projectPath( o.path, this.rOut ); }
+		if ( o && o.plan !== this._planSrc ) { this._planSrc = o.plan; this._plan = projectPath( o.plan, this.rOut ); }
+		if ( o && o.target && o.target.orbit !== this._tgtSrc ) { this._tgtSrc = o.target.orbit; this._tgt = projectPath( o.target.orbit, this.rOut ); }
 		this.dirty = true;
 
 	}
@@ -82,9 +151,12 @@ export class NavScreen extends Screen {
 
 	_buttonAt( u, v ) {
 
-		if ( ! this.orbit || ! this.orbit.active || ! ( u >= 0 && u <= 1 && v >= 0 && v <= 1 ) ) return null;
+		if ( ! ( u >= 0 && u <= 1 && v >= 0 && v <= 1 ) ) return null;
 		const x = u * this.width / S, y = v * this.height / S;
-		return buttons.find( ( b ) => x >= b.x - 0.5 && x <= b.x + b.w + 0.5 && y >= b.y - 0.5 && y <= b.y + b.h + 0.5 ) || null;
+		const on = ( b ) => x >= b.x - 0.5 && x <= b.x + b.w + 0.5 && y >= b.y - 0.5 && y <= b.y + b.h + 0.5;
+		if ( on( FIT_BTN ) ) return FIT_BTN;
+		if ( ! this.orbit || ! this.orbit.active ) return null;
+		return buttons.find( on ) || null;
 
 	}
 
@@ -128,7 +200,7 @@ export class NavScreen extends Screen {
 		for ( const b of this.bodies ) {
 
 			if ( ! b.name ) continue;
-			const [ bx, by ] = place( b );
+			const [ bx, by ] = place( b, this.rOut );
 			const dx = bx * S - x, dy = by * S - y, d = dx * dx + dy * dy;
 			if ( d <= bd ) { bd = d; best = b; }
 
@@ -143,7 +215,7 @@ export class NavScreen extends Screen {
 
 		const b = this.bodies.find( ( x ) => x.name === name );
 		if ( ! b ) return null;
-		const [ x, y ] = place( b );
+		const [ x, y ] = place( b, this.rOut );
 		return { u: x * S / this.width, v: y * S / this.height };
 
 	}
@@ -179,11 +251,17 @@ export class NavScreen extends Screen {
 
 		// the orbit game's buttons, then the markers, then ( zoomed ) a click on the predicted path places the node there
 		const btn = this._buttonAt( u, v );
+		if ( btn === FIT_BTN ) { this.fit(); return { type: 'navFit', zoom: ! pick.zoomed }; }
 		if ( btn ) return { type: 'orbit', op: btn.op, axis: btn.axis, sign: btn.sign, zoom: ! pick.zoomed };
 		const b = this.bodyAt( u, v, pick );
-		if ( b ) { this.setSelected( b.name ); return { type: 'select', name: b.name, zoom: ! pick.zoomed }; }
+		if ( b ) { this._lastClick = - 1e9; this.setSelected( b.name ); return { type: 'select', name: b.name, zoom: ! pick.zoomed }; }
 		const pi = pick.zoomed ? this.pathAt( u, v, pick ) : - 1;
-		if ( pi >= 0 ) return { type: 'orbit', op: 'nodeAt', index: pi };
+		if ( pi >= 0 ) { this._lastClick = - 1e9; return { type: 'orbit', op: 'nodeAt', index: pi }; }
+		// a double click on the plot's empty space frames the path ( as FIT )
+		const t = pick.now ?? ( typeof performance !== 'undefined' ? performance.now() : 0 );
+		const dbl = this.onPlot( u, v ) && t - this._lastClick < DBL_MS;
+		this._lastClick = this.onPlot( u, v ) && ! dbl ? t : - 1e9;
+		if ( dbl ) { this.fit(); return { type: 'navFit', zoom: ! pick.zoomed }; }
 		if ( pick.zoomed && this.pickable && ! pick.touch && this.selected && this.onPlot( u, v ) ) return { type: 'select', name: null };
 		return null;
 
@@ -240,18 +318,29 @@ export class NavScreen extends Screen {
 		text( ctx, 'NAV', 8, 12, { size: 6, color: C.dim, ls: 1 } );
 		if ( this.system ) { ctx.font = font( 5.5 ); text( ctx, fit( ctx, this.system.toUpperCase() + ' SYSTEM', 90 ), 246, 12, { size: 5.5, color: C.dim, align: 'right', ls: 0.6 } ); }
 
+		// the outer ring frames the scale; the inner ring and the amber disk ring keep their radii in M ( 13.6 M and 3 M ) as it changes
+		const ro = this.rOut;
 		ctx.save();
 		ctx.translate( CX, CY );
 		ctx.lineWidth = 1;
 		ctx.strokeStyle = C.rule;
 		ctx.beginPath(); ctx.ellipse( 0, 0, 96, 22, 0, 0, Math.PI * 2 ); ctx.stroke();
+		const ri = plotRadius( 13.6, ro ), rd = plotRadius( 3, ro );
 		ctx.strokeStyle = C.ring;
-		ctx.beginPath(); ctx.ellipse( 0, 0, 66, 15, 0, 0, Math.PI * 2 ); ctx.stroke();
+		if ( ri > 12.5 && ri < 95 ) { ctx.beginPath(); ctx.ellipse( 0, 0, ri, ri * SQ, 0, 0, Math.PI * 2 ); ctx.stroke(); }
 		ctx.globalAlpha = 0.7;
 		ctx.strokeStyle = C.amber;
-		ctx.beginPath(); ctx.ellipse( 0, 0, 24, 4, 0, 0, Math.PI * 2 ); ctx.stroke();
+		if ( rd > 12.5 && rd < 95 ) { ctx.beginPath(); ctx.ellipse( 0, 0, rd, rd * SQ * 0.75, 0, 0, Math.PI * 2 ); ctx.stroke(); }
 		ctx.globalAlpha = 1;
+		// the scale: a dashed ring at a round radius, labelled at its top
+		const nr = niceRadius( ro ), rn = plotRadius( nr, ro );
+		ctx.strokeStyle = C.rule;
+		ctx.lineWidth = 0.5;
+		ctx.setLineDash( [ 1, 2 ] );
+		ctx.beginPath(); ctx.ellipse( 0, 0, rn, rn * SQ, 0, 0, Math.PI * 2 ); ctx.stroke();
+		ctx.setLineDash( [] );
 		ctx.restore();
+		text( ctx, `${ nr >= 1000 ? nr / 1000 + 'k' : nr } M`, CX + rn * 0.71, CY - rn * SQ * 0.71 - 1, { size: 3.8, color: C.dim, align: 'center' } );
 
 		// the hole: black disk with a faint cyan rim
 		ctx.fillStyle = '#000';
@@ -269,13 +358,16 @@ export class NavScreen extends Screen {
 		let target = null, sel = null;
 		for ( const b of this.bodies ) {
 
-			const [ x, y ] = place( b );
+			const [ x, y ] = place( b, ro );
+			ctx.globalAlpha = b.r > ro * OUT_K ? 0.45 : 1;
 			if ( this.course && b.name && b.name === this.course ) target = [ x, y ];
 			if ( this.selected && b.name && b.name === this.selected ) sel = [ x, y ];
 			ctx.fillStyle = b.fork ? C.ring : C.dim;
 			ctx.beginPath(); ctx.arc( x, y, 2, 0, Math.PI * 2 ); ctx.fill();
 
 		}
+
+		ctx.globalAlpha = 1;
 
 		const brackets = () => {
 
@@ -299,7 +391,7 @@ export class NavScreen extends Screen {
 		const lb = hb || ( this.selected && this.bodies.find( ( b ) => b.name === this.selected ) ) || null;
 		if ( hb ) {
 
-			const [ x, y ] = place( hb );
+			const [ x, y ] = place( hb, ro );
 			ctx.strokeStyle = C.bright;
 			ctx.lineWidth = 0.8;
 			ctx.beginPath(); ctx.arc( x, y, 5.5, 0, Math.PI * 2 ); ctx.stroke();
@@ -310,7 +402,7 @@ export class NavScreen extends Screen {
 
 		if ( lb ) {
 
-			const [ x, y ] = place( lb );
+			const [ x, y ] = place( lb, ro );
 			// right of the marker unless it would run off the screen's part in view ( a zoomed phone shows a slice ): then left of it
 			const vx0 = this.view[ 0 ] * this.width / S + 4, vx1 = this.view[ 1 ] * this.width / S - 4;
 			ctx.font = font( 5.5 );
@@ -338,7 +430,7 @@ export class NavScreen extends Screen {
 
 		}
 
-		const ship = this.ship ? place( this.ship ) : null;
+		const ship = this.ship ? place( this.ship, ro ) : null;
 		if ( ship ) {
 
 			// the craft, with a short tick along its heading ( the nose projected on the disk plane, squashed like the plot )
@@ -378,6 +470,15 @@ export class NavScreen extends Screen {
 
 		}
 
+		// FIT: always there ( the plot's own zoom, not the orbit game's )
+		const fb = FIT_BTN;
+		ctx.fillStyle = this.hoverBtn === fb ? C.btnHover : C.btnBg;
+		ctx.fillRect( fb.x, fb.y, fb.w, fb.h );
+		ctx.strokeStyle = C.btnBorder;
+		ctx.lineWidth = 0.5;
+		ctx.strokeRect( fb.x + 0.25, fb.y + 0.25, fb.w - 0.5, fb.h - 0.5 );
+		text( ctx, fb.label, fb.x + fb.w / 2, fb.y + 5.6, { size: 4.2, color: C.text, align: 'center' } );
+
 		ctx.font = font( 6 );
 		const rw = this.readout ? ctx.measureText( this.readout ).width + 8 : 0;
 		if ( this.readout ) text( ctx, this.readout, 246, 68, { size: 6, color: C.text, align: 'right' } );
@@ -404,8 +505,8 @@ export class NavScreen extends Screen {
 			ctx.lineJoin = 'round';
 			if ( dash ) ctx.setLineDash( dash );
 			ctx.beginPath();
-			ctx.moveTo( P[ 0 ], P[ 1 ] );
-			for ( let i = 2; i < P.length; i += 2 ) ctx.lineTo( P[ i ], P[ i + 1 ] );
+			let pen = false; // NaN: a point past the plot's edge, the line breaks there
+			for ( let i = 0; i < P.length; i += 2 ) { if ( P[ i ] !== P[ i ] ) { pen = false; continue; } if ( pen ) ctx.lineTo( P[ i ], P[ i + 1 ] ); else ctx.moveTo( P[ i ], P[ i + 1 ] ); pen = true; }
 			ctx.stroke();
 			ctx.restore();
 
@@ -419,16 +520,17 @@ export class NavScreen extends Screen {
 		ctx.font = font( 3.8 );
 		for ( const a of O.apsides || [] ) {
 
-			const [ x, y ] = proj( a.pos[ 0 ], a.pos[ 2 ] );
+			if ( hyp( a.pos ) > this.rOut * OUT_K ) continue;
+			const [ x, y ] = proj( a.pos[ 0 ], a.pos[ 2 ], this.rOut );
 			ctx.fillStyle = C.text;
 			ctx.beginPath(); ctx.arc( x, y, 1.1, 0, Math.PI * 2 ); ctx.fill();
 			text( ctx, a.kind === 'peri' ? 'Pe' : 'Ap', x, y - 2.2, { size: 3.8, color: C.dim, align: 'center' } );
 
 		}
 
-		if ( T ) {
+		if ( T && hyp( T.pos ) <= this.rOut * OUT_K ) {
 
-			const [ x, y ] = proj( T.pos[ 0 ], T.pos[ 2 ] );
+			const [ x, y ] = proj( T.pos[ 0 ], T.pos[ 2 ], this.rOut );
 			ctx.strokeStyle = C.amber;
 			ctx.lineWidth = 0.7;
 			ctx.beginPath(); ctx.arc( x, y, 3.6, 0, Math.PI * 2 ); ctx.stroke();
@@ -436,9 +538,9 @@ export class NavScreen extends Screen {
 		}
 
 		const c = O.closest;
-		if ( c ) {
+		if ( c && hyp( c.shipPos ) <= this.rOut * OUT_K && hyp( c.targetPos ) <= this.rOut * OUT_K ) {
 
-			const [ sx, sy ] = proj( c.shipPos[ 0 ], c.shipPos[ 2 ] ), [ tx, ty ] = proj( c.targetPos[ 0 ], c.targetPos[ 2 ] );
+			const [ sx, sy ] = proj( c.shipPos[ 0 ], c.shipPos[ 2 ], this.rOut ), [ tx, ty ] = proj( c.targetPos[ 0 ], c.targetPos[ 2 ], this.rOut );
 			const col = c.encounter ? C.bright : C.amber;
 			ctx.strokeStyle = col;
 			ctx.lineWidth = 0.6;
@@ -464,11 +566,11 @@ export class NavScreen extends Screen {
 		}
 
 		const n = O.node;
-		if ( n ) {
+		if ( n && hyp( n.pos ) <= this.rOut * OUT_K ) {
 
-			const [ x, y ] = proj( n.pos[ 0 ], n.pos[ 2 ] );
+			const [ x, y ] = proj( n.pos[ 0 ], n.pos[ 2 ], this.rOut );
 			const r = Math.hypot( n.pos[ 0 ], n.pos[ 2 ] );
-			const [ dx, dy ] = proj( n.pos[ 0 ] + n.dir[ 0 ] * r * 0.25, n.pos[ 2 ] + n.dir[ 2 ] * r * 0.25 );
+			const [ dx, dy ] = proj( n.pos[ 0 ] + n.dir[ 0 ] * r * 0.25, n.pos[ 2 ] + n.dir[ 2 ] * r * 0.25, this.rOut );
 			const col = n.auto ? C.amber : C.bright;
 			ctx.strokeStyle = col;
 			ctx.lineWidth = 0.8;
@@ -492,6 +594,12 @@ export class NavScreen extends Screen {
 		}
 
 		if ( ! O.active ) return;
+		this._paintButtons( ctx, O, T, n );
+
+	}
+
+	_paintButtons( ctx, O, T, n ) {
+
 		for ( const b of buttons ) {
 
 			const on = ( b.op === 'axis' && b.axis === O.axis ) || ( b.op === 'transfer' && O.autopilot === 'transfer' ) || ( b.op === 'burn' && O.autopilot === 'node' );
@@ -520,13 +628,14 @@ export class NavScreen extends Screen {
 }
 
 // a world path ( x, y, z triples ) projected on the plot ( x, y pairs, plot units )
-function projectPath( pts ) {
+function projectPath( pts, rOut ) {
 
 	if ( ! pts ) return null;
 	const n = pts.length / 3, out = new Float32Array( n * 2 );
 	for ( let i = 0; i < n; i ++ ) {
 
-		const p = proj( pts[ i * 3 ], pts[ i * 3 + 2 ] );
+		if ( Math.hypot( pts[ i * 3 ], pts[ i * 3 + 2 ] ) > rOut * OUT_K ) { out[ i * 2 ] = out[ i * 2 + 1 ] = NaN; continue; }
+		const p = proj( pts[ i * 3 ], pts[ i * 3 + 2 ], rOut );
 		out[ i * 2 ] = p[ 0 ]; out[ i * 2 + 1 ] = p[ 1 ];
 
 	}

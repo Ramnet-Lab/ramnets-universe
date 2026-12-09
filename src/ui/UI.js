@@ -264,9 +264,9 @@ export class UI {
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
-			[ [ 'W' ], 'Thrust' ], [ [ 'S' ], 'Reverse thrust' ], [ [ 'Shift' ], 'Afterburner' ],
+			[ [ 'W', 'S' ], 'Thrust, reverse' ], [ [ '[', ']' ], 'Throttle ( Caps Lock: fine )' ], [ [ 'Shift' ], 'Afterburner, full' ],
 			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null,
-			[ [ 'A', 'D' ], 'Roll' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn' ] : null, // the rest is on the NAV screen
+			[ [ 'A', 'D' ], 'Roll' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
 		const el = this.$.hotkeys;

@@ -20,10 +20,23 @@ export const formatKms = ( c ) => Number.isFinite( c ) ? `${ Math.round( c * C_K
 export const formatRadius = ( m ) => Number.isFinite( m ) ? `r ${ m < 100 ? m.toFixed( 1 ) : m.toFixed( 0 ) } M` : 'r -- M';
 export const formatDist = ( m ) => ! Number.isFinite( m ) ? '--' : m < 10 ? m.toFixed( 2 ) + ' M' : m < 1000 ? m.toFixed( 1 ) + ' M' : m.toExponential( 1 ).replace( 'e+', 'e' ) + ' M';
 export const formatBearing = ( d ) => ! Number.isFinite( d ) ? '' : Math.abs( d ) < 0.5 ? '0°' : `${ Math.abs( d ).toFixed( 0 ) }°${ d > 0 ? 'R' : 'L' }`;
+export const formatThrottle = ( v ) => {
+
+	if ( ! Number.isFinite( v ) ) return '--%';
+	const p = v * 100;
+	return `${ p < 10 && Math.abs( p - Math.round( p ) ) > 0.05 ? p.toFixed( 1 ) : Math.round( p ) }%`;
+
+};
+
+// the throttle bar in the title row ( screen units ): filled to the square root of the level, so 1 % to 10 % ( where orbits are flown )
+// get room; a click on it sets the level ( the square of where it lands )
+const THR = { x: 55, y: 9.5, w: 28, h: 4 };
+
 export const formatClosing = ( c ) => ! Number.isFinite( c ) ? '' : `${ c >= 0 ? '+' : '-' }${ Math.abs( c ).toFixed( 3 ) } c`;
 
 // Flight readouts: speed ( fraction of c and km/s ), radius, horizon, tide, hull, spin, the proximity bar, and the target line
-// ( the laid-in course, else the selected planet, else the hole ): its distance, bearing off the nose and closing speed.
+// ( the laid-in course, else the selected planet, else the hole ): its distance, bearing off the nose and closing speed. The title row
+// carries the throttle: the set level as a bar and a percentage ( amber with Caps Lock's fine tenth ), lit while the engine fires.
 // setFlight takes the values; the screen repaints only when what it prints changes.
 export class FlightScreen extends Screen {
 
@@ -31,7 +44,7 @@ export class FlightScreen extends Screen {
 
 		super( 616, 352 );
 		this.f = { speedC: NaN, radiusM: NaN, rHorizon: NaN, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false, status: 'STANDBY',
-			target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '' };
+			target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '', throttle: NaN, fine: false, firing: false };
 		this.key = '';
 
 	}
@@ -41,10 +54,27 @@ export class FlightScreen extends Screen {
 		Object.assign( this.f, f );
 		const v = this.f;
 		const key = [ formatSpeed( v.speedC ), formatRadius( v.radiusM ), formatRadius( v.rHorizon ), formatTide( v.tideGPerM ), v.hull, Number( v.spin ).toFixed( 2 ),
-			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind ].join( '|' );
+			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind, formatThrottle( v.throttle ), v.fine, v.firing ].join( '|' );
 		if ( key === this.key ) return;
 		this.key = key;
 		this.dirty = true;
+
+	}
+
+	// a click on the throttle bar ( a little slack around it ) sets the level, to the whole percent
+	hit( u, v ) {
+
+		const x = u * this.width / S, y = v * this.height / S;
+		if ( ! Number.isFinite( this.f.throttle ) || x < THR.x - 3 || x > THR.x + THR.w + 3 || y < THR.y - 3 || y > THR.y + THR.h + 3 ) return null;
+		const k = Math.max( 0, Math.min( 1, ( x - THR.x ) / THR.w ) );
+		return { type: 'throttle', level: Math.max( 0.01, Math.round( k * k * 100 ) / 100 ) };
+
+	}
+
+	// where a level sits on the bar, in u, v ( tests and shots )
+	throttleUV( level ) {
+
+		return { u: ( THR.x + THR.w * Math.sqrt( level ) ) * S / this.width, v: ( THR.y + THR.h / 2 ) * S / this.height };
 
 	}
 
@@ -58,6 +88,19 @@ export class FlightScreen extends Screen {
 		const val = f.warn ? C.amber : C.text;
 		text( ctx, 'FLIGHT', 8, 14, { size: 6, color: C.dim, ls: 1 } );
 		text( ctx, f.status, 146, 14, { size: 6, color: f.warn || f.status !== 'FLYING' ? C.amber : C.dim, align: 'right', ls: 0.6 } );
+
+		// the throttle: THR, the bar, the level ( with Caps Lock a tenth of the bar's, in amber )
+		if ( Number.isFinite( f.throttle ) ) {
+
+			const col = f.fine ? C.amber : f.firing ? C.bright : C.text;
+			text( ctx, 'THR', THR.x - 2, 14, { size: 4.6, color: C.dim, align: 'right' } );
+			ctx.fillStyle = C.track;
+			ctx.fillRect( THR.x, THR.y, THR.w, THR.h );
+			ctx.fillStyle = col;
+			ctx.fillRect( THR.x, THR.y, THR.w * Math.sqrt( Math.max( 0, Math.min( 1, f.throttle ) ) ), THR.h );
+			text( ctx, formatThrottle( f.fine ? f.throttle / 10 : f.throttle ), THR.x + THR.w + 2, 14, { size: 5.2, color: col } );
+
+		}
 
 		text( ctx, formatSpeed( f.speedC ), 8, 33, { size: 14, color: val } );
 		text( ctx, formatRadius( f.radiusM ), 146, 33, { size: 8, color: val, align: 'right' } );

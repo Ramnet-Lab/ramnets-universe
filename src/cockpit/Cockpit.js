@@ -759,11 +759,13 @@ export class Cockpit {
 
 	}
 
-	// wheel over the worlds screen scrolls it
-	wheel( x, y, dy, w, h ) {
+	// wheel over the worlds screen scrolls it ( dy as the event gave it ); over the NAV screen it zooms the plot ( opts.px: dy in css
+	// px whatever the event's deltaMode, opts.pinch: a trackpad pinch )
+	wheel( x, y, dy, w, h, opts = {} ) {
 
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
+		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;

@@ -170,10 +170,171 @@ async function appCase() {
 	key( 'KeyT' );
 	const planned = await until( () => o.autopilot.active && o.autopilot.phase !== 'plan' && o.command, 15000 );
 	check( 'app: T starts the autopilot transfer', !! planned, `${ o.autopilot.phase } ${ o.autopilot.text }` );
+	await until( () => app.cockpit.screens.flight.f.status === 'AUTOPILOT' || app.cockpit.screens.flight.f.orbitLine, 1000 ); // the feed refreshes at 15 Hz
 	check( 'app: the FLIGHT screen shows the autopilot', app.cockpit.screens.flight.f.status === 'AUTOPILOT' || !! app.cockpit.screens.flight.f.orbitLine, app.cockpit.screens.flight.f.orbitLine );
 	key( 'KeyW', 100 );
 	await wait( 400 );
 	check( 'app: W cancels the autopilot', ! o.autopilot.active && ! o.command, o.autopilot.phase );
+
+	// a first-time pilot's node: N places it with no burn yet, and the hint says how to give it one; B on it says so too, rather than
+	// that there is no node; a tap of = ( shorter than a frame ) adds delta-v; B then flies it and W takes the controls back
+	o.node = null;
+	o.message = null;
+	await wait( 200 );
+	key( 'KeyN' );
+	await until( () => o.view.node, 3000 );
+	await wait( 100 );
+	check( 'app: N places a node, and the hint says = / - set its burn', !! o.node && /= \/ - set/.test( o.view.status ), o.view.status );
+	key( 'KeyB' );
+	await wait( 200 );
+	check( 'app: B on a node with no burn says how to set one ( not that there is no node )', !! o.node && ! o.autopilot.active && /no burn yet/.test( o.message && o.message.text ), o.message && o.message.text );
+	key( 'Equal', 0 ); // keydown and keyup in the same tick
+	await wait( 200 );
+	check( 'app: a quick tap of = adds prograde delta-v', o.node && o.node.dv[ 0 ] > 0, o.node && o.node.dv.join( ',' ) );
+	key( 'KeyB' );
+	const flying = await until( () => o.autopilot.active && o.autopilot.kind === 'node', 3000 );
+	await wait( 500 );
+	check( 'app: B then flies the node burn ( the whole of it: not done on an old plan )', !! flying && o.autopilot.active && o.autopilot._burn && o.autopilot._burn.left > 0.0015, `${ o.autopilot.kind } ${ o.autopilot.phase } ${ o.autopilot._burn && o.autopilot._burn.left } ${ o.message && o.message.text }` );
+	key( 'KeyA', 0 );
+	await wait( 300 );
+	check( 'app: a tap of A ( roll ) cancels the node autopilot', ! o.autopilot.active, o.autopilot.phase );
+	o.node = null;
+
+	// the real layout: mouse clicks through the cockpit's picking ( the head pose at the seat, then zoomed ) on the NAV screen's NODE
+	// button and on the predicted path
+	const ck = app.cockpit, nav = ck.screens.nav, cv = app.engine.canvas;
+	const toXY = ( name, u, v ) => {
+
+		const q = ck.quads[ name ], P = q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h );
+		const w = W.innerWidth, h = W.innerHeight, f = ( h / 2 ) / ck.th;
+		P.sub( ck.eye ).applyQuaternion( ck.headQuat.clone().invert() );
+		return [ w / 2 + P.x / - P.z * f, h / 2 - P.y / - P.z * f ];
+
+	};
+	const click = async ( name, u, v ) => {
+
+		const [ x, y ] = toXY( name, u, v ), r = cv.getBoundingClientRect();
+		const ev = ( t ) => cv.dispatchEvent( new W.PointerEvent( t, { clientX: r.left + x, clientY: r.top + y, button: 0, pointerType: 'mouse', isPrimary: true, bubbles: true } ) );
+		ev( 'pointermove' ); ev( 'pointerdown' ); ev( 'pointerup' );
+		await wait( 300 );
+
+	};
+	const NB = { u: ( 3 + 11 ) * 4 / nav.width, v: ( 28 + 4 ) * 4 / nav.height }; // the NODE button's middle ( plot units * 4 / canvas px )
+	ck.zoomTo( null );
+	await until( () => ck.zoomK <= 0, 4000 );
+	await wait( 300 );
+	await click( 'nav', NB.u, NB.v );
+	check( 'app: a click on NODE from the seat places a node ( and zooms the NAV screen )', !! o.node && ck.zoomName === 'nav', `node ${ !! o.node } zoom ${ ck.zoomName }` );
+	o.node = null;
+	await until( () => ck.zoomK >= 1, 4000 );
+	await wait( 300 );
+	await click( 'nav', NB.u, NB.v );
+	check( 'app: a click on NODE on the zoomed NAV screen places a node', !! o.node, '' );
+	o.node = null;
+	await wait( 300 );
+	// a sample of the path a third of the way along where the click reaches the path ( not a button or a marker )
+	const P = nav._path, n2 = P.length / 2;
+	let pi = - 1;
+	const sel0 = nav.selected;
+	for ( let i = Math.floor( n2 / 3 ); i < n2 && pi < 0; i ++ ) { const h = nav.hit( P[ i * 2 ] * 4 / nav.width, P[ i * 2 + 1 ] * 4 / nav.height, { zoomed: true } ); if ( h && h.op === 'nodeAt' ) pi = i; }
+	nav.setSelected( sel0 ); // the scan's hit() on a marker would have selected it on the plot
+	await click( 'nav', P[ pi * 2 ] * 4 / nav.width, P[ pi * 2 + 1 ] * 4 / nav.height );
+	check( 'app: a click on the predicted path places a node there', !! o.node && o.node.tau > app.flight.s.tau + 20, o.node ? `${ ( o.node.tau - app.flight.s.tau ).toFixed( 0 ) } M ahead` : 'none' );
+	o.node = null;
+
+	// the NAV plot's zoom: the wheel ( or a trackpad's two-finger scroll, a pinch ) over the NAV screen changes its scale, within its
+	// limits; elsewhere it does not; markers and the path still pick at another scale; FIT frames the predicted path
+	const wheelAt = ( name, u, v, deltaY, extra = {} ) => {
+
+		const [ x, y ] = toXY( name, u, v ), r = cv.getBoundingClientRect();
+		const e = new W.WheelEvent( 'wheel', { clientX: r.left + x, clientY: r.top + y, deltaY, deltaMode: 0, bubbles: true, cancelable: true, ...extra } );
+		cv.dispatchEvent( e );
+		return e.defaultPrevented;
+
+	};
+	const s0 = nav.rOutT;
+	const taken = wheelAt( 'nav', 0.5, 0.5, 200 );
+	check( 'nav zoom: the wheel over NAV zooms out, and is taken ( no page scroll )', nav.rOutT > s0 * 1.2 && taken, `${ s0 } -> ${ nav.rOutT.toFixed( 1 ) } M, prevented ${ taken }` );
+	const s1 = nav.rOutT;
+	wheelAt( 'nav', 0.5, 0.5, 3, { deltaMode: 1 } ); // a Firefox mouse wheel: lines
+	check( 'nav zoom: a wheel in lines zooms as in px', nav.rOutT > s1 * 1.05, `${ s1.toFixed( 1 ) } -> ${ nav.rOutT.toFixed( 1 ) }` );
+	const s2 = nav.rOutT;
+	wheelAt( 'nav', 0.5, 0.5, - 10, { ctrlKey: true } ); // a pinch apart
+	check( 'nav zoom: a trackpad pinch zooms in', nav.rOutT < s2, `${ s2.toFixed( 1 ) } -> ${ nav.rOutT.toFixed( 1 ) }` );
+	for ( let i = 0; i < 80; i ++ ) wheelAt( 'nav', 0.5, 0.5, 400 );
+	const hi = nav.rOutT;
+	for ( let i = 0; i < 120; i ++ ) wheelAt( 'nav', 0.5, 0.5, - 400 );
+	const lo = nav.rOutT;
+	check( 'nav zoom: stays within its limits', hi <= 20000 && hi > 5000 && lo >= 6 && lo < 7, `${ lo } .. ${ hi } M` );
+	nav.setScale( 40 );
+	const ft = ck.screens.flight.throttleUV( 0.5 );
+	const s3 = nav.rOutT;
+	wheelAt( 'flight', ft.u, 0.6, 300 );
+	check( 'nav zoom: the wheel over another screen leaves the NAV scale', nav.rOutT === s3, `${ s3 } -> ${ nav.rOutT }` );
+	nav.setScale( 400 );
+	await until( () => nav.rOut === 400, 3000 );
+	await wait( 200 );
+	const mk = nav.bodies.find( ( b ) => b.name && b.r > 10 ), muv = mk && nav.markerUV( mk.name );
+	const picked = muv && nav.bodyAt( muv.u, muv.v, {} );
+	check( 'nav zoom: markers still pick at 400 M', !! picked && picked.name === mk.name, mk ? `${ mk.name } -> ${ picked && picked.name }` : 'no marker' );
+	o.node = null;
+	{
+
+		const P = nav._path, n2 = P.length / 2, sel = nav.selected;
+		let pi = - 1;
+		for ( let i = Math.floor( n2 / 3 ); i < n2 && pi < 0; i ++ ) { const h = nav.hit( P[ i * 2 ] * 4 / nav.width, P[ i * 2 + 1 ] * 4 / nav.height, { zoomed: true } ); if ( h && h.op === 'nodeAt' ) pi = i; }
+		nav.setSelected( sel );
+		if ( pi >= 0 ) await click( 'nav', P[ pi * 2 ] * 4 / nav.width, P[ pi * 2 + 1 ] * 4 / nav.height );
+		check( 'nav zoom: a click on the path at 400 M places a node', !! o.node, `sample ${ pi }` );
+		o.node = null;
+
+	}
+
+	nav.setScale( 8000, true );
+	await wait( 200 );
+	await click( 'nav', ( 228 + 12.5 ) * 4 / nav.width, ( 48 + 4 ) * 4 / nav.height ); // FIT
+	await until( () => nav.rOut === nav.rOutT, 4000 );
+	let maxR = 0;
+	const pth = o.view.path;
+	for ( let i = 0; i < pth.length; i += 3 ) maxR = Math.max( maxR, Math.hypot( pth[ i ], pth[ i + 2 ] ) );
+	check( 'nav zoom: FIT frames the predicted path and the target', nav.rOut >= maxR && nav.rOut < maxR * 1.6 && ( ! o.view.target || nav.rOut >= Math.hypot( o.view.target.pos[ 0 ], o.view.target.pos[ 2 ] ) ), `path out to ${ maxR.toFixed( 1 ) } M, scale ${ nav.rOut.toFixed( 1 ) } M` );
+	nav.setScale( 40, true );
+
+	// the throttle: W / S thrust at the set level ( 10 % to start ), [ / ] step it, Caps Lock a tenth, Shift full; a click on the FLIGHT
+	// screen's bar sets it; the NAV prediction follows the burn. Reverse thrust ( S ) measures it: prograde would meet the cruise cap
+	o.autopilot.cancel( 'test' );
+	const dvRate = async ( code, ms ) => { const d0 = app.flight.dvTotal, t0 = performance.now(); W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code, key: code.slice( 3 ).toLowerCase(), bubbles: true } ) ); await wait( ms ); W.dispatchEvent( new W.KeyboardEvent( 'keyup', { code, key: code.slice( 3 ).toLowerCase(), bubbles: true } ) ); const t1 = performance.now(); await wait( 100 ); return ( app.flight.dvTotal - d0 ) / ( t1 - t0 ) * 1000; };
+	check( 'app: the throttle starts at 10 %', Math.abs( app.throttleLevel - 0.1 ) < 1e-9 && app.cockpit.screens.flight.f.throttle === 0.1, `${ app.throttleLevel } screen ${ app.cockpit.screens.flight.f.throttle }` );
+	app.setThrottle( 0.02 );
+	const p0 = o._predId;
+	const r2 = await dvRate( 'KeyS', 1000 );
+	const preds = o._predId - p0;
+	check( 'app: the predicted orbit refreshes several times a second while thrusting', preds >= 4, `${ preds } predictions in 1.1 s` );
+	app.setThrottle( 0.08 );
+	const r8 = await dvRate( 'KeyS', 1000 );
+	check( 'app: thrust scales with the throttle ( 8 % about 4x 2 %, 2 % near 0.01 c/s )', r2 > 0.006 && r2 < 0.014 && r8 / r2 > 3 && r8 / r2 < 5, `${ r2.toExponential( 2 ) } vs ${ r8.toExponential( 2 ) } c/s` );
+	app.setThrottle( 0.1 );
+	key( 'BracketRight' ); await wait( 120 ); key( 'BracketRight' ); await wait( 120 );
+	check( 'app: ] steps the throttle up ( 10 -> 25 -> 50 % )', Math.abs( app.throttleLevel - 0.5 ) < 1e-9, app.throttleLevel );
+	W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyW', key: 'W', modifierCapsLock: true, bubbles: true } ) );
+	await wait( 150 );
+	const fine = app.thrustCmd.level;
+	W.dispatchEvent( new W.KeyboardEvent( 'keyup', { code: 'KeyW', key: 'W', modifierCapsLock: false, bubbles: true } ) );
+	await wait( 200 );
+	check( 'app: Caps Lock fires at a tenth of the setting', Math.abs( fine - 0.05 ) < 1e-9 && app.cockpit.screens.flight.f.fine === false, fine );
+	const d0 = app.flight.dvTotal;
+	key( 'KeyS', 0 );
+	await wait( 400 );
+	const pulse = app.flight.dvTotal - d0, full = app.throttleLevel * 0.5; // c per second at the setting
+	check( 'app: a tap of S gives a short pulse at the setting ( about 0.15 s )', pulse > full * 0.1 && pulse < full * 0.3, `${ pulse.toExponential( 2 ) } c at ${ app.throttleLevel }` );
+	key( 'BracketLeft' ); await wait( 120 );
+	check( 'app: [ steps it down', Math.abs( app.throttleLevel - 0.25 ) < 1e-9, app.throttleLevel );
+	const fs = ck.screens.flight, tu = fs.throttleUV( 0.5 );
+	await click( 'flight', tu.u, tu.v );
+	check( 'app: a click on the FLIGHT screen bar sets the throttle', Math.abs( app.throttleLevel - 0.5 ) < 1e-9, app.throttleLevel );
+	check( 'app: the throttle is kept for the visit', W.sessionStorage.getItem( 'ru.throttle' ) === '0.5', W.sessionStorage.getItem( 'ru.throttle' ) );
+	ck.zoomTo( null );
+	app.setThrottle( 0.1 );
 
 	// node through the NAV buttons ( the same actions a click sends ), R clears it
 	app._cockpitAction( { type: 'orbit', op: 'node' } );
