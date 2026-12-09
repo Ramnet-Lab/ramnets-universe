@@ -3,13 +3,15 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad } from './layout.js';
+import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import * as SHIP_GEO from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildMarsCue } from './CockpitBuild.js';
 
-const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ];
+const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
+const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
@@ -83,7 +85,8 @@ export class Cockpit {
 		this.ship = ship;
 		this.camera = camera;
 		this.screens = createScreens();
-		this.quads = ship.cockpitQuads;
+		this.screens.ghz = new GhzRackScreen(); // ghzgod's rack in the aft systems bay: a canvas quad like the screens
+		this.quads = { ...ship.cockpitQuads, ghz: ghzRackQuad( SHIP_GEO.SEAT ) };
 		this.active = false;
 
 		// head: yaw / pitch ( radians, relative to the ship ), targets and smoothed values
@@ -363,6 +366,7 @@ export class Cockpit {
 			this.feet.set( w.seat[ 0 ], w.seat[ 1 ], w.seat[ 2 ] );
 			this.walkYaw = this.yaw;
 			this.walkPitch = 0;
+			this.screens.ghz.wake(); // the first stand-up reads ghzgod's page for his rack
 
 		} else { this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0; }
 
@@ -434,6 +438,7 @@ export class Cockpit {
 
 		this._updateHead( dt );
 		this._marsIdle( dt );
+		this._ghzFrame();
 		if ( this.cueLit ) {
 
 			const m = this.screens.mars, lit = m.talk > 0 && m.blink;
@@ -592,6 +597,21 @@ export class Cockpit {
 
 	}
 
+	// ghzgod's rack: blinks only with the walker near, and on foot the centre dot's hover follows the walk ( no mouse move needed )
+	_ghzFrame() {
+
+		const g = this.screens.ghz;
+		g.near = this.walking && this.eye.distanceTo( this.quads.ghz.center ) < GHZ_NEAR;
+		const m = this._lastMove;
+		if ( this.walking && g.near && m && ! this.down ) {
+
+			const hit = this._pick( m[ 0 ], m[ 1 ], m[ 2 ], m[ 3 ] );
+			if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+
+		}
+
+	}
+
 	// ---- picking ------------------------------------------------------------------------------------
 
 	// ray through the pointer, ship space ( origin = the camera, direction unit )
@@ -707,6 +727,7 @@ export class Cockpit {
 		}
 
 		const hit = this._pick( x, y, w, h );
+		this._lastMove = [ x, y, w, h ];
 		this.hoverXY[ 0 ] = x; this.hoverXY[ 1 ] = y;
 		if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
 		// the zoomed NAV plot shows the hand over a marker only ( a click there picks; elsewhere on it does nothing much )

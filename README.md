@@ -68,7 +68,8 @@ Full list in [CREDITS.md](CREDITS.md).
 - NASA SVS Deep Star Maps 2020, public domain: https://svs.gsfc.nasa.gov/4851
 - Yale Bright Star Catalog, 5th revised edition, public domain: http://tdc-www.harvard.edu/catalogs/bsc5.html
 - Music by Kevin MacLeod (incompetech.com), CC BY 4.0: "Immersed", "Mirage", "Eternal Hope".
-- Fonts, SIL Open Font License 1.1 (`public/fonts/OFL.txt`): Michroma, Barlow, Martian Mono.
+- Fonts, SIL Open Font License 1.1 (`public/fonts/OFL.txt`): Michroma, Barlow, Martian Mono, VT323, Doto, Archivo.
+- ghzgod's rack in the engineering bay: rack design after ghzgod's splash page https://ghzgod.github.io/; the projects, their text, screenshots and icons are his work.
 
 ## License
 

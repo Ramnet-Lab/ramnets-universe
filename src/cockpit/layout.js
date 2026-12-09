@@ -105,6 +105,19 @@ MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
 MARS.pitch = MARS.slab + MARS.gap;
 
+// ghzgod's rack: the face of the forward cabinet in the starboard systems bay ( ShipGeometry ), in hull metres, facing the aisle
+// ( -X ). It is not one of the six console screens ( screenQuads ): the cockpit adds it as its own canvas quad ( GhzRackScreen ).
+export const GHZ_RACK = { x: 1.757, z: 3.85, y0: - 0.80, w: 0.90, h: 2.12 };
+export function ghzRackQuad( seat ) {
+
+	const R = GHZ_RACK;
+	return {
+		center: new Vector3( R.x - seat.x, R.y0 + R.h / 2 - seat.y, R.z - seat.z ),
+		right: new Vector3( 0, 0, 1 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( - 1, 0, 0 ), w: R.w, h: R.h,
+	};
+
+}
+
 export function screenQuads() {
 
 	const q = {};

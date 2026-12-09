@@ -3,7 +3,7 @@ import {
  mergeGeometries, Vector2, Vector3, Quaternion,
 } from '../engine/index.js';
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
-import { MARS, HOLO_TABLE } from '../cockpit/layout.js';
+import { MARS, HOLO_TABLE, GHZ_RACK } from '../cockpit/layout.js';
 
 // Asterline 07: an original observatory launch. A wide glazed bow grows from a dark pressure keel;
 // copper service bands run aft into two outboard cooling shoulders and three fusion bells.
@@ -552,6 +552,14 @@ export function buildInteriorGeometry() {
  for(let i=0;i<2;i++) {
   const z=3.85+i*1.08;
   frame.box(V3(2.07,0.26,z),0.31,1.1,0.48);
+  if(i===0) {
+   // ghzgod's rack: an open 19-inch frame whose face is the GhzRackScreen canvas quad; posts, top and kick plate stand proud of it
+   const R=GHZ_RACK, yc=R.y0+R.h/2;
+   for(const sz of [-1,1]) frame.box(V3(R.x-0.012,yc,z+sz*(R.w/2+0.016)),0.014,R.h/2+0.02,0.016);
+   frame.box(V3(R.x-0.012,R.y0+R.h+0.012,z),0.014,0.012,R.w/2+0.032);
+   frame.box(V3(R.x-0.012,R.y0-0.012,z),0.014,0.012,R.w/2+0.032);
+   continue;
+  }
   frame.bevelBox(V3(1.747,0.47,z),0.014,0.69,0.42);
   frame.box(V3(1.71,0.47,z-0.31),0.025,0.14,0.025);
   for(let k=0;k<7;k++) frame.box(V3(1.718,-0.5+k*0.044,z),0.018,0.009,0.34);
