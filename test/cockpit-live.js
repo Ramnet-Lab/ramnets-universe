@@ -5,6 +5,9 @@
 //             clocks running forward
 //   zoom      a real click on each screen zooms onto it: the screen sits beyond the camera's near plane ( it used to be clipped away
 //             and the view went black ), the zoomed screen still repaints, Esc goes back to the seat and the seat's near plane
+//   midzoom   every screen, at two aspect ratios ( 1440 x 900 and 1920 x 900, the site's stage ): frame by frame through the zoom
+//             animation the screen's four corners stay in front of the camera's near plane, the eye stays clear of the screen's
+//             bezel, and the screen's pixels in the rendered frame carry its lettering ( the brightest at least 25 / 255 ) ( it went blank mid-move, and cut through the panel )
 //   glass     the planet card is projected on the windshield glass in the cockpit, moves with the head, stays clickable; flat in explore
 //   phone     on a 390 x 844 view the zoomed screen prints at a readable scale and pans with a drag
 //   travel    during a jump no screen prints garbage; after it the worlds, nav and galaxy screens show the new system
@@ -199,6 +202,104 @@ async function zoom() {
 }
 
 // the planet card: on the windshield glass in the cockpit ( a matrix3d onto a fixed patch of glass ), a flat card in explore
+// one frame stepped by hand into a texture we read back ( the engine's own loop is stopped )
+async function midzoomAt( w, h ) {
+
+	const fr = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5&dpr=1', w, h );
+	const app = await start( fr );
+	if ( ! app ) throw new Error( 'midzoom: app did not start' );
+	const W = fr.contentWindow, ck = app.cockpit, cam = app.camera;
+	const { Texture } = await W.eval( "import( '/src/engine/gpu/Texture.js' )" );
+	const { GPU } = await W.eval( "import( '/src/engine/gpu/GPU.js' )" );
+	const { readTexture } = await W.eval( "import( '/src/engine/gpu/Readback.js' )" );
+	app.engine.stop();
+	app.adaptive = false;
+	await wait( 200 );
+	const out = new Texture( { label: 'midzoom out', width: w, height: h, format: app.post.outputFormat, usage: [ 'sample', 'render', 'copySrc' ] } );
+	app.post.outputTexture = out;
+	app.post.outputSize = { width: w, height: h };
+	const bgra = app.post.outputFormat.startsWith( 'bgra' );
+	const step = async ( n ) => { for ( let i = 0; i < n; i ++ ) { app._frame( 1 / 60 ); await GPU.queue.onSubmittedWorkDone(); } };
+	const v = new cam.position.constructor();
+	await step( 20 );
+
+	for ( const k of [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ] ) {
+
+		W.__resetFlight();
+		let xy = ck.screenCenter( k, w, h );
+		if ( ! xy ) { const d = ck.quads[ k ].center.clone().sub( ck.eye ); ck.yawT = Math.atan2( - d.x, - d.z ); ck.pitchT = Math.min( 0.87, Math.atan2( d.y, Math.hypot( d.x, d.z ) ) ); await step( 60 ); xy = ck.screenCenter( k, w, h ); }
+		if ( ! xy ) { check( `midzoom ${ w }x${ h } ${ k }: on the view`, false, 'not on screen' ); continue; }
+		await click( app, xy[ 0 ], xy[ 1 ] );
+		const q = ck.quads[ k ], mesh = ck.meshes[ k ];
+		const series = [];
+		let minGap = Infinity, minEye = Infinity, dimmest = Infinity, at = '', samples = 0;
+		for ( let f = 0; f < 90 && ! ( ck.zoomK >= 1 && f > 75 ); f ++ ) {
+
+			await step( 1 );
+			// geometry, exactly as the renderer had it this frame: each corner's depth past the near plane ( ship metres )
+			cam.updateMatrixWorld();
+			const inv = cam.matrixWorld.clone().invert();
+			mesh.updateWorldMatrix( true, false );
+			const pts = [];
+			for ( const [ su, sv ] of [ [ - 1, - 1 ], [ 1, - 1 ], [ 1, 1 ], [ - 1, 1 ] ] ) {
+
+				v.copy( q.center ).addScaledVector( q.right, su * q.w / 2 ).addScaledVector( q.up, sv * q.h / 2 );
+				mesh.localToWorld( v );
+				const c = v.clone().applyMatrix4( inv );
+				minGap = Math.min( minGap, ( - c.z - cam.near ) * 300 );
+				v.project( cam );
+				pts.push( [ ( v.x * 0.5 + 0.5 ) * w, ( 0.5 - v.y * 0.5 ) * h ] );
+
+			}
+
+			minEye = Math.min( minEye, ck.eye.clone().sub( q.center ).dot( q.normal ) - cam.near * 300 );
+			if ( f % 3 !== 0 && ck.zoomK < 1 ) continue;
+			// pixels: the middle 60 % of the screen's projected box, clipped to the view, must carry its lit content
+			const xs = pts.map( ( p ) => p[ 0 ] ), ys = pts.map( ( p ) => p[ 1 ] );
+			let x0 = Math.min( ...xs ), x1 = Math.max( ...xs ), y0 = Math.min( ...ys ), y1 = Math.max( ...ys );
+			const cx = ( x0 + x1 ) / 2, cy = ( y0 + y1 ) / 2;
+			x0 = Math.max( 0, Math.round( cx - ( cx - x0 ) * 0.6 ) ); x1 = Math.min( w - 1, Math.round( cx + ( x1 - cx ) * 0.6 ) );
+			y0 = Math.max( 0, Math.round( cy - ( cy - y0 ) * 0.6 ) ); y1 = Math.min( h - 1, Math.round( cy + ( y1 - cy ) * 0.6 ) );
+			if ( x1 - x0 < 8 || y1 - y0 < 8 ) continue;
+			const px = new Uint8Array( ( await readTexture( out ) ).data );
+			const row = px.length / h;
+			let top = 0;
+			const sx = Math.max( 1, ( x1 - x0 ) >> 6 ), sy = Math.max( 1, ( y1 - y0 ) >> 6 );
+			for ( let y = y0; y <= y1; y += sy ) for ( let x = x0; x <= x1; x += sx ) {
+
+				const i = y * row + x * 4, r = px[ bgra ? i + 2 : i ], g = px[ i + 1 ], b = px[ bgra ? i : i + 2 ];
+				const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+				if ( l > top ) top = l;
+
+			}
+
+			samples ++;
+			series.push( ck.zoomK.toFixed( 2 ) + ':' + Math.round( top ) );
+			if ( top < dimmest ) { dimmest = top; at = `k ${ ck.zoomK.toFixed( 2 ) }`; }
+
+		}
+
+		check( `midzoom ${ w }x${ h } ${ k }: through the whole zoom the screen stays in front of the near plane, the eye clear of its bezel, its content drawn`,
+			ck.zoomName === k && ck.zoomK >= 1 && minGap > 0 && minEye > 0.02 && samples >= 10 && dimmest >= 25,
+			`nearest corner ${ ( minGap * 100 ).toFixed( 1 ) } cm past the near plane, eye ${ ( minEye * 100 ).toFixed( 1 ) } cm out beyond near, dimmest frame's brightest screen pixel ${ Math.round( dimmest ) } / 255 ( ${ at } ), ${ samples } samples${ dimmest >= 25 ? '' : ', series ' + series.join( ' ' ) }` );
+		key( app, 'Escape' );
+		for ( let i = 0; i < 120 && ck.zoomName !== null; i ++ ) await step( 1 );
+		ck.yawT = 0; ck.pitchT = 0;
+		await step( 50 );
+
+	}
+
+	fr.remove();
+
+}
+
+async function midzoom() {
+
+	await midzoomAt( 1440, 900 );
+	await midzoomAt( 1920, 900 );
+
+}
+
 async function glass() {
 
 	const fr = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5' );
@@ -363,6 +464,7 @@ try {
 
 	await live();
 	await zoom();
+	await midzoom();
 	await glass();
 	await phone();
 	await travel();
