@@ -314,10 +314,10 @@ async function glass() {
 	await wait( 800 );
 	const box = () => { const r = card.getBoundingClientRect(); return [ r.left, r.top, r.right, r.bottom ]; };
 	const poly = ck.windowPolygon( W.innerWidth, W.innerHeight, app.camera.fov );
-	const inside = ( x, y ) => { let c = false; for ( let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2 ) { const xi = poly[ i ], yi = poly[ i + 1 ], xj = poly[ j ], yj = poly[ j + 1 ]; if ( ( yi > y ) !== ( yj > y ) && x < ( xj - xi ) * ( y - yi ) / ( yj - yi ) + xi ) c = ! c; } return c; };
+	const inside = ( x, y ) => app.cockpit.constructor.inWindow( poly, x, y );
 	const b0 = box();
-	const onGlass = app.holo.el.classList.contains( 'glass' ) && /matrix3d/.test( card.style.transform ) && inside( b0[ 0 ] + 4, b0[ 1 ] + 4 ) && inside( b0[ 2 ] - 4, b0[ 3 ] - 4 ) && app.holo.el.style.clipPath.startsWith( 'polygon' );
-	check( 'glass: in the cockpit the planet card is projected on the windshield glass, inside it', onGlass, `glass ${ app.holo.el.classList.contains( 'glass' ) }, box ${ b0.map( Math.round ) }` );
+	const onGlass = app.holo.el.classList.contains( 'glass' ) && /matrix3d/.test( card.style.transform ) && inside( b0[ 0 ] + 8, b0[ 3 ] - 8 ) && inside( ( b0[ 0 ] + b0[ 2 ] ) / 2, b0[ 3 ] - 8 ) && app.holo.el.style.clipPath.startsWith( 'path' );
+	check( 'glass: in the cockpit the planet card is projected on the glass, its foot on the forward window', onGlass, `glass ${ app.holo.el.classList.contains( 'glass' ) }, box ${ b0.map( Math.round ) }` );
 	const rects = app._cockpitRects();
 	const offDash = ! rects.some( ( r ) => r[ 0 ] < b0[ 2 ] - 8 && r[ 2 ] > b0[ 0 ] + 8 && r[ 1 ] < b0[ 3 ] - 8 && r[ 3 ] > b0[ 1 ] + 8 );
 	check( 'glass: the card keeps off the dashboard screens', offDash, `card ${ b0.map( Math.round ) }, screens ${ JSON.stringify( rects.map( ( r ) => r.map( Math.round ) ) ) }` );

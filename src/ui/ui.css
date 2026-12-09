@@ -61,9 +61,20 @@
 .ru-ui .hidebtn.icon { width: 32px; padding: 0; justify-content: center; }
 
 .ru-ui .panel { position: absolute; background: var(--panel); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid var(--hair); border-radius: var(--r); color: var(--ink); pointer-events: auto; }
-.ru-ui .list { left: 32px; top: 100px; width: 300px; bottom: 292px; display: flex; flex-direction: column; overflow: hidden; }
+.ru-ui .list { left: 32px; top: 100px; width: 300px; bottom: calc(86px + var(--keys-h, 240px)); display: flex; flex-direction: column; overflow: hidden; }
 .ru-ui .list header { display: flex; justify-content: space-between; align-items: baseline; padding: 16px 16px 10px; }
 .ru-ui .list header span:last-child { font: 400 12px var(--num); color: var(--ink3); }
+.ru-ui .list header .hr { display: flex; align-items: center; gap: 6px; }
+.ru-ui .list .fold { display: grid; place-items: center; width: 24px; height: 24px; margin: -4px -6px -4px 0; border: 0; border-radius: 6px; background: none; color: var(--ink3); cursor: pointer; }
+.ru-ui .list .fold:hover { color: var(--ink); background: var(--sel); }
+.ru-ui .list .fold:focus-visible { outline: 2px solid var(--ink2); outline-offset: 1px; }
+.ru-ui .list .fold svg { width: 16px; height: 16px; transition: transform .18s ease; }
+.ru-ui[data-list="closed"] .list .fold svg { transform: rotate(180deg); }
+@media (min-width: 768px) {
+	.ru-ui[data-list="closed"] .list { bottom: auto; }
+	.ru-ui[data-list="closed"] .list > :not(header) { display: none; }
+	.ru-ui[data-list="closed"] .list header { padding-bottom: 14px; }
+}
 .ru-ui .search { margin: 0 16px; display: flex; align-items: center; gap: 10px; height: 36px; border-bottom: 1px solid var(--hair); color: var(--ink3); font: 400 15px var(--body); }
 .ru-ui .search input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--ink); font: 400 15px var(--body); }
 .ru-ui .search input::placeholder { color: var(--ink3); opacity: 1; }
@@ -100,6 +111,7 @@
 
 /* hotkey legend: bottom left, stacked above the dock. Hidden while the sound panel is open, on the phone, and with the interface ( it lives in the fade layer ). */
 .ru-ui .hotkeys { position: absolute; left: 32px; bottom: 68px; display: grid; grid-template-columns: max-content max-content; column-gap: 12px; row-gap: 3px; align-items: center; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; pointer-events: none; z-index: 2; }
+.ru-ui[data-camera="cockpit"]:not([data-touch="on"]) .hotkeys { padding: 10px 12px; margin: 0 0 -10px -12px; background: rgba(10, 11, 12, .55); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } /* the lit cabin wall sits behind the legend */
 .ru-ui .hotkeys .k { display: flex; gap: 4px; justify-self: end; }
 .ru-ui .hotkeys kbd { font: 400 11px/1 var(--num); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; padding: 4px 6px; min-width: 22px; text-align: center; background: var(--panel); }
 .ru-ui[data-keys="off"] .hotkeys, .ru-ui[data-mode="lost"] .hotkeys, .ru-ui[data-mode="galaxy"] .hotkeys { display: none; }
@@ -154,6 +166,16 @@
 .ru-ui .lostc .clock { font: 300 44px/52px var(--num); margin-top: 22px; letter-spacing: .02em; }
 .ru-ui .lostc .sub { font: 400 13px/18px var(--body); color: var(--ink3); margin-top: 6px; }
 .ru-ui .lostc .btn { margin: 28px auto 0; display: inline-flex; }
+.ru-ui .confirm { left: 50%; top: 50%; transform: translate(-50%, -50%); width: 400px; max-width: calc(100% - 32px); padding: 22px 22px 20px; z-index: 5; }
+.ru-ui .confirm[hidden] { display: none; }
+.ru-ui .reticle { display: none; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
+.ru-ui[data-walk="on"] .reticle { display: block; }
+.ru-ui .confirm h3 { font: 600 18px/24px var(--body); }
+.ru-ui .confirm p { font: 400 14px/20px var(--body); color: var(--ink2); margin-top: 8px; }
+.ru-ui .confirm .acts { display: flex; gap: 10px; margin-top: 20px; }
+.ru-ui .confirm .btn kbd { font: 400 11px var(--num); color: var(--ink3); margin-left: 4px; }
+.ru-ui .confirm .btn.pri kbd { color: rgba(20, 17, 10, .6); }
+.ru-ui .confirm .btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 
 /* the dock: the one control that stays when the interface is hidden */
 .ru-ui .dock { position: absolute; left: 32px; bottom: 30px; display: flex; gap: 8px; z-index: 4; pointer-events: none; }
@@ -236,6 +258,7 @@
 	.ru-ui .btn .long, .ru-ui .btn kbd { display: none; }
 	.ru-ui .btn .short { display: inline; }
 	.ru-ui .sheet .list { flex: 1; min-height: 0; margin: 14px -14px 0; }
+	.ru-ui .list .fold { display: none; } /* the sheet's grab handle folds it on a phone */
 	.ru-ui .sheet .list header, .ru-ui .sheet .list .search, .ru-ui .sheet .list .seg { margin-left: 14px; margin-right: 14px; }
 	.ru-ui .sheet .list header { padding: 0 0 8px; }
 	.ru-ui.has-sel .sheet .list header, .ru-ui.has-sel .sheet .list .search, .ru-ui.has-sel .sheet .list .seg { display: none; }

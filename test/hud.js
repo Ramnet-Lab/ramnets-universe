@@ -183,7 +183,7 @@ async function cockpit() {
 	// a ring inside the windshield, clear of the screens
 	const W = fr.contentWindow.innerWidth, H = fr.contentWindow.innerHeight;
 	const poly = app.cockpit.windowPolygon( W, H, app.camera.fov );
-	const inside = ( x, y ) => { let c = false; for ( let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2 ) { const xi = poly[ i ], yi = poly[ i + 1 ], xj = poly[ j ], yj = poly[ j + 1 ]; if ( ( yi > y ) !== ( yj > y ) && x < ( xj - xi ) * ( y - yi ) / ( yj - yi ) + xi ) c = ! c; } return c; };
+	const inside = ( x, y ) => app.cockpit.constructor.inWindow( poly, x, y );
 	const ok = ( g ) => inside( g.x, g.y ) && ! app.cockpit._pick( g.x, g.y, W, H ) && g.y < H * 0.6 && g.r < 45 && app.world.bodies[ g.index ].kind === 'planet';
 	const first = new Map( app._rings.filter( ok ).map( ( g ) => [ g.index, { ...g } ] ) );
 	await wait( 200 );
