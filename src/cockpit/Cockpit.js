@@ -18,7 +18,11 @@ const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
 const ZOOM_TIME = 1.2; // s
 const FILL = 0.85; // the zoomed screen fills this share of the view height
 const READ_SCALE = 0.62; // css px per canvas px, at least, for a zoomed screen on a narrow view
-const SEAT_NEAR = 0.12, MIN_NEAR = 0.015; // m: the seat's near plane, and the floor while zoomed ( the screens zoom to 8 .. 14 cm )
+const SEAT_NEAR = 0.12, MIN_NEAR = 0.015; // m: the seat's near plane, and its floor while zoomed
+// the zoomed eye stands this far in front of the screen's plane, clear of its 1 cm bezel and of the near plane, and the
+// field of view narrows to frame the screen ( a lens zoom ): coming in to a few cm put the near plane at 1.5 cm and the
+// eye inside the panel's own relief
+const ZOOM_DIST = 0.3;
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
@@ -101,6 +105,8 @@ export class Cockpit {
 		this.aspect = 16 / 9;
 		this.viewH = 900; // css px, from the last pointer event
 		this.zoomD = 0; this.zoomPan = 0; this.zoomPanMax = 0; // zoom distance and sideways pan ( m ) of a screen wider than the view
+		this.zoomTh = 1; // tan( fov / 2 ) at the zoom pose ( the seat's is cockpitView's )
+		this.th = 1; // tan( fov / 2 ) for this frame's head pose, eased between the seat's and zoomTh ( see fov() )
 		this.nearM = SEAT_NEAR; // the camera's near plane, ship metres: closer while a screen is zoomed ( ShipCamera reads it )
 
 		this.down = null; // { x, y, moved }
@@ -265,14 +271,15 @@ export class Cockpit {
 		// text at a few px: there it comes in closer, to at least READ_SCALE css px per canvas px ( but never past the full height ),
 		// starts at its left edge and pans sideways with a drag
 		const q = this.quads[ name ];
-		const th = Math.tan( this.camera.fov * DEG / 2 );
+		const th = this._seatTh(); // framed as at the seat's fov, then the same view from ZOOM_DIST through a narrower one
 		let d = Math.max( q.h / FILL / ( 2 * th ), q.w / 0.92 / ( 2 * th * this.aspect ) );
 		const cw = this.screens[ name ].canvas.width;
 		const f = this.viewH / 2 / th; // css px per metre at 1 m
 		const dRead = q.w * f / ( cw * READ_SCALE ), dTall = q.h / 0.96 / ( 2 * th );
 		if ( dRead < d ) d = Math.max( dRead, dTall );
-		this.zoomD = d;
 		this.zoomPanMax = Math.max( 0, q.w / 2 - 0.96 * d * th * this.aspect );
+		this.zoomTh = th * d / ZOOM_DIST;
+		this.zoomD = d = ZOOM_DIST;
 		this.zoomPan = - this.zoomPanMax;
 		this.zoomPos.copy( q.center ).addScaledVector( q.normal, d ).addScaledVector( q.right, this.zoomPan );
 		_m.makeBasis( q.right, q.up, q.normal );
@@ -292,6 +299,19 @@ export class Cockpit {
 
 	// ---- per frame ----------------------------------------------------------------------------------
 
+	_seatTh() {
+
+		return Math.tan( cockpitView( this.aspect ).fov * DEG / 2 );
+
+	}
+
+	// the camera's vertical fov ( degrees ) for this frame: the seat's, narrowing toward the zoom's as the eye comes in
+	fov() {
+
+		return 2 * Math.atan( this.th ) / DEG;
+
+	}
+
 	_updateHead( dt ) {
 
 		if ( this.walking ) {
@@ -309,6 +329,9 @@ export class Cockpit {
 		const z = ease( this.zoomK );
 		this.headQuat.copy( this.seatQuat );
 		this.eye.copy( COCKPIT_EYE );
+		// fov eased in log space, so the screen grows at a steady rate
+		const ts = this._seatTh();
+		this.th = this.zoomName !== null && z > 0 ? ts * Math.pow( this.zoomTh / ts, z ) : ts;
 		if ( z > 0 ) {
 
 			this.headQuat.slerp( this.zoomQuat, z );
@@ -316,8 +339,7 @@ export class Cockpit {
 
 		}
 
-		// a zoomed screen at 8 cm would sit inside the seat's 12 cm near plane and be clipped away ( the view went black ):
-		// the near plane comes in to half the eye's distance from the screen's plane while zoomed
+		// the near plane stays at most half the eye's distance from the zoomed screen's plane ( at ZOOM_DIST it keeps the seat's )
 		const q = this.zoomName !== null && this.zoomK > 0 ? this.quads[ this.zoomName ] : null;
 		this.nearM = q ? Math.max( MIN_NEAR, Math.min( SEAT_NEAR, 0.5 * _v.copy( this.eye ).sub( q.center ).dot( q.normal ) ) ) : SEAT_NEAR;
 
@@ -528,7 +550,7 @@ export class Cockpit {
 
 		const q = this.quads[ name ];
 		if ( ! q ) return null;
-		const f = ( h / 2 ) / Math.tan( this.camera.fov * DEG / 2 );
+		const f = ( h / 2 ) / this.th;
 		_q.copy( this.headQuat ).invert();
 		_v.copy( q.center ).sub( this.eye ).applyQuaternion( _q );
 		if ( _v.z > - 1e-3 ) return null;
@@ -544,7 +566,7 @@ export class Cockpit {
 
 		this.aspect = w / h;
 		this.viewH = h;
-		const th = Math.tan( this.camera.fov * DEG / 2 );
+		const th = this.th;
 		_dir.set( ( x / w * 2 - 1 ) * th * this.aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( this.headQuat );
 		_o.copy( this.eye );
 
@@ -621,7 +643,7 @@ export class Cockpit {
 
 				// a zoomed screen wider than the view: drag pans along it ( the content follows the finger )
 				const q = this.quads[ this.zoomName ];
-				const mpp = this.zoomD * 2 * Math.tan( this.camera.fov * DEG / 2 ) / h;
+				const mpp = this.zoomD * 2 * this.zoomTh / h;
 				this.zoomPan = Math.min( this.zoomPanMax, Math.max( - this.zoomPanMax, this.zoomPan - ( x - d.px ) * mpp ) );
 				this.zoomPos.copy( q.center ).addScaledVector( q.normal, this.zoomD ).addScaledVector( q.right, this.zoomPan );
 

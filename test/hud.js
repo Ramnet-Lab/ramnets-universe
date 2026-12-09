@@ -90,6 +90,41 @@ async function explore() {
 	ms.sort( ( a, b ) => a - b );
 	check( 'explore: HUD up by default with rings and orbits', app.holoShown && app.holo.visible && ! app.holo.el.hidden && app._rings.length > 2, `shown ${ app.holoShown }, rings ${ app._rings.length }` );
 	check( 'explore: the HUD costs under 1 ms of CPU a frame ( median )', ms[ 10 ] < 1, `median ${ ms[ 10 ].toFixed( 3 ) } ms, max ${ ms[ 19 ].toFixed( 3 ) } ms` );
+	// orbit occlusion, on the HUD's own projection: a camera 60 M out on +z, a little above the disk's plane, and an orbit of
+	// radius 20 M in the plane. Its far point ( behind the hole ) is inside the shadow and must not be drawn, its near point must;
+	// a planet put on the sight line to the near point hides it, and a point behind the disk's lensed far side is drawn faint
+	{
+
+		const holo = app.holo, cam = app.camera.clone();
+		cam.position.set( 0, 2, 60 ); cam.lookAt( 0, 0, 0 ); cam.updateMatrixWorld();
+		const P = holo._proj( { camera: cam, width: 1440, height: 900, lens: [ 0, 0 ] } );
+		const N = 128, pts = new Float64Array( N * 3 );
+		for ( let k = 0; k < N; k ++ ) { const t = k / N * Math.PI * 2; pts[ k * 3 ] = 20 * Math.sin( t ); pts[ k * 3 + 2 ] = 20 * Math.cos( t ); }
+		// k = 0: the near point ( 0, 0, 20 ); k = 64: the far one ( 0, 0, -20 ), behind the hole
+		const drawn = ( k ) => {
+
+			// the segments touching point k that _trace puts in a path
+			const hits = [];
+			const rec = { moveTo: () => {}, lineTo: () => hits.push( 1 ) };
+			holo._trace( rec, P, k - 1, k + 1 );
+			return hits.length;
+
+		};
+
+		holo._occluders( P, [] );
+		holo._project( P, pts );
+		const behind = drawn( 64 ), front = drawn( 0 ), occB = holo._occ[ 64 ], occF = holo._occ[ 0 ];
+		// a point beside the shadow, 9 M off the sight line, behind the hole: under the disk's lensed far side
+		const side = Array.from( { length: N }, ( _, k ) => k ).find( ( k ) => pts[ k * 3 + 2 ] < - 5 && Math.abs( pts[ k * 3 ] ) > 8 && Math.abs( pts[ k * 3 ] ) < 11 );
+		const occS = holo._occ[ side ];
+		holo._occluders( P, [ { kind: 'planet', radius: 1.5, position: { x: 0, y: 1.25, z: 45 } } ] ); // on the line from the camera to ( 0, 0, 20 )
+		holo._project( P, pts );
+		const hidByPlanet = drawn( 0 ), occP = holo._occ[ 0 ];
+		check( 'explore: an orbit segment behind the hole is not drawn, one in front is', behind === 0 && occB === 0 && front > 0 && occF === 2, `behind: ${ behind } segments ( occ ${ occB } ), in front: ${ front } ( occ ${ occF } )` );
+		check( 'explore: an orbit behind a planet is hidden, behind the disk drawn faint', hidByPlanet === 0 && occP === 0 && occS === 1, `behind a planet: ${ hidByPlanet } segments ( occ ${ occP } ), behind the disk occ ${ occS } at point ${ side }` );
+
+	}
+
 	check( 'explore: no card at start', app.holo.card.hidden && app.selected < 0, `card hidden ${ app.holo.card.hidden }, selected ${ app.selected }` );
 
 	// hover

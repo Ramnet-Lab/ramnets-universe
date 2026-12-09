@@ -103,6 +103,20 @@ try {
 	await wait( 200 );
 	check( 'pause and resume', paused && ! app.paused, `paused ${ paused }, now ${ app.paused }` );
 
+	// a cockpit screen zoom posts ramnet:zoom {on: true} as it starts and {on: false} as it starts back out ( the site hides its header )
+	app.setMode( 'cockpit' );
+	await wait( 500 );
+	from = msgs.length;
+	app.cockpit.zoomTo( 'flight' );
+	const zOn = await next( 'ramnet:zoom', from, 3000 );
+	from = msgs.length;
+	app.cockpit.escape();
+	const zOff = await next( 'ramnet:zoom', from, 3000 );
+	await wait( 1500 );
+	const zMore = msgs.slice( from ).filter( ( m ) => m.type === 'ramnet:zoom' ).length;
+	check( 'screen zoom posts ramnet:zoom on then off', zOn && zOn.m.on === true && zOff && zOff.m.on === false && zMore === 1, `on ${ zOn && zOn.m.on }, off ${ zOff && zOff.m.on }, messages after escape ${ zMore }` );
+	app.setMode( 'explore' );
+
 	window.__result = { checks };
 
 } catch ( e ) {

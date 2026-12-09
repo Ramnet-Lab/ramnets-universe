@@ -719,6 +719,18 @@ export class App {
 
 	}
 
+	// tells the host page when a cockpit screen zoom starts ( on: true ) and when it starts back out or ends ( on: false ), so it can
+	// hide its header text over the zoomed screen
+	_zoomPost() {
+
+		const ck = this.cockpit;
+		const on = this.mode === 'cockpit' && ck.active && ck.zoomName !== null && ck.zoomDir > 0;
+		if ( on === !! this._zoomOn ) return;
+		this._zoomOn = on;
+		if ( EMBED ) window.parent.postMessage( { type: 'ramnet:zoom', on }, location.origin );
+
+	}
+
 	// the screens' data ( src/cockpit/CockpitFeed.js ): flight, clocks, nav, worlds and galaxy, refreshed at 15 and 4 Hz
 	_cockpitFeed( dt ) {
 
@@ -1819,6 +1831,7 @@ export class App {
 		this._tideFrame();
 		this._audioFrame( dt, shipMode );
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
+		this._zoomPost();
 		if ( shipMode ) {
 
 			if ( this.mode === 'cockpit' ) {

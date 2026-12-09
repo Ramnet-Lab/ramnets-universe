@@ -18,7 +18,8 @@
 // Orbits are drawn in world space from the same circle World places the planets on ( radius orbitRadius, plane tilted by
 // orbitTilt ), projected with the camera ( the off-axis lens shift included ) on the CPU: nothing goes to the GPU, so the
 // render-origin rule does not apply and the numbers stay f64. The rings come from the lensed tag positions, so they sit on
-// the planet's real image; the orbit lines are unlensed, and the part of an orbit behind the hole's shadow is left out.
+// the planet's real image; the orbit lines are unlensed. The part of an orbit behind the hole's shadow or behind a planet or
+// moon is left out, and the part behind the hole's bright disk is drawn faint ( see _project ).
 import './holo.css';
 
 const N = 128; // points per orbit
@@ -26,6 +27,11 @@ const COS = new Float64Array( N ), SIN = new Float64Array( N );
 for ( let i = 0; i < N; i ++ ) { COS[ i ] = Math.cos( i / N * Math.PI * 2 ); SIN[ i ] = Math.sin( i / N * Math.PI * 2 ); }
 const TAIL = 24; // orbit points behind a planet that glow brighter, in 4 steps
 const SHADOW_B = 5.4; // M: a bit over the shadow's critical impact parameter ( 3 sqrt 3 for a = 0 )
+// M: behind the hole, out to this impact parameter, an orbit is behind the lensed image of the disk's far side ( it wraps the
+// shadow ), and where a sight line crosses the disk's plane between DISK_IN and DISK_B it passes through the disk itself: both
+// are drawn at DIM of the line's strength. The disk's light fades out from 0.55 to 1 of its 22 M outer radius ( disk.wgsl.js )
+const DISK_IN = 2, DISK_B = 15, DIM = 0.25;
+const BODY_PAD = 1.1, BODY_PX = 3; // a body's disc hides the orbit behind it out to this share of its radius; a disc under 3 px is skipped
 const NEAR = - 0.02;
 // orbit points this close to the camera ( M ) are left out, and up to FAR_D they are drawn fainter: an orbit passing by the eye
 // would otherwise sweep long lines across the whole view
@@ -76,6 +82,9 @@ export class HoloHud {
 		this._pts = []; // per body: Float64Array of N world points, reused
 		this._scr = new Float64Array( N * 3 ); // view x, y, z ( z > 0: not drawn )
 		this._bin = new Uint8Array( N ); // 0 near ( left out ), 1 middle, 2 far
+		this._nTr = [ 0, 0, 0 ]; // segments the last _trace drew into its mid, far and dim paths
+		this._occ = new Uint8Array( N ); // 0 hidden ( behind the shadow or a body ), 1 behind the disk ( faint ), 2 clear
+		this._occl = []; this._occR = 0; // the bodies' discs as seen from the camera this frame ( see _occluders ), and the largest radius
 		this._cardRect = null;
 		this._glass = false;
 		this._quad = [];
@@ -376,49 +385,120 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 	}
 
-	// project a point set into this._scr: view x, y, z kept for the near-plane clip, hidden behind the hole's shadow marked
+	// the discs of the bodies ( planets, forks, moons ) as seen from the camera: an orbit point farther than a body and inside its
+	// disc is hidden. The wormholes are lensing portals, not bodies, and stay see-through. Kept in view tangent space ( x / -z,
+	// y / -z ) sorted by x, so a point looks only at the discs around its own x: [ tx, ty, tr, distance ] ...
+	_occluders( P, bodies ) {
+
+		const o = this._occl, m = P.m, c = P.cam, list = this._occList || ( this._occList = [] );
+		list.length = 0;
+		this._occR = 0;
+		for ( const b of bodies ) {
+
+			if ( ! b || ! b.position || ! ( b.radius > 0 ) || ( b.kind !== 'planet' && b.kind !== 'fork' && b.kind !== 'moon' ) ) continue;
+			const { x, y, z } = b.position;
+			const vz = m[ 2 ] * x + m[ 6 ] * y + m[ 10 ] * z + m[ 14 ];
+			const r = b.radius * BODY_PAD, d = Math.hypot( x - c.x, y - c.y, z - c.z );
+			if ( vz > - r || r / - vz * P.fy < BODY_PX ) continue;
+			const tr = r / Math.sqrt( vz * vz - r * r );
+			list.push( [ ( m[ 0 ] * x + m[ 4 ] * y + m[ 8 ] * z + m[ 12 ] ) / - vz, ( m[ 1 ] * x + m[ 5 ] * y + m[ 9 ] * z + m[ 13 ] ) / - vz, tr, d ] );
+			if ( tr > this._occR ) this._occR = tr;
+
+		}
+
+		list.sort( ( p, q ) => p[ 0 ] - q[ 0 ] );
+		o.length = 0;
+		for ( const e of list ) o.push( e[ 0 ], e[ 1 ], e[ 2 ], e[ 3 ] );
+
+	}
+
+	// is the view point ( vx, vy, vz ) at distance dl behind one of the bodies' discs
+	_behindBody( vx, vy, vz, dl ) {
+
+		const o = this._occl, n = o.length >> 2;
+		if ( ! n || vz >= 0 ) return false;
+		const px = vx / - vz, py = vy / - vz, R = this._occR;
+		let lo = 0, hi = n; // the first disc with tx >= px - R
+		while ( lo < hi ) { const mi = ( lo + hi ) >> 1; if ( o[ mi * 4 ] < px - R ) lo = mi + 1; else hi = mi; }
+		for ( let j = lo * 4; j < o.length && o[ j ] <= px + R; j += 4 ) {
+
+			const ex = px - o[ j ], ey = py - o[ j + 1 ];
+			if ( dl > o[ j + 3 ] && ex * ex + ey * ey < o[ j + 2 ] * o[ j + 2 ] ) return true;
+
+		}
+
+		return false;
+
+	}
+
+	// project a point set into this._scr: view x, y, z kept for the near-plane clip; this._occ says what lies in front of each point
 	_project( P, pts ) {
 
-		const m = P.m, s = this._scr, c = P.cam;
+		const m = P.m, s = this._scr, c = P.cam, occ = this._occ;
 		const cl = Math.hypot( c.x, c.y, c.z );
-		const cosSh = cl > SHADOW_B ? Math.cos( Math.asin( SHADOW_B / cl ) ) : 2;
 		for ( let k = 0; k < N; k ++ ) {
 
 			const x = pts[ k * 3 ], y = pts[ k * 3 + 1 ], z = pts[ k * 3 + 2 ];
 			const vx = m[ 0 ] * x + m[ 4 ] * y + m[ 8 ] * z + m[ 12 ];
 			const vy = m[ 1 ] * x + m[ 5 ] * y + m[ 9 ] * z + m[ 13 ];
 			const vz = m[ 2 ] * x + m[ 6 ] * y + m[ 10 ] * z + m[ 14 ];
-			// behind the shadow: farther than the hole and within its angular radius as seen from the camera
-			const dx = x - c.x, dy = y - c.y, dz = z - c.z, dl = Math.hypot( dx, dy, dz );
-			const hid = dl > cl && - ( dx * c.x + dy * c.y + dz * c.z ) / ( dl * cl ) > cosSh;
-			s[ k * 3 ] = vx; s[ k * 3 + 1 ] = vy; s[ k * 3 + 2 ] = hid ? 1 : vz; // a positive z never draws
+			const dx = x - c.x, dy = y - c.y, dz = z - c.z, dl = Math.sqrt( dx * dx + dy * dy + dz * dz );
+			let v = 2;
+			// behind the hole ( farther along the line of sight to it ): b is the impact parameter of the sight line, the shadow
+			// hides inside SHADOW_B and the lensed far side of the disk dims out to DISK_B
+			const cs = - ( dx * c.x + dy * c.y + dz * c.z ) / ( dl * cl );
+			if ( cs > 0 && dl * cs > cl ) {
+
+				const b = cl * Math.sqrt( Math.max( 0, 1 - cs * cs ) ) / cs;
+				v = b < SHADOW_B ? 0 : b < DISK_B ? 1 : 2;
+
+			}
+
+			// the sight line through the disk's plane ( y = 0 ) on its way to the point
+			if ( v === 2 && ( c.y > 0 ) !== ( y > 0 ) ) {
+
+				const u = c.y / ( c.y - y ), rx = c.x + dx * u, rz = c.z + dz * u, r2 = rx * rx + rz * rz;
+				if ( r2 > DISK_IN * DISK_IN && r2 < DISK_B * DISK_B ) v = 1;
+
+			}
+
+			if ( v && this._behindBody( vx, vy, vz, dl ) ) v = 0;
+			s[ k * 3 ] = vx; s[ k * 3 + 1 ] = vy; s[ k * 3 + 2 ] = v ? vz : 1; // a positive z never draws
+			occ[ k ] = v;
 			this._bin[ k ] = dl < NEAR_D ? 0 : dl < FAR_D ? 1 : 2;
 
 		}
 
 	}
 
-	// segments k0 .. k1 ( indices mod N, k1 >= k0 ) of the projected orbit into the current path, clipped at the near plane.
-	// bin: only segments whose nearer end is in that distance bin ( 1 middle, 2 far ); 0 takes both
-	_trace( ctx, P, k0, k1, bin = 0 ) {
+	// segments k0 .. k1 ( indices mod N, k1 >= k0 ) of the projected orbit into paths, clipped at the near plane, in one pass: a
+	// segment behind the disk goes to dim, a clear one to mid or far by the distance bin of its nearer end ( 1 middle, 2 far ). A
+	// null path drops its segments; the counts drawn into each come back in this._nTr [ mid, far, dim ]
+	_trace( mid, P, k0, k1, far = mid, dim = mid ) {
 
-		const s = this._scr, bn = this._bin;
-		let pen = false;
+		const s = this._scr, bn = this._bin, oc = this._occ, cnt = this._nTr;
+		cnt[ 0 ] = cnt[ 1 ] = cnt[ 2 ] = 0;
+		let last = null, lastB = - 1; // the path the previous segment went to, and the point it ended on ( the pen )
 		for ( let j = k0; j < k1; j ++ ) {
 
 			const a = ( ( j % N ) + N ) % N, b = ( a + 1 ) % N;
 			const sb = Math.min( bn[ a ], bn[ b ] );
-			if ( sb === 0 || ( bin && sb !== bin ) ) { pen = false; continue; }
+			const t = sb === 0 ? - 1 : Math.min( oc[ a ], oc[ b ] ) === 1 ? 2 : sb - 1;
+			const ctx = t === 0 ? mid : t === 1 ? far : t === 2 ? dim : null;
+			if ( ! ctx ) { last = null; continue; }
 			let ax = s[ a * 3 ], ay = s[ a * 3 + 1 ], az = s[ a * 3 + 2 ];
 			let bx = s[ b * 3 ], by = s[ b * 3 + 1 ], bz = s[ b * 3 + 2 ];
-			if ( az > 0.5 || bz > 0.5 || ( az >= NEAR && bz >= NEAR ) ) { pen = false; continue; }
-			let cut = false;
+			if ( az > 0.5 || bz > 0.5 || ( az >= NEAR && bz >= NEAR ) ) { last = null; continue; }
+			let cut = false, pen = last === ctx && lastB === a;
 			if ( az >= NEAR ) { const u = ( NEAR - bz ) / ( az - bz ); ax = bx + ( ax - bx ) * u; ay = by + ( ay - by ) * u; az = NEAR; pen = false; } else if ( bz >= NEAR ) { const u = ( NEAR - az ) / ( bz - az ); bx = ax + ( bx - ax ) * u; by = ay + ( by - ay ) * u; bz = NEAR; cut = true; }
 			if ( ! pen ) ctx.moveTo( P.cx + ax / - az * P.fy, P.cy - ay / - az * P.fy );
 			ctx.lineTo( P.cx + bx / - bz * P.fy, P.cy - by / - bz * P.fy );
-			pen = ! cut;
+			last = cut ? null : ctx; lastB = b;
+			cnt[ t ] ++;
 
 		}
+
+		return cnt;
 
 	}
 
@@ -426,6 +506,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 		const P = this._proj( f );
 		const bodies = f.bodies;
+		this._occluders( P, bodies );
 		const planet = ( b ) => b && ( b.kind === 'planet' || b.kind === 'fork' ) && b.params && b.params.orbitRadius > 0;
 		const sel = f.selected, hov = f.hover;
 		const flick = this.reduced ? 1 : 0.93 + 0.07 * Math.sin( this._t * 9.1 ) * Math.sin( this._t * 2.3 );
@@ -440,42 +521,50 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		};
 
 		// every orbit but the highlighted ones, far and near parts apart ( a dark halo under each, so it reads over the disk ), and the
-		// tails behind the planets in 4 steps from bright to the base line: each orbit projected once, traced into these paths
-		const far = new Path2D(), mid = new Path2D(), tl = [ new Path2D(), new Path2D(), new Path2D(), new Path2D() ];
+		// tails behind the planets in 4 steps from bright to the base line; the parts behind the disk in their own fainter paths.
+		// Each orbit projected once, traced into these paths. Kept faint: the orbits are a guide, the planets and the hole lead
+		const far = new Path2D(), mid = new Path2D(), dimP = new Path2D(), tailD = new Path2D();
+		const tl = [ new Path2D(), new Path2D(), new Path2D(), new Path2D() ];
 		const n = TAIL / 4;
+		let nDim = 0, nTailD = 0;
 		for ( let i = 0; i < bodies.length; i ++ ) {
 
 			const b = bodies[ i ];
 			if ( ! planet( b ) ) continue;
 			this._project( P, this._orbitPts( b, i ) );
-			if ( i !== sel && i !== hov ) { this._trace( far, P, 0, N, 2 ); this._trace( mid, P, 0, N, 1 ); }
+			if ( i !== sel && i !== hov ) nDim += this._trace( mid, P, 0, N, far, dimP )[ 2 ];
 			if ( i === sel ) continue;
 			const k = phase( b );
-			for ( let step = 0; step < 4; step ++ ) this._trace( tl[ step ], P, k - ( step + 1 ) * n, k - step * n );
+			for ( let step = 0; step < 4; step ++ ) nTailD += this._trace( tl[ step ], P, k - ( step + 1 ) * n, k - step * n, tl[ step ], tailD )[ 2 ];
 
 		}
 
 		for ( const [ path, k ] of [ [ far, 1 ], [ mid, 0.45 ] ] ) {
 
-			ctx.strokeStyle = HALO( 0.22 * k ); ctx.lineWidth = 3; ctx.stroke( path );
-			ctx.strokeStyle = C( 0.13 * k * flick ); ctx.lineWidth = 1; ctx.stroke( path );
+			ctx.strokeStyle = HALO( 0.12 * k ); ctx.lineWidth = 2.5; ctx.stroke( path );
+			ctx.strokeStyle = C( 0.075 * k * flick ); ctx.lineWidth = 0.8; ctx.stroke( path );
 
 		}
 
-		ctx.lineWidth = 1.1;
-		for ( let step = 0; step < 4; step ++ ) { ctx.strokeStyle = C( ( 0.5 - step * 0.1 ) * flick ); ctx.stroke( tl[ step ] ); }
+		// behind the disk: a bare faint line, no halo
+		if ( nDim ) { ctx.strokeStyle = C( 0.075 * DIM * flick ); ctx.lineWidth = 0.8; ctx.stroke( dimP ); }
+		ctx.lineWidth = 0.9;
+		for ( let step = 0; step < 4; step ++ ) { ctx.strokeStyle = C( ( 0.28 - step * 0.055 ) * flick ); ctx.stroke( tl[ step ] ); }
+		if ( nTailD ) { ctx.strokeStyle = C( 0.28 * DIM * flick ); ctx.stroke( tailD ); }
 
-		// the hovered and the selected orbit, with a glow; the selected planet's moons too
-		for ( const [ i, a ] of [ [ hov, 0.42 ], [ sel, 0.7 ] ] ) {
+		// the hovered and the selected orbit, with a soft glow ( the selected one brighter, so the pick reads ), its part behind the
+		// disk a faint bare line; the selected planet's moons too
+		for ( const [ i, a ] of [ [ hov, 0.3 ], [ sel, 0.55 ] ] ) {
 
 			const b = bodies[ i ];
 			if ( i < 0 || ! planet( b ) ) continue;
 			this._project( P, this._orbitPts( b, i ) );
-			ctx.beginPath();
-			this._trace( ctx, P, 0, N );
-			ctx.strokeStyle = HALO( 0.4 ); ctx.lineWidth = 4; ctx.stroke();
-			ctx.strokeStyle = C( a * 0.28 * flick ); ctx.lineWidth = 5; ctx.stroke();
-			ctx.strokeStyle = C( a * flick ); ctx.lineWidth = 1.3; ctx.stroke();
+			const line = new Path2D(), behind = new Path2D();
+			const nb = this._trace( line, P, 0, N, line, behind )[ 2 ];
+			ctx.strokeStyle = HALO( 0.3 ); ctx.lineWidth = 3.5; ctx.stroke( line );
+			ctx.strokeStyle = C( a * 0.16 * flick ); ctx.lineWidth = 3.5; ctx.stroke( line );
+			ctx.strokeStyle = C( a * flick ); ctx.lineWidth = 1.1; ctx.stroke( line );
+			if ( nb ) { ctx.strokeStyle = C( a * DIM * flick ); ctx.stroke( behind ); }
 
 		}
 
@@ -492,7 +581,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			}
 
 			ctx.setLineDash( [ 3, 4 ] );
-			ctx.strokeStyle = C( 0.45 * flick ); ctx.lineWidth = 1; ctx.stroke();
+			ctx.strokeStyle = C( 0.3 * flick ); ctx.lineWidth = 0.9; ctx.stroke();
 			ctx.setLineDash( [] );
 
 		}
