@@ -324,16 +324,22 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		let q = null;
 		if ( ! this.card.hidden ) {
 
-			// the card's place as seen from the seat looking ahead: right of centre, its foot on the lower part of the forward window
-			// band ( a phone: centred ), so it reads against the sky over the dash; laid on the band's plane by glassQuad
+			// the card's place as seen from the seat looking ahead: off centre to the right, its left edge just right of the centre
+			// line so the middle of the view stays clear ( centre near 65% of the width ), its foot on the lower part of the forward
+			// window band, so it reads against the sky over the dash and above Mars, who docks under the sill. A phone keeps it
+			// readable at the right of the band. Laid on the front pane's plane by glassQuad, a combiner plate that may reach
+			// across the mullion onto the next starboard pane.
 			const W = f.width, H = f.height, phone = W < 768;
-			const cw = phone ? Math.min( 360, W - 24 ) : Math.min( 344, W / 2 - 60 );
+			const cw = phone ? Math.min( 300, W - 24 ) : Math.min( 344, W / 2 - 60 );
 			if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
 			const ch = this.card.offsetHeight || 300;
 			const band = f.glass.glassBand ? f.glass.glassBand( W, H, f.camera.fov ) : [ 0, 0, W, H * 0.46 ];
-			const x = phone ? ( W - cw ) / 2 : Math.min( W - cw - 24, W / 2 + 96, band[ 2 ] - cw ); // over the band, clear of Mars and his screen
-			const y = Math.max( phone ? 136 : 56, band[ 3 ] - 0.15 * ( band[ 3 ] - band[ 1 ] ) - ch );
-			q = f.glass.glassQuad( x, y, cw, ch, W, H, f.camera.fov, this._quad );
+			// the patch fits the band's height ( scaled down when the card is taller ), so the card stays on the glass
+			const bh = band[ 3 ] - band[ 1 ], foot = band[ 3 ] - 0.04 * bh, top = Math.max( phone ? 136 : 56, band[ 1 ] + 0.03 * bh );
+			const k = Math.min( 1, Math.max( 0.6, ( foot - top ) / ch ) ), pw = cw * k, ph = ch * k;
+			const x = phone ? W - pw - 12 : Math.min( W - pw - 24, W / 2 + Math.max( 24, W * 0.03 ) );
+			const y = Math.max( top, foot - ph );
+			q = f.glass.glassQuad( x, y, pw, ph, W, H, f.camera.fov, this._quad );
 			if ( ! q ) { this.card.style.visibility = 'hidden'; this._cardRect = [ 0, 0, 0, 0 ]; } else {
 
 				this.card.style.visibility = '';

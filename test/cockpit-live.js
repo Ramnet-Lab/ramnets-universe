@@ -467,6 +467,9 @@ async function glass() {
 	const b0 = box();
 	const onGlass = app.holo.el.classList.contains( 'glass' ) && /matrix3d/.test( card.style.transform ) && inside( b0[ 0 ] + 8, b0[ 3 ] - 8 ) && inside( ( b0[ 0 ] + b0[ 2 ] ) / 2, b0[ 3 ] - 8 ) && app.holo.el.style.clipPath.startsWith( 'path' );
 	check( 'glass: in the cockpit the planet card is projected on the glass, its foot on the forward window', onGlass, `glass ${ app.holo.el.classList.contains( 'glass' ) }, box ${ b0.map( Math.round ) }` );
+	const mid = ( b0[ 0 ] + b0[ 2 ] ) / 2 / W.innerWidth;
+	check( 'glass: the card sits off centre to the right, clear of the centre line and short of the far edge', b0[ 0 ] > W.innerWidth / 2 && mid > 0.58 && mid < 0.74 && b0[ 2 ] < W.innerWidth - 8,
+		`card ${ b0.map( Math.round ) }, centre at ${ ( mid * 100 ).toFixed( 0 ) }% of ${ W.innerWidth }` );
 	const rects = app._cockpitRects();
 	const offDash = ! rects.some( ( r ) => r[ 0 ] < b0[ 2 ] - 8 && r[ 2 ] > b0[ 0 ] + 8 && r[ 1 ] < b0[ 3 ] - 8 && r[ 3 ] > b0[ 1 ] + 8 );
 	check( 'glass: the card keeps off the dashboard screens', offDash, `card ${ b0.map( Math.round ) }, screens ${ JSON.stringify( rects.map( ( r ) => r.map( Math.round ) ) ) }` );
