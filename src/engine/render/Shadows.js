@@ -1,7 +1,9 @@
 import { Texture } from '../gpu/Texture.js';
 import { ShadowUniforms, setShadowMap } from './wgsl/lighting.js';
-import { createViewUniforms, setFrameCamera } from './Frame.js';
+import { createViewUniforms, setFrameCamera, getRenderOrigin } from './Frame.js';
 import { Matrix4, Vector3, Vector4 } from '../math/index.js';
+
+const _shift = new Matrix4();
 
 // Cascaded sun shadow maps (replaces three's CSMShadowNode + SunShadowFilter).
 //
@@ -115,7 +117,7 @@ export class SunShadows {
 		c.viewProj.multiplyMatrices( cam.projectionMatrix, cam.matrixWorldInverse );
 
 		const U = ShadowUniforms.fields;
-		U.matrices.value[ i ] = c.viewProj.clone();
+		c.fitted = true;
 		U.cascades.value[ i ] = new Vector4( far, texel, this.normalBias[ i ] ?? 0.05, f - n );
 
 	}
@@ -139,6 +141,16 @@ export class SunShadows {
 				out.push( i );
 
 			}
+
+		}
+
+		// the lookup matrices take origin-relative positions ( Frame.setRenderOrigin ): c.viewProj stays absolute ( f64 ) and is
+		// shifted every frame, cascades that were not refitted included ( their maps are in absolute light clip space )
+		const O = getRenderOrigin();
+		for ( let i = 0; i < this.count; i ++ ) {
+
+			const c = this.cascades[ i ];
+			if ( c.fitted ) ShadowUniforms.fields.matrices.value[ i ] = c.viewProj.clone().multiply( _shift.makeTranslation( O.x, O.y, O.z ) );
 
 		}
 

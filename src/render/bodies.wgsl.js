@@ -740,7 +740,7 @@ fn bodyShade( i: u32, P: vec3f, N: vec3f, V: vec3f ) -> vec3f {
 	let q = bodyRotate( N, axis, - ang );
 	let qCloud = bodyRotate( N, axis, - ang * 1.7 - 1.3 );
 	// the pixel's footprint on the unit sphere's lattice scale, for the city lattice fade
-	let camD = length( P - frame.cameraPos );
+	let camD = length( P - ( frame.origin + frame.cameraPos ) ); // P is absolute, frame positions are origin-relative
 	let pxAng = 2.0 / ( frame.proj[ 1 ][ 1 ] * frame.resolution.y );
 	let cellPx = ( 1.0 / mix( 26.0, 46.0, vr.z ) ) * bodies[ 2u * i ].w / max( camD * pxAng, 1e-6 );
 
