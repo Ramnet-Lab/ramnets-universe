@@ -158,14 +158,16 @@ async function zoom() {
 		const inView = ck.screenCenter( k, W.innerWidth, W.innerHeight );
 		const before = ck.last[ k ];
 		await wait( 700 );
+		const clear = app.ui.el.dataset.zoom === 'on' && W.getComputedStyle( app.ui.el.querySelector( '.hotkeys' ) ).opacity === '0' && ! app.holoShown;
 		const repaint = k === 'clocks' || k === 'flight' || k === 'nav' ? ck.last[ k ] > before : true;
-		check( `zoom ${ k }: the screen is in front of the near plane and fills the view`, ck.zoomName === k && nearM < dist * 0.9 && inView && Math.abs( inView[ 1 ] - W.innerHeight / 2 ) < W.innerHeight * 0.1 && repaint,
-			`eye ${ ( dist * 100 ).toFixed( 1 ) } cm from the screen, near ${ ( nearM * 100 ).toFixed( 1 ) } cm, centre ${ inView ? inView.map( Math.round ) : 'off' }, repaint ${ repaint }` );
+		check( `zoom ${ k }: the screen is in front of the near plane and fills the view`, ck.zoomName === k && nearM < dist * 0.9 && inView && Math.abs( inView[ 1 ] - W.innerHeight / 2 ) < W.innerHeight * 0.1 && repaint && clear,
+			`legend and holo HUD off ${ clear }, eye ${ ( dist * 100 ).toFixed( 1 ) } cm from the screen, near ${ ( nearM * 100 ).toFixed( 1 ) } cm, centre ${ inView ? inView.map( Math.round ) : 'off' }, repaint ${ repaint }` );
 		key( app, 'Escape' );
 		await until( () => ck.zoomName === null, 4000 );
 		ck.yawT = 0;
 		await wait( 300 );
-		check( `zoom ${ k }: Esc goes back to the seat and its near plane`, ck.zoomName === null && Math.abs( app.camera.near * 300 - 0.12 ) < 1e-6 && app.mode === 'cockpit', `zoom ${ ck.zoomName }, near ${ ( app.camera.near * 300 ).toFixed( 3 ) } m, mode ${ app.mode }` );
+		const back = app.ui.el.dataset.zoom === 'off' && app.holoShown;
+		check( `zoom ${ k }: Esc goes back to the seat, its near plane, the legend and the holo HUD`, back && ck.zoomName === null && Math.abs( app.camera.near * 300 - 0.12 ) < 1e-6 && app.mode === 'cockpit', `back ${ back }, zoom ${ ck.zoomName }, near ${ ( app.camera.near * 300 ).toFixed( 3 ) } m, mode ${ app.mode }` );
 
 	}
 

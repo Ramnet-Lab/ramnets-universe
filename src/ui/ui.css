@@ -104,6 +104,9 @@
 .ru-ui .hotkeys kbd { font: 400 11px/1 var(--num); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; padding: 4px 6px; min-width: 22px; text-align: center; background: var(--panel); }
 .ru-ui[data-keys="off"] .hotkeys, .ru-ui[data-mode="lost"] .hotkeys, .ru-ui[data-mode="galaxy"] .hotkeys { display: none; }
 .ru-ui[data-labels="off"] .hotkeys .l[data-k="labels"] { opacity: .5; }
+/* a cockpit screen is zoomed: the legend fades off it ( the K setting is kept ) */
+.ru-ui .hotkeys { transition: opacity .25s; }
+.ru-ui[data-zoom="on"] .hotkeys { opacity: 0; }
 .ru-ui .spin { position: absolute; right: 32px; bottom: 30px; width: 260px; pointer-events: auto; }
 .ru-ui .spin .top { display: flex; justify-content: space-between; align-items: baseline; }
 .ru-ui .spin .top .val { font-size: 15px; }

@@ -280,6 +280,14 @@ export class UI {
 
 	}
 
+	// a cockpit screen is zoomed: the legend fades out of the way ( data-zoom ), the K setting stays as it is
+	setZoom( on ) {
+
+		const v = on ? 'on' : 'off';
+		if ( this.el.dataset.zoom !== v ) this.el.dataset.zoom = v;
+
+	}
+
 	// the sound panel: opened by the Sound button, closed by it, Escape or a press outside; focus goes in and comes back
 	setSoundPanel( open, refocus = true ) {
 

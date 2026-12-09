@@ -1772,6 +1772,7 @@ export class App {
 		if ( shipMode ) this._wormholeCheck();
 		this._tideFrame();
 		this._audioFrame( dt, shipMode );
+		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		if ( shipMode ) {
 
 			if ( this.mode === 'cockpit' ) { this._cockpitFeed( dt ); this.cockpit.update( dt ); } // before the camera: it reads the head pose
@@ -1863,10 +1864,12 @@ export class App {
 
 	}
 
-	// the HUD belongs on screen: switched on, past the opening, no jump running, the system view ( not the chart or the lost screen )
+	// the HUD belongs on screen: switched on, past the opening, no jump running, the system view ( not the chart or the lost screen ),
+	// no cockpit screen zoomed
 	_holoWanted() {
 
 		const m = this.ui.mode;
+		if ( this.mode === 'cockpit' && this.cockpit && this.cockpit.zoomName !== null ) return false;
 		return this.holoOn && this.revealed && ! this._prologue && ! this._travel && ! this.world.isPrologue && ( m === 'explore' || m === 'ship' ) && ( this.mode === 'explore' || this.flight.state !== 'lost' );
 
 	}
