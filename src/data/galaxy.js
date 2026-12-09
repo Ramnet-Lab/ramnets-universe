@@ -314,7 +314,9 @@ export function indexSlice( slice, { site = false } = {} ) {
 
 				try {
 
-					const d = await loadGraph( url );
+					// the site graph is tens of MB: on a slow link the download alone can pass a minute, and falling back to the
+					// small bundled snapshot would shrink the galaxy to a tenth of the site's count
+					const d = await loadGraph( url, undefined, url === SITE_URL ? 300000 : 60000 );
 					merge( d, url === SITE_URL ? 'site' : url === LIVE_URL ? 'live' : 'snapshot' );
 					return g;
 
