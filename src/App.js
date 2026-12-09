@@ -269,6 +269,16 @@ export class App {
 		this._initAudio();
 		this.ui.setLabels( this.labels );
 		if ( ! qs.has( 'ui' ) ) this.ui.setHidden( true ); // the interface starts hidden behind the Controls button ( ?ui=1 shows it )
+		if ( EMBED ) {
+
+			// embedded: the wheel scrolls the host page, the key legend starts hidden ( K shows it ), the music waits for the Sound
+			// panel, and the host page shows its own card for the selection ( ui.css hides this one )
+			this.input.passWheel = true;
+			this.ui.setKeys( false, false );
+			this.ui.setMusic( false );
+			this.ui.el.dataset.embed = '';
+
+		}
 
 		this._initQuality( qs );
 		if ( qs.has( 'scale' ) ) {
@@ -302,15 +312,17 @@ export class App {
 	// ---------------------------------------------------------------- hook points
 
 	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
-	// ramnet:resume starts them again
+	// ramnet:resume starts them again, ramnet:select {repo} selects that planet of the home system ( selectByName posts ramnet:selected
+	// to the host for a pick made here )
 	_bindHost() {
 
 		window.addEventListener( 'message', ( e ) => {
 
 			if ( e.source !== window.parent || e.origin !== location.origin ) return;
-			const type = e.data && e.data.type;
-			if ( type === 'ramnet:pause' ) this.setPaused( true );
-			else if ( type === 'ramnet:resume' ) this.setPaused( false );
+			const d = e.data || {};
+			if ( d.type === 'ramnet:pause' ) this.setPaused( true );
+			else if ( d.type === 'ramnet:resume' ) this.setPaused( false );
+			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
 
 		} );
 
@@ -804,11 +816,19 @@ export class App {
 
 	}
 
-	selectByName( name ) {
+	selectByName( name, fromHost ) {
 
 		const i = name ? this._bodyIndex( name ) : - 1;
 		this.selected = i;
 		this.world.focus( i );
+		if ( EMBED && ! fromHost && i >= 0 && this.world.login === HOME ) {
+
+			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data
+			const r = this.ui.byName.get( name ) || {};
+			const card = { description: r.description || '', language: r.language || '', fork: !! r.fork, branches: ( r.branches || [] ).map( String ) };
+			window.parent.postMessage( { type: 'ramnet:selected', repo: name, card }, location.origin );
+
+		}
 		if ( i < 0 ) {
 
 			this.ui.select( null );
@@ -1196,7 +1216,7 @@ export class App {
 			const b = this.world.bodies[ id ];
 			if ( id < 0 || ! b ) this.selectByName( null );
 			else if ( b.kind === 'moon' ) this.selectByName( this._bodyName( this.world.bodies[ b.parent ] ) );
-			else if ( b.kind !== 'wormhole' ) { this.selectByName( this._bodyName( b ) ); this.ui.revealForSelection(); }
+			else if ( b.kind !== 'wormhole' ) { this.selectByName( this._bodyName( b ) ); if ( ! EMBED ) this.ui.revealForSelection(); }
 
 		} finally {
 

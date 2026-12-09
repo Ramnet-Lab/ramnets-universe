@@ -269,10 +269,11 @@ export class UI {
 
 	}
 
-	// the legend switch ( K ), kept in localStorage 'ru.keys'
-	setKeys( on ) {
+	// the legend switch ( K ), kept in localStorage 'ru.keys' ( save false: for this visit only )
+	setKeys( on, save = true ) {
 
 		this.el.dataset.keys = on ? 'on' : 'off';
+		if ( ! save ) return;
 		try { localStorage.setItem( 'ru.keys', on ? '1' : '0' ); } catch { /* private mode */ }
 
 	}

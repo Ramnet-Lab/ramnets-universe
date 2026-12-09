@@ -11,6 +11,7 @@ export class Input {
 		this.pressed = new Set();
 		this.look = { x: 0, y: 0 };
 		this.wheel = 0;
+		this.passWheel = false; // embedded in a page: the wheel scrolls that page, unless the pointer is locked
 		this.mouseDown = false;
 		this.rightDown = false;
 		this.locked = false;
@@ -96,7 +97,7 @@ export class Input {
 		dom.addEventListener( 'wheel', ( e ) => {
 
 			this.wheel += Math.sign( e.deltaY );
-			e.preventDefault();
+			if ( ! this.passWheel || this.locked ) e.preventDefault();
 
 		}, { passive: false } );
 
