@@ -433,24 +433,29 @@ async function cardCase() {
 	btn().click();
 	await wait( 300 );
 
-	// warp: with a stand-in auto toggle the Warp button appears and turns it on, the transfer flies; cancel turns it off
-	let auto = null;
-	const mine = ! app.timeWarp;
-	app.timeWarp = app.timeWarp || {};
-	const had = app.timeWarp.setAuto;
-	if ( ! had ) app.timeWarp.setAuto = ( v ) => { auto = v; };
+	// warp ( app.timeWarp, the time-warp system's API ): Warp turns its auto mode on and flies the transfer; again cancels and puts the
+	// pilot's own auto setting back; the plain button flies in real time ( auto off ) even when the pilot had auto on
+	const tw = app.timeWarp;
 	app.selectByName( null ); await wait( 200 ); app.selectByName( name );
 	await until( () => ! card.hidden && card.querySelector( '.hc-warp' ), 3000 );
 	const wb = card.querySelector( '.hc-warp' );
+	tw.setAuto( false );
 	wb && wb.click();
 	await until( () => ap.active, 3000 );
 	await wait( 200 );
-	check( 'card: Warp starts the transfer with the auto warp on', !! wb && ap.active && app._navWarp && ( had || auto === true ) && wb.classList.contains( 'on' ), `button ${ !! wb } ap ${ ap.active } warp ${ app._navWarp } auto ${ auto }` );
+	check( 'card: Warp starts the transfer with the auto warp on', !! wb && ap.active && app._navWarp && tw.auto === true && wb.classList.contains( 'on' ), `button ${ !! wb } ap ${ ap.active } warp ${ app._navWarp } auto ${ tw.auto }` );
 	wb && wb.click();
 	await wait( 300 );
-	check( 'card: Warp again cancels, and the auto warp goes off', ! ap.active && ( had || auto === false ) && ! app._navWarp, `ap ${ ap.active } auto ${ auto }` );
-	if ( ! had ) delete app.timeWarp.setAuto;
-	if ( mine ) delete app.timeWarp;
+	check( 'card: Warp again cancels, and the auto warp goes back off', ! ap.active && tw.auto === false && ! app._navWarp, `ap ${ ap.active } auto ${ tw.auto }` );
+	tw.setAuto( true );
+	btn().click();
+	await until( () => ap.active, 3000 );
+	await wait( 200 );
+	check( 'card: the plain button flies in real time ( auto warp off while it flies )', ap.active && tw.auto === false, `ap ${ ap.active } auto ${ tw.auto }` );
+	btn().click();
+	await wait( 300 );
+	check( 'card: its cancel puts the pilot\'s own auto warp back', ! ap.active && tw.auto === true, `ap ${ ap.active } auto ${ tw.auto }` );
+	tw.setAuto( false );
 
 	// from explore: the button boards the cockpit and engages
 	app.setMode( 'explore' );

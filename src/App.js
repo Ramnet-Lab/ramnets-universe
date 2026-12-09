@@ -2350,15 +2350,28 @@ export class App {
 		this._navPending = null;
 		if ( this.orbit.active ) this.orbit.action( { op: 'transfer' } ); // the engaged transfer: T's cancel ( 'Autopilot off' )
 		else this.orbit.autopilot.cancel( 'cancelled' );
-		this._navSetWarp( false );
+		this._navEndWarp();
 
 	}
 
+	// the auto warp for a card transfer: on for Warp, off for the plain button ( real time ); the pilot's own auto setting ( / ) is
+	// kept and put back when the transfer ends ( _navEndWarp )
 	_navSetWarp( on ) {
 
 		const set = this._warpApi();
-		if ( set && ( on || this._navWarp ) ) set( !! on );
-		this._navWarp = !! on && !! set;
+		if ( ! set ) { this._navWarp = false; return; }
+		if ( this._navWarpPrev === undefined ) this._navWarpPrev = !! ( this.timeWarp && this.timeWarp.auto );
+		set( !! on );
+		this._navWarp = !! on;
+
+	}
+
+	_navEndWarp() {
+
+		const set = this._warpApi();
+		if ( set && this._navWarpPrev !== undefined ) set( this._navWarpPrev );
+		this._navWarpPrev = undefined;
+		this._navWarp = false;
 
 	}
 
@@ -2373,9 +2386,9 @@ export class App {
 			if ( o.active && o.target && o.target.index === p.index ) {
 
 				this._navPending = null;
-				if ( p.warp ) this._navSetWarp( true ); // the auto warp first, then the transfer ( app.timeWarp.setAuto )
+				this._navSetWarp( p.warp ); // the auto warp first ( app.timeWarp.setAuto ), then the transfer
 				if ( ! ( ap.active && ap.kind === 'transfer' ) ) o.action( { op: 'transfer' } );
-				if ( ! ( ap.active && ap.kind === 'transfer' ) ) this._navSetWarp( false );
+				if ( ! ( ap.active && ap.kind === 'transfer' ) ) this._navEndWarp();
 
 			} else if ( p.t > 3 ) {
 
@@ -2387,7 +2400,7 @@ export class App {
 		}
 
 		const flying = ap.active && ap.kind === 'transfer';
-		if ( ! flying && this._navWarp && ! this._navPending ) this._navSetWarp( false );
+		if ( ! flying && this._navWarpPrev !== undefined && ! this._navPending ) this._navEndWarp();
 		if ( ! this._cardName ) return;
 		const i = this._bodyIndex( this._cardName ), mine = flying && o.target && o.target.index === i;
 		const on = mine || ( this._navPending && this._navPending.index === i ) ? ( ( mine ? this._navWarp : this._navPending.warp ) ? 'warp' : 'auto' ) : null;
