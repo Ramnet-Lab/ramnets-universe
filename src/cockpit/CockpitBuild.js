@@ -501,3 +501,10 @@ export function buildCockpitGeometry() {
 
 }
 
+
+// the windshield opening as ( yaw, elevation ) degrees around the eye, n points counter-clockwise: the HUD clips its lines to it
+export function windshieldLoop( n = 72 ) {
+
+	return resample( roundedLoop( WINDOW ), n );
+
+}

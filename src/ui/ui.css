@@ -17,6 +17,12 @@
 .ru-ui [hidden] { display: none !important; }
 /* embedded ( ?embed=1 ): the host page shows its own card for the selection */
 .ru-ui[data-embed] [data-card] { display: none !important; }
+/* embedded: the host page has its own Skip; Esc and ramnet:skip still skip */
+.ru-ui[data-embed] .skip { display: none !important; }
+/* the holo HUD on: its card in the view stands in for this one ( the phone's sheet keeps its list ) */
+.ru-ui[data-holo="on"] [data-card] { display: none !important; }
+.ru-ui .ctlbtn.holobtn[aria-pressed="true"] { color: rgb(150, 236, 255); border-color: rgba(120, 232, 255, .45); }
+.ru-ui[data-holo="off"] .hotkeys .l[data-k="holo"] { opacity: .5; }
 .ru-ui svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .ru-ui :focus-visible { outline: 1px solid var(--ink2); outline-offset: 2px; }
 .ru-ui ::selection { background: var(--ink); color: #000; }
@@ -232,6 +238,8 @@
 	.ru-ui.has-sel .sheet .list header, .ru-ui.has-sel .sheet .list .search, .ru-ui.has-sel .sheet .list .seg { display: none; }
 	.ru-ui:not(.has-sel) .sheet .list { margin-top: 0; }
 	.ru-ui:not(.has-sel) .sheet .card { display: none; }
+	.ru-ui[data-holo="on"].has-sel .sheet .list header, .ru-ui[data-holo="on"].has-sel .sheet .list .search, .ru-ui[data-holo="on"].has-sel .sheet .list .seg { display: flex; }
+	.ru-ui[data-holo="on"].has-sel .sheet .list { margin-top: 0; }
 	.ru-ui .chart .find { left: 14px; right: 14px; top: 96px; width: auto; }
 	.ru-ui .chart .reads { display: none; }
 	.ru-ui .chart .card { right: 14px; left: 14px; top: auto; bottom: 60px; width: auto; }

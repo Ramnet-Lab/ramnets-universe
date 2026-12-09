@@ -3,10 +3,10 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView } from './layout.js';
+import { MARS, DEG, cockpitView, dirOf } from './layout.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
-import { buildMarsSlab, buildMarsCue } from './CockpitBuild.js';
+import { buildMarsSlab, buildMarsCue, windshieldLoop } from './CockpitBuild.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ];
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
@@ -311,6 +311,26 @@ export class Cockpit {
 
 	}
 
+	// the windshield opening on screen ( CSS px, [ x0, y0, x1, y1, ... ] into out ), for the camera's fov and this head pose; points
+	// behind the eye are pushed far out along their direction. The eye's small zoom offset is ignored
+	windowPolygon( w, h, fov, out = [] ) {
+
+		const loop = this._win || ( this._win = windshieldLoop( 72 ).map( ( p ) => dirOf( p[ 0 ], p[ 1 ] ) ) );
+		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
+		_q.copy( this.headQuat ).invert();
+		out.length = 0;
+		for ( const d of loop ) {
+
+			_v.copy( d ).applyQuaternion( _q );
+			const z = Math.min( _v.z, - 0.02 );
+			out.push( w / 2 + _v.x / - z * f, h / 2 - _v.y / - z * f );
+
+		}
+
+		return out;
+
+	}
+
 	// ---- picking ------------------------------------------------------------------------------------
 
 	// ray through the pointer, ship space ( origin = the camera, direction unit )
@@ -421,8 +441,9 @@ export class Cockpit {
 		const hit = this._pick( x, y, w, h );
 		if ( ! hit ) {
 
-			if ( this.zoomName ) this.zoomTo( null );
-			return { action: null, consumed: true };
+			// empty: a click on no screen with the view at the seat, which the App passes through the windshield to the planets
+			if ( this.zoomName ) { this.zoomTo( null ); return { action: null, consumed: true }; }
+			return { action: null, consumed: true, empty: true };
 
 		}
 
