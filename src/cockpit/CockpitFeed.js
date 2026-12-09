@@ -161,6 +161,10 @@ export class CockpitFeed {
 		q.orbitLine = busy ? ov.status : '';
 		q.orbitKind = ! busy ? '' : ov.message && ov.message.kind === 'success' ? 'success' : 'warn';
 		if ( ov && ov.autopilot && q.status === 'FLYING' ) q.status = 'AUTOPILOT';
+		const tc = app.thrustCmd;
+		q.throttle = transit || ! tc ? NaN : app.throttleLevel;
+		q.fine = !! ( tc && tc.fine );
+		q.firing = !! ( tc && tc.throttle !== 0 ) || !! ( ov && ov.autopilot && app.orbit.command && app.orbit.command.throttle > 0 );
 		screen.setFlight( q );
 
 	}

@@ -16,6 +16,7 @@ export class Input {
 		this.rightDown = false;
 		this.locked = false;
 		this.enabled = true;
+		this.caps = false; // Caps Lock is on ( as the last key or pointer event saw it ): fine throttle
 		this.dolly = 0; // pinch distance change in px since the last consumeDolly ( positive = fingers spread )
 		this.pan = { x: 0, y: 0 }; // two-finger midpoint movement in px since the last consumePan
 		this.touch = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
@@ -26,13 +27,14 @@ export class Input {
 
 		window.addEventListener( 'keydown', ( e ) => {
 
+			if ( e.getModifierState ) this.caps = e.getModifierState( 'CapsLock' );
 			if ( e.target && ( e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' ) ) return;
 			if ( ! this.keys.has( e.code ) ) this.pressed.add( e.code );
 			this.keys.add( e.code );
 			if ( [ 'Space', 'ArrowUp', 'ArrowDown', 'Tab' ].includes( e.code ) ) e.preventDefault();
 
 		} );
-		window.addEventListener( 'keyup', ( e ) => this.keys.delete( e.code ) );
+		window.addEventListener( 'keyup', ( e ) => { if ( e.getModifierState ) this.caps = e.getModifierState( 'CapsLock' ); this.keys.delete( e.code ); } );
 		window.addEventListener( 'blur', () => this.keys.clear() );
 
 		dom.addEventListener( 'mousedown', ( e ) => {

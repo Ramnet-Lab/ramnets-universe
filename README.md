@@ -8,9 +8,11 @@ Live: https://ghzgod.github.io/ramnets-universe/
 
 | Input | What it does |
 | --- | --- |
-| W A S D | Fly (explore view). In the ship, W is throttle forward, S is throttle back, A and D roll |
+| W A S D | Fly (explore view). In the ship, W thrusts forward and S backward at the throttle setting (a tap gives a short pulse), A and D roll |
+| [ / ] | Ship throttle down / up: 1, 2, 5, 10, 25, 50 or 100 %, starting at 10 % (also: click the bar on the cockpit's FLIGHT screen). Kept for the visit |
+| Caps Lock | While on, W and S fire at a tenth of the throttle setting, for fine orbit corrections |
 | Q / E, Space | Down and up in the explore view |
-| Shift | Fast in the explore view, afterburner in the ship |
+| Shift | Fast in the explore view, afterburner in the ship (always full thrust) |
 | Mouse drag | Look around. In the chase view the mouse steers; in the cockpit, drag to turn your head |
 | Arrow keys | Steer the ship. Up pushes the nose down and Down pulls it up, like a flight stick; Left and Right turn |
 | Mouse wheel | Scrolls the screen you are pointing at in the cockpit |
@@ -22,8 +24,8 @@ Live: https://ghzgod.github.io/ramnets-universe/
 | F or Enter | Fly to the selected repository |
 | F in the cockpit | Stand up and walk the cabin (W A S D, mouse to look, Shift to run, click what the centre dot is on); F again to sit down |
 | T | Orbit autopilot: fly a transfer to the target (the selected planet) and match its orbit. Any flight key, or T again, takes back the controls |
-| N | Place a maneuver node at the next periapsis or apoapsis (press again to cycle); X deletes it |
-| V, = / - | Pick the node's handle (prograde, normal, radial) and add or take away delta-v. The NAV screen shows the planned path dashed |
+| N | Place a maneuver node at the next periapsis or apoapsis (press again to cycle); X deletes it. The NODE button on the NAV screen does the same, and a click on the predicted path in the zoomed NAV screen puts the node there |
+| V, = / - | Pick the node's handle (prograde, normal, radial) and add or take away delta-v; a new node has none until you do. The NAV screen's - / + buttons do the same, and it shows the planned path dashed |
 | B | Let the autopilot fly the node's burn (or burn it yourself with W and Shift on the guide) |
 | R | Reset: after a confirmation, the ship returns to its starting orbit and the view to its opening pose |
 | Up / Down | Step through the repository list (explore view) |

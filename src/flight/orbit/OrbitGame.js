@@ -9,7 +9,8 @@
 //   V          pick the node's handle: prograde, normal, radial
 //   = / -      push the picked handle up / down ( held: faster )
 //   B          autopilot: fly the node's burn
-// Any flight key ( W S Shift, the arrows, A D ) takes the controls back from the autopilot.
+// Any flight key ( W S Shift, the arrows, A D ) takes the controls back from the autopilot. A node starts with no delta-v: = / - ( or
+// the NAV screen's - / + buttons ) give it one before B can fly it; T needs no node, only a target.
 //
 // The target is the selected body ( a click, the WORLDS screen, a NAV pick ): a planet, a fork or a moon. It stays until another is
 // selected, the system changes or the ship starts again.
@@ -30,7 +31,7 @@ export const AXES = [ 'prograde', 'normal', 'radial' ];
 const STEP = 0.002; // c per press of = / -
 const RATE = 0.03; // c per second, held
 const PREDICT_EVERY = 0.4; // s between predictions while coasting
-const PREDICT_BURNING = 0.12; // s, while the engine fires or a node is edited
+const PREDICT_BURNING = 0.08; // s, while the engine fires or a node is edited ( the NAV path follows a burn at about 10 Hz )
 const NODE_LEAD = 20; // M: a node goes at least this far ahead
 const MESSAGE_S = 9;
 const LOG_KEY = 'ru.orbitLog';
@@ -69,6 +70,7 @@ export class OrbitGame {
 
 		this.autopilot.clear();
 		this.node = null;
+		this._burnAsk = false;
 		this.prediction = null;
 		this.command = null;
 		this._dirty = true;
@@ -136,7 +138,9 @@ export class OrbitGame {
 		if ( this.autopilot.phase === 'done' && this.autopilot.kind === 'node' ) { this.node = null; this._dirty = true; this.autopilot.clear(); this.say( 'Node burn complete', 'info', 4 ); }
 		if ( this.autopilot.phase === 'failed' ) { this.say( this.autopilot.text, 'warn' ); this.autopilot.clear(); }
 		this._goal( ctx );
-		if ( this.active ) this._predict( ctx ); else { this.prediction = null; this._dirty = true; } // off: nothing drawn, nothing planned
+		if ( this.active ) this._predict( ctx ); else { this.prediction = null; this._dirty = true; this._burnAsk = false; } // off: nothing drawn, nothing planned
+		if ( this._burnAsk && ( ! this.node || ( this.autopilot.active && this.autopilot.kind === 'node' ) ) ) this._burnAsk = false;
+		if ( this._burnAsk && ! this._dirty && ! this._busy ) this.executeNode(); // B pressed while the node's plan was being redone
 		this._view( ctx );
 
 	}
@@ -144,28 +148,32 @@ export class OrbitGame {
 	_keys( dt, ctx ) {
 
 		const inp = ctx.input, ap = this.autopilot;
-		if ( ap.active && CANCEL_KEYS.some( ( k ) => inp.down( k ) ) ) { ap.cancel( 'pilot input' ); this.say( 'Autopilot off: you have the controls', 'warn', 4 ); }
+		if ( ap.active && CANCEL_KEYS.some( ( k ) => inp.down( k ) || inp.hit( k ) ) ) { ap.cancel( 'pilot input' ); this.say( 'Autopilot off: you have the controls', 'warn', 4 ); }
 
 		if ( inp.hit( ORBIT_KEYS.transfer ) ) {
 
-			if ( ap.active && ap.kind === 'transfer' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else if ( ! this.target ) this.say( 'Pick a target first: click a planet, or choose one on the WORLDS screen', 'warn' );
-			else { ap.startTransfer( this.target ); this.node = null; this._dirty = true; }
+			this._transfer();
 
 		}
 
-		if ( inp.hit( ORBIT_KEYS.node ) ) this.placeNode();
+		if ( inp.hit( ORBIT_KEYS.node ) ) this.placeNode( true );
 		if ( inp.hit( ORBIT_KEYS.del ) && this.node ) { this.node = null; if ( ap.active && ap.kind === 'node' ) ap.cancel( 'node deleted' ); this._dirty = true; }
 		if ( inp.hit( ORBIT_KEYS.axis ) ) this.axis = ( this.axis + 1 ) % 3;
 		const up = ORBIT_KEYS.up.some( ( k ) => inp.down( k ) ), dn = ORBIT_KEYS.down.some( ( k ) => inp.down( k ) );
 		const hitUp = ORBIT_KEYS.up.some( ( k ) => inp.hit( k ) ), hitDn = ORBIT_KEYS.down.some( ( k ) => inp.hit( k ) );
-		if ( this.node && ( up || dn ) ) {
+		if ( this.node && ( up || dn || hitUp || hitDn ) ) { // a tap shorter than a frame still counts
 
-			const sgn = up ? 1 : - 1;
+			const sgn = up || hitUp ? 1 : - 1;
 			this._held += dt;
 			const d = hitUp || hitDn ? sgn * STEP : this._held > 0.3 ? sgn * RATE * Math.min( 3, this._held ) * dt : 0;
 			if ( d ) this.adjustNode( this.axis, d );
 
-		} else this._held = 0;
+		} else {
+
+			if ( ! this.node && ( hitUp || hitDn ) ) this.say( 'No maneuver node: N places one, then = / - set its delta-v', 'warn', 5 );
+			this._held = 0;
+
+		}
 
 		if ( inp.hit( ORBIT_KEYS.burn ) ) {
 
@@ -182,25 +190,23 @@ export class OrbitGame {
 		const ap = this.autopilot;
 		switch ( a.op ) {
 
-			case 'transfer':
-				if ( ap.active && ap.kind === 'transfer' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else if ( ! this.target ) this.say( 'Pick a target first: click a planet, or choose one on the WORLDS screen', 'warn' );
-				else { ap.startTransfer( this.target ); this.node = null; this._dirty = true; }
-				break;
-			case 'node': this.placeNode(); break;
+			case 'transfer': this._transfer(); break;
+			case 'node': this.placeNode( true ); break;
 			case 'del': if ( this.node ) { this.node = null; if ( ap.active && ap.kind === 'node' ) ap.cancel( 'node deleted' ); this._dirty = true; } break;
 			case 'burn': if ( ap.active && ap.kind === 'node' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else this.executeNode(); break;
 			case 'axis': this.axis = a.axis; break;
 			case 'adj':
-				if ( ! this.node && ! this.placeNode() ) break;
+				if ( ! this.node && ! this.placeNode( true ) ) break;
 				this.axis = a.axis;
 				this.adjustNode( a.axis, a.sign * STEP * 5 );
 				break;
 			case 'nodeAt': {
 
 				const pr = this.prediction;
-				if ( ! pr || ( ap.active && ap.kind === 'transfer' ) ) break;
+				if ( ! pr ) break;
+				if ( ap.active && ap.kind === 'transfer' ) { this.say( 'The autopilot is flying a transfer: T or XFER cancels it first', 'warn', 5 ); break; }
 				const tau = pr.base.tau[ Math.max( 0, Math.min( pr.base.n - 1, a.index ) ) ];
-				if ( tau < this.flight.s.tau + NODE_LEAD ) break;
+				if ( tau < this.flight.s.tau + NODE_LEAD ) { this.say( 'Too close: place the node further along the path', 'warn', 4 ); break; }
 				this.node = { tau, dv: this.node ? this.node.dv : [ 0, 0, 0 ], afterburner: true, left: null };
 				this._nodeKind = null;
 				this._dirty = true;
@@ -212,13 +218,21 @@ export class OrbitGame {
 
 	}
 
+	_transfer() {
+
+		const ap = this.autopilot;
+		if ( ap.active && ap.kind === 'transfer' ) { ap.cancel( 'cancelled' ); this.say( 'Autopilot off', 'warn', 4 ); } else if ( ! this.target ) this.say( 'Pick a target first: click a planet, or choose one on the WORLDS screen', 'warn' );
+		else { ap.startTransfer( this.target ); this.node = null; this._dirty = true; }
+
+	}
+
 	// a node at the next periapsis or apoapsis of the live prediction ( again: the one after that ); on a near-circular orbit, a quarter
-	// revolution ahead
-	placeNode() {
+	// revolution ahead. tell: say why when it cannot ( a key or a button, not a test )
+	placeNode( tell = false ) {
 
 		const f = this.flight, pr = this.prediction;
-		if ( ! pr ) return false;
-		if ( this.autopilot.active && this.autopilot.kind === 'transfer' ) return false;
+		if ( ! pr ) { if ( tell ) this.say( 'The orbit is still being predicted: try again in a moment', 'warn', 4 ); return false; }
+		if ( this.autopilot.active && this.autopilot.kind === 'transfer' ) { if ( tell ) this.say( 'The autopilot is flying a transfer: T or XFER cancels it first', 'warn', 5 ); return false; }
 		const now = f.s.tau + NODE_LEAD;
 		const aps = pr.base.apsides.filter( ( a ) => a.tau > now );
 		let tau;
@@ -255,8 +269,11 @@ export class OrbitGame {
 	executeNode() {
 
 		const pn = this.prediction && this.prediction.node;
-		if ( ! this.node || ! pn || ! ( pn.dv > 1e-5 ) ) { this.say( 'No maneuver node to fly: N places one', 'warn', 4 ); return false; }
-		this.autopilot.startNode( { startTau: pn.startTau, dir: pn.dir, dv: this.node.left ?? pn.dv } );
+		if ( ! this.node ) { this.say( 'No maneuver node to fly: N or NODE places one ( T flies a transfer without one )', 'warn', 6 ); return false; }
+		if ( ! ( Math.hypot( ...this.node.dv ) > 1e-5 ) ) { this.say( 'The node has no burn yet: = / - ( or the NAV - / + buttons ) set its delta-v, then B', 'warn', 7 ); return false; }
+		if ( ! pn || this._dirty || this._busy ) { this._burnAsk = true; this.say( 'Planning the burn', 'info', 2 ); return true; } // flown once the prediction is in ( update )
+		this._burnAsk = false;
+		this.autopilot.startNode( { startTau: pn.startTau, dir: pn.dir, dv: this.node.burning && this.node.left != null ? this.node.left : pn.dv } );
 		return true;
 
 	}
@@ -269,7 +286,7 @@ export class OrbitGame {
 		const delta = [ d[ 0 ] - last[ 0 ], d[ 1 ] - last[ 1 ], d[ 2 ] - last[ 2 ] ];
 		this._lastDv = [ ...d ];
 		if ( ! n || ! pn || ( this.autopilot.active && this.autopilot.kind === 'node' ) ) return;
-		if ( n.left == null ) n.left = pn.dv;
+		if ( n.left == null || ! n.burning ) n.left = pn.dv; // follows the latest plan until the burn starts ( an edit's old plan is stale )
 		if ( f.s.tau >= pn.startTau - 5 * this.timeRate ) {
 
 			const got = dot( delta, pn.dir );
@@ -400,6 +417,7 @@ export class OrbitGame {
 		const n = v.node;
 		if ( n ) {
 
+			if ( n.dv && ! ( Math.hypot( ...n.dv ) > 1e-5 ) ) return `Node in ${ fmtS( n.inS ) }: = / - set its delta-v ( V: axis )`;
 			if ( n.inS > 0 ) return `Node ${ fmtS( n.inS ) }: ${ fmtDv( n.left ) }, align ${ n.alignDeg.toFixed( 0 ) }°, B autopilot`;
 			return `Burn now: ${ fmtDv( n.left ) } left, align ${ n.alignDeg.toFixed( 0 ) }°`;
 
@@ -410,8 +428,8 @@ export class OrbitGame {
 		if ( o && o.fate === 'plunge' ) return 'Warning: this orbit falls through the horizon';
 		if ( o && o.fate === 'escape' ) return 'Escape trajectory: unbound';
 		if ( o && o.isco ) return 'Warning: the orbit dips inside the ISCO';
-		if ( v.target ) return `Target ${ v.target.name }: ${ v.target.dist.toFixed( 0 ) } M, T for autopilot transfer`;
-		return '';
+		if ( v.target ) return `Target ${ v.target.name } ${ v.target.dist.toFixed( 0 ) } M: T auto transfer, N node`;
+		return v.active ? 'N plans a maneuver node; click a planet to target it' : '';
 
 	}
 
