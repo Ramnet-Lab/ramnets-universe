@@ -36,7 +36,18 @@ try {
 		await page.waitForTimeout( 4000 );
 		await page.screenshot( { path: `${ out }/ck_${ name }_overview_b.png` } );
 		console.log( `${ name } overview: ${ out }/ck_${ name }_overview_a.png ${ out }/ck_${ name }_overview_b.png` );
-		for ( const k of KEYS ) {
+		// the planet card on the windshield glass, then with the head turned ( it stays on the glass ), then closed by Esc
+		await page.evaluate( () => { const b = __app.world.bodies.filter( ( x ) => x.kind === 'planet' ); __app.selectByName( b[ Math.min( 3, b.length - 1 ) ].repo.name ); } );
+		await page.waitForTimeout( 2200 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_card.png` } );
+		await page.evaluate( () => { __app.cockpit.yawT = 0.32; __app.cockpit.pitchT = 0.1; } );
+		await page.waitForTimeout( 1200 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_card_look.png` } );
+		await page.evaluate( () => { __app.cockpit.yawT = 0; __app.cockpit.pitchT = 0; } );
+		await page.keyboard.press( 'Escape' );
+		await page.waitForTimeout( 500 );
+		console.log( `${ name } card: ${ out }/ck_${ name }_card.png ${ out }/ck_${ name }_card_look.png, closed by Esc: ${ await page.evaluate( () => __app.holo.card.hidden ) }` );
+		for ( const k of KEYS.filter( ( k ) => [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ].includes( k ) ) ) {
 
 			await page.evaluate( () => window.__resetFlight() ); // keep clear of the hole for the whole run
 			let xy = await page.evaluate( ( k ) => __app.cockpit.screenCenter( k, innerWidth, innerHeight ), k );

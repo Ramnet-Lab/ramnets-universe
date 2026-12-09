@@ -60,6 +60,28 @@
 .holo-card.classified { border-color: rgba(255, 59, 71, .35); }
 .holo-card.classified .hc-st { color: var(--red); }
 
+/* the cockpit: projected on the windshield glass ( a combiner HUD ). The card sits on its patch of glass ( HoloHud sets the
+   matrix3d each frame, origin top left ): light, not a panel. No box, no blur: a soft dark scrim baked into the glass keeps it
+   readable over the disk, the lettering glows, faint scanlines and a slow interference band run through it. */
+.holo.glass .holo-card { left: 0; top: 0; right: auto; bottom: auto; transform-origin: 0 0; max-height: 46vh; will-change: transform;
+	background: radial-gradient(120% 110% at 40% 45%, rgba(0, 10, 14, .5) 0, rgba(0, 10, 14, .38) 55%, rgba(0, 10, 14, 0) 100%);
+	border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; clip-path: none; color: #bff4ff; }
+.holo.glass .holo-card.in { animation: holo-glass-in .45s ease-out; }
+.holo.glass .holo-card .hc-c { border-color: rgba(var(--h), .85); }
+.holo.glass .holo-card h3, .holo.glass .holo-card .hc-d, .holo.glass .holo-card .hc-sci dd { color: #c8f6ff; text-shadow: 0 0 6px rgba(var(--h), .55), 0 0 1px rgba(var(--h), .9); }
+.holo.glass .holo-card .hc-k, .holo.glass .holo-card .hc-sub, .holo.glass .holo-card .hc-br { text-shadow: 0 0 5px rgba(var(--h), .4); }
+.holo.glass .holo-card .hc-chips span { background: none; }
+.holo.glass .holo-card .hc-links a, .holo.glass .holo-card .hc-links button { background: rgba(var(--h), .05); text-shadow: 0 0 6px rgba(var(--h), .6); }
+.holo.glass .holo-card .hc-scan { opacity: .8; background: repeating-linear-gradient(180deg, rgba(var(--h), .06) 0 1px, transparent 1px 3px),
+	linear-gradient(180deg, transparent 0, rgba(var(--h), .07) 48%, rgba(var(--h), .1) 50%, rgba(var(--h), .07) 52%, transparent 100%);
+	background-size: 100% 100%, 100% 260%; animation: holo-flicker 5s steps(1) infinite, holo-band 7s linear infinite; }
+.holo.glass .holo-card.classified .hc-c { border-color: rgba(255, 59, 71, .8); }
+.holo.glass .holo-pop { background: radial-gradient(120% 120% at 30% 50%, rgba(0, 10, 14, .48), rgba(0, 10, 14, 0) 100%); border: 0; border-left: 1.5px solid rgba(var(--h), .8);
+	box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.holo.glass .holo-pop b { color: #c8f6ff; text-shadow: 0 0 7px rgba(var(--h), .7); }
+@keyframes holo-glass-in { 0% { opacity: 0; filter: brightness(2.4); } 30% { opacity: .6; } 38% { opacity: .25; } 100% { opacity: 1; filter: none; } }
+@keyframes holo-band { from { background-position: 0 0, 0 100%; } to { background-position: 0 0, 0 -160%; } }
+
 @keyframes holo-open { 0% { opacity: 0; transform: translateY(-50%) scaleY(.06); filter: brightness(2.2); } 55% { opacity: 1; transform: translateY(-50%) scaleY(1.02); } 100% { transform: translateY(-50%) scaleY(1); filter: none; } }
 @keyframes holo-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes holo-flicker { 0%, 100% { opacity: .5; } 41% { opacity: .38; } 42% { opacity: .55; } 77% { opacity: .44; } }
@@ -78,6 +100,7 @@
 }
 @keyframes holo-open-b { 0% { opacity: 0; transform: scaleY(.06); filter: brightness(2.2); } 60% { opacity: 1; } 100% { transform: none; filter: none; } }
 @media (prefers-reduced-motion: reduce) {
-	.holo-card.in, .holo-pop { animation: none; }
+	.holo-card.in, .holo-pop, .holo.glass .holo-card.in { animation: none; }
+	.holo.glass .holo-card .hc-scan { animation: none; }
 	.holo-card .hc-scan { animation: none; }
 }

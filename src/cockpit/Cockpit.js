@@ -23,6 +23,7 @@ const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
 const _m = new Matrix4();
 const _q = new Quaternion();
+const _q2 = new Quaternion();
 const _dir = new Vector3();
 const _o = new Vector3();
 
@@ -346,6 +347,32 @@ export class Cockpit {
 			_v.copy( d ).sub( this.eye ).applyQuaternion( _q );
 			const z = Math.min( _v.z, - 0.02 );
 			out.push( w / 2 + _v.x / - z * f, h / 2 - _v.y / - z * f );
+
+		}
+
+		return out;
+
+	}
+
+	// A patch of the windshield glass for the holo card ( a combiner HUD ): the rect ( left, top, width, height, CSS px ) as seen
+	// from the seat looking straight ahead, laid on the glass WIND_R in front of the eye and facing it, then projected for the
+	// current head pose. Its four corners ( top left, top right, bottom right, bottom left ) go into out, or null when one is
+	// behind the eye. Fixed in the craft: the card stays on the glass while the head turns.
+	glassQuad( x, y, wPx, hPx, w, h, fov, out = [] ) {
+
+		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th, a = w / h;
+		_q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
+		const cx = x + wPx / 2, cy = y + hPx / 2;
+		_dir.set( ( cx / w * 2 - 1 ) * th * a, ( 1 - cy / h * 2 ) * th, - 1 ).normalize().multiplyScalar( WIND_R );
+		const m = - _dir.z / f; // metres per CSS px at the patch
+		_q2.copy( this.headQuat ).invert();
+		out.length = 0;
+		for ( let k = 0; k < 4; k ++ ) {
+
+			const sx = k === 1 || k === 2 ? 1 : - 1, sy = k >= 2 ? - 1 : 1;
+			_v.set( _dir.x + sx * wPx / 2 * m, _dir.y + sy * hPx / 2 * m, _dir.z ).applyQuaternion( _q ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
+			if ( _v.z > - 0.05 ) return null;
+			out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
 
 		}
 

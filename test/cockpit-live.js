@@ -5,6 +5,7 @@
 //             clocks running forward
 //   zoom      a real click on each screen zooms onto it: the screen sits beyond the camera's near plane ( it used to be clipped away
 //             and the view went black ), the zoomed screen still repaints, Esc goes back to the seat and the seat's near plane
+//   glass     the planet card is projected on the windshield glass in the cockpit, moves with the head, stays clickable; flat in explore
 //   phone     on a 390 x 844 view the zoomed screen prints at a readable scale and pans with a drag
 //   travel    during a jump no screen prints garbage; after it the worlds, nav and galaxy screens show the new system
 //   embed     the embedded cockpit ( ?embed=1 ) runs the same live screens after ramnet:resume
@@ -197,6 +198,58 @@ async function zoom() {
 
 }
 
+// the planet card: on the windshield glass in the cockpit ( a matrix3d onto a fixed patch of glass ), a flat card in explore
+async function glass() {
+
+	const fr = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5' );
+	const app = await start( fr );
+	if ( ! app ) throw new Error( 'glass: app did not start' );
+	app.adaptive = false;
+	const ck = app.cockpit, W = fr.contentWindow, card = app.holo.card;
+	await wait( 400 );
+	const planets = app.world.bodies.filter( ( x ) => x.kind === 'planet' );
+	app.selectByName( planets[ Math.min( 3, planets.length - 1 ) ].repo.name );
+	await until( () => ! card.hidden && /matrix3d/.test( card.style.transform ), 5000 );
+	await wait( 800 );
+	const box = () => { const r = card.getBoundingClientRect(); return [ r.left, r.top, r.right, r.bottom ]; };
+	const poly = ck.windowPolygon( W.innerWidth, W.innerHeight, app.camera.fov );
+	const inside = ( x, y ) => { let c = false; for ( let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2 ) { const xi = poly[ i ], yi = poly[ i + 1 ], xj = poly[ j ], yj = poly[ j + 1 ]; if ( ( yi > y ) !== ( yj > y ) && x < ( xj - xi ) * ( y - yi ) / ( yj - yi ) + xi ) c = ! c; } return c; };
+	const b0 = box();
+	const onGlass = app.holo.el.classList.contains( 'glass' ) && /matrix3d/.test( card.style.transform ) && inside( b0[ 0 ] + 4, b0[ 1 ] + 4 ) && inside( b0[ 2 ] - 4, b0[ 3 ] - 4 ) && app.holo.el.style.clipPath.startsWith( 'polygon' );
+	check( 'glass: in the cockpit the planet card is projected on the windshield glass, inside it', onGlass, `glass ${ app.holo.el.classList.contains( 'glass' ) }, box ${ b0.map( Math.round ) }` );
+	const rects = app._cockpitRects();
+	const offDash = ! rects.some( ( r ) => r[ 0 ] < b0[ 2 ] - 8 && r[ 2 ] > b0[ 0 ] + 8 && r[ 1 ] < b0[ 3 ] - 8 && r[ 3 ] > b0[ 1 ] + 8 );
+	check( 'glass: the card keeps off the dashboard screens', offDash, `card ${ b0.map( Math.round ) }, screens ${ JSON.stringify( rects.map( ( r ) => r.map( Math.round ) ) ) }` );
+	ck.yawT = 0.3; ck.pitchT = 0.08;
+	await wait( 1000 );
+	const b1 = box();
+	const sh = ( b1[ 3 ] - b1[ 1 ] ) / ( b0[ 3 ] - b0[ 1 ] );
+	check( 'glass: the card moves with the glass when the head turns', b1[ 0 ] - b0[ 0 ] > 100 && Math.abs( b1[ 1 ] - b0[ 1 ] ) > 5 && ! card.hidden, `left ${ Math.round( b0[ 0 ] ) } -> ${ Math.round( b1[ 0 ] ) }, top ${ Math.round( b0[ 1 ] ) } -> ${ Math.round( b1[ 1 ] ) }, height x${ sh.toFixed( 2 ) }` );
+	ck.yawT = 0; ck.pitchT = 0;
+	await wait( 900 );
+	const x = card.querySelector( '.hc-x' ).getBoundingClientRect();
+	const hit = W.document.elementFromPoint( ( x.left + x.right ) / 2, ( x.top + x.bottom ) / 2 );
+	const link = card.querySelector( '.hc-links a' ), lr = link && link.getBoundingClientRect();
+	const hitLink = lr && W.document.elementFromPoint( ( lr.left + lr.right ) / 2, ( lr.top + lr.bottom ) / 2 );
+	check( 'glass: the projected close control and links are under the pointer where they are drawn', hit && hit.closest( '.hc-x' ) && ( ! link || ( hitLink && hitLink.closest( 'a' ) === link ) ), `close ${ hit ? hit.className : 'none' }, link ${ hitLink ? hitLink.tagName : 'none' }` );
+	hit.closest( '.hc-x' ).click();
+	await wait( 300 );
+	check( 'glass: the projected close control closes the card', card.hidden && app.selected < 0, `hidden ${ card.hidden }, selected ${ app.selected }` );
+	app.selectByName( planets[ Math.min( 3, planets.length - 1 ) ].repo.name );
+	await until( () => ! card.hidden, 4000 );
+	key( app, 'Escape' );
+	await wait( 300 );
+	check( 'glass: Esc closes the card on the glass', card.hidden, `hidden ${ card.hidden }` );
+	app.setMode( 'explore' );
+	await wait( 500 );
+	app.selectByName( planets[ Math.min( 3, planets.length - 1 ) ].repo.name );
+	await until( () => ! card.hidden, 4000 );
+	await wait( 500 );
+	check( 'glass: in explore the card is the flat card again', ! card.hidden && ! app.holo.el.classList.contains( 'glass' ) && ! /matrix3d/.test( card.style.transform ) && ! app.holo.el.style.clipPath, `glass ${ app.holo.el.classList.contains( 'glass' ) }, transform "${ card.style.transform }"` );
+	fr.remove();
+
+}
+
 async function phone() {
 
 	const fr = boot( '/index.html?mode=cockpit&prologue=0&scale=0.5', 390, 844 );
@@ -310,6 +363,7 @@ try {
 
 	await live();
 	await zoom();
+	await glass();
 	await phone();
 	await travel();
 	await embed();

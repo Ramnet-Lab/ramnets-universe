@@ -1886,6 +1886,7 @@ export class App {
 		f.tagged.clear();
 		for ( const t of this.tags ) f.tagged.add( t.index );
 		f.avoid = this.mode === 'cockpit' ? this._panelRects().concat( this._cockpitRects() ) : this._panelRects();
+		f.glass = this.mode === 'cockpit' ? this.cockpit : null; // the card goes on the windshield glass
 		f.clip = this.mode === 'cockpit' && this.cockpit ? this.cockpit.windowPolygon( f.width, f.height, this.camera.fov, this._winPoly || ( this._winPoly = [] ) ) : null;
 		this.holo.el.toggleAttribute( 'data-ship-touch', this.mode !== 'explore' && this.ui._touch );
 		this.holo.frame( f );
