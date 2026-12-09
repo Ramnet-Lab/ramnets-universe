@@ -42,7 +42,7 @@ const MOON_RATE = 0.5; // moon omega = MOON_RATE / r^1.5 (r in world units)
 const BOUND_MARGIN = 0.3; // Boyer-Lindquist r against |centre| differs by this much at most out here
 const LIGHT_TOTAL = 2200; // sum of the ring's intensities: a planet at r = 20 gets daylight-like irradiance
 const GOLDEN = 2.399963229728653;
-const LIGHT_REF_R = 20; // the opening scene's giant is lit as a planet at this radius would be
+const LIGHT_REF_R = 16; // the opening scene's giant is lit as a planet at this radius would be
 
 const TAU = Math.PI * 2;
 const fract = ( x ) => x - Math.floor( x );

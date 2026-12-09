@@ -2,7 +2,7 @@ import { Engine } from './engine/Engine.js';
 import { GPU } from './engine/gpu/GPU.js';
 import { Texture } from './engine/gpu/Texture.js';
 import { FrameUniforms, G } from './engine/render/Frame.js';
-import { Vector2, Vector3, Euler, MathUtils } from './engine/math/index.js';
+import { Vector2, Vector3, Euler, MathUtils, Quaternion } from './engine/math/index.js';
 import { Input } from './core/Input.js';
 import { FlyCamera } from './player/FlyCamera.js';
 import { Starfield } from './render/Starfield.js';
@@ -91,7 +91,12 @@ const WORMHOLE_TRIGGER = 1.5; // body radii
 // the opening scene ( World.setPrologue ): a slow drift toward its wormhole, ending where the usual dive takes over
 const PROLOGUE_DRIFT = 16; // s
 const PROLOGUE_END_RADII = 6; // the drift stops this many wormhole radii short of it; the dive covers the rest
-const PROLOGUE_HULL_R = 30; // M: in the opening the craft is lit as if this far from the hole, in the hole's direction
+const PROLOGUE_COCKPIT_PITCH = 18 * Math.PI / 180; // ship views pitch the nose this far below the explore view's axis, so the scene sits above the dashboard
+const PROLOGUE_PORTRAIT_YAW = 6 * Math.PI / 180; // explore on a portrait screen: the first view turns this far right
+const PROLOGUE_HULL_R = 150; // M: in the opening the craft is lit as if this far from the hole, in the hole's direction
+// ship views: the lit cabin pulls the auto exposure down and leaves the scene outside dim, so the opening lifts the manual
+// exposure by this much ( the opening's own dive eases it back to 1 )
+const PROLOGUE_SHIP_EXPOSURE = 2;
 const LABELS_KEY = 'ru.labels';
 const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forecast ( a full one can take 10 ms )
 const readLabels = () => { try { return localStorage.getItem( LABELS_KEY ) === '1'; } catch { return false; } };
@@ -131,6 +136,7 @@ async function galaxyData() {
 }
 
 const _tmp = new Vector3(), _tmp2 = new Vector3(), _tmp3 = new Vector3();
+const _prologueTilt = new Quaternion().setFromAxisAngle( new Vector3( 1, 0, 0 ), - PROLOGUE_COCKPIT_PITCH );
 
 // Ramnets Universe: engine, camera, input, sky, post chain and the interface. One frame is recorded like
 // Tidewater's: beginFrame (internal size, TAA jitter, camera uniforms), the scene (the Kerr tracer, the craft),
@@ -1058,6 +1064,7 @@ export class App {
 			const ship = this.ship;
 			ship.position.copy( T.from.pos ).lerp( target, s );
 			ship.lookAt( look );
+			if ( T.prologue ) ship.quaternion.multiply( _prologueTilt ); // the opening's dive keeps its nose-down tilt: the throat stays in the windshield
 			T.look.copy( ship.quaternion );
 			ship.quaternion.copy( T.q0 ).slerp( T.look, s );
 			this.flight.positionOut[ 0 ] = ship.position.x; this.flight.positionOut[ 1 ] = ship.position.y; this.flight.positionOut[ 2 ] = ship.position.z;
@@ -1242,7 +1249,11 @@ export class App {
 		// the dive runs from the drift's end to 1.1 radii short of the throat ( _travelPose ); the drift ends at 2 L / T ( s = u^2 )
 		const dive = Math.max( dist - drift - 1.1 * P.wormhole.radius, 1 );
 		const k0 = Math.min( 2, ( 2 * drift / PROLOGUE_DRIFT ) * TRAVEL_DIVE / dive );
-		this._prologue = { phase: 'wait', t: 0, c0, end, look0: new Vector3( ...P.look ), worm, k0, skipped: false, pos: new Vector3(), look: new Vector3() };
+		// a portrait screen in explore sees only about 30 degrees across: turn the first view a little toward the wormhole, so the
+		// giant's lit limb and the wormhole both stay in frame
+		const look0 = new Vector3( ...P.look );
+		if ( this.mode === 'explore' && window.innerWidth < 0.8 * window.innerHeight ) look0.sub( c0 ).applyAxisAngle( new Vector3( 0, 1, 0 ), - PROLOGUE_PORTRAIT_YAW ).add( c0 );
+		this._prologue = { phase: 'wait', t: 0, c0, end, look0, worm, k0, skipped: false, pos: new Vector3(), look: new Vector3() };
 		this.flight.setPose( { world: P.camera, observer: 'static' } );
 		this._prologuePose( c0, this._prologue.look0 );
 		this.ui.setSkip( true );
@@ -1293,6 +1304,7 @@ export class App {
 			ship.velocity.set( 0, 0, 0 );
 			ship.position.copy( pos );
 			ship.lookAt( look );
+			ship.quaternion.multiply( _prologueTilt );
 			const o = this.flight.positionOut;
 			o[ 0 ] = pos.x; o[ 1 ] = pos.y; o[ 2 ] = pos.z;
 
@@ -1876,7 +1888,10 @@ export class App {
 		this.trace.setCameraTetrad( shipMode ? this.flight.tetradAt( [ p.x, p.y, p.z ] ) : null );
 		// the crossing fade goes through the post's manual exposure: the auto exposure meters before it, so it cannot
 		// brighten the dimmed frame back, and the hull fades with the sky ( Trace's `fade` uniform stays 1 )
-		this.post.params.exposure.value = ( shipMode ? this.flight.fade ** 4 : 1 ) * ( this._travel ? this._travel.dim : 1 );
+		const T = this._travel;
+		let lift = 1;
+		if ( shipMode && this.world.isPrologue ) lift = T && T.prologue ? 1 + ( PROLOGUE_SHIP_EXPOSURE - 1 ) * ( 1 - T.s ) : PROLOGUE_SHIP_EXPOSURE;
+		this.post.params.exposure.value = ( shipMode ? this.flight.fade ** 4 : 1 ) * ( T ? T.dim : 1 ) * lift;
 		if ( this._travel ) { this._fovBase = this.camera.fov; this.camera.fov = this._fovBase * this._travel.mul; }
 		this._lensShift( shipMode, dt );
 
