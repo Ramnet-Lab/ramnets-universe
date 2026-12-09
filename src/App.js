@@ -68,6 +68,9 @@ const rungPixels = ( r ) => ( r.dpr * r.scale ) ** 2;
 const DT_MIN = 1 / 240, DT_MAX = 1 / 20, DT_EMA = 2 / ( 8 + 1 ); // the simulation's smoothed dt: an EMA over about 8 frames
 // simulation time in M per real second
 const TIME_RATE = 10;
+// embedded in the top section of ramnet-lab.github.io ( ?embed=1, in a frame on the same origin ): the host page pauses the view while it
+// is hidden or scrolled away, since browsers throttle only cross-origin frames on their own
+const EMBED = new URLSearchParams( location.search ).get( 'embed' ) === '1' && window.parent !== window;
 const FLY_SECONDS = 2.5; // the onFly glide
 const FLY_BODY_RADII = 6; // viewpoint distance from the body
 const CLICK_SLOP = 5; // px: less movement than this is a click, not a drag
@@ -289,6 +292,7 @@ export class App {
 		window.__flight = this.flight;
 		window.__resetFlight = () => this.onReturn();
 		engine.start( ( dt ) => this._frame( dt ) );
+		if ( EMBED ) this._bindHost();
 		this._revealWhenReady();
 
 	}
@@ -296,6 +300,43 @@ export class App {
 	// ------------------------------------------------------------------ interface
 
 	// ---------------------------------------------------------------- hook points
+
+	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
+	// ramnet:resume starts them again
+	_bindHost() {
+
+		window.addEventListener( 'message', ( e ) => {
+
+			if ( e.source !== window.parent || e.origin !== location.origin ) return;
+			const type = e.data && e.data.type;
+			if ( type === 'ramnet:pause' ) this.setPaused( true );
+			else if ( type === 'ramnet:resume' ) this.setPaused( false );
+
+		} );
+
+	}
+
+	setPaused( on ) {
+
+		if ( on === !! this.paused ) return;
+		this.paused = on;
+		const a = this.audio, ctx = a && a.ctx;
+		if ( on ) {
+
+			this.engine.stop();
+			this._musicWas = !! ( a && a.musicPlaying );
+			if ( this._musicWas ) a.pauseMusic();
+			if ( ctx && ctx.state === 'running' ) ctx.suspend().catch( () => {} );
+
+		} else {
+
+			if ( ctx && a.started && ctx.state === 'suspended' ) ctx.resume().catch( () => {} );
+			if ( this._musicWas ) a.playMusic();
+			this.engine.start( ( dt ) => this._frame( dt ) );
+
+		}
+
+	}
 
 	// audio: created at boot, started on the first pointer or key press ( browsers need a gesture ), fed every frame
 	_initAudio() {
@@ -459,6 +500,7 @@ export class App {
 		const el = this._bootEl;
 		if ( el ) { el.style.opacity = '0'; setTimeout( () => el.remove(), 450 ); }
 		this.revealed = true;
+		if ( EMBED ) window.parent.postMessage( { type: 'ramnet:ready' }, location.origin );
 		this._judgeAt = performance.now() + JUDGE_DELAY_MS;
 		// the cockpit is built in idle time so entering it is usually instant; its feed still waits for the first entry
 		( window.requestIdleCallback || ( ( f ) => setTimeout( f, 2000 ) ) )( () => { try { this._ensureCockpit(); } catch { /* built on entry instead */ } }, { timeout: 8000 } );

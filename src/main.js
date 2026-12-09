@@ -3,6 +3,9 @@ const root = document.getElementById( 'app' );
 
 async function fallback() {
 
+	// embedded ( ?embed=1 ): the host page shows its own 2D view instead of this list
+	if ( new URLSearchParams( location.search ).get( 'embed' ) === '1' && window.parent !== window ) window.parent.postMessage( { type: 'ramnet:nogpu' }, location.origin );
+
 	const [ { renderFallback }, { loadHome } ] = await Promise.all( [ import( './ui/Fallback.js' ), import( './data/home.js' ) ] );
 	let home;
 

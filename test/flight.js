@@ -16,7 +16,7 @@ import * as K from '../src/physics/kerrCPU.js';
 import { pointToOut, jacobianToOut, mulMV, dot4, uFromState, stateFromU, zamoGamma } from '../src/flight/charts.js';
 import { exploreTetrad, viewTetrad, buildTetrad } from '../src/flight/tetrad.js';
 import { zamoU } from '../src/flight/charts.js';
-import { ShipFlight, BETA_CRUISE, GAMMA_MAX } from '../src/flight/ShipFlight.js';
+import { ShipFlight, BETA_CRUISE, BETA_BOOST, GAMMA_MAX } from '../src/flight/ShipFlight.js';
 import { stretchS, tidalGPerM, tideReadouts, TAIL_Z, NOSE_Z, HULL_LEN, TAU_LOST } from '../src/flight/tide.js';
 import { EXIT_Z, HULL } from '../src/ship/ShipGeometry.js';
 
@@ -379,7 +379,22 @@ function checkThrustEscape() {
 
 	}
 
-	check( 'speed cap: a 60 s afterburner burn stays finite with the ZAMO gamma <= 20', finite && gmax <= 20 + 1e-9 && gmax > 5, `finite ${ finite }, max gamma ${ fmt( gmax, 6 ) }, final r ${ fmt( l.radiusM, 5 ) }, speed ${ fmt( l.speedC, 6 ) } c` );
+	const gBoost = 1 / Math.sqrt( 1 - BETA_BOOST * BETA_BOOST );
+	check( 'speed cap: a 60 s afterburner burn stays finite with the ZAMO gamma at the boost cap', finite && gmax <= gBoost + 1e-9 && gmax > 1 + 0.9 * ( gBoost - 1 ), `finite ${ finite }, max gamma ${ fmt( gmax, 6 ) } ( cap ${ fmt( gBoost, 6 ) } ), final r ${ fmt( l.radiusM, 5 ) }, speed ${ fmt( l.speedC, 6 ) } c` );
+
+	// the afterburner right after launch, nose at the hole ( W + Shift, or the touch Boost button ): the speed builds over a fraction of
+	// a second to BETA_BOOST, and the ship is still far out after 2 s
+	const bf = new ShipFlight();
+	const bs = [];
+	for ( let i = 1; i <= 120; i ++ ) {
+
+		const w = bf.positionOut, len = Math.hypot( ...w );
+		bf.update( 1 / 60, { forward: w.map( ( x ) => - x / len ), up: [ 0, 1, 0 ], throttle: 1, afterburner: true } );
+		if ( i === 6 || i === 60 || i === 120 ) bs.push( bf.speedC );
+
+	}
+
+	check( 'boost: from the start pose toward the hole, under 0.15 c after 0.1 s, at BETA_BOOST after 1 s, still past r = 30 after 2 s', bs[ 0 ] < 0.15 && Math.abs( bs[ 1 ] - BETA_BOOST ) < 0.02 && bs[ 2 ] < BETA_BOOST + 0.03 && bf.radiusM > 30 && bf.state === 'flying', `speed ${ bs.map( ( v ) => fmt( v, 3 ) ).join( ', ' ) } c at 0.1, 1, 2 s; r ${ fmt( bf.radiusM, 4 ) }, ${ bf.state }` );
 
 }
 
