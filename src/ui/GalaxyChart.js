@@ -32,7 +32,7 @@ export class GalaxyChart {
 <canvas data-c aria-label="Galaxy chart"></canvas>
 <div class="mark"><h1>Galaxy chart</h1><p>Every account in ${ esc( galaxy.root ) }'s network. Pick one to travel there.</p></div>
 <div class="topright">
- <div class="reads"><div class="r"><span class="lbl">Systems</span><span class="val" data-systems>${ fmt( galaxy.accounts.size ) }</span></div><div class="r"><span class="lbl">Wormholes from home</span><span class="val" data-worms>${ fmt( this.wormholes.size ) }</span></div></div>
+ <div class="reads"><div class="r"><span class="lbl">Systems</span><span class="val" data-systems>${ fmt( galaxy.total || galaxy.accounts.size ) }</span></div><div class="r"><span class="lbl">Wormholes from home</span><span class="val" data-worms>${ fmt( this.wormholes.size ) }</span></div></div>
  <div class="tools"><button type="button" class="hidebtn" data-close><span class="txt">Close chart</span><kbd>G</kbd></button></div>
 </div>
 <div class="panel find"><label class="search">${ icon( 'search' ) }<input type="text" data-q placeholder="Find an account" aria-label="Find an account" autocomplete="off" spellcheck="false"></label><div class="res" data-res></div></div>
@@ -110,6 +110,10 @@ export class GalaxyChart {
 
 		}, { passive: false } );
 
+		// every merge of a full graph ( the first, and each refresh of the site's ) rebuilds the points in place: the view,
+		// the search and the selection stay
+		if ( galaxy.onChange ) galaxy.onChange( () => this.refresh() );
+
 		this._ro = new ResizeObserver( () => { if ( this.active ) { this._size(); this.redraw(); } } );
 		this._ro.observe( el );
 		if ( document.fonts && document.fonts.load ) {
@@ -129,6 +133,18 @@ export class GalaxyChart {
 		this.wormholes = new Set( known );
 		this.pts = [ ...galaxy.accounts.values() ].filter( ( a ) => Number.isFinite( a.x ) && Number.isFinite( a.y ) );
 		this.m = this.pts.map( ( a ) => Math.log10( ( a.fw || 0 ) + 1 ) );
+		this.at = new Map( this.pts.map( ( a, i ) => [ a.login, i ] ) );
+		// the points grouped by their drawn alpha ( in steps of 0.02 ), so each group fills as one path: the site's 8.5k
+		// accounts are then about 40 fills, not 8.5k
+		const groups = new Map();
+		this.pts.forEach( ( a, i ) => {
+
+			const k = Math.round( Math.min( 0.9, 0.12 + this.m[ i ] * 0.13 ) * 50 );
+			if ( ! groups.has( k ) ) groups.set( k, [] );
+			groups.get( k ).push( i );
+
+		} );
+		this.groups = [ ...groups ].map( ( [ k, idx ] ) => ( { style: `rgba(242,241,238,${ ( k / 50 ).toFixed( 2 ) })`, idx: Int32Array.from( idx ) } ) );
 		this.screen = null;
 
 	}
@@ -137,7 +153,7 @@ export class GalaxyChart {
 	refresh() {
 
 		this._index();
-		if ( this.$systems ) this.$systems.textContent = fmt( this.galaxy.accounts.size );
+		if ( this.$systems ) this.$systems.textContent = fmt( this.galaxy.total || this.galaxy.accounts.size );
 		if ( this.$worms ) this.$worms.textContent = fmt( this.wormholes.size );
 		this.$loading.hidden = true;
 		this.$q.disabled = false;
@@ -155,7 +171,7 @@ export class GalaxyChart {
 		this._loadingFull = true;
 		this.$loading.hidden = false;
 		this.$loading.innerHTML = `<span>Charting ${ fmt( knownSystems( g ) ) } systems</span>`;
-		g.ensureFull().then( () => { this._loadingFull = false; this.refresh(); } ).catch( () => {
+		g.ensureFull().then( () => { this._loadingFull = false; if ( ! g.onChange ) this.refresh(); } ).catch( () => {
 
 			this._loadingFull = false;
 			this.$loading.hidden = false;
@@ -258,19 +274,37 @@ export class GalaxyChart {
 		c.clearRect( 0, 0, this.w, this.h );
 		const n = this.pts.length;
 		const sp = this.screen && this.screen.length === n * 2 ? this.screen : ( this.screen = new Float32Array( n * 2 ) );
+		const ca = Math.cos( this.yaw ), sa = Math.sin( this.yaw );
+		const S = 560 * Math.min( this.w / 1440, this.h / 900 ) * this.zoom;
+		const tilt = Math.sin( this.elev ), zk = 1.7 * Math.cos( this.elev );
+		const ox = this.w / 2 + this.pan[ 0 ], oy = this.h * 0.5222 + this.pan[ 1 ];
 		for ( let i = 0; i < n; i ++ ) {
 
-			const [ x, y ] = this._project( this.pts[ i ] );
-			sp[ i * 2 ] = x; sp[ i * 2 + 1 ] = y;
-			const m = this.m[ i ];
-			c.fillStyle = `rgba(242,241,238,${ Math.min( 0.9, 0.12 + m * 0.13 ).toFixed( 3 ) })`;
+			const a = this.pts[ i ]; // as _project
+			sp[ i * 2 ] = ox + ( a.x * ca - a.y * sa ) * S;
+			sp[ i * 2 + 1 ] = oy + ( a.x * sa + a.y * ca ) * S * tilt - a.z * S * zk;
+
+		}
+
+		const w = this.w, h = this.h;
+		for ( const grp of this.groups ) {
+
+			c.fillStyle = grp.style;
 			c.beginPath();
-			c.arc( x, y, 0.6 + m * 0.32, 0, 7 );
+			for ( const i of grp.idx ) {
+
+				const x = sp[ i * 2 ], y = sp[ i * 2 + 1 ], r = 0.6 + this.m[ i ] * 0.32;
+				if ( x < - r || y < - r || x > w + r || y > h + r ) continue; // off the canvas when zoomed in
+				c.moveTo( x + r, y );
+				c.arc( x, y, r, 0, 7 );
+
+			}
+
 			c.fill();
 
 		}
 
-		const idx = ( l ) => this.pts.findIndex( ( a ) => a.login === l );
+		const idx = ( l ) => this.at.has( l ) ? this.at.get( l ) : -1;
 		if ( this.root ) {
 
 			const hi = idx( this.root.login );

@@ -2,6 +2,7 @@
 // do not load on this machine). Usage: node test/run.mjs physics [other-page ...]
 // Each page test/<name>.html sets window.__result = { checks: [ { name, pass, detail } ], error? }.
 import { createServer } from 'vite';
+import { siteGraph } from './site-graph.mjs';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
@@ -16,7 +17,7 @@ if ( ! names.length ) {
 }
 
 const PORT = Number( process.env.TEST_PORT || 5195 );
-const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true } } );
+const server = await createServer( { root, logLevel: 'error', plugins: [ siteGraph() ], server: { host: '127.0.0.1', port: PORT, strictPort: true } } );
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 let failed = 0;

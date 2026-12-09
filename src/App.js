@@ -120,7 +120,7 @@ async function galaxyData() {
 
 	try {
 
-		return await loadGalaxy();
+		return await loadGalaxy( { site: EMBED } ); // embedded, the full galaxy is the site's own /graph.json
 
 	} catch {
 
@@ -324,6 +324,7 @@ export class App {
 	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
 	// ramnet:resume starts them again, ramnet:select {repo} selects that planet of the home system ( selectByName posts ramnet:selected
 	// to the host for a pick made here ), ramnet:travel {login} dives to that GitHub account's system and ramnet:home back home.
+	// ramnet:graph {built} says the site's graph.json changed ( galaxy.refresh ).
 	// Every finished jump, from the host or from inside the view, posts ramnet:arrived ( _postArrived )
 	_bindHost() {
 
@@ -343,6 +344,8 @@ export class App {
 			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
 			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
+			// the site's graph.json has a new build: merge it in place, after any jump or the opening
+			else if ( d.type === 'ramnet:graph' ) this.galaxy.refresh( typeof d.built === 'string' ? d.built : null, { canApply: () => ! this._travel && ! this._prologue } ).catch( () => {} );
 
 		} );
 
@@ -615,7 +618,7 @@ export class App {
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login );
 		this._galaxyScreen();
-		this.galaxy.onFull( () => this._galaxyScreen() );
+		this.galaxy.onChange( () => this._galaxyScreen() );
 		return this.cockpit;
 
 	}
