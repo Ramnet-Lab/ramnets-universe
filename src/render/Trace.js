@@ -65,6 +65,231 @@ const _vpAbs = new Matrix4();
 const _shift = new Matrix4();
 const NO_PICK = 0xffffffff;
 
+// The star kernel's main ( starMode ): the same camera, bodies, portals, depth and velocity as the hole's, but straight rays.
+// A star bends light by 4 M / b: under a pixel at the distances the planets keep, so the ray is a line from the camera,
+// turned only by the wormholes. The line is cut into segments at the bends ( at most STAR_SEGMENTS ); in each, trBodies
+// finds the nearest surface, portal, ring crossing and wormhole bend at once, and the star is a sphere at the origin.
+// The star's surface: blackbody at its temperature, limb darkened and reddened, granulation cells that boil slowly, larger
+// turbulent cells and a few spots; its corona: a glow by the sight line's closest approach, part of it hidden by whatever
+// ends the ray in front. Bright enough ( HDR ) for the bloom to carry the rest.
+const STAR_MAIN = /* wgsl */`
+const STAR_SEGMENTS: u32 = 6u;
+const STAR_SURF: f32 = 16.0; // surface radiance of a lum 1 star ( the home disk's inner edge reads about 9 to 40 )
+
+// a star's colour, a little richer than the blackbody's ( as the disk reads on screen ): the hot ones blue, the cool ones orange
+fn trStarColor( T: f32 ) -> vec3f {
+	let c = pow( blackbodyColor( T ), vec3f( 1.7 ) );
+	return c / max( max( c.x, c.y ), max( c.z, 1e-6 ) );
+}
+
+fn trStarSurface( N: vec3f, mu: f32, cellPx: f32 ) -> vec3f {
+	let sp = traceParams.star;
+	let t = kerrParams.timeM;
+	let a = t * 0.0035;
+	let ca = cos( a );
+	let sa = sin( a );
+	let q = vec3f( N.x * ca - N.z * sa, N.y, N.x * sa + N.z * ca );
+	// granulation: bright cell centres, dark lanes, slowly boiling; faded out where the cells shrink under a few pixels
+	let g = bodyVoronoi( q * 48.0 + vec3f( 0.0, t * 0.006, t * 0.004 ) );
+	let gAmp = 0.12 * smoothstep( 1.5, 4.0, cellPx );
+	let gran = 1.0 - gAmp + gAmp * smoothstep( 0.02, 0.3, g.edge ) * ( 0.85 + 0.3 * g.id.x );
+	// supergranulation and turbulence
+	let n = perlin3( q * 3.2 + vec3f( t * 0.0021, - t * 0.0013, 0.0 ) ) + 0.5 * perlin3( q * 7.5 - vec3f( 0.0, t * 0.003, t * 0.002 ) );
+	// spots: low and mid latitudes, more on cool stars
+	let sn = perlin3( q * 2.4 + vec3f( 17.0, 3.0, 5.0 ) );
+	let spots = smoothstep( 0.5, 0.6, sn ) * ( 1.0 - smoothstep( 0.45, 0.75, abs( q.y ) ) ) * mix( 0.9, 0.45, sp.w );
+	// limb darkening ( quadratic law ) and reddening: deeper, hotter layers at the centre of the disc
+	let m1 = 1.0 - mu;
+	let limb = max( 1.0 - 0.55 * m1 - 0.25 * m1 * m1, 0.05 );
+	let T = sp.z * ( 0.86 + 0.14 * mu ) * ( 1.0 + 0.04 * n ) * ( 1.0 - 0.25 * spots );
+	// surface brightness grows slowly with the light ( the exposure would flatten a bright disc to white ): the disc's size and the
+	// corona carry the rest
+	// the centre of the disc burns toward white, the limb keeps the star's colour
+	let col = mix( trStarColor( T ), vec3f( 1.0 ), 0.55 * mu * mu * mu );
+	return col * ( STAR_SURF * pow( sp.y, 0.4 ) * limb * ( 0.7 + 0.6 * mu * mu ) * gran * ( 1.0 + 0.1 * n ) * ( 1.0 - 0.75 * spots ) );
+}
+
+// the corona's glow for a sight line passing the centre at impact parameter b: a bright inner corona a few tenths of a radius
+// thick and a wide faint halo
+fn trCorona( b: f32 ) -> vec3f {
+	let sp = traceParams.star;
+	let R = sp.x;
+	let x = max( b, R ) / R;
+	let col = trStarColor( sp.z * 1.1 );
+	return col * ( pow( sp.y, 0.8 ) * ( 6.0 * exp( - ( x - 1.0 ) / 0.12 ) + 1.2 * exp( - ( x - 1.0 ) / 0.6 ) + 0.18 * pow( 1.0 / x, 2.5 ) ) );
+}
+
+@compute @workgroup_size( WG_X, WG_Y, 1 )
+fn main( @builtin( global_invocation_id ) gid: vec3u ) {
+	let size = textureDimensions( trColor );
+	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
+	let px = vec2i( gid.xy );
+	let uv = ( vec2f( gid.xy ) + 0.5 ) / vec2f( size );
+	let nView = viewRay( uv );
+	let C = frame.origin + frame.cameraPos;
+	let nLoc = normalize( vec3f( dot( nView, traceParams.camRight.xyz ), dot( nView, traceParams.camUp.xyz ), dot( nView, traceParams.camBack.xyz ) ) );
+	let P0 = kerrToKS( C );
+	let gCam = kerrTetradEnergy( P0, traceParams.camE0, traceParams.camE1, traceParams.camE2, traceParams.camE3, nLoc );
+	let dark = ! ( gCam > 0.0 && gCam < 1.0e4 );
+	let pxAng = length( viewRay( uv + vec2f( 1.0 / f32( size.x ), 0.0 ) ) - nView );
+	let Rs = traceParams.star.x;
+	// the ray's direction as the camera's observer sees it ( aberration from the tetrad ), then a straight line
+	let st = kerrInitPhotonTetrad( P0, traceParams.camE0, traceParams.camE1, traceParams.camE2, traceParams.camE3, nLoc );
+	var dir = normalize( kerrFromKS( kerrRHS( st.P, st.p, 1.0 ).dP ) );
+	var p = C;
+	var acc = vec3f( 0.0 );
+	var T = select( 1.0, 0.0, dark );
+	var s = 0.0;
+	var sDepth = - 1.0;
+	var pickId = NO_BODY;
+	var velBody = NO_BODY;
+	var bent = NO_BODY;
+	var endKind = HIT_NONE;
+	var endId = NO_BODY;
+	var endT = 0.0;
+	var endP = vec3f( 0.0 );
+	var endV = vec3f( 0.0 );
+	var endB = 0.0;
+	var starHit = false;
+	var escaped = false;
+	let hasBodies = traceParams.bodyCount > 0u;
+
+	for ( var k = 0u; k < select( STAR_SEGMENTS, 0u, dark ); k ++ ) {
+		// the segment: from p to well past every body
+		let L = length( p ) + traceParams.bodyRMax + Rs + 4.0;
+		let w1 = p + dir * L;
+		// the star along it ( distance, or L + 1 for none )
+		let bq = dot( p, dir );
+		let cq = dot( p, p ) - Rs * Rs;
+		let disc = bq * bq - cq;
+		var tStar = L + 1.0;
+		if ( disc > 0.0 && cq > 0.0 ) {
+			let ts = - bq - sqrt( disc );
+			if ( ts > 0.0 ) { tStar = ts; }
+		}
+		var hit: TrHit;
+		hit.t = 2.0;
+		hit.kind = HIT_NONE;
+		hit.bendAngle = 0.0;
+		hit.ringT = 2.0;
+		hit.ringId = NO_BODY;
+		if ( hasBodies ) {
+			// the radial range the line covers: its closest approach to the centre ( inside the segment ) out to its farther end
+			let xc = clamp( - bq, 0.0, L );
+			let rLo = length( p + dir * xc );
+			let rHi = max( length( p ), length( w1 ) );
+			if ( rHi >= traceParams.bodyRMin && rLo <= traceParams.bodyRMax ) {
+				hit = trBodies( p, w1, rLo, rHi, C, k == 0u, bent );
+			}
+		}
+		// in distances along the line
+		let tHit = select( L + 2.0, hit.t * L, hit.kind != HIT_NONE );
+		let tRing = select( L + 2.0, hit.ringT * L, hit.ringId != NO_BODY );
+		let tBend = select( L + 2.0, max( hit.bendT, 0.0 ) * L, hit.bendAngle > 0.0 );
+		let tEnd = min( tHit, tStar );
+
+		// the corona, for the part of the line up to whatever comes first ( it is centred on the closest approach )
+		let tNext = min( tEnd, min( tRing, tBend ) );
+		let x0 = - bq;
+		let b = length( p + dir * x0 );
+		let w = max( Rs, 0.5 * b );
+		let cov = sat( 0.5 + ( min( tNext, L ) - x0 ) / ( 2.0 * w ) ) * sat( 0.5 + x0 / ( 2.0 * w ) );
+		acc += T * trCorona( b ) * cov;
+
+		if ( tRing < tEnd && tRing <= tBend ) {
+			// a planetary ring: a translucent layer, then the line goes on from just past it
+			let P = p + dir * tRing;
+			let rg = bodyRing( hit.ringId, P, - dir );
+			acc += T * rg.a * rg.rgb;
+			T *= 1.0 - rg.a;
+			if ( rg.a > 0.3 && pickId == NO_BODY ) { pickId = hit.ringId; }
+			if ( rg.a > 0.5 && sDepth < 0.0 ) { sDepth = s + tRing; velBody = hit.ringId; }
+			s += tRing + 1e-3;
+			p = P + dir * 1e-3;
+			if ( T < 0.01 ) { break; }
+			continue;
+		}
+		if ( hit.bendAngle > 0.0 && tBend < tEnd ) {
+			// a wormhole's lens: the line turns at its closest approach ( or here, for a camera inside the sphere )
+			let Pc = p + dir * tBend;
+			dir = normalize( bodyRotate( dir, hit.bendAxis, hit.bendAngle ) );
+			s += tBend;
+			p = Pc;
+			bent = hit.bendId;
+			continue;
+		}
+		if ( hit.kind == HIT_SURFACE && tHit <= tStar ) {
+			endKind = HIT_SURFACE;
+			endId = hit.id;
+			endT = T;
+			endP = p + dir * tHit;
+			endV = - dir;
+			if ( pickId == NO_BODY ) { pickId = hit.id; }
+			if ( sDepth < 0.0 ) { sDepth = s + tHit; velBody = hit.id; }
+			T = 0.0;
+			break;
+		}
+		if ( hit.kind == HIT_PORTAL && tHit <= tStar ) {
+			endKind = HIT_PORTAL;
+			endId = hit.id;
+			endT = T;
+			endP = hit.toC;
+			endV = dir;
+			endB = hit.b;
+			pickId = hit.id;
+			T = 0.0;
+			break;
+		}
+		if ( tStar <= L ) {
+			starHit = true;
+			let P = p + dir * tStar;
+			let N = P / Rs;
+			let mu = sat( - dot( N, dir ) );
+			let cellPx = ( Rs / 48.0 ) / max( ( s + tStar ) * pxAng, 1e-6 );
+			acc += T * trStarSurface( N, mu, cellPx );
+			if ( sDepth < 0.0 ) { sDepth = s + tStar; }
+			T = 0.0;
+			break;
+		}
+		escaped = true;
+		break;
+	}
+
+	if ( endKind == HIT_SURFACE ) {
+		acc += endT * bodyShade( endId, endP, normalize( endP - bodies[ 2u * endId ].xyz ), endV );
+	} else if ( endKind == HIT_PORTAL ) {
+		let dxPix = pxAng * length( bodies[ 2u * endId ].xyz - C ) / bodyThroat( endId );
+		acc += endT * trPortalSky( endId, endV, endB, endP, gCam, dxPix );
+	}
+	if ( escaped ) { acc += T * trSky( dir, gCam, 0.0 ); }
+
+	var depth = 0.0;
+	var vel = vec2f( 0.0 );
+	if ( sDepth >= 0.0 ) {
+		let A = vec4f( frame.cameraPos + nView * sDepth, 1.0 );
+		let clip = frame.viewProj * A;
+		depth = select( 0.0, clamp( clip.z / clip.w, 0.0, 1.0 ), clip.w > 1e-4 );
+		var Ap = A;
+		if ( velBody != NO_BODY ) { Ap = vec4f( A.xyz - ( bodies[ 2u * velBody ].xyz - bodiesAux[ 4u * velBody ].xyz ), 1.0 ); }
+		let cur = trProject( frame.viewProjNoJitter, A );
+		let prev = trProject( frame.prevViewProjNoJitter, Ap );
+		vel = cur.xy - prev.xy;
+		if ( prev.z <= 1e-4 || cur.z <= 1e-4 ) { vel = vec2f( 8.0 ); }
+	} else {
+		let cur = trProject( frame.viewProjNoJitter, vec4f( nView, 0.0 ) );
+		let prev = trProject( frame.prevViewProjNoJitter, vec4f( nView, 0.0 ) );
+		vel = cur.xy - prev.xy;
+		if ( prev.z <= 1e-4 ) { vel = vec2f( 8.0 ); }
+	}
+
+	if ( all( px == traceParams.cursor ) ) { trPick[ 0 ] = pickId; }
+	textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	textureStore( trDepth, px, vec4f( depth, 0.0, 0.0, 0.0 ) );
+	textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
+	textureStore( trHit, px, vec4u( pickId, 0u, 0u, 0u ) );
+}
+`;
+
 export class Trace {
 
 	// color / velocity: rgba16float Textures with 'storage'; depth: depth32float Texture with 'render'
@@ -99,6 +324,8 @@ export class Trace {
 			cursor: [ 'vec2i', [ - 1, - 1 ] ], // internal-resolution pixel whose body id is written to pickBuffer
 			rEscape: [ 'f32', 400 ],
 			farStep: [ 'f32', 1.2 ], // extra step growth far from the hole ( 1 + farStep at r > 30 )
+			starMode: [ 'u32', 0 ], // 1: the system's centre is a star ( World._setCenter ): starKernel traces it
+			star: [ 'vec4f', [ 0, 0, 0, 0 ] ], // the star: radius ( M ), lum ( 1 = the home disk's light ), temperature ( K ), brightness 0 .. 1
 			// bodies by radial shell: 32 bins over bodyRMin .. bodyRMax, each two u32 masks of the bodies touching it
 			binMask: [ 'vec4u[' + BODY_BINS / 2 + ']' ],
 			lightPos: [ 'vec4f[' + LIGHT_COUNT + ']' ],
@@ -139,18 +366,7 @@ export class Trace {
 
 		const bodiesModule = createBodiesModule( { params: this.params, buffer: this.bodyBuffer, aux: this.bodyAux, blackbody } );
 
-		this.kernel = new ComputeKernel( {
-			label: 'trace',
-			modules: [ commonModule, kerrModule, starfield.module, blackbody.module, diskModule, bodiesModule ],
-			bindings: {
-				trColor: { storageTexture: () => this.color },
-				trDepth: { storageTexture: () => this.depthStore },
-				trHit: { storageTexture: () => this.hitTexture },
-				trVelocity: { storageTexture: () => this.velocity },
-				trPick: { storage: this.pickBuffer, access: 'read_write' },
-			},
-			workgroupSize: [ 8, 8, 1 ],
-			code: /* wgsl */`
+		const shared = /* wgsl */`
 const TAU0: f32 = ${ TAU0.toFixed( 1 ) };
 const BODY_BINS: u32 = ${ BODY_BINS }u;
 const HIT_NONE: u32 = 0u;
@@ -333,6 +549,9 @@ fn trPortalSky( i: u32, dh: vec3f, b: f32, toC: vec3f, gD: f32, dxPix: f32 ) -> 
 	return col;
 }
 
+`;
+
+		const holeMain = /* wgsl */`
 @compute @workgroup_size( WG_X, WG_Y, 1 )
 fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let size = textureDimensions( trColor );
@@ -540,8 +759,26 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
 	textureStore( trHit, px, vec4u( pickId, 0u, 0u, 0u ) );
 }
-`,
+`;
+
+		const starMain = STAR_MAIN;
+
+		const kernelOpts = ( label, main ) => ( {
+			label,
+			modules: [ commonModule, kerrModule, starfield.module, blackbody.module, diskModule, bodiesModule ],
+			bindings: {
+				trColor: { storageTexture: () => this.color },
+				trDepth: { storageTexture: () => this.depthStore },
+				trHit: { storageTexture: () => this.hitTexture },
+				trVelocity: { storageTexture: () => this.velocity },
+				trPick: { storage: this.pickBuffer, access: 'read_write' },
+			},
+			workgroupSize: [ 8, 8, 1 ],
+			code: shared + main,
 		} );
+		this.kernel = new ComputeKernel( kernelOpts( 'trace', holeMain ) );
+		// a star system: straight rays ( a star's lensing is far below a pixel ), no disk, the star as an emissive sphere
+		this.starKernel = new ComputeKernel( kernelOpts( 'trace star', starMain ) );
 
 		this.depthCopy = new FullscreenPass( {
 			label: 'trace depth copy',
@@ -694,7 +931,8 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 			P.set( 'maxSteps', this._stepsOwned );
 
 		}
-		this.kernel.dispatch( this.kernel.groups( width, height ) );
+		const kernel = F.starMode.value ? this.starKernel : this.kernel;
+		kernel.dispatch( kernel.groups( width, height ) );
 		this.depthCopy.render( { colorViews: [], depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ) } );
 		if ( this._pickWaiting.length && ! this._pickInflight.length && this.pickReadback.request( this.pickBuffer ) ) {
 

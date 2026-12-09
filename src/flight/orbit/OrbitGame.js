@@ -425,7 +425,7 @@ export class OrbitGame {
 
 		const o = v.orbit;
 		if ( v.closest && v.closest.encounter ) return `Encounter with ${ v.target.name } in ${ fmtS( v.closest.inS ) }`;
-		if ( o && o.fate === 'plunge' ) return 'Warning: this orbit falls through the horizon';
+		if ( o && o.fate === 'plunge' ) return this.flight.rSurface > 0 ? 'Warning: this orbit hits the star' : 'Warning: this orbit falls through the horizon';
 		if ( o && o.fate === 'escape' ) return 'Escape trajectory: unbound';
 		if ( o && o.isco ) return 'Warning: the orbit dips inside the ISCO';
 		if ( v.target ) return `Target ${ v.target.name } ${ v.target.dist.toFixed( 0 ) } M: T auto transfer, N node`;

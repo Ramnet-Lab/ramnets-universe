@@ -10,7 +10,7 @@
 
 import * as K from '../../physics/kerrCPU.js';
 import { pointToOut } from '../charts.js';
-import { clone, finite, coastStep, coastTo, tOut, worldPos, nodeVector, frame, burn, thrustAt, observe, relativeSpeed, sp, op, CROSS_R, len, sub, norm } from './sim.js';
+import { clone, finite, coastStep, coastTo, tOut, worldPos, nodeVector, frame, burn, thrustAt, observe, relativeSpeed, sp, op, CROSS_R, failRadius, len, sub, norm } from './sim.js';
 import { bodyPositionAt, bodyVelocityAt, captureRadius } from './bodies.js';
 
 const TAU2 = Math.PI * 2;
@@ -24,7 +24,7 @@ export function trajectory( s0, opts = {} ) {
 
 	const revs = opts.revs ?? PREDICT_REVS, maxSteps = opts.maxSteps ?? MAX_STEPS, maxTau = opts.maxTau ?? MAX_TAU;
 	const s = clone( s0 );
-	const rH = op.rHorizon, rFail = CROSS_R * rH;
+	const rH = op.rHorizon, rFail = failRadius();
 	const r0 = K.radius( s.P, sp );
 	const rEsc = Math.max( 300, 4 * r0 );
 	const pts = new Float32Array( ( maxSteps + 1 ) * 3 ), taus = new Float64Array( maxSteps + 1 ), touts = new Float64Array( maxSteps + 1 ), rs = new Float64Array( maxSteps + 1 );

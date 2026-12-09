@@ -378,3 +378,68 @@ export function prologueParams() {
 	return { login: PROLOGUE_LOGIN, giant, moons, wormhole, camera, look, lightRef: Math.hypot( ...giant.position ) };
 
 }
+
+// ---- the body at the centre of a system: a star, or for a stable 5 % of accounts ( and always the home account ) a black hole
+//
+// Size from the account's followers ( fw ), brightness from its deployed repos ( dp: GitHub Pages, a homepage or deployments,
+// written into graph.json by the crawler; per repo `dep: 1` ). Both log-scaled. An account with no dp yet gets a modest default.
+// A star's radius stays between STAR_R[ 0 ] and STAR_R[ 1 ] M: above the photon sphere ( 3 M, so the Kerr exterior the ship
+// flies in stays sane down to the surface ) and well inside the nearest planet orbit ( about 12.8 M, less a planet and its ring ).
+// A hole's mass is the unit of length ( M = 1 ), so its size shows in its accretion disk: the disk's outer radius follows
+// fw, its brightness and light follow dp. The 5 % is a hash of the login: the same every visit and on every machine.
+export const HOME_LOGIN = 'Ramnet-Lab';
+export const HOLE_SHARE = 0.05;
+export const STAR_R = [ 3.2, 7.5 ];
+export const STAR_LUM = [ 0.45, 3.2 ]; // relative to the home disk's light ( 1 )
+export const STAR_T = [ 3000, 11500 ]; // K: the dimmest red to the brightest blue-white
+const LUM_DEFAULT = 1; // no deployment count known yet
+const HOLE_DISK = [ 14, 30 ]; // M, outer radius of another account's disk ( home: 22 )
+
+export function isHoleLogin( login ) {
+
+	if ( login === HOME_LOGIN ) return true;
+	return rand( fnv1a( 'centre:' + String( login ) ), 31 ) < HOLE_SHARE;
+
+}
+
+// deployed repos of an account: its dp, else the planets marked dep ( or with a homepage, for an account from the GitHub API ), else null
+export function deployCount( account, planets ) {
+
+	if ( account && Number.isFinite( account.dp ) ) return Math.max( 0, account.dp );
+	if ( ! planets || ! planets.length ) return null;
+	let known = false, n = 0;
+	for ( const p of planets ) {
+
+		if ( p.dep != null || p.homepage != null ) known = true;
+		if ( p.dep || ( p.homepage && /^https?:\/\//.test( p.homepage ) ) ) n ++;
+
+	}
+
+	return known ? n : null;
+
+}
+
+// 0 .. 1 from a count on a log scale reaching 1 at `top`
+const logUnit = ( n, top ) => clamp( Math.log10( 1 + Math.max( 0, n ) ) / Math.log10( 1 + top ), 0, 1 );
+
+// { kind: 'star' | 'hole', login, fw, dp ( null when unknown ), radius ( star M; hole: its horizon ), lum, temp ( K ), diskOut, size ( 0 .. 1 ), bright ( 0 .. 1 ) }
+export function centerOf( login, account, planets ) {
+
+	const fw = account && Number.isFinite( account.fw ) ? Math.max( 0, account.fw ) : 0;
+	const dp = deployCount( account, planets );
+	const size = logUnit( fw, 300000 );
+	const bright = dp === null ? null : logUnit( dp, 60 );
+	const lum = bright === null ? LUM_DEFAULT : STAR_LUM[ 0 ] * Math.pow( STAR_LUM[ 1 ] / STAR_LUM[ 0 ], bright );
+	const t = bright === null ? 0.3 : bright;
+	const c = { login, fw, dp, size, bright: bright ?? 0.3, lum };
+
+	if ( login === HOME_LOGIN ) return { ...c, kind: 'hole', home: true, lum: 1, diskOut: 22, temp: 0, radius: 0 };
+	if ( isHoleLogin( login ) ) return { ...c, kind: 'hole', home: false, diskOut: HOLE_DISK[ 0 ] + ( HOLE_DISK[ 1 ] - HOLE_DISK[ 0 ] ) * size, temp: 0, radius: 0 };
+	return {
+		...c, kind: 'star', home: false,
+		radius: STAR_R[ 0 ] + ( STAR_R[ 1 ] - STAR_R[ 0 ] ) * size,
+		temp: STAR_T[ 0 ] * Math.pow( STAR_T[ 1 ] / STAR_T[ 0 ], Math.pow( t, 0.85 ) ),
+		diskOut: 0
+	};
+
+}

@@ -32,6 +32,13 @@ export const BOOST_FAR = 12;
 export const START_WORLD = [ 0, 4, 40 ];
 const CROSS_R = 1.02; // x r+: crossing starts, the outgoing chart is singular below
 const WARN_HORIZON = 1.15;
+const WARN_STAR = 1.35; // x the star's radius: the 'star' warning
+// A star system ( World centre 'star' ): kerrCPU's parameter sets carry the star's radius as rSurface ( 0 for a hole ). Outside it the
+// ship follows the same Kerr exterior as the planets ( at the star's low spin and r > 3 M: Newtonian gravity with small corrections );
+// reaching the surface ends the flight at once ( state 'lost', lostCause 'star' ), as the horizon does for a hole.
+export const surfaceRadius = () => sp.rSurface || 0;
+// where a path ends: the star's surface, or just outside the horizon ( the crossing starts there )
+export const failRadius = () => Math.max( CROSS_R * op.rHorizon, surfaceRadius() );
 const CROSS_SECONDS = 1.2;
 const DTDTAU_MAX = 50;
 const R_STOP = 0.3; // below this the integration freezes ( ring singularity )
@@ -159,6 +166,7 @@ export class ShipFlight {
 		this.dvVec = [ 0, 0, 0 ]; // the same as a world vector
 		this.crossT = 0; // seconds into the crossing
 		this.lostT = 0; // seconds since lost
+		this.lostCause = null; // 'star': flew into the star; otherwise the horizon
 		this.stretchT = 0; // ship proper seconds since the horizon crossing ( the 'stretching' phase clock )
 		this.fade = 1;
 		this.dtdtau = 1;
@@ -221,7 +229,7 @@ export class ShipFlight {
 		while ( left > 1e-12 && n ++ < MAX_SUBSTEPS ) {
 
 			const r = K.radius( s.P, sp );
-			if ( r < R_STOP || ! Number.isFinite( r ) ) break;
+			if ( r < Math.max( R_STOP, surfaceRadius() ) || ! Number.isFinite( r ) ) break;
 			const h = Math.min( left, flightSubstep( s.P ) );
 			this._substep( s, h, A, fwd, cap );
 			if ( ! finiteState( s ) ) { save( s, good ); break; }
@@ -279,7 +287,7 @@ export class ShipFlight {
 		if ( ! this._fcJob && ( ! this._fc || t0 - this._fcAt >= FORECAST_EVERY ) ) {
 
 			const start = { P: [ ...this.s.P ], p: [ ...this.s.p ], pt: this.s.pt, t: this.s.t, tau: 0 };
-			this._fcJob = { start, c: null, ab: false, tau: 0, r: r0, r0, rGoal: Math.max( 1.5 * r0, r0 + 10 ), rFail: CROSS_R * this.rHorizon,
+			this._fcJob = { start, c: null, ab: false, tau: 0, r: r0, r0, rGoal: Math.max( 1.5 * r0, r0 + 10 ), rFail: failRadius(),
 				out: this.positionOut ? norm3( this.positionOut ) : [ 0, 0, 1 ] };
 
 		}
@@ -340,7 +348,15 @@ export class ShipFlight {
 
 		this.advanceProper( dtWall * this.timeRate, ctl.forward ? { forward: this.forward, throttle: ctl.throttle || 0, afterburner: !! ctl.afterburner } : null );
 		const r = K.radius( this.s.P, sp );
-		if ( this.state === 'flying' && r <= CROSS_R * this.rHorizon ) {
+		const rS = surfaceRadius();
+		if ( this.state === 'flying' && rS > 0 && r <= rS * 1.001 ) {
+
+			// into the star: no crossing, no stretch, gone at once
+			this.state = 'lost';
+			this.lostCause = 'star';
+			this.lostT = 0;
+
+		} else if ( this.state === 'flying' && r <= CROSS_R * this.rHorizon ) {
 
 			this.state = 'crossing';
 			this.crossT = 0;
@@ -367,6 +383,12 @@ export class ShipFlight {
 
 		this._outputs();
 		return this;
+
+	}
+
+	get rSurface() {
+
+		return surfaceRadius();
 
 	}
 
@@ -411,7 +433,8 @@ export class ShipFlight {
 		this.rIsco = op.rIsco;
 		this.tau = s.tau;
 		this.shipClock = s.tau / this.timeRate;
-		this.warn = r < WARN_HORIZON * rH ? 'horizon' : r < this.rPhoton ? 'photon' : 'none';
+		const rS = surfaceRadius();
+		this.warn = rS > 0 ? ( r < WARN_STAR * rS ? 'star' : 'none' ) : r < WARN_HORIZON * rH ? 'horizon' : r < this.rPhoton ? 'photon' : 'none';
 		const gam = zamoGamma( s.P, s.p, s.pt, sp );
 		this.speedC = Number.isFinite( gam ) && gam > 1 ? Math.sqrt( 1 - 1 / ( gam * gam ) ) : 0;
 		const rate = K.shipTimeRate( s.P, s.p, s.pt, sp );

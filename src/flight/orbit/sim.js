@@ -7,7 +7,8 @@
 
 import * as K from '../../physics/kerrCPU.js';
 import { pointToOut, jacobianToOut, mulMV, uFromState, dot4 } from '../charts.js';
-import { kickState, afterburnerGain, flightSubstep, THRUST, GAMMA_CRUISE, GAMMA_AFTERBURNER } from '../ShipFlight.js';
+import { kickState, afterburnerGain, flightSubstep, failRadius, THRUST, GAMMA_CRUISE, GAMMA_AFTERBURNER } from '../ShipFlight.js';
+export { failRadius };
 
 export const sp = K.shipParams, op = K.cpuParams;
 export const CROSS_R = 1.02; // x r+: below this the flight starts the crossing ( a plunge )
@@ -46,7 +47,7 @@ export function coastTo( s, tau ) {
 	while ( s.tau < tau - 1e-9 && n ++ < 100000 ) {
 
 		coastStep( s, tau - s.tau );
-		if ( ! finite( s ) || K.radius( s.P, sp ) < CROSS_R * op.rHorizon ) return false;
+		if ( ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) return false;
 
 	}
 
@@ -112,7 +113,7 @@ export function burn( s, dir, dv, { afterburner = true, maxTau = 400 } = {} ) {
 		spent += h;
 		const k = Math.min( A * h, dv - applied );
 		if ( kickState( s, k, dir, cap ) ) applied += k;
-		if ( ! finite( s ) || K.radius( s.P, sp ) < CROSS_R * op.rHorizon ) break;
+		if ( ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) break;
 
 	}
 

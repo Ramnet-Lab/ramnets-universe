@@ -139,19 +139,22 @@ export class CockpitFeed {
 
 		const app = this.app, f = app.flight, q = this.flightQ;
 		const transit = this.transit;
-		const rH = fin( f.rHorizon ), r = transit ? app.ship.position.length() : fin( f.radiusM );
+		// a star system: the star's surface stands where the horizon would ( the readout, the proximity bar )
+		const star = !! ( app.world.center && app.world.center.kind === 'star' );
+		const rH = star ? fin( app.world.center.radius ) : fin( f.rHorizon ), r = transit ? app.ship.position.length() : fin( f.radiusM );
 		const warn = ! transit && f.warn !== 'none' && f.warn !== undefined;
 		q.status = app._prologue ? 'OPENING' : app._travel ? 'WORMHOLE' : STATUS[ f.state ] || 'FLYING';
 		q.hull = f.state === 'lost' ? 'LOST' : f.state === 'stretching' ? 'FAILING' : warn ? 'STRAIN' : 'OK';
 		q.speedC = transit ? NaN : fin( f.speedC );
 		q.radiusM = r;
 		q.rHorizon = rH;
+		q.star = star;
 		q.proximity = ! ( r > 0 && rH > 0 ) ? 0 : r <= rH ? 1 : Math.max( 0, Math.min( 1, 1 - Math.log( r / rH ) / Math.log( 40 / rH ) ) );
 		q.tideGPerM = f.tide ? ( Number( formatTide( f.tide.tideGPerM ) ) || 0 ) : 0;
 		q.spin = fin( kerrParams.get( 'spin' ), 0 );
 		q.warn = warn;
 		const b = this.target;
-		q.target = b ? app._bodyName( b ) : 'the hole';
+		q.target = b ? app._bodyName( b ) : star ? 'the star' : 'the hole';
 		q.targetDist = this.dist;
 		q.bearing = transit ? NaN : this.bearing;
 		q.closing = this.closing;
@@ -206,6 +209,7 @@ export class CockpitFeed {
 
 		if ( list.length !== n ) { list.length = n; pos.length = n * 2; moved = true; }
 		if ( moved ) nav.setBodies( list );
+		if ( nav.setCenter ) nav.setCenter( app.world.center ? app.world.center.kind : 'hole' );
 		nav.setPickable( ! this.transit && ! app.world.isPrologue && n > 0 );
 
 		this._orbit( nav );

@@ -373,7 +373,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		cam.updateMatrixWorld();
 		cam.matrixWorldInverse.copy( cam.matrixWorld ).invert();
 		const L = f.lens || [ 0, 0 ];
-		return { m: cam.matrixWorldInverse.elements, fy: ( f.height / 2 ) / Math.tan( cam.fov * Math.PI / 360 ), cx: f.width / 2 * ( 1 + L[ 0 ] ), cy: f.height / 2 * ( 1 - L[ 1 ] ), cam: cam.position };
+		return { m: cam.matrixWorldInverse.elements, fy: ( f.height / 2 ) / Math.tan( cam.fov * Math.PI / 360 ), cx: f.width / 2 * ( 1 + L[ 0 ] ), cy: f.height / 2 * ( 1 - L[ 1 ] ), cam: cam.position, center: f.center || null };
 
 	}
 
@@ -449,6 +449,9 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 		const m = P.m, s = this._scr, c = P.cam, occ = this._occ;
 		const cl = Math.hypot( c.x, c.y, c.z );
+		// a star system ( f.center, World.center ): the star's own disc hides what is behind it, nothing is dimmed by a disk
+		const star = P.center && P.center.kind === 'star';
+		const shadowB = star ? P.center.radius * 1.02 : SHADOW_B, diskB = star ? 0 : DISK_B;
 		for ( let k = 0; k < N; k ++ ) {
 
 			const x = pts[ k * 3 ], y = pts[ k * 3 + 1 ], z = pts[ k * 3 + 2 ];
@@ -463,12 +466,12 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			if ( cs > 0 && dl * cs > cl ) {
 
 				const b = cl * Math.sqrt( Math.max( 0, 1 - cs * cs ) ) / cs;
-				v = b < SHADOW_B ? 0 : b < DISK_B ? 1 : 2;
+				v = b < shadowB ? 0 : b < diskB ? 1 : 2;
 
 			}
 
 			// the sight line through the disk's plane ( y = 0 ) on its way to the point
-			if ( v === 2 && ( c.y > 0 ) !== ( y > 0 ) ) {
+			if ( v === 2 && ! star && ( c.y > 0 ) !== ( y > 0 ) ) {
 
 				const u = c.y / ( c.y - y ), rx = c.x + dx * u, rz = c.z + dz * u, r2 = rx * rx + rz * rz;
 				if ( r2 > DISK_IN * DISK_IN && r2 < DISK_B * DISK_B ) v = 1;

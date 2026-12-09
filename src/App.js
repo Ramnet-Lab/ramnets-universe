@@ -29,7 +29,7 @@ import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
 import { HoloHud } from './hud/HoloHud.js';
 import { TagPass } from './render/TagPass.js';
-import { setSpin, kerrParams } from './physics/kerr.js';
+import { kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
 import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
 
@@ -497,7 +497,7 @@ export class App {
 		if ( ! a || ! a.started ) return;
 		const f = this.flight, st = this._audioS, t = f.tide;
 		const r = shipMode ? f.radiusM : this.camera.position.length();
-		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - f.rHorizon ) / 30 ) );
+		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - Math.max( f.rHorizon, f.rSurface ) ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
 		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
@@ -1106,8 +1106,7 @@ export class App {
 
 	setSpin( a ) {
 
-		setSpin( a );
-		this.world._rebuildLights(); // the disk's light follows the new ISCO
+		this.world.setSpin( a ); // keeps the system's disk size; the disk's light follows the new ISCO
 		this.ui.setSpinValue( a );
 
 	}
@@ -1917,7 +1916,7 @@ export class App {
 			if ( f.state === 'lost' && uiMode !== 'lost' && ! this._lostShown ) {
 
 				this._lostShown = true;
-				ui.showLost( { shipClock: f.shipClock } );
+				ui.showLost( { shipClock: f.shipClock, cause: f.lostCause } );
 
 			}
 
@@ -1981,7 +1980,7 @@ export class App {
 		if ( ! show && ! this.holo.visible ) return;
 		const f = this._holoF || ( this._holoF = { tagged: new Set(), lens: [ 0, 0 ] } );
 		f.show = show; f.dt = dt; f.camera = this.camera; f.width = window.innerWidth; f.height = window.innerHeight;
-		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.rings = this._rings;
+		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.center = this.world.center; f.rings = this._rings;
 		f.selected = this.selected;
 		const navHover = this.mode === 'cockpit' && this.cockpit ? this.cockpit.navHover() : null;
 		f.hover = navHover ? navHover.index : this.hoverId; // a NAV marker hovered lights its planet's ring too
@@ -2146,7 +2145,7 @@ export class App {
 		}
 
 		const o = this._shipS;
-		o.speedC = f.speedC; o.radiusM = f.radiusM; o.rHorizon = f.rHorizon; o.rPhoton = f.rPhoton; o.rIsco = f.rIsco; o.thrust = this._thrust;
+		o.speedC = f.speedC; o.radiusM = f.radiusM; o.rHorizon = f.rHorizon; o.rSurface = f.rSurface; o.rPhoton = f.rPhoton; o.rIsco = f.rIsco; o.thrust = this._thrust;
 		o.shipClock = f.shipClock; o.outsideClock = f.outsideClock; o.warn = f.warn; o.nearest = nearest; o.bearingDeg = bearingDeg; o.course = course; o.tide = f.state === 'stretching' ? f.tide : null; o.fpm = fpm; o.cockpit = this.mode === 'cockpit';
 		o.forecast = f.radiusM < 15 && f.state === 'flying' ? f.escapeForecast( FORECAST_BUDGET_MS ) : null;
 		return o;

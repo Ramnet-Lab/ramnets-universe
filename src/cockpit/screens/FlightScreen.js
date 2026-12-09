@@ -53,7 +53,7 @@ export class FlightScreen extends Screen {
 
 		Object.assign( this.f, f );
 		const v = this.f;
-		const key = [ formatSpeed( v.speedC ), formatRadius( v.radiusM ), formatRadius( v.rHorizon ), formatTide( v.tideGPerM ), v.hull, Number( v.spin ).toFixed( 2 ),
+		const key = [ formatSpeed( v.speedC ), formatRadius( v.radiusM ), formatRadius( v.rHorizon ), v.star ? 1 : 0, formatTide( v.tideGPerM ), v.hull, Number( v.spin ).toFixed( 2 ),
 			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind, formatThrottle( v.throttle ), v.fine, v.firing ].join( '|' );
 		if ( key === this.key ) return;
 		this.key = key;
@@ -105,7 +105,7 @@ export class FlightScreen extends Screen {
 		text( ctx, formatSpeed( f.speedC ), 8, 33, { size: 14, color: val } );
 		text( ctx, formatRadius( f.radiusM ), 146, 33, { size: 8, color: val, align: 'right' } );
 		text( ctx, formatKms( f.speedC ), 8, 44, { size: 6.2, color: C.dim } );
-		text( ctx, `SPIN ${ Number( f.spin ).toFixed( 2 ) }  rH ${ formatRadius( f.rHorizon ).slice( 2 ) }`, 146, 44, { size: 6.2, color: C.dim, align: 'right' } );
+		text( ctx, `SPIN ${ Number( f.spin ).toFixed( 2 ) }  ${ f.star ? 'R*' : 'rH' } ${ formatRadius( f.rHorizon ).slice( 2 ) }`, 146, 44, { size: 6.2, color: C.dim, align: 'right' } );
 
 		const hullBad = f.hull && f.hull !== 'OK';
 		text( ctx, `TIDE ${ formatTide( f.tideGPerM ) } g/m`, 8, 56, { size: 6.2, color: val } );

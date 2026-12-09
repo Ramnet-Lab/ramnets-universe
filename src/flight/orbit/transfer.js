@@ -14,7 +14,7 @@
 // Times: proper time tau ( the ship's ), world time ( App.timeM, the planets' clock ) = timeM0 + tOut( s ) - tOut( s0 ).
 
 import * as K from '../../physics/kerrCPU.js';
-import { clone, finite, coastStep, coastH, coastTo, tOut, observe, burn, sp, op, CROSS_R, norm, len, sub, dot, cross } from './sim.js';
+import { clone, finite, coastStep, coastH, coastTo, tOut, observe, burn, sp, op, CROSS_R, failRadius, norm, len, sub, dot, cross } from './sim.js';
 import { trajectory } from './predict.js';
 import { bodyPositionAt, aimPositionAt, aimVelocityAt } from './bodies.js';
 import { relativeSpeed } from './sim.js';
@@ -70,7 +70,7 @@ export function lambert( r1v, r2v, T, h ) {
 function coastToOut( s, tGoal ) {
 
 	let t = tOut( s ), rate = K.shipTimeRate( s.P, s.p, s.pt, sp ), n = 0;
-	const rFail = CROSS_R * op.rHorizon;
+	const rFail = failRadius();
 	while ( t < tGoal - 1e-4 && n ++ < 20000 ) {
 
 		const h = Math.min( coastH( s.P ), Math.max( 1e-3, ( tGoal - t ) / Math.max( rate, 1e-3 ) ) );
