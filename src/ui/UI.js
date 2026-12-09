@@ -86,8 +86,8 @@ export class UI {
    <div class="tk"><span>0</span><span>0.5</span><span>0.998</span></div></div>
  </div>
  <div class="lostscreen"><div class="lostc">
-  <h3>Past the event horizon</h3><p>Your ship clock stopped at</p><div class="clock" data-lostclock>00:00:00.00</div>
-  <div class="sub">Outside, that moment never arrives.</div>
+  <h3 data-losttitle>Past the event horizon</h3><p>Your ship clock stopped at</p><div class="clock" data-lostclock>00:00:00.00</div>
+  <div class="sub" data-lostsub>Outside, that moment never arrives.</div>
   <button type="button" class="btn pri" data-a="return">Return to the start orbit<kbd>Space</kbd></button>
   <div class="sub" style="margin-top:12px" data-lostcount>Returning in 5 s</div></div></div>
  <div class="chart" data-chart></div>
@@ -259,6 +259,7 @@ export class UI {
 
 		const rows = ( this._walking && v === 'cockpit' ? [
 			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ],
+			[ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
@@ -266,7 +267,7 @@ export class UI {
 		] : [
 			[ [ 'W', 'S' ], 'Thrust, reverse' ], [ [ '[', ']' ], 'Throttle ( Caps Lock: fine )' ], [ [ 'Shift' ], 'Afterburner, full' ],
 			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null,
-			[ [ 'A', 'D' ], 'Roll' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
+			[ [ 'A', 'D' ], 'Roll' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
 		const el = this.$.hotkeys;
@@ -433,10 +434,18 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 	}
 
-	showLost( { shipClock } ) {
+	// cause 'star': the ship flew into a star ( World centre 'star' ), otherwise it crossed the horizon
+	showLost( { shipClock, cause = null } ) {
 
 		if ( this._hidden ) { this._lostReHide = true; this.setHidden( false ); } // the lost screen must be seen
 		this.$.lostclock.textContent = formatClock( shipClock );
+		const star = cause === 'star', root = this.$.lostclock.closest( '.lostc' );
+		if ( root ) {
+
+			root.querySelector( '[data-losttitle]' ).textContent = star ? 'Burned up in the star' : 'Past the event horizon';
+			root.querySelector( '[data-lostsub]' ).textContent = star ? 'The hull reached the photosphere.' : 'Outside, that moment never arrives.';
+
+		}
 		this.setMode( 'lost' );
 		clearInterval( this._lostTimer );
 		let n = 5;

@@ -30,8 +30,8 @@ const [ planPlanets, planForks ] = planSystem( planets, forks );
 const pp = planets.map( ( r, i ) => bodyParams( r, i, 'planet', planets.length, planPlanets[ i ] ) );
 const fp = forks.map( ( r, i ) => bodyParams( r, i, 'fork', forks.length, planForks[ i ] ) );
 
-check( 'planet orbitRadius in [12, 48]', pp.every( ( p ) => p.orbitRadius >= 12 && p.orbitRadius <= 48 ) );
-check( 'fork orbitRadius in [52, 82]', fp.every( ( p ) => p.orbitRadius >= 52 && p.orbitRadius <= 82 ) );
+check( 'planet orbits on the ladder: from 14 M, each 1.4 - 1.8 x the last, under 16000 M', pp[ 0 ].orbitRadius >= 14 && pp.every( ( p, i ) => p.orbitRadius <= 16000 * 1.000001 && ( ! i || ( p.orbitRadius / pp[ i - 1 ].orbitRadius >= 1.4 - 1e-9 && p.orbitRadius / pp[ i - 1 ].orbitRadius <= 1.8 + 1e-9 ) ) ) );
+check( 'fork orbits beyond the planets', fp.every( ( p ) => p.orbitRadius > 1.2 * pp[ pp.length - 1 ].orbitRadius ) );
 check( 'bodies inside r 26 have |tilt| >= 0.18', pp.concat( fp ).every( ( p ) => p.orbitRadius >= 26 || Math.abs( p.orbitTilt ) >= 0.18 ) );
 check( 'planets inside r 22 clear the disk by 3', pp.every( ( p ) => p.orbitRadius >= 22 || Math.abs( p.orbitRadius * Math.sin( p.orbitTilt ) ) >= 3 ) );
 const count = ( list, a ) => list.filter( ( p ) => p.surface === a ).length;

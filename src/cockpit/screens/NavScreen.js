@@ -5,9 +5,9 @@ const CX = 127, CY = 42;
 const SQ = 22 / 96;
 const MIN_R = 10, MOUSE_R = 12, TOUCH_R = 22; // pick radius: canvas px at least, else css px for a mouse and a finger
 
-// Plot radius in screen units from a radius in M: log scale, rOut / 20 at 12 and rOut at 96 ( the outer ring ); 2 M and 40 M at the
-// default scale. The wheel over the screen changes rOut ( zoomWheel ), FIT frames the predicted path and the target ( fit )
-export const R_OUT = 40, R_OUT_MIN = 6, R_OUT_MAX = 20000;
+// Plot radius in screen units from a radius in M: log scale, rOut / 20 at 12 and rOut at 96 ( the outer ring ); 6 M and 120 M at the
+// default scale ( the start orbit and the four or five innermost planets of a system's geometric ladder ). The wheel over the screen changes rOut ( zoomWheel ), FIT frames the predicted path and the target ( fit )
+export const R_OUT = 120, R_OUT_MIN = 6, R_OUT_MAX = 100000; // ( a system's wormholes sit up to about 60000 M out )
 export const plotRadius = ( r, rOut = R_OUT ) => Math.max( 12, Math.min( 100, 12 + 84 * Math.log( Math.max( r, 1e-3 ) * 20 / rOut ) / Math.log( 20 ) ) );
 const WHEEL_K = 0.0015, PINCH_K = 0.01; // log scale per px of wheel; a trackpad pinch ( ctrlKey wheel ) sends small deltas
 const ZOOM_RATE = 14; // 1/s: the scale eases to its target
@@ -47,7 +47,7 @@ HANDLES.forEach( ( l, i ) => {
 	buttons.push( { op: 'adj', axis: i, sign: 1, label: '+', x: 248, y: 18 + i * 10, w: 5, h: BTN_H } );
 
 } );
-const fmtS = ( s ) => ! Number.isFinite( s ) ? '--' : s < 60 ? `${ Math.max( 0, Math.ceil( s ) ) }s` : `${ Math.floor( s / 60 ) }m${ String( Math.floor( s % 60 ) ).padStart( 2, '0' ) }s`;
+const fmtS = ( s ) => ! Number.isFinite( s ) ? '--' : s < 60 ? `${ Math.max( 0, Math.ceil( s ) ) }s` : s < 3600 ? `${ Math.floor( s / 60 ) }m${ String( Math.floor( s % 60 ) ).padStart( 2, '0' ) }s` : s < 86400 * 2 ? `${ Math.floor( s / 3600 ) }h${ String( Math.floor( s / 60 % 60 ) ).padStart( 2, '0' ) }m` : `${ Math.floor( s / 86400 ) }d${ String( Math.floor( s / 3600 % 24 ) ).padStart( 2, '0' ) }h`;
 const fmtR = ( r ) => ! Number.isFinite( r ) ? 'inf' : r < 100 ? r.toFixed( 1 ) : r.toFixed( 0 );
 const fmtV = ( v ) => `${ v >= 0 ? '+' : '-' }${ Math.abs( v ).toFixed( 3 ).replace( /^0/, '' ) }`;
 
@@ -277,6 +277,15 @@ export class NavScreen extends Screen {
 	}
 
 	// the bottom line's right side ( distance and bearing to the course or the selected planet ) and the system's name
+	// what sits at the centre of the plot: 'star' or 'hole' ( World.center.kind )
+	setCenter( kind ) {
+
+		if ( kind === this.center ) return;
+		this.center = kind;
+		this.dirty = true;
+
+	}
+
 	setReadout( str, system = this.system ) {
 
 		if ( str === this.readout && system === this.system ) return;
@@ -342,15 +351,30 @@ export class NavScreen extends Screen {
 		ctx.restore();
 		text( ctx, `${ nr >= 1000 ? nr / 1000 + 'k' : nr } M`, CX + rn * 0.71, CY - rn * SQ * 0.71 - 1, { size: 3.8, color: C.dim, align: 'center' } );
 
-		// the hole: black disk with a faint cyan rim
-		ctx.fillStyle = '#000';
-		ctx.globalAlpha = 1;
-		ctx.beginPath(); ctx.arc( CX, CY, 7, 0, Math.PI * 2 ); ctx.fill();
-		ctx.globalAlpha = 0.7;
-		ctx.strokeStyle = C.text;
-		ctx.lineWidth = 1;
-		ctx.stroke();
-		ctx.globalAlpha = 1;
+		if ( this.center === 'star' ) {
+
+			// the star: a warm filled disc with a soft glow
+			const g = ctx.createRadialGradient( CX, CY, 2, CX, CY, 11 );
+			g.addColorStop( 0, 'rgba(255,214,150,0.55)' );
+			g.addColorStop( 1, 'rgba(255,214,150,0)' );
+			ctx.fillStyle = g;
+			ctx.beginPath(); ctx.arc( CX, CY, 11, 0, Math.PI * 2 ); ctx.fill();
+			ctx.fillStyle = C.amber;
+			ctx.beginPath(); ctx.arc( CX, CY, 4.5, 0, Math.PI * 2 ); ctx.fill();
+
+		} else {
+
+			// the hole: black disk with a faint cyan rim
+			ctx.fillStyle = '#000';
+			ctx.globalAlpha = 1;
+			ctx.beginPath(); ctx.arc( CX, CY, 7, 0, Math.PI * 2 ); ctx.fill();
+			ctx.globalAlpha = 0.7;
+			ctx.strokeStyle = C.text;
+			ctx.lineWidth = 1;
+			ctx.stroke();
+			ctx.globalAlpha = 1;
+
+		}
 
 		const O = this.orbit;
 		if ( O ) this._paintOrbit( ctx, O );

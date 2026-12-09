@@ -1,9 +1,11 @@
 import { icon, esc } from './icons.js';
 import { knownSystems } from '../data/galaxy.js';
+import { centerOf, STAR_T } from '../data/seed.js';
+import { blackbodyRGB } from '../render/Blackbody.js';
 
 const fmt = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
 
-// The galaxy overlay: every account as a point, home account and its wormholes drawn bright.
+// The galaxy overlay: every account as a point ( its centre: a star or a black hole, see _index ), home account and its wormholes drawn bright.
 export class GalaxyChart {
 
 	constructor( { el, galaxy, callbacks = {} } ) {
@@ -38,7 +40,7 @@ export class GalaxyChart {
 <div class="panel find"><label class="search">${ icon( 'search' ) }<input type="text" data-q placeholder="Find an account" aria-label="Find an account" autocomplete="off" spellcheck="false"></label><div class="res" data-res></div></div>
 <aside class="panel card" hidden data-card></aside>
 <div class="loading" role="status" aria-live="polite" hidden data-loading></div>
-<div class="legend"><span><i style="width:7px;height:7px;background:#f2f1ee;border-radius:50%"></i>Home</span><span><i style="width:22px;height:1px;background:rgba(242,241,238,.5)"></i>Wormhole</span><span><i style="width:4px;height:4px;background:rgba(242,241,238,.5);border-radius:50%"></i>Uncharted system</span></div>`;
+<div class="legend"><span><i style="width:7px;height:7px;background:#f2f1ee;border-radius:50%"></i>Home</span><span><i style="width:22px;height:1px;background:rgba(242,241,238,.5)"></i>Wormhole</span><span><i style="width:4px;height:4px;background:rgba(242,241,238,.5);border-radius:50%"></i>Uncharted system</span><span><i style="width:5px;height:5px;background:rgba(255,205,150,.85);border-radius:50%"></i>Star</span><span><i style="width:5px;height:5px;background:#050505;border:1px solid rgba(255,190,120,.8);border-radius:50%"></i>Black hole</span></div>`;
 		this.canvas = el.querySelector( '[data-c]' );
 		this.ctx = this.canvas.getContext( '2d' );
 		this.$q = el.querySelector( '[data-q]' );
@@ -134,17 +136,30 @@ export class GalaxyChart {
 		this.pts = [ ...galaxy.accounts.values() ].filter( ( a ) => Number.isFinite( a.x ) && Number.isFinite( a.y ) );
 		this.m = this.pts.map( ( a ) => Math.log10( ( a.fw || 0 ) + 1 ) );
 		this.at = new Map( this.pts.map( ( a, i ) => [ a.login, i ] ) );
-		// the points grouped by their drawn alpha ( in steps of 0.02 ), so each group fills as one path: the site's 8.5k
-		// accounts are then about 40 fills, not 8.5k
+		// each system's centre ( seed.js centerOf, as World builds it ): a star tinted by its temperature and as bright as its
+		// deployments, or one of the 5 % black holes, a dark dot in a warm ring. Size from the followers either way. The points are
+		// grouped by drawn style ( colour step x alpha step ), so each group fills as one path: the site's 8.5k accounts are then
+		// a few hundred fills at most, not 8.5k
 		const groups = new Map();
+		this.holes = [];
 		this.pts.forEach( ( a, i ) => {
 
-			const k = Math.round( Math.min( 0.9, 0.12 + this.m[ i ] * 0.13 ) * 50 );
+			const c = centerOf( a.login, a, null );
+			if ( c.kind === 'hole' ) { this.holes.push( { i, a: Math.min( 0.95, 0.35 + 0.3 * c.lum ) } ); return; }
+			const tk = Math.round( 6 * Math.log( c.temp / STAR_T[ 0 ] ) / Math.log( STAR_T[ 1 ] / STAR_T[ 0 ] ) ); // 7 colour steps
+			const ak = Math.round( Math.min( 0.95, ( 0.12 + this.m[ i ] * 0.11 ) * ( 0.55 + 0.45 * c.lum ) ) * 25 );
+			const k = tk * 100 + ak;
 			if ( ! groups.has( k ) ) groups.set( k, [] );
 			groups.get( k ).push( i );
 
 		} );
-		this.groups = [ ...groups ].map( ( [ k, idx ] ) => ( { style: `rgba(242,241,238,${ ( k / 50 ).toFixed( 2 ) })`, idx: Int32Array.from( idx ) } ) );
+		this.groups = [ ...groups ].map( ( [ k, idx ] ) => {
+
+			const T = STAR_T[ 0 ] * Math.pow( STAR_T[ 1 ] / STAR_T[ 0 ], Math.floor( k / 100 ) / 6 );
+			const rgb = blackbodyRGB( T ).map( ( v ) => Math.round( 255 * ( 0.55 + 0.45 * v ) ) );
+			return { style: `rgba(${ rgb.join( ',' ) },${ ( ( k % 100 ) / 25 ).toFixed( 2 ) })`, idx: Int32Array.from( idx ) };
+
+		} );
 		this.screen = null;
 
 	}
@@ -242,6 +257,8 @@ export class GalaxyChart {
 		if ( ! a ) { this.$card.hidden = true; this.redraw(); return; }
 		const tag = login === this.galaxy.root ? 'Home system' : this.wormholes.has( login ) ? 'Wormhole from home, 1 jump' : 'Uncharted system';
 		const planets = ( a.top || [] ).length + ( a.own || [] ).length;
+		const ce = centerOf( a.login, a, null );
+		const centre = ce.kind === 'hole' ? 'Black hole' : `${ ce.temp < 4000 ? 'Red' : ce.temp < 5500 ? 'Orange' : ce.temp < 7500 ? 'Yellow-white' : 'Blue-white' } star`;
 		this.$card.innerHTML = `
 <h2>${ esc( a.login ) }</h2><div class="lang">${ tag }</div>
 <div class="grid">
@@ -249,6 +266,8 @@ export class GalaxyChart {
  <div><div class="lbl">Planets</div><div class="val">${ fmt( planets ) }</div></div>
  <div><div class="lbl">Follows</div><div class="val">${ fmt( a.fg ?? ( a.follows || [] ).length ) }</div></div>
  <div><div class="lbl">Public repos</div><div class="val">${ fmt( a.rp ) }</div></div>
+ <div><div class="lbl">Centre</div><div class="val">${ centre }</div></div>
+ <div><div class="lbl">Deployed</div><div class="val">${ ce.dp == null ? 'unknown' : fmt( ce.dp ) }</div></div>
 </div>
 <div class="acts"><button type="button" class="btn pri" data-travel>${ icon( 'nav' ) }Travel through the wormhole</button></div>`;
 		this.$card.hidden = false;
@@ -304,6 +323,19 @@ export class GalaxyChart {
 
 		}
 
+		// the black holes: a dark core in a warm accretion ring
+		c.strokeStyle = 'rgba(255,190,120,0.75)'; c.lineWidth = 0.9;
+		c.fillStyle = '#050505';
+		for ( const hl of this.holes ) {
+
+			const i = hl.i, x = sp[ i * 2 ], y = sp[ i * 2 + 1 ], r = 1.4 + this.m[ i ] * 0.45;
+			if ( x < - r || y < - r || x > w + r || y > h + r ) continue;
+			c.globalAlpha = hl.a;
+			c.beginPath(); c.arc( x, y, r, 0, 7 ); c.fill(); c.stroke();
+
+		}
+
+		c.globalAlpha = 1;
 		const idx = ( l ) => this.at.has( l ) ? this.at.get( l ) : -1;
 		if ( this.root ) {
 

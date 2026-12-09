@@ -547,7 +547,7 @@ export class HudLayer {
 		const hx = Math.min( 420 * s, cx - 90 );
 		const L = cx - hx, R = cx + hx;
 		const ink = ( a ) => rgba( INK, a );
-		const warn = sh.warn === 'photon' || sh.warn === 'horizon';
+		const warn = sh.warn === 'photon' || sh.warn === 'horizon' || sh.warn === 'star';
 		const dng = rgba( DANGER, 1 );
 		const lbl = ( str, x, y, align = 'left' ) => rec.text( [ { s: str, font: LBL_FONT( s ), col: ink( 0.55 ), ls: 0.63 * s } ], x, y, align );
 		const mid = ( str, x, y, align = 'left', col = ink( 0.92 ) ) => rec.text( [ { s: str, font: MID_FONT( s ), col } ], x, y, align );
@@ -678,7 +678,10 @@ export class HudLayer {
 		big( rad.toFixed( 2 ), ' M', R - 30 * s, cy, 'right', warn ? dng : ink( 0.92 ) );
 
 		// critical radii ladder
-		const crit = [ [ 'innermost stable orbit', sh.rIsco, ink( 0.6 ), ink( 0.9 ), 1 ], [ 'photon orbit', sh.rPhoton, rgba( DANGER, 0.8 ), rgba( DANGER, 0.75 ), 1.5 ], [ 'event horizon', sh.rHorizon, dng, dng, 2 ] ];
+		// ( a star system: the star's surface and the warning zone over it, no horizon )
+		const rS = sh.rSurface || 0;
+		const crit = rS > 0 ? [ [ 'two star radii', 2 * rS, ink( 0.6 ), ink( 0.9 ), 1 ], [ 'corona', 1.35 * rS, rgba( DANGER, 0.8 ), rgba( DANGER, 0.75 ), 1.5 ], [ 'stellar surface', rS, dng, dng, 2 ] ]
+			: [ [ 'innermost stable orbit', sh.rIsco, ink( 0.6 ), ink( 0.9 ), 1 ], [ 'photon orbit', sh.rPhoton, rgba( DANGER, 0.8 ), rgba( DANGER, 0.75 ), 1.5 ], [ 'event horizon', sh.rHorizon, dng, dng, 2 ] ];
 		const ys = crit.map( ( c ) => cy + K * Math.log( rad / c[ 1 ] ) );
 		const gap = 32 * s;
 		ys[ 0 ] = Math.max( ys[ 0 ], cy + 100 * s );
@@ -728,7 +731,8 @@ export class HudLayer {
 
 			const bt = cy + 230 * s;
 			const pulse = sh.warn === 'photon' && ! this.reduced ? 0.7 + 0.3 * Math.sin( 2 * Math.PI * 2 * time ) : 1;
-			rec.text( [ { s: sh.warn === 'photon' ? 'Below the photon orbit' : 'Past the event horizon', font: `400 ${ 15 * s }px 'Michroma', sans-serif`, col: rgba( DANGER, pulse.toFixed( 3 ) ), ls: 1.8 * s } ], cx, bt + 10 * s, 'center' );
+			rec.text( [ { s: sh.warn === 'star' ? 'In the star\'s corona' : sh.warn === 'photon' ? 'Below the photon orbit' : 'Past the event horizon', font: `400 ${ 15 * s }px 'Michroma', sans-serif`, col: rgba( DANGER, pulse.toFixed( 3 ) ), ls: 1.8 * s } ], cx, bt + 10 * s, 'center' );
+			if ( sh.warn === 'star' ) rec.text( [ { s: `Burn outward now. The surface is at ${ ( sh.rSurface || 0 ).toFixed( 2 ) } M.`, font: `400 ${ 16 * s }px 'Barlow', sans-serif`, col: rgba( INK, 0.86 ) } ], cx, bt + 39 * s, 'center' );
 			if ( sh.warn === 'photon' ) rec.text( [ { s: `Burn outward at full thrust now. Under ${ sh.rHorizon.toFixed( 2 ) } M no thrust gets you out.`, font: `400 ${ 16 * s }px 'Barlow', sans-serif`, col: rgba( INK, ( 0.86 * pulse ).toFixed( 3 ) ) } ], cx, bt + 39 * s, 'center' );
 
 		}

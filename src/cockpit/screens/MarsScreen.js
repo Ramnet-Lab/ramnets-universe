@@ -8,6 +8,12 @@ const TONE = { info: C.marsFeed, new: C.marsNew, warn: C.amber };
 const DRIP = 2;
 const TALK = 3.2; // s the cue light blinks after Mars says something
 
+const TALK_BTN = [ 102, 83, 70, 12 ]; // the TALK button in the settings pane ( screen units before the x4 scale )
+const CHAT_IDLE = 90; // s after the last word that the feed pane keeps showing the conversation
+const CHAT_ROWS = 15;
+const WHO = { you: 'YOU ', mars: 'MARS ' };
+const CHAT_TONE = { you: C.marsNew, mars: C.marsGreenHead };
+
 const SETTINGS = [ [ 'HONESTY', 0.9, '90%', 160 ], [ 'HUMOR', 0.75, '75%', 174 ], [ 'DISCRETION', 1, '100%', 188 ] ];
 
 export class MarsScreen extends Screen {
@@ -25,6 +31,59 @@ export class MarsScreen extends Screen {
 		this.pollT = 0;
 		this.pollShown = 0;
 		this.truncate = true;
+		this.chat = []; // the conversation: { who: 'you' | 'mars', text, live }
+		this.talking = false; // the text box is open
+		this.chatT = - 1e9; // this.t of the last conversation line
+		this.status = ''; // 'warming up: 37%', 'listening', 'thinking' ...
+		this.talkHover = false;
+
+	}
+
+	// a conversation line. live: Mars' answer still streaming, so the next call for him replaces it
+	chatLine( who, text, live = false ) {
+
+		const last = this.chat[ this.chat.length - 1 ];
+		if ( who === 'mars' && last && last.who === 'mars' && last.live ) { last.text = text; last.live = live; } else this.chat.push( { who, text, live } );
+		if ( this.chat.length > 40 ) this.chat.shift();
+		this.chatT = this.t;
+		if ( who === 'mars' ) this.talk = TALK;
+		this.dirty = true;
+
+	}
+
+	setTalking( on ) {
+
+		if ( on ) this.chatT = this.t;
+		if ( this.talking !== on ) { this.talking = on; this.dirty = true; }
+
+	}
+
+	setStatus( s ) {
+
+		if ( s !== this.status ) { this.status = s || ''; this.dirty = true; }
+
+	}
+
+	// the feed pane shows the conversation while the box is open and for a while after the last word
+	get chatShown() {
+
+		return this.chat.length > 0 && ( this.talking || this.t - this.chatT < CHAT_IDLE );
+
+	}
+
+	hit( u, v ) {
+
+		const x = u * this.width / S, y = v * this.height / S;
+		const [ bx, by, bw, bh ] = TALK_BTN;
+		if ( x >= bx - 2 && x <= bx + bw + 2 && y >= by - 2 && y <= by + bh + 2 ) return { type: 'marsTalk' };
+		return null;
+
+	}
+
+	hover( u, v ) {
+
+		const on = !! this.hit( u, v );
+		if ( on !== this.talkHover ) { this.talkHover = on; this.dirty = true; }
 
 	}
 
@@ -96,14 +155,45 @@ export class MarsScreen extends Screen {
 
 		}
 
+		const shown = this.chatShown;
+		if ( shown !== this._chatWas ) { this._chatWas = shown; this.dirty = true; }
 		this.pollT += dt;
-		const shown = Math.floor( this.poll + this.pollT );
-		if ( shown !== this.pollShown ) {
+		const secs = Math.floor( this.poll + this.pollT );
+		if ( secs !== this.pollShown ) {
 
-			this.pollShown = shown;
+			this.pollShown = secs;
 			this.dirty = true;
 
 		}
+
+	}
+
+	// the conversation, newest at the bottom, each line wrapped to the pane
+	_paintChat( ctx ) {
+
+		text( ctx, 'MARS TALK', FEED_X, 16, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
+		ctx.font = font( 3.6 );
+		const rows = [];
+		for ( let i = this.chat.length - 1; i >= 0 && rows.length < CHAT_ROWS; i -- ) {
+
+			const c = this.chat[ i ];
+			const wrapped = wrap( ctx, WHO[ c.who ] + c.text, FEED_W );
+			for ( let j = wrapped.length - 1; j >= 0 && rows.length < CHAT_ROWS; j -- ) rows.unshift( { str: wrapped[ j ], who: c.who, head: j === 0 } );
+
+		}
+
+		rows.forEach( ( r, i ) => {
+
+			const y = 16 + ROW * ( i + 1 );
+			if ( r.head ) {
+
+				const tag = WHO[ r.who ];
+				text( ctx, tag, FEED_X, y, { size: 3.6, color: CHAT_TONE[ r.who ] } );
+				text( ctx, r.str.slice( tag.length ), FEED_X + ctx.measureText( tag ).width, y, { size: 3.6, color: r.who === 'you' ? C.marsFeedHead : C.marsFeed } );
+
+			} else text( ctx, r.str, FEED_X, y, { size: 3.6, color: r.who === 'you' ? C.marsFeedHead : C.marsFeed } );
+
+		} );
 
 	}
 
@@ -121,16 +211,22 @@ export class MarsScreen extends Screen {
 		// feed pane: everything below is clipped to the pane
 		ctx.save();
 		ctx.beginPath(); ctx.rect( ...PANE_L ); ctx.clip();
-		text( ctx, 'MARS FEED', FEED_X, 16, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
-		const vis = this.lines.slice( - VISIBLE );
-		ctx.font = font( 3.6 );
-		vis.forEach( ( l, i ) => {
+		if ( this.chatShown ) this._paintChat( ctx );
+		else {
 
-			if ( ! l.text ) return;
-			const str = '> ' + l.text;
-			text( ctx, this.truncate ? fit( ctx, str, FEED_W ) : str, FEED_X, 16 + ROW * ( i + 1 ), { size: 3.6, color: TONE[ l.tone ] || C.marsFeed } );
+			text( ctx, 'MARS FEED', FEED_X, 16, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
+			const vis = this.lines.slice( - VISIBLE );
+			ctx.font = font( 3.6 );
+			vis.forEach( ( l, i ) => {
 
-		} );
+				if ( ! l.text ) return;
+				const str = '> ' + l.text;
+				text( ctx, this.truncate ? fit( ctx, str, FEED_W ) : str, FEED_X, 16 + ROW * ( i + 1 ), { size: 3.6, color: TONE[ l.tone ] || C.marsFeed } );
+
+			} );
+
+		}
+
 		ctx.restore();
 
 		// settings pane
@@ -154,8 +250,16 @@ export class MarsScreen extends Screen {
 		ctx.globalAlpha = this.blink ? 1 : 0.2;
 		ctx.beginPath(); ctx.arc( SET_X + 72, 76.6, 2, 0, Math.PI * 2 ); ctx.fill();
 		ctx.globalAlpha = 1;
-		text( ctx, 'FEED  AUTO', SET_X, 90, { size: 3.6, color: C.marsGreenDim } );
-		text( ctx, 'SOURCE GITHUB', SET_X, 102, { size: 3.6, color: C.marsGreenDim } );
+		const [ bx, by, bw, bh ] = TALK_BTN;
+		ctx.fillStyle = this.talking || this.talkHover ? C.marsTrack : C.marsPane;
+		ctx.fillRect( bx, by, bw, bh );
+		ctx.strokeStyle = this.talking ? C.marsGreenHead : C.marsGreen;
+		ctx.lineWidth = 0.6;
+		ctx.strokeRect( bx + 0.3, by + 0.3, bw - 0.6, bh - 0.6 );
+		text( ctx, this.talking ? 'TALKING' : 'TALK', bx + 4, by + 8.2, { size: 3.8, color: C.marsGreenHead, ls: 0.4 } );
+		text( ctx, 'HOLD M', bx + bw - 3, by + 8.2, { size: 3, color: C.marsGreenDim, align: 'right' } );
+		ctx.font = font( 3.2 );
+		text( ctx, fit( ctx, this.status ? this.status.toUpperCase() : 'SOURCE GITHUB', 70 ), SET_X, 104, { size: 3.2, color: this.status ? C.marsGreen : C.marsGreenDim } );
 		text( ctx, `LAST POLL ${ this.pollShown }s`, SET_X, 114, { size: 3.6, color: C.marsGreenDim } );
 		ctx.restore();
 
@@ -167,5 +271,24 @@ export class MarsScreen extends Screen {
 		ctx.fill();
 
 	}
+
+}
+
+// words into lines no wider than maxW at the current ctx font; a word longer than a line is cut
+function wrap( ctx, str, maxW ) {
+
+	const out = [];
+	let line = '';
+	for ( const w of String( str ).split( /\s+/ ) ) {
+
+		const t = line ? line + ' ' + w : w;
+		if ( ctx.measureText( t ).width <= maxW ) { line = t; continue; }
+		if ( line ) out.push( line );
+		line = ctx.measureText( w ).width <= maxW ? w : fit( ctx, w, maxW );
+
+	}
+
+	if ( line ) out.push( line );
+	return out.length ? out : [ '' ];
 
 }

@@ -34,6 +34,7 @@ export class MarsVoice {
 		this.modelBytes = 0;
 		this._loadStart = 0;
 		this._playing = null;
+		this._gen = 0; // stop() bumps it: a line already on its way to the speakers is then dropped
 
 	}
 
@@ -175,6 +176,7 @@ export class MarsVoice {
 	async _play( pcm, sampleRate ) {
 
 		const a = this.audio;
+		const gen = this._gen;
 		let started = false;
 		this._starting = true;
 		try {
@@ -185,7 +187,7 @@ export class MarsVoice {
 			if ( ctx && a.master && ctx.state !== 'closed' ) {
 
 				if ( ctx.state === 'suspended' ) { try { await ctx.resume(); } catch { /* needs a gesture */ } }
-				if ( ctx.state === 'running' ) {
+				if ( ctx.state === 'running' && gen === this._gen ) {
 
 					if ( ! this.chain ) { this.chain = buildMarsChain( ctx ); this.chain.output.connect( a.master ); }
 					const buf = ctx.createBuffer( 1, pcm.length, sampleRate );
@@ -230,6 +232,26 @@ export class MarsVoice {
 			this.next = null;
 			if ( nxt ) this._play( nxt.pcm, nxt.sampleRate );
 			this._pump();
+
+		}
+
+	}
+
+	// hush: the queue, the line being prepared and the one playing all go ( the host paused, or a new question cut in ). The model stays
+	stop() {
+
+		this._gen ++;
+		this.dropped += this.queue.length;
+		this.queue.length = 0;
+		this.next = null;
+		if ( this.pending ) this.pending = null; // its audio arrives later and is ignored ( the id no longer matches )
+		const src = this._playing;
+		if ( src ) {
+
+			this._playing = null;
+			try { src.onended = null; src.stop(); } catch { /* ended */ }
+			if ( this.mars ) this.mars.talk = 0;
+			this.audio.duckMusic( 1, 300 );
 
 		}
 

@@ -2,6 +2,7 @@
 // asked. Without Worker support ( or with { worker: false }, the tests ) each job runs on the main thread in a task of its own.
 
 import { runJob } from './jobs.js';
+import { shipParams } from '../../physics/kerrCPU.js';
 
 export class OrbitClient {
 
@@ -33,6 +34,7 @@ export class OrbitClient {
 	run( type, args ) {
 
 		const id = ++ this._id;
+		args = { ...args, rSurface: shipParams.rSurface || 0 }; // the worker's copy of the star's radius ( jobs.js )
 		return new Promise( ( resolve, reject ) => {
 
 			this._wait.set( id, { resolve, reject } );
