@@ -23,23 +23,26 @@ const f = ( x ) => x.toFixed( 5 );
 const ringWgsl = `
 const RING_N: i32 = ${ RING_P.length };
 var<private> RING: array<vec2f, ${ RING_P.length }> = array<vec2f, ${ RING_P.length }>( ${ RING_P.map( ( p ) => `vec2f( ${ f( p[ 0 ] ) }, ${ f( p[ 1 ] ) } )` ).join( ', ' ) } );
-// signed distance to the hump footprint ( negative inside ), convex polygon
+// signed distance to the pressure-shell footprint (negative inside), including the concave aft shoulders
 fn ringSd( p: vec2f ) -> f32 {
-	var d = -1e9;
-	for ( var i = 0; i < RING_N; i ++ ) {
-		let a = RING[ i ];
-		let b = RING[ ( i + 1 ) % RING_N ];
-		let e = normalize( b - a );
-		let n = vec2f( e.y, -e.x );
-		d = max( d, dot( p - a, n ) );
-	}
-	return d;
+ var d = 1e9;
+ var inside = false;
+ for ( var i = 0; i < RING_N; i ++ ) {
+  let a = RING[ i ]; let b = RING[ ( i + 1 ) % RING_N ];
+  let e = b - a;
+  let t = clamp( dot( p - a, e ) / dot( e, e ), 0.0, 1.0 );
+  d = min( d, length( p - a - t * e ) );
+  if ( ( a.y > p.y ) != ( b.y > p.y ) ) {
+   if ( p.x < a.x + e.x * ( p.y - a.y ) / e.y ) { inside = !inside; }
+  }
+ }
+ return select( d, -d, inside );
 }
 `;
 
 const TOP = /* wgsl */`
 ${ ringWgsl }
-// deck half width ( the white deck edge ) by z
+// Deck half width by z
 fn deckW( z: f32 ) -> f32 {
 	return ${ HULL_WIDE.toFixed( 4 ) } * select( select( mix( 2.6, 2.35, ( z - 3.0 ) / 3.0 ), mix( 3.0, 2.6, z / 3.0 ), z < 3.0 ), 3.0, z < 0.0 );
 }
@@ -47,7 +50,7 @@ struct Pan { line: f32, id: vec2f, heavy: f32, rivet: f32 }
 fn panelGrid( p: vec2f ) -> Pan {
 	var o: Pan;
 	let hump = ringSd( p );
-	// rows along z: 1.9 m on the aft deck, 0.85 m over the hump; panels staggered by row
+	// rows along z: 1.9 m on the aft deck, 0.85 m over the observation bow; panels staggered by row
 	let rowH = select( 1.9, 0.85, hump < 0.35 );
 	let row = floor( p.y / rowH );
 	let colW = select( 1.25, 0.8, hump < 0.35 );
@@ -92,8 +95,13 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let streak = mx_fractal_noise_float3( vec3f( p.x * 5.0, p.y * 0.18, 9.3 ), 3, 2.0, 0.55 );
 	let fine = mx_noise_float2( p * 160.0 );
 	let tone = hash21( g.id + vec2f( 2.0, 7.0 ) );
-	var alb = vec3f( 0.605, 0.598, 0.575 ) * ( 0.95 + 0.1 * tone );
-	// panels a touch warmer or cooler
+	var alb = vec3f( 0.19, 0.27, 0.3 ) * ( 0.95 + 0.1 * tone );
+	// Copper maintenance bands and ceramic registration bars are baked into the same map.
+ let band = step( 0.09, abs( p.x ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( abs( p.x ) - 1.35 ) ) );
+ alb = mix( alb, vec3f( 0.58, 0.25, 0.095 ), band * 0.88 );
+ let reg = step( 1.8, p.y ) * step( p.y, 3.0 ) * step( 0.3, abs( p.x ) ) * step( abs( p.x ), 0.6 ) * step( 0.4, fract( p.y * 6.0 ) );
+ alb = mix( alb, vec3f( 0.6, 0.66, 0.64 ), reg );
+ // panels a touch warmer or cooler
 	alb *= mix( vec3f( 1.0 ), mix( vec3f( 1.03, 1.0, 0.95 ), vec3f( 0.96, 0.99, 1.04 ), step( 0.5, hash21( g.id.yx + 13.0 ) ) ), 0.6 * step( 0.7, tone ) );
 	alb *= 1.0 - 0.1 * sat( n1 * 1.4 + 0.25 ) - 0.05 * sat( n2 * 1.6 );
 	// soot and scorch: heavy aft, streaked along the flow, along the deck edges

@@ -184,7 +184,7 @@ export function dashMaterial() {
 	s.roughness = clamp( rough, 0.2, 1.0 );
 	s.metalness = metal;
 	s.emissive = vec3f( 0.0 );
-` + post( 40, 0.5, 6.0, 'isMetal * 0.6', '1.0 - 0.9 * isSeat - 0.6 * isPanel - 0.75 * isMetal', 0.1 ) + /* wgsl */`
+` + post( 8, 0.06, 0.8, 'isMetal * 0.6', '1.0 - 0.9 * isSeat - 0.6 * isPanel - 0.75 * isMetal', 0.1 ) + /* wgsl */`
 	// the lip and the seat edge catch the disk light: a warm grazing rim where the window sees them
 	let rimT = ( isTrim + 0.15 * isSeat ) * cpSun * pow( sat( dot( ln, Ls ) ), 1.5 );
 	let grazing = pow( 1.0 - sat( dot( s.normal, in.V ) ), 2.0 );
@@ -336,7 +336,7 @@ export function marsMaterial() {
 	let slot = ( smoothstep( 0.28, 0.4, gy ) * ( 1.0 - smoothstep( 0.6, 0.72, gy ) ) ) * inGrille;
 	let louverTilt = ( smoothstep( 0.0, 0.28, gy ) - smoothstep( 0.72, 1.0, gy ) ) * inGrille;
 
-	var alb = vec3f( 0.88, 0.9, 0.92 ) * ( 0.95 + 0.022 * streak + 0.012 * fine ) * ( 0.92 + 0.12 * blotch ) * ( 1.0 - 0.18 * sat( grime + 0.2 ) );
+	var alb = vec3f( 0.24, 0.3, 0.33 ) * ( 0.95 + 0.022 * streak + 0.012 * fine ) * ( 0.92 + 0.12 * blotch ) * ( 1.0 - 0.18 * sat( grime + 0.2 ) );
 	alb = mix( vec3f( 0.025, 0.026, 0.03 ), alb, aluMask );
 	alb *= 1.0 - 0.9 * joint * ff;
 	alb = mix( alb, vec3f( 0.004, 0.0045, 0.006 ), slot );
@@ -356,7 +356,7 @@ export function marsMaterial() {
 	s.metalness = metal;
 	// the cabin has no radiosity: give the metal a mirror image of the window so it reads as polished alloy
 	let Rs = normalize( transpose( rot ) * reflect( -in.V, nw ) );
-	s.emissive = alb * metal * cpWindowEnv( Rs, Ls ) * 0.9 * ( 1.0 - slot ) + alb * ( 0.6 + 0.04 * streak ) * ( 1.2 - 0.5 * vt ) * ( 1.0 - slot );
+	s.emissive = alb * metal * cpWindowEnv( Rs, Ls ) * 0.9 * ( 1.0 - slot ) + alb * ( 0.055 + 0.008 * streak ) * ( 1.2 - 0.5 * vt ) * ( 1.0 - slot );
 ` + post( 0.0, 0.0, 0.0, 'metal', 0.0, 0.6 ),
 		defines: { MATERIAL_SUN_MODULATION: 1 },
 	} );

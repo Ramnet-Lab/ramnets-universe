@@ -13,6 +13,7 @@ const PREFIX = process.env.OUT || '/tmp/ramnets_ship_';
 const S = [ 0, 4, 40 ];
 const at = ( dx, dy, dz ) => [ S[ 0 ] + dx, S[ 1 ] + dy, S[ 2 ] + dz ];
 const VIEWS = {
+	chase_far: { mode: 'chase', ship: [0,150,1492.48,0,0,0], throttle: 0.3 },
 	chase_idle: { mode: 'chase', throttle: 0 },
 	chase_full: { mode: 'chase', throttle: 1 },
 	cockpit: { mode: 'cockpit', throttle: 0.3 },
@@ -47,7 +48,7 @@ try {
 	page.on( 'console', ( m ) => { if ( m.type() === 'error' || m.type() === 'warning' ) console.log( `[page ${ m.type() }] ${ m.text() }` ); } );
 	page.on( 'response', ( r ) => { if ( r.status() >= 400 ) console.log( `[http ${ r.status() }] ${ r.url() }` ); } );
 	page.on( 'pageerror', ( e ) => console.log( `[page exception] ${ e.message }` ) );
-	await page.goto( 'http://127.0.0.1:5211/?scale=1' );
+	await page.goto( 'http://127.0.0.1:5211/?scale=1&prologue=0' );
 	await page.waitForFunction( () => window.__app && window.__app.engine.frame > 90, null, { timeout: 60000 } );
 	for ( const [ name, v ] of Object.entries( VIEWS ) ) {
 
@@ -73,6 +74,7 @@ try {
 			if ( v.ship ) s.quaternion.setFromEuler( new E( v.ship[ 4 ] * Math.PI / 180, v.ship[ 3 ] * Math.PI / 180, v.ship[ 5 ] * Math.PI / 180, 'YXZ' ) );
 			else s.lookAt( new V( 0, 0, 0 ) );
 			a.setMode( v.mode );
+			a.shipRenderer.enabled = true; // review the exterior with the free camera too
 			if ( v.cam ) {
 
 				const c = a.fly.camera.position;
@@ -91,7 +93,7 @@ try {
 			// taken where the view says. The explore views keep the pinned pose.
 			const F = a.flight;
 			F.update = F.__update ??= F.update;
-			if ( v.mode !== 'explore' ) { F.respawn(); F.update = () => {}; a.ship.position.set( F.positionOut[ 0 ], F.positionOut[ 1 ], F.positionOut[ 2 ] ); }
+			if ( v.mode !== 'explore' ) { F.setPose( { world: s.position.toArray(), observer: 'static' } ); F.update = () => {}; }
 			clearInterval( window.__pin );
 			if ( v.mode === 'explore' && ! v.vel ) { const P = s.position.clone(); window.__pin = setInterval( () => { s.position.copy( P ); s.velocity.set( 0, 0, 0 ); }, 4 ); }
 

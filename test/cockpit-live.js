@@ -325,7 +325,9 @@ async function glass() {
 	await wait( 1000 );
 	const b1 = box();
 	const sh = ( b1[ 3 ] - b1[ 1 ] ) / ( b0[ 3 ] - b0[ 1 ] );
-	check( 'glass: the card moves with the glass when the head turns', b1[ 0 ] - b0[ 0 ] > 100 && Math.abs( b1[ 1 ] - b0[ 1 ] ) > 5 && ! card.hidden, `left ${ Math.round( b0[ 0 ] ) } -> ${ Math.round( b1[ 0 ] ) }, top ${ Math.round( b0[ 1 ] ) } -> ${ Math.round( b1[ 1 ] ) }, height x${ sh.toFixed( 2 ) }` );
+	// Asterline's tall front pane places the card higher: yaw and pitch partly cancel its vertical
+	// displacement. Require vertical movement plus perspective scale change, not the old cabin's 5 px.
+	check( 'glass: the card moves with the glass when the head turns', b1[ 0 ] - b0[ 0 ] > 100 && Math.abs( b1[ 1 ] - b0[ 1 ] ) > 1 && Math.abs( sh - 1 ) > 0.02 && ! card.hidden, `left ${ Math.round( b0[ 0 ] ) } -> ${ Math.round( b1[ 0 ] ) }, top ${ Math.round( b0[ 1 ] ) } -> ${ Math.round( b1[ 1 ] ) }, height x${ sh.toFixed( 2 ) }` );
 	ck.yawT = 0; ck.pitchT = 0;
 	await wait( 900 );
 	const x = card.querySelector( '.hc-x' ).getBoundingClientRect();

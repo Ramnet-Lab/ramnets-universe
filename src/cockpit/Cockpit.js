@@ -374,11 +374,15 @@ export class Cockpit {
 		if ( ! this.walking ) return;
 		this.walkYaw -= lookX * WALK_LOOK;
 		this.walkPitch = Math.min( WALK_PITCH, Math.max( - WALK_PITCH, this.walkPitch - lookY * WALK_LOOK ) );
-		const v = ( run ? RUN_SPEED : WALK_SPEED ) * dt, sy = Math.sin( this.walkYaw ), cy = Math.cos( this.walkYaw );
+		const v = ( run ? RUN_SPEED : WALK_SPEED ) * Math.min( dt, 0.25 ) / Math.max( 1, Math.hypot( fwd, strafe ) ), sy = Math.sin( this.walkYaw ), cy = Math.cos( this.walkYaw );
 		const dx = ( - sy * fwd + cy * strafe ) * v, dz = ( - cy * fwd - sy * strafe ) * v;
 		const f = this.feet;
 		// slide along the walls: the whole step if it stays on the floor, else the part along one axis
-		for ( const [ mx, mz ] of [ [ dx, dz ], [ dx, 0 ], [ 0, dz ] ] ) if ( ( mx || mz ) && this._floorAt( f.x + mx, f.z + mz ) ) { f.x += mx; f.z += mz; break; }
+		// Small swept steps prevent tunnelling through the helm or a cabinet on a slow frame.
+		const steps = Math.max( 1, Math.ceil( Math.hypot( dx, dz ) / 0.08 ) );
+		for ( let i = 0; i < steps; i ++ ) {
+			for ( const [ mx, mz ] of [ [ dx / steps, dz / steps ], [ dx / steps, 0 ], [ 0, dz / steps ] ] ) if ( ( mx || mz ) && this._floorAt( f.x + mx, f.z + mz ) ) { f.x += mx; f.z += mz; break; }
+		}
 		const a = this._floorAt( f.x, f.z );
 		if ( a ) f.y += ( a.min[ 1 ] - f.y ) * Math.min( 1, dt * 10 ); // steps and ramps ease the eye up or down
 
@@ -386,6 +390,19 @@ export class Cockpit {
 
 	_floorAt( x, z ) {
 
+		const w = this._walk;
+		if ( w.boundary ) {
+			let inside = false;
+			for ( let i = 0; i < w.boundary.length; i ++ ) {
+				const a = w.boundary[ i ], b = w.boundary[ ( i + 1 ) % w.boundary.length ];
+				const dx = b[ 0 ] - a[ 0 ], dz = b[ 1 ] - a[ 1 ];
+				const t = Math.max( 0, Math.min( 1, ( ( x - a[ 0 ] ) * dx + ( z - a[ 1 ] ) * dz ) / ( dx * dx + dz * dz ) ) );
+				if ( Math.hypot( x - a[ 0 ] - t * dx, z - a[ 1 ] - t * dz ) < w.radius ) return null;
+				if ( ( a[ 1 ] > z ) !== ( b[ 1 ] > z ) && x < a[ 0 ] + dx * ( z - a[ 1 ] ) / dz ) inside = ! inside;
+			}
+			if ( ! inside ) return null;
+		}
+		for ( const b of w.obstacles || [] ) if ( x > b.min[ 0 ] && x < b.max[ 0 ] && z > b.min[ 2 ] && z < b.max[ 2 ] ) return null;
 		for ( const a of this._walk.areas ) if ( x >= a.min[ 0 ] && x <= a.max[ 0 ] && z >= a.min[ 2 ] && z <= a.max[ 2 ] ) return a;
 		return null;
 
