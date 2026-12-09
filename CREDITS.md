@@ -6,6 +6,12 @@ Engine licence: third_party/tidewater/LICENSE
 - Michroma, Copyright 2011 The Michroma Project Authors (Vernon Adams): SIL OFL 1.1
 - Barlow (400, 600), Copyright 2017 The Barlow Project Authors (Jeremy Tribby): SIL OFL 1.1
 - Martian Mono (300, 400), Copyright 2022 The Martian Mono Project Authors (Evil Martians): SIL OFL 1.1
+- VT323, Copyright 2011 The VT323 Project Authors (Peter Hull): SIL OFL 1.1 (ghzgod's rack)
+- Doto (800), Copyright 2024 The Doto Project Authors (Óliver Lalan): SIL OFL 1.1 (ghzgod's rack)
+- Archivo, Copyright 2016 The Archivo Project Authors (Omnibus-Type): SIL OFL 1.1 (ghzgod's rack)
+
+## ghzgod's rack (engineering bay)
+Rack design after ghzgod's splash page, https://ghzgod.github.io/. The projects, their descriptions, screenshots, plugin icons and avatar are ghzgod's work, read live from his page; the copies in public/ghz/ and src/data/ghzRack.json are the offline fallback (tools/ghz-rack-snapshot.mjs).
 
 ## Music (self-hosted in public/music/, Creative Commons Attribution 4.0, re-encoded to MP3 160 kbps)
 Music by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 License, https://creativecommons.org/licenses/by/4.0/

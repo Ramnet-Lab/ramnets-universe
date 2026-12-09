@@ -105,6 +105,19 @@ MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
 MARS.pitch = MARS.slab + MARS.gap;
 
+// ghzgod's rack: the face of the forward cabinet in the starboard systems bay ( ShipGeometry ), in hull metres, facing the aisle
+// ( -X ). It is not one of the six console screens ( screenQuads ): the cockpit adds it as its own canvas quad ( GhzRackScreen ).
+export const GHZ_RACK = { x: 1.757, z: 3.85, y0: - 0.80, w: 0.90, h: 2.12 };
+export function ghzRackQuad( seat ) {
+
+	const R = GHZ_RACK;
+	return {
+		center: new Vector3( R.x - seat.x, R.y0 + R.h / 2 - seat.y, R.z - seat.z ),
+		right: new Vector3( 0, 0, 1 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( - 1, 0, 0 ), w: R.w, h: R.h,
+	};
+
+}
+
 export function screenQuads() {
 
 	const q = {};
@@ -134,3 +147,13 @@ export const LAMPS = [
 	{ x: 366, y: 534, cols: 6, rows: 1, seed: 4, pitchPx: 30 }, // glareshield row, left
 	{ x: 1006, y: 541, cols: 4, rows: 1, seed: 5, pitchPx: 30 },
 ];
+
+// The cartography table: a faceted pedestal on the centre line just aft of the pilot chair, with a hologram of the current
+// system above its emitter lens ( src/cockpit/HoloTable.js ). base is the floor point under its axis ( eye space, like MARS );
+// top the height of its rim above the floor, rim its radius. The hologram's map plane floats holoY above the rim, its radius
+// is holoR and it spans holoDown below and holoUp above that plane. It sits behind the seat, outside every seated sightline.
+export const HOLO_TABLE = {
+	base: new Vector3( 0, - 1.66, 2.35 ), // hull ( 0, -0.95, -1.05 ): 1 m of floor between the chair's back and the rim
+	top: 0.92, rim: 0.6, lens: 0.44,
+	holoY: 0.36, holoR: 0.5, holoDown: 0.3, holoUp: 0.36,
+};
