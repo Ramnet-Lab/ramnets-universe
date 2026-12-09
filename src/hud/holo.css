@@ -52,6 +52,18 @@
 .holo-card .hc-links a, .holo-card .hc-links button { pointer-events: auto; display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px; font: 400 13px/1 'Barlow', sans-serif; color: var(--hi); text-decoration: none; cursor: pointer;
 	background: rgba(var(--h), .08); border: 1px solid rgba(var(--h), .42); clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 7px 100%, 0 calc(100% - 7px)); }
 .holo-card .hc-links a:hover, .holo-card .hc-links button:hover, .holo-card .hc-links a:focus-visible, .holo-card .hc-links button:focus-visible { background: rgba(var(--h), .2); outline: none; }
+/* the nav computer: the autopilot ( primary, filled ) and the warp ( secondary, outlined ); engaged, they pulse amber and cancel */
+.holo-card .hc-acts { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+.holo-card .hc-acts button { pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; font: 500 13px/1 'Barlow', sans-serif; letter-spacing: .02em; cursor: pointer;
+	color: #021318; background: rgba(var(--h), .82); border: 1px solid rgba(var(--h), .95); clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px)); }
+.holo-card .hc-acts .hc-auto { flex: 1 1 auto; }
+.holo-card .hc-acts .hc-warp { color: var(--hi); background: rgba(var(--h), .08); border-color: rgba(var(--h), .55); font-weight: 400; }
+.holo-card .hc-acts button:hover, .holo-card .hc-acts button:focus-visible, .holo-card .hc-acts button.aim { filter: brightness(1.25); outline: none; box-shadow: inset 0 0 0 1px #e9fbff; }
+.holo-card .hc-acts .hc-warp:hover, .holo-card .hc-acts .hc-warp:focus-visible, .holo-card .hc-acts .hc-warp.aim { background: rgba(var(--h), .22); }
+.holo-card .hc-acts button.on { color: #1b1000; background: rgba(255, 190, 80, .9); border-color: rgba(255, 214, 140, 1); animation: hc-on 1.6s ease-in-out infinite; }
+.holo-card .hc-nst { flex: 1 0 100%; font: 400 11px/15px 'Martian Mono', monospace; color: var(--hd); }
+.holo-card .hc-links a.aim, .holo-card .hc-links button.aim, .holo-card .hc-x.aim { background: rgba(var(--h), .2); }
+@keyframes hc-on { 50% { filter: brightness(1.18); } }
 /* classified: redaction bars, a stamp, the status in red */
 .holo-card .hc-bars { margin-top: 12px; display: flex; flex-direction: column; gap: 7px; }
 .holo-card .hc-chips .hc-bars { margin-top: 0; width: 100%; }
@@ -72,6 +84,8 @@
 .holo.glass .holo-card .hc-k, .holo.glass .holo-card .hc-sub, .holo.glass .holo-card .hc-br { text-shadow: 0 0 5px rgba(var(--h), .4); }
 .holo.glass .holo-card .hc-chips span { background: none; }
 .holo.glass .holo-card .hc-links a, .holo.glass .holo-card .hc-links button { background: rgba(var(--h), .05); text-shadow: 0 0 6px rgba(var(--h), .6); }
+.holo.glass .holo-card .hc-acts .hc-auto:not(.on) { background: rgba(var(--h), .62); box-shadow: 0 0 14px rgba(var(--h), .35); }
+.holo.glass .holo-card .hc-acts .hc-warp { text-shadow: 0 0 6px rgba(var(--h), .6); }
 .holo.glass .holo-card .hc-scan { opacity: .8; background: repeating-linear-gradient(180deg, rgba(var(--h), .06) 0 1px, transparent 1px 3px),
 	linear-gradient(180deg, transparent 0, rgba(var(--h), .07) 48%, rgba(var(--h), .1) 50%, rgba(var(--h), .07) 52%, transparent 100%);
 	background-size: 100% 100%, 100% 260%; animation: holo-flicker 5s steps(1) infinite, holo-band 7s linear infinite; }
@@ -94,13 +108,13 @@
 	.holo-card .hc-d { -webkit-line-clamp: 3; font-size: 14px; line-height: 19px; margin-top: 8px; }
 	.holo-card .hc-br { display: none; }
 	.holo-card .hc-sci { margin-top: 10px; padding-top: 8px; }
-	.holo-card .hc-links { margin-top: 10px; }
+	.holo-card .hc-links, .holo-card .hc-acts { margin-top: 10px; }
 	.holo-card .hc-stamp { top: 84px; }
 	.holo[data-ship-touch] .holo-card { right: 122px; }
 }
 @keyframes holo-open-b { 0% { opacity: 0; transform: scaleY(.06); filter: brightness(2.2); } 60% { opacity: 1; } 100% { transform: none; filter: none; } }
 @media (prefers-reduced-motion: reduce) {
-	.holo-card.in, .holo-pop, .holo.glass .holo-card.in { animation: none; }
+	.holo-card.in, .holo-pop, .holo.glass .holo-card.in, .holo-card .hc-acts button.on { animation: none; }
 	.holo.glass .holo-card .hc-scan { animation: none; }
 	.holo-card .hc-scan { animation: none; }
 }

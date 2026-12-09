@@ -10,12 +10,17 @@
 //   app        in the real app: nothing during the opening ( no prediction, T does nothing ); after it the NAV plot carries the
 //              predicted path, a selected planet becomes the target, T starts the transfer and W cancels it, R clears it, the NAV
 //              buttons work, and the game's main-thread cost stays under 1 ms per frame
+//   card       the holo card's nav computer: "Add to nav computer & autopilot" targets the card's planet and starts the real-time
+//              transfer ( the button shows it engaged ), again cancels it, a flight key cancels it; on foot the button seats the pilot
+//              ( a glide to the seat ) and engages, and the centre dot's click under pointer lock works the button; the Warp button is
+//              there only with the time warp's auto toggle ( app.timeWarp.setAuto or orbit.setAutoWarp ) and turns it on
 import * as K from '../src/physics/kerrCPU.js';
 import { ShipFlight } from '../src/flight/ShipFlight.js';
 import { trajectory, predict, relativeTo } from '../src/flight/orbit/predict.js';
 import { clone, coastTo, worldPos, frame, burn, dot, len, nodeVector, relativeSpeed } from '../src/flight/orbit/sim.js';
 import { solveTransfer, correction } from '../src/flight/orbit/transfer.js';
 import { Autopilot } from '../src/flight/orbit/autopilot.js';
+import { COCKPIT_EYE } from '../src/ship/ShipGeometry.js';
 import { captureRadius, CAPTURE_SPEED, aimVelocityAt } from '../src/flight/orbit/bodies.js';
 
 const checks = []; window.__checks = checks;
@@ -360,6 +365,105 @@ async function appCase() {
 
 }
 
+async function cardCase() {
+
+	const fr = document.createElement( 'iframe' );
+	fr.src = '/index.html?mode=cockpit&prologue=0&scale=0.5&dpr=1';
+	document.body.appendChild( fr );
+	const app = await until( () => { const a = fr.contentWindow.__app; return a && a.revealed && a.cockpit && a.engine.frame > 30 && ! a._prologue && a.flight.state === 'flying' && a; } );
+	if ( ! app ) { check( 'card: boots', false ); return; }
+	const W = fr.contentWindow, o = app.orbit, ap = o.autopilot, card = app.holo.card;
+	const key = ( code, hold = 60 ) => { W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code, key: code, bubbles: true } ) ); setTimeout( () => W.dispatchEvent( new W.KeyboardEvent( 'keyup', { code, key: code, bubbles: true } ) ), hold ); };
+	const idx = app.world.bodies.findIndex( ( b ) => b.kind === 'planet' && b.repo );
+	const name = app._bodyName( app.world.bodies[ idx ] );
+	app.selectByName( name );
+	await until( () => ! card.hidden && card.querySelector( '.hc-auto' ), 5000 );
+	const btn = () => card.querySelector( '.hc-auto' );
+	const warpApi = !! app._warpApi();
+	check( 'card: the card carries the autopilot button, and Warp only with the time warp\'s auto toggle', !! btn() && !! card.querySelector( '.hc-warp' ) === warpApi, `auto ${ !! btn() }, warp button ${ !! card.querySelector( '.hc-warp' ) }, warp api ${ warpApi }` );
+
+	btn().click();
+	const on = await until( () => ap.active && ap.kind === 'transfer' && o.target && o.target.index === idx, 5000 );
+	await wait( 200 );
+	check( 'card: the button targets the card\'s planet and starts the real-time transfer', !! on && ! app._navWarp, `${ ap.kind } ${ ap.phase } target ${ o.target && o.target.name } warp ${ app._navWarp }` );
+	check( 'card: the button shows the autopilot engaged, with its line', btn().classList.contains( 'on' ) && /engaged/i.test( btn().textContent ) && ! card.querySelector( '.hc-nst' ).hidden, `${ btn().textContent } | ${ card.querySelector( '.hc-nst' ).textContent }` );
+	btn().click();
+	await wait( 300 );
+	check( 'card: the engaged button cancels it', ! ap.active && ! btn().classList.contains( 'on' ), `${ ap.active } ${ btn().textContent }` );
+	btn().click();
+	await until( () => ap.active, 3000 );
+	key( 'KeyW', 100 );
+	await wait( 400 );
+	check( 'card: a flight key takes the controls back', ! ap.active && ! btn().classList.contains( 'on' ), ap.phase );
+
+	// on foot: the button seats the pilot ( a glide ) and engages
+	app.setWalking( true );
+	await wait( 300 );
+	const walked = app.cockpit.walking;
+	btn().click();
+	const gliding = !! app._navSit;
+	const seated = await until( () => ! app.cockpit.walking && ap.active && ap.kind === 'transfer', 5000 );
+	check( 'card: on foot the button seats the pilot with a glide, then engages', walked && gliding && !! seated, `walked ${ walked } glide ${ gliding } walking ${ app.cockpit.walking } ap ${ ap.active }` );
+	await wait( 1000 );
+	check( 'card: the glide ends at the seat', ! app._navSit && app.cockpit.eye.distanceTo( COCKPIT_EYE ) < 1e-6, `${ app.cockpit.eye.distanceTo( COCKPIT_EYE ).toFixed( 4 ) } m from the seat's eye` );
+	btn().click();
+	await wait( 300 );
+
+	// on foot under pointer lock: the centre dot aimed at the button, a click on the canvas works it
+	app.setWalking( true );
+	app.input.locked = true; // headless: no real pointer lock
+	await wait( 200 );
+	const ck = app.cockpit;
+	for ( let k = 0; k < 12; k ++ ) {
+
+		const r = btn().getBoundingClientRect(), f = ( W.innerHeight / 2 ) / Math.tan( app.camera.fov * Math.PI / 360 );
+		const dx = ( r.left + r.right ) / 2 - W.innerWidth / 2, dy = ( r.top + r.bottom ) / 2 - W.innerHeight / 2;
+		if ( Math.hypot( dx, dy ) < 2 ) break;
+		ck.walkYaw -= Math.atan( dx / f ); ck.walkPitch -= Math.atan( dy / f );
+		await wait( 120 );
+
+	}
+	await wait( 200 );
+	const aimed = btn().classList.contains( 'aim' );
+	const cv = app.engine.canvas, ev = ( t ) => cv.dispatchEvent( new W.PointerEvent( t, { clientX: 5, clientY: 5, button: 0, pointerType: 'mouse', isPrimary: true, bubbles: true } ) );
+	ev( 'pointerdown' ); ev( 'pointerup' );
+	const dot = await until( () => ! ck.walking && ap.active && ap.kind === 'transfer', 5000 );
+	check( 'card: on foot the centre dot on the button glows it, and a click there seats and engages', aimed && !! dot, `aim ${ aimed } walking ${ ck.walking } ap ${ ap.active }` );
+	app.input.locked = false;
+	btn().click();
+	await wait( 300 );
+
+	// warp: with a stand-in auto toggle the Warp button appears and turns it on, the transfer flies; cancel turns it off
+	let auto = null;
+	const mine = ! app.timeWarp;
+	app.timeWarp = app.timeWarp || {};
+	const had = app.timeWarp.setAuto;
+	if ( ! had ) app.timeWarp.setAuto = ( v ) => { auto = v; };
+	app.selectByName( null ); await wait( 200 ); app.selectByName( name );
+	await until( () => ! card.hidden && card.querySelector( '.hc-warp' ), 3000 );
+	const wb = card.querySelector( '.hc-warp' );
+	wb && wb.click();
+	await until( () => ap.active, 3000 );
+	await wait( 200 );
+	check( 'card: Warp starts the transfer with the auto warp on', !! wb && ap.active && app._navWarp && ( had || auto === true ) && wb.classList.contains( 'on' ), `button ${ !! wb } ap ${ ap.active } warp ${ app._navWarp } auto ${ auto }` );
+	wb && wb.click();
+	await wait( 300 );
+	check( 'card: Warp again cancels, and the auto warp goes off', ! ap.active && ( had || auto === false ) && ! app._navWarp, `ap ${ ap.active } auto ${ auto }` );
+	if ( ! had ) delete app.timeWarp.setAuto;
+	if ( mine ) delete app.timeWarp;
+
+	// from explore: the button boards the cockpit and engages
+	app.setMode( 'explore' );
+	await wait( 400 );
+	app.selectByName( name );
+	await until( () => ! card.hidden && btn(), 3000 );
+	btn().click();
+	const boarded = await until( () => app.mode === 'cockpit' && ap.active && ap.kind === 'transfer', 5000 );
+	check( 'card: from explore the button boards the cockpit and engages', !! boarded, `mode ${ app.mode } ap ${ ap.active }` );
+	fr.remove();
+
+}
+
 try {
 
 	predictCase();
@@ -371,6 +475,7 @@ try {
 		{ kind: 'planet', name: 'fork', radius: 1, orbitRadius: 60, orbitPhase: 4, orbitTilt: 0.5 },
 	] ) await transferCase( t );
 	await appCase();
+	await cardCase();
 	window.__result = { checks };
 
 } catch ( e ) {
