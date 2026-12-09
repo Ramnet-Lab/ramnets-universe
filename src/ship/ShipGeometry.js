@@ -3,6 +3,7 @@ import {
  mergeGeometries, Vector2, Vector3, Quaternion,
 } from '../engine/index.js';
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
+import { MARS } from '../cockpit/layout.js';
 
 // Asterline 07: an original observatory launch. A wide glazed bow grows from a dark pressure keel;
 // copper service bands run aft into two outboard cooling shoulders and three fusion bells.
@@ -18,13 +19,16 @@ export const CENTER_OFFSET = HULL_OFFSET.clone();
 export const HULL_WIDE = 1.65;
 // Keep the tidal model's physical end points at -9 and +9.4 metres.
 export const HULL = [ { z: -9, w: 1.8 }, { z: -5.5, w: 3.75 }, { z: 0, w: 2.6 }, { z: 8.6, w: 2.4 } ];
-export const RING_P = [ [-1.8,-8], [1.8,-8], [2.95,-7], [3.55,-5.5], [3.55,-2.8], [2.4,-0.5], [2.4,5.7], [-2.4,5.7], [-2.4,-0.5], [-3.55,-2.8], [-3.55,-5.5], [-2.95,-7] ];
-export const CAB = { floor: -0.95, ceil: 2.6, halfW: 3.55, zFront: -8, zAft: 5.7 };
+const bowArc = [10,26,42,58,74,90,106,122,138].map(deg => {
+ const t=deg*Math.PI/180; return [10*Math.sin(t),deg===10?-8:-1.5-6.5*Math.cos(t)];
+});
+export const RING_P = [ [-bowArc[0][0],-8], ...bowArc, [2.4,3.4], [2.4,5.7], [-2.4,5.7], [-2.4,3.4], ...bowArc.slice(1).reverse().map(([x,z])=>[-x,z]) ];
+export const CAB = { floor: -0.95, ceil: 1.65, halfW: 10, zFront: -8, zAft: 5.7 };
 export const NOZZLE_Z = 8.15, EXIT_Z = 9.4, NOZZLE_LEN = EXIT_Z - NOZZLE_Z;
-export const NOZZLES = [ { name: 'centre', x: 0, y: -0.1, r: 0.66 }, { name: 'port', x: -3.25, y: 0.1, r: 0.8 }, { name: 'starboard', x: 3.25, y: 0.1, r: 0.8 } ].map( n => ( { ...n, throatR: n.r * 0.36 } ) );
+export const NOZZLES = [ { name: 'centre', x: 0, y: -0.1, r: 0.66 }, { name: 'port', x: -4.4, y: 0.45, r: 0.86 }, { name: 'starboard', x: 4.4, y: 0.45, r: 0.86 } ].map( n => ( { ...n, throatR: n.r * 0.36 } ) );
 export const THROAT_Z = NOZZLE_Z + 0.28 * NOZZLE_LEN;
 export const PLUME_SCALE = n => n.r / 0.95;
-export const RCS_QUADS = [ [-3.5,0,-5.5], [3.5,0,-5.5], [-4,0.1,6.6], [4,0.1,6.6] ].map( (p,i) => ({name: 'attitude pod ' + i, x:p[0], y:p[1], z:p[2]}) );
+export const RCS_QUADS = [ [-8.2,-0.38,-5.5], [8.2,-0.38,-5.5], [-5.48,0.45,6.6], [5.48,0.45,6.6] ].map( (p,i) => ({name: 'attitude pod ' + i, x:p[0], y:p[1], z:p[2]}) );
 export const RCS_THRUSTERS = [];
 for ( const q of RCS_QUADS ) for ( const d of [ [0,1,0], [0,-1,0], [0,0,-1], [0,0,1] ] ) {
  const dir = V3(...d), pos = V3(q.x,q.y,q.z).addScaledVector(dir,0.3);
@@ -208,23 +212,24 @@ export function throatGeometry() {
 }
 
 const toEye = g => g.translate( -SEAT.x, -SEAT.y, -SEAT.z );
-const WINDOW_EDGES = [ 0, 1, 2, 3, 9, 10, 11 ];
+const WINDOW_EDGES = RING_P.map((_,i)=>i).filter(i=>![10,11,12].includes(i));
 const SILL = -0.12;
 const basePoint = ( i, y ) => V3( RING_P[i][0], y, RING_P[i][1] );
 const roofPoint = i => {
  const [x,z] = RING_P[i];
- return V3( x, z < -0.5 ? CAB.ceil : 1.95, z );
+ // The panoramic band is part of the tapered rim: its upper edge leans into the saucer.
+ return i===11 || i===12 ? V3(x,1.95,z) : V3(x*0.80,CAB.ceil,-1.5+(z+1.5)*0.80);
 };
 const panes = WINDOW_EDGES.map( i => {
  const j = ( i + 1 ) % RING_P.length;
  const a = basePoint(i,SILL), b = basePoint(j,SILL), c = roofPoint(j), d = roofPoint(i);
  // A 55 mm structural mullion, shared by adjacent panes, plus a recessed upper gasket.
  const t = 0.0275 / a.distanceTo(b);
- return { name: i === 0 ? 'front' : i < 4 ? 'starboard' : 'port', index: i,
+ return { name: i === 0 ? 'front' : i < 10 ? 'starboard' : 'port', index: i,
   pts: [a.clone().lerp(b,t), b.clone().lerp(a,t), c.clone().lerp(d,t).add(V3(0,-0.06,0)), d.clone().lerp(c,t).add(V3(0,-0.06,0))] };
 } );
 
-const eyeWindows = panes.map( w => ({ ...w, pts: w.pts.map( p => p.clone().sub(SEAT) ) }) );
+const eyeWindows = panes.map( w => ({ ...w, pts: w.pts.map( p => p.clone().sub(SEAT) ), normal: w.pts[1].clone().sub(w.pts[0]).cross(w.pts[2].clone().sub(w.pts[0])).normalize() }) );
 export function cockpitWindows() {
  return eyeWindows;
 }
@@ -259,11 +264,11 @@ function shell( inside ) {
    beam(frame,d,c,0.055);
    beam(frame,basePoint(i,SILL),basePoint(j,SILL),0.045);
   } else face(wall,a,b,c,d);
-  const crownA=d.clone().multiply(V3(0.83,1,1)); crownA.y+=0.22;
-  const crownB=c.clone().multiply(V3(0.83,1,1)); crownB.y+=0.22;
+  const crown = p => p.z < 3.4 ? V3(p.x*0.48,2.12,-1.5+(p.z+1.5)*0.48) : V3(p.x*0.83,p.y+0.22,p.z);
+  const crownA=crown(d), crownB=crown(c);
   face(frame,d,c,crownB,crownA);
   // Triangular roof fan, with deliberate folded facets at the bridge/aft transition.
-  const rc=V3(0,2.4,-1);
+  const rc=V3(0,2.30,-1.5);
   const rn = { n: inside ? V3(0,-1,0) : Y };
   frame.tess(crownA,crownB,rc,rn,1);
   // A sealed step-free deck; the exterior lower armour continues below it.
@@ -279,11 +284,11 @@ function shell( inside ) {
 // The lighting is authored in hull metres and reused by the material's local light falloff.
 // Blue bridge perimeter and amber aft task lamps keep the dark-adapted observation deck quiet.
 export const CABIN_LIGHTS = [
- {a:[-3.1,-0.65,-5.7],b:[-3.1,-0.65,-2.8],col:[0.18,0.65,1],k:0.8,wall:true},
- {a:[3.1,-0.65,-5.7],b:[3.1,-0.65,-2.8],col:[0.18,0.65,1],k:0.8,wall:true},
- {a:[-1.6,1.83,0.2],b:[-1.6,1.83,4.7],col:[1,0.65,0.3],k:1.2},
- {a:[1.6,1.83,0.2],b:[1.6,1.83,4.7],col:[1,0.65,0.3],k:1.2},
- {a:[-1,2.3,-4.2],b:[1,2.3,-4.2],col:[0.45,0.7,1],k:0.6},
+ {a:[-6.7,-0.65,-3.3],b:[-6.7,-0.65,-2.8],col:[0.18,0.65,1],k:0.8,wall:true},
+ {a:[6.7,-0.65,-3.3],b:[6.7,-0.65,-2.8],col:[0.18,0.65,1],k:0.8,wall:true},
+ {a:[-1.6,1.83,3.5],b:[-1.6,1.83,4.7],col:[1,0.65,0.3],k:1.2},
+ {a:[1.6,1.83,3.5],b:[1.6,1.83,4.7],col:[1,0.65,0.3],k:1.2},
+ {a:[-1,2.05,-4.2],b:[1,2.05,-4.2],col:[0.45,0.7,1],k:0.6},
  {a:[0,0.2,-4.5],b:[0,0.2,-4.5],col:[0.2,0.5,1],k:0.8,glow:true},
 ];
 
@@ -292,72 +297,167 @@ const box = (x0,z0,x1,z1) => ({min:[x0-SEAT.x,CAB.floor-SEAT.y,z0-SEAT.z],max:[x
 export const CABIN_WALK = {
  eye:1.65, floor:CAB.floor-SEAT.y, ceiling:1.95-SEAT.y,
  seat:[-1.3,CAB.floor-SEAT.y,0.2],
- areas:[box(-3.55,-8,3.55,5.7)],
- boundary:RING_P.map(([x,z])=>[x-SEAT.x,z-SEAT.z]), radius:0.23,
+ areas:[box(-10,-8,10,5.7)],
+ // Head clearance under the inward-leaning glass, plus the normal body radius.
+ boundary:RING_P.map(([x,z],i)=>i===11||i===12?[x-SEAT.x,z-SEAT.z]:[x*0.907-SEAT.x,-1.5+(z+1.5)*0.907-SEAT.z]), radius:0.23,
  obstacles:[
   box(-1.04,-5.22,1.03,-3.86), // freestanding helm and its rounded shoulders
   box(-0.65,-3.92,0.65,-2.37), // pilot chair, arms and pedestal
-  box(1.38,-6.05,2.6,-4.85), // Mars robot rack, including its rotated slab corners
-  box(-2.4,0.5,-1.35,3.7), // aft lounge bench
-  box(1.5,0.1,2.4,4.7), // equipment cabinets
+  box(6.75,-4.6,7.65,-3.1), // Mars robot rack, including its rotated slab corners
+  box(-2.4,3.3,-1.35,5.3), // aft lounge bench
+  box(1.5,3.3,2.4,5.4), // equipment cabinets
  ],
 };
 
+// Closed elliptical section lofts give the propulsion shoulders a continuous sculpted shape.
+// Section coordinates remain hull-local; short cells preserve the tidal deformation silhouette.
+function sectionLoft( mesh, sections, sides = 12 ) {
+ const rings=sections.map(([x,y,z,rx,ry])=>Array.from({length:sides},(_,i)=>{
+  const t=(i+0.5)*Math.PI*2/sides; return V3(x+rx*Math.cos(t),y+ry*Math.sin(t),z);
+ }));
+ for(let k=0;k<rings.length-1;k++) for(let i=0;i<sides;i++) {
+  const j=(i+1)%sides, a=sections[k], b=sections[k+1];
+  mesh.quad(rings[k][i],rings[k][j],rings[k+1][j],rings[k+1][i],V3((a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2),0.7);
+ }
+ mesh.poly([...rings[0]].reverse(),{n:V3(0,0,-1)});
+ mesh.poly(rings.at(-1),{n:V3(0,0,1)});
+}
+
+// A chamfered thin plate, useful for swept radiator leaves and overlapping armour scales.
+function plate( mesh, points, thickness = 0.07 ) {
+ const a=points.map(p=>V3(...p)), b=a.map(p=>p.clone().add(V3(0,-thickness,0)));
+ mesh.poly(a,{n:Y}); mesh.poly([...b].reverse(),{n:V3(0,-1,0)});
+ const center=a.reduce((v,p)=>v.add(p),V3(0,0,0)).multiplyScalar(1/a.length).add(V3(0,-thickness/2,0));
+ for(let i=0;i<a.length;i++) {const j=(i+1)%a.length;mesh.quad(a[i],a[j],b[j],b[i],center,2);}
+}
+
+const keelPoint = p => p.z < 3.4 ? V3(p.x*0.65,-1.60,-1.5+(p.z+1.5)*0.76) : V3(p.x*0.78,-1.60,p.z);
+
 export function buildExteriorGeometry() {
- const s=shell(false), hull=s.frame, tiles=new Mesher(), carbon=s.wall, edge=new Mesher(), metal=new Mesher();
+ const s=shell(false), hull=s.frame, tiles=new Mesher(), carbon=s.wall, edge=new Mesher(), metal=new Mesher(), armor=new Mesher(), practicals=new Mesher();
  const metals=[];
- // A thick faceted keel, with a projecting bow bumper and shoulder service bands.
+ // A tapered pressure keel undercuts the wraparound glass. The bow ends in a split chamfer,
+ // not a rectangular bumper; separate armour shoes reveal the dark structure beneath.
  for(let i=0;i<RING_P.length;i++) {
   const j=(i+1)%RING_P.length, a=basePoint(i,CAB.floor), b=basePoint(j,CAB.floor);
-  const c=b.clone().multiply(V3(0.84,1,1)), d=a.clone().multiply(V3(0.84,1,1)); c.y=d.y=-1.55;
-  tiles.quad(a,b,c,d,V3(0,0,-1));
-  tiles.tri(c,d,V3(0,-1.55,-1),{n:V3(0,-1,0)});
-  beam(edge,a.clone().add(V3(0,-0.1,0)),b.clone().add(V3(0,-0.1,0)),0.055);
+  const c=keelPoint(b), d=keelPoint(a);
+  if(!WINDOW_EDGES.includes(i)) tiles.quad(a,b,c,d,V3(0,0,-1));
+  tiles.tri(c,d,V3(0,-1.60,-1.5),{n:V3(0,-1,0)});
  }
- hull.bevelBox(V3(0,-0.72,-8.5),1.7,0.22,0.5);
+ for(const i of WINDOW_EDGES) {
+  const j=(i+1)%RING_P.length, a=basePoint(i,-0.20), b=basePoint(j,-0.20);
+  const outer=p=>V3(p.x*1.035,-0.32,-1.5+(p.z+1.5)*1.035);
+  const inner=keelPoint;
+  const aa=outer(a),bb=outer(b),cc=inner(b),dd=inner(a);
+  armor.quad(a,b,bb,aa,V3(0,-0.8,-3.4));
+  const lowA=aa.clone().add(V3(0,-0.07,0)),lowB=bb.clone().add(V3(0,-0.07,0));
+  armor.quad(aa,bb,lowB,lowA,V3(0,-0.8,-1.5));
+  armor.quad(lowA,lowB,basePoint(j,CAB.floor),basePoint(i,CAB.floor),V3(0,0,-1.5));
+  tiles.quad(basePoint(i,CAB.floor),basePoint(j,CAB.floor),cc,dd,V3(0,0,-1.5));
+  beam(edge,aa,bb,0.024);
+ }
  for(const sx of [-1,1]) {
-  // Separate aft propulsion sponsons, bridged to the pressure cabin by substantial spars.
-  hull.bevelBox(V3(sx*3.25,0.1,5.55),0.88,0.86,2.6);
-  carbon.box(V3(sx*3.25,0.1,8.2),0.84,0.82,0.19);
-  for(const z of [1.7,4.8]) beam(hull,V3(sx*2.15,0.2,z),V3(sx*3.25,0.1,z+0.9),0.24);
-  // Raised tiled heat exchangers: each copper rail sits above a recessed louver bed.
-  carbon.box(V3(sx*3.25,0.99,5.45),0.7,0.05,2.35);
-  for(let k=0;k<19;k++) {
-   const z=3.25+k*0.245;
-   metal.box(V3(sx*3.25,1.06,z),0.64,0.026,0.045);
+  // Swept pylons leave a clear negative space between pressure hull and nacelle.
+  for(const z of [0.1,3.8]) {
+   plate(hull,[[sx*2.2,0.25,z],[sx*2.2,0.25,z+0.8],[sx*4.4,0.35,z+2.4],[sx*4.65,0.35,z+1.65]],0.35);
+   beam(metal,V3(sx*2.1,-0.45,z+0.15),V3(sx*4.4,0.05,z+1.8),0.10);
   }
-  for(const dx of [-0.73,0.73]) beam(edge,V3(sx*3.25+dx,1.07,3.2),V3(sx*3.25+dx,1.07,7.85),0.045);
+  // Narrow pointed nose, broad power chamber, then pinched bell collar.
+  sectionLoft(hull,[[sx*3.52,0.2,-0.1,0.12,0.18],[sx*3.85,0.3,1.25,0.55,0.61],[sx*4.4,0.45,3.1,1.02,0.92],[sx*4.4,0.45,6.4,1.09,0.96],[sx*4.4,0.45,7.65,0.77,0.72],[sx*4.4,0.45,8.2,0.55,0.53]]);
+  // Three overlapping ceramic shoulder scales sit above a recessed louver channel.
+  for(let k=0;k<3;k++) {
+   const z=2.8+k*1.38, x=sx*4.4;
+   plate(armor,[[x-sx*0.84,1.05,z],[x-sx*0.51,1.43,z-0.18],[x+sx*0.57,1.38,z+0.10],[x+sx*0.94,0.98,z+0.7],[x+sx*0.70,1.17,z+1.07],[x-sx*0.70,1.26,z+1.08]],0.11);
+  }
+  // Radiator fans: swept, canted leaves with daylight between them and copper heat pipes.
   for(let k=0;k<6;k++) {
-   const z=0.25+k*0.82;
-   hull.bevelBox(V3(sx*2.43,0.8,z),0.075,0.57,0.31);
+   const z=2.7+k*0.64, reach=1.1+0.55*Math.sin((k+1)/7*Math.PI);
+   plate(tiles,[[sx*5.05,0.72,z],[sx*(5.05+reach),1.75,z+0.95],[sx*(5.05+reach),1.75,z+1.21],[sx*5.05,0.72,z+0.32]],0.045);
+   beam(edge,V3(sx*5.04,0.75,z+0.06),V3(sx*(5.05+reach),1.80,z+1.02),0.022);
+  }
+  // Outer service panel, intake ribs, and recessed maintenance latch.
+  hull.bevelBox(V3(sx*5.46,0.45,5.25),0.05,0.28,1.05,0.04);
+  for(let k=0;k<9;k++) metal.box(V3(sx*5.48,0.38,3.2+k*0.14),0.035,0.28,0.023);
+  for(const z of [-2,0.8,3.7]) metals.push(clean(new TorusGeometry(0.15,0.025,4,12).rotateY(Math.PI/2).translate(sx*(z<0?3.2:2.52),0.2,z)));
+  for(let k=0;k<5;k++) {
+   const z=0.25+k*1.02;
+   hull.bevelBox(V3(sx*2.43,0.73,z),0.075,0.53,0.41);
    metal.box(V3(sx*2.52,0.85,z),0.025,0.025,0.17);
   }
-  // Flush service ports and tie-downs, large enough to catch grazing light in chase view.
-  for(const z of [-2,0.8,3.7]) metals.push(clean(new TorusGeometry(0.15,0.025,4,12).rotateY(Math.PI/2).translate(sx*(z<0?3.2:2.52),0.2,z)));
-  beam(edge,V3(sx*1.35,2.71,-4.2),V3(sx*1.35,2.43,-0.8),0.048);
+  // Folded landing gear: nested structural links, hinge pins, skid soles and actuator rods.
+  for(const z of [-4.6,3.4]) {
+   tiles.bevelBox(V3(sx*1.7,-1.58,z),0.42,0.06,0.9,0.04);
+   beam(metal,V3(sx*1.55,-1.63,z-0.55),V3(sx*2.02,-1.93,z+0.45),0.075);
+   beam(hull,V3(sx*2.02,-1.93,z+0.45),V3(sx*1.75,-1.98,z-0.1),0.09);
+   beam(edge,V3(sx*1.45,-1.66,z-0.4),V3(sx*1.85,-1.88,z+0.2),0.025);
+   hull.bevelBox(V3(sx*1.75,-2.06,z-0.05),0.24,0.055,0.47,0.04);
+   metals.push(clean(new CylinderGeometry(0.12,0.12,0.22,12).rotateZ(Math.PI/2).translate(sx*2.02,-1.93,z+0.45)));
+  }
  }
- hull.bevelBox(V3(0,-0.05,6.8),1.7,0.8,1.4);
- carbon.box(V3(0,0.02,8.25),1.65,0.77,0.15);
- // Crown sensor island, paired short antennae, and recessed dorsal docking ring.
- carbon.box(V3(0,2.65,-0.7),0.6,0.16,0.52);
- for(const sx of [-1,1]) beam(metal,V3(sx*0.43,2.7,-0.8),V3(sx*0.43,3.15,-0.35),0.035);
- metals.push(clean(new TorusGeometry(0.68,0.07,6,32).rotateX(Math.PI/2).translate(0,2.28,3.25)));
- for(const q of RCS_QUADS) carbon.box(V3(q.x,q.y,q.z),0.18,0.2,0.26);
+ // Layered dorsal vertebrae lead from the broad observatory crown to the centre drive.
+ {
+  const sections=[[5.72,2.42,1.47,0.5,0.02],[6.5,2.0,1.2,0.35,0.22],[7.35,1.2,0.83,0.05,0.28],[8.2,0.53,0.50,-0.1,0.27]];
+  const rings=sections.map(([z,w,h,y,r])=>[[-w+r,-h],[w-r,-h],[w,-h+r],[w,h-r],[w-r,h],[-w+r,h],[-w,h-r],[-w,-h+r]].map(([x,yy])=>V3(x,y+yy,z)));
+  for(let k=0;k<rings.length-1;k++)for(let i=0;i<8;i++)hull.quad(rings[k][i],rings[k][(i+1)%8],rings[k+1][(i+1)%8],rings[k+1][i],V3(0,0,(sections[k][0]+sections[k+1][0])/2));
+ }
+ for(let k=0;k<4;k++) {
+  const z=2.8+k*0.85, y=2.25-k*0.04;
+  plate(armor,[[-0.8,y,z-0.5],[-0.57,y+0.16,z-0.68],[0.57,y+0.16,z-0.68],[0.8,y,z-0.5],[0.63,y,z+0.58],[-0.63,y,z+0.58]],0.10);
+ }
+ // Raised command deck: elliptical layers with a graphite reveal, then a shallow ceramic crown.
+ const deckRing=(rx,rz,y)=>Array.from({length:48},(_,i)=>{const t=i*Math.PI/24;return V3(rx*Math.cos(t),y,-1.5+rz*Math.sin(t));});
+ const deck=[deckRing(3.55,2.1,2.13),deckRing(3.40,2.02,2.25),deckRing(2.5,1.48,2.48),deckRing(0.7,0.42,2.55)];
+ for(let k=0;k<deck.length-1;k++)for(let i=0;i<48;i++) {
+  const j=(i+1)%48;(k===0?carbon:armor).quad(deck[k][i],deck[k][j],deck[k+1][j],deck[k+1][i],V3(0,1.8,-1.5),1.2);
+ }
+ armor.poly(deck.at(-1),{n:Y});
+ // Short amber service lights break up the curved ceramic courses without outlining every panel.
+ for(const angle of [-110,-70,-30,30,70,110]) {
+  const arc=(a,r,y)=>V3(10*r*Math.sin(a),y,-1.5-6.5*r*Math.cos(a));
+  const t=angle*Math.PI/180;
+  for(let k=0;k<3;k++) beam(practicals,arc(t+(k-1.5)*0.024,0.72,1.76),arc(t+(k-0.5)*0.024,0.72,1.76),0.018);
+ }
+ for(const sx of [-1,1]) {
+  beam(practicals,V3(sx*3.1,2.25,-2.1),V3(sx*3.3,2.25,-1.7),0.018);
+  beam(practicals,V3(sx*5.5,0.45,4.7),V3(sx*5.5,0.45,5.6),0.022);
+ }
+ for(const w of panes) {const [, ,c,d]=w.pts;beam(carbon,c,d,0.045);}
+ // Sensor dome, offset antenna comb and dorsal docking collar with locking dogs.
+ metals.push(clean(new SphereGeometry(0.48,20,10).scale(1,0.62,1).translate(0,2.69,-2.4)));
+ for(const sx of [-1,1]) {
+  beam(metal,V3(sx*0.55,2.3,-0.6),V3(sx*0.9,3.35,0.15),0.035);
+  for(let k=0;k<4;k++) beam(metal,V3(sx*(0.6+k*0.08),2.50+k*0.2,-0.45+k*0.15),V3(sx*(1.07+k*0.08),2.50+k*0.2,-0.45+k*0.15),0.018);
+ }
+ carbon.box(V3(0,2.22,3.3),0.8,0.09,0.8);
+ metals.push(clean(new TorusGeometry(0.68,0.095,8,32).rotateX(Math.PI/2).translate(0,2.43,3.3)));
+ metals.push(clean(new TorusGeometry(0.52,0.035,5,32).rotateX(Math.PI/2).translate(0,2.44,3.3)));
+ for(let i=0;i<8;i++){const t=i*Math.PI/4;edge.box(V3(Math.cos(t)*0.68,2.53,3.3+Math.sin(t)*0.68),0.06,0.045,0.06);}
+ // Ventral access hatch and recessed sensor puck.
+ hull.bevelBox(V3(0,-1.67,-0.4),0.62,0.06,0.9,0.05);
+ metals.push(clean(new TorusGeometry(0.3,0.035,5,24).rotateX(Math.PI/2).translate(0,-1.76,-0.4)));
+ for(const q of RCS_QUADS) {carbon.bevelBox(V3(q.x,q.y,q.z),0.2,0.2,0.25,0.05);edge.box(V3(q.x,q.y,q.z),0.205,0.045,0.15);}
  for(const t of RCS_THRUSTERS) {
   const g=new ConeGeometry(0.085,0.18,10,1,true);
   g.applyQuaternion(new Quaternion().setFromUnitVectors(Y,t.dir.clone().negate()));
-  const c=t.pos.clone().addScaledVector(t.dir,-0.09);
-  metals.push(clean(g.translate(c.x,c.y,c.z)));
+  const c=t.pos.clone().addScaledVector(t.dir,-0.09); metals.push(clean(g.translate(c.x,c.y,c.z)));
  }
- for(const n of NOZZLES) metals.push(clean(new TorusGeometry(n.r*1.02,0.045,5,28).translate(n.x,n.y,EXIT_Z)));
- const light = (sx) => {
+ for(const n of NOZZLES) {
+  metals.push(clean(new TorusGeometry(n.r*1.02,0.045,6,32).translate(n.x,n.y,EXIT_Z)));
+  metals.push(clean(new TorusGeometry(n.r*0.53,0.05,6,24).translate(n.x,n.y,NOZZLE_Z+0.30)));
+  for(let i=0;i<12;i++) {
+   const t=i*Math.PI/6, c=Math.cos(t), si=Math.sin(t);
+   beam(metal,V3(n.x+c*n.r*0.57,n.y+si*n.r*0.57,8.55),V3(n.x+c*n.r*0.96,n.y+si*n.r*0.96,9.3),0.018);
+  }
+ }
+ const light = sx => {
   const m=new Mesher();
-  for(const z of [-5.4,-3.1,4,7.8]) m.box(V3(sx*(z<0?3.56:4.15),0.3,z),0.028,0.045,0.16);
+  for(const z of [-5.4,-3.1]) m.box(V3(sx*(z<-4?8.2:10.0),-0.28,z),0.03,0.04,0.22);
+  for(const z of [4.8,6.8]) m.box(V3(sx*5.53,0.48,z),0.028,0.045,0.16);
   return m.geometry();
  };
- return {hull:hull.geometry(),tiles:tiles.geometry(),carbon:carbon.geometry(),glass:s.glass.geometry(),edge:edge.geometry(),
+ return {hull:hull.geometry(),armor:armor.geometry(),practicals:practicals.geometry(),tiles:tiles.geometry(),carbon:carbon.geometry(),glass:s.glass.geometry(),edge:edge.geometry(),
   metal:merge([metal.geometry(),...metals]),nozzle:buildNozzle(),
-  lights:{port:light(-1),starboard:light(1),strobe:clean(new SphereGeometry(0.06,8,6).translate(0,2.85,-0.7))},
+  lights:{port:light(-1),starboard:light(1),strobe:clean(new SphereGeometry(0.06,8,6).translate(0,3.01,-2.4))},
   plume:plumeGeometry(),exhaust:exhaustGeometry(),throat:throatGeometry(),cockpitEye:COCKPIT_EYE.clone()};
 }
 
@@ -372,7 +472,7 @@ export function buildInteriorGeometry() {
   beam(lights,a.clone().add(V3(0,-0.15,0.01)),b.clone().add(V3(0,-0.15,0.01)),0.009);
  }
  // Bridge crown ribs and the open aft portal. The portal has no sill or step.
- for(const z of [-1,0.1,4.95]) {
+ for(const z of [3.4,5.1]) {
   for(const sx of [-1,1]) frame.box(V3(sx*2.28,0.48,z),0.075,1.43,0.075);
   frame.box(V3(0,1.91,z),2.3,0.075,0.075);
  }
@@ -386,21 +486,21 @@ export function buildInteriorGeometry() {
   for(let z=-6.4;z<5;z+=0.85) lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
   beam(frame,V3(sx*2.27,-0.81,0),V3(sx*2.27,-0.81,5.4),0.035);
  }
- // Pilot chair: one central padded command seat, exposed pedestal and slim armrests.
- frame.box(V3(0,-0.69,-3.05),0.14,0.26,0.16);
- wall.bevelBox(V3(0,-0.21,-3.05),0.36,0.1,0.36);
- wall.bevelBox(V3(0,0.29,-2.72),0.36,0.46,0.085);
- wall.bevelBox(V3(0,0.83,-2.72),0.22,0.12,0.075);
- for(const sx of [-1,1]) frame.box(V3(sx*0.43,0.07,-3.15),0.045,0.035,0.29);
+ // Mars service cradle, aligned to the same basis as the animated slabs and clickable display.
+ const rack=MARS.base.clone().add(SEAT), back=rack.clone().addScaledVector(MARS.normal,-0.13);
+ const at=(x,y)=>back.clone().addScaledVector(MARS.right,x).add(V3(0,y,0));
+ beam(frame,at(-0.49,0.06),at(0.49,0.06),0.06);
+ beam(frame,at(-0.49,2.08),at(0.49,2.08),0.045);
+ for(const x of [-0.49,0.49])beam(frame,at(x,0.05),at(x,2.08),0.035);
  // Port lounge: upholstered bench, separated cushions, brass grips and a wall reading light.
- frame.box(V3(-1.97,-0.67,2.1),0.37,0.28,1.35);
+ frame.box(V3(-1.97,-0.67,4.3),0.37,0.28,0.9);
  for(let i=0;i<3;i++) {
-  wall.bevelBox(V3(-1.97,-0.34,1.2+i*0.9),0.36,0.1,0.41);
-  wall.bevelBox(V3(-2.27,0.08,1.2+i*0.9),0.075,0.34,0.41);
+  wall.bevelBox(V3(-1.97,-0.34,3.7+i*0.6),0.36,0.1,0.27);
+  wall.bevelBox(V3(-2.27,0.08,3.7+i*0.6),0.075,0.34,0.27);
  }
  // Starboard systems bay, layered doors, handles, vent grilles and small status lamps.
- for(let i=0;i<4;i++) {
-  const z=0.65+i*1.08;
+ for(let i=0;i<2;i++) {
+  const z=3.85+i*1.08;
   frame.box(V3(2.07,0.26,z),0.31,1.1,0.48);
   frame.bevelBox(V3(1.747,0.47,z),0.014,0.69,0.42);
   frame.box(V3(1.71,0.47,z-0.31),0.025,0.14,0.025);

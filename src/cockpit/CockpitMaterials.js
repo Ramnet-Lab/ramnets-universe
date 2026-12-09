@@ -147,6 +147,7 @@ export function dashMaterial() {
 	return lit( 'cockpit dash', {
 		roughness: 0.75, metalness: 0,
 		surface: PRE + /* wgsl */`
+	cpSun *= 0.18; // shaded helm and chair, with practical/screen bounce retained
 	let variant = in.color.r;
 	let grain = mx_noise_float3( p * 520.0 );
 	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 );
@@ -175,7 +176,7 @@ export function dashMaterial() {
 	rough = mix( rough, 0.94, max( isSeat, isPanel ) );
 	// worn metal: brushed grey with bright rubbed patches
 	let rub = sat( ( mx_noise_float3( p * 90.0 + 3.0 ) * 0.5 + 0.5 ) * 1.3 - 0.3 );
-	alb = mix( alb, vec3f( 0.105, 0.1, 0.095 ) * ( 0.7 + 0.5 * rub ), isMetal );
+	alb = mix( alb, vec3f( 0.055, 0.060, 0.065 ) * ( 0.7 + 0.5 * rub ), isMetal );
 	rough = mix( rough, 0.46 - 0.2 * rub, isMetal );
 	metal = isKnob * 0.9 + isMetal * 0.6;
 	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ), mx_noise_float3( p * 520.0 + 4.0 ) ) * 0.03 * ( 1.0 - isKnob ) );

@@ -1,10 +1,10 @@
 import { Texture } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
-import { RING_P, HULL_WIDE } from './ShipGeometry.js';
+import { RING_P } from './ShipGeometry.js';
 
 // plan-view window of the top map ( x, z metres ) and the metres one repeat of the tile map covers ( 8 x 8 tiles of 0.3 m )
-export const TOP_MAP = { x0: - 3.2 * HULL_WIDE, x1: 3.2 * HULL_WIDE, z0: - 9.2, z1: 9.6 };
+export const TOP_MAP = { x0: - 10.5, x1: 10.5, z0: - 9.2, z1: 9.6 };
 export const TILE_METRES = 2.4;
 
 // The hull's baked PBR maps, drawn once on the GPU by fullscreen fragment passes the first time the ship is drawn
@@ -44,7 +44,8 @@ const TOP = /* wgsl */`
 ${ ringWgsl }
 // Deck half width by z
 fn deckW( z: f32 ) -> f32 {
-	return ${ HULL_WIDE.toFixed( 4 ) } * select( select( mix( 2.6, 2.35, ( z - 3.0 ) / 3.0 ), mix( 3.0, 2.6, z / 3.0 ), z < 3.0 ), 3.0, z < 0.0 );
+ let t = (z + 1.5) / 6.5;
+ return select(2.4, max(2.4,10.0*sqrt(max(0.0,1.0-t*t))), z < 3.4);
 }
 struct Pan { line: f32, id: vec2f, heavy: f32, rivet: f32 }
 fn panelGrid( p: vec2f ) -> Pan {
@@ -64,6 +65,19 @@ fn panelGrid( p: vec2f ) -> Pan {
 	let lx = 1.0 - smoothstep( w - aa, w + aa, dx );
 	o.line = max( lz, lx );
 	o.id = vec2f( floor( cx + 0.5 ), row );
+	// Elliptical armour courses and staggered radial joints follow the saucer's shallow dome.
+	if (p.y < 3.4) {
+	 let v=vec2f(p.x/10.0,(p.y+1.5)/6.5);
+	 let radius=length(v)*9.0;
+	 let ring=floor(radius/0.75);
+	 let angle=atan2(v.y,v.x)+3.14159265;
+	 let sectors=48.0;
+	 let angular=angle/6.2831853*sectors+0.5*fract(ring*0.5);
+	 let radialGap=abs(fract(radius/0.75+0.5)-0.5)*0.75;
+	 let jointGap=abs(fract(angular+0.5)-0.5)*6.2831853*max(radius,0.2)/sectors;
+	 o.line=1.0-smoothstep(0.004,0.013,min(radialGap,jointGap));
+	 o.id=vec2f(floor(angular),ring);
+	}
 	// the one transverse seam, a wider step, at z = 1.0, plus the outline of a hatch panel on the aft deck
 	let hz = abs( p.y - 1.0 );
 	var heavy = 1.0 - smoothstep( 0.012, 0.02, hz );
@@ -97,7 +111,7 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let tone = hash21( g.id + vec2f( 2.0, 7.0 ) );
 	var alb = vec3f( 0.19, 0.27, 0.3 ) * ( 0.95 + 0.1 * tone );
 	// Copper maintenance bands and ceramic registration bars are baked into the same map.
- let band = step( 0.09, abs( p.x ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( abs( p.x ) - 1.35 ) ) );
+ let band = step( 1.8, p.y ) * step( p.y, 4.9 ) * step( 0.09, abs( p.x ) ) * ( 1.0 - smoothstep( 0.12, 0.16, abs( abs( p.x ) - 1.35 ) ) );
  alb = mix( alb, vec3f( 0.58, 0.25, 0.095 ), band * 0.88 );
  let reg = step( 1.8, p.y ) * step( p.y, 3.0 ) * step( 0.3, abs( p.x ) ) * step( abs( p.x ), 0.6 ) * step( 0.4, fract( p.y * 6.0 ) );
  alb = mix( alb, vec3f( 0.6, 0.66, 0.64 ), reg );
@@ -108,7 +122,7 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let aft = smoothstep( 1.5, 8.6, p.y );
 	alb *= 1.0 - aft * ( 0.14 + 0.22 * sat( streak * 1.6 + 0.4 ) );
 	let edge = deckW( p.y ) - abs( p.x );
-	alb *= 1.0 - 0.3 * exp( - max( edge, 0.0 ) / 0.22 ) * sat( n2 * 1.5 + 0.55 );
+	alb *= 1.0 - 0.08 * exp( - max( edge, 0.0 ) / 0.22 ) * sat( n2 * 1.5 + 0.55 );
 	// grime in the seams, the heavy seam darker still
 	alb = mix( alb, alb * vec3f( 0.28, 0.28, 0.3 ), g.line * 0.65 );
 	alb = mix( alb, alb * vec3f( 0.2, 0.2, 0.22 ), g.heavy * 0.8 );

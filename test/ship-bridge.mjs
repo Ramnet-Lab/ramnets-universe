@@ -9,7 +9,7 @@ import { CANVAS, screenQuads } from '../src/cockpit/layout.js';
 
 const ship = buildShipGeometry(), ck = ship.cockpit;
 const triangles = g => ( g.index?.count || g.attributes.position.count ) / 3;
-const exterior = [ 'hull', 'tiles', 'carbon', 'glass', 'edge', 'metal', 'nozzle' ].map( k => ship[ k ] ).concat( Object.values( ship.lights ), shipLabelGeometry( false ) );
+const exterior = [ 'hull', 'armor', 'practicals', 'tiles', 'carbon', 'glass', 'edge', 'metal', 'nozzle' ].map( k => ship[ k ] ).concat( Object.values( ship.lights ), shipLabelGeometry( false ) );
 const interior = [ 'frame', 'wall', 'glass', 'dash', 'seat', 'lamps', 'mars' ].map( k => ck[ k ] ).concat( Object.values( ck.cabin ), shipLabelGeometry( true ) );
 for ( const g of [ ...exterior, ...interior ] ) {
 	for ( const k of [ 'position', 'normal', 'uv' ] ) assert( Array.from( g.attributes[ k ].array ).every( Number.isFinite ), `finite ${ k }` );
@@ -17,31 +17,31 @@ for ( const g of [ ...exterior, ...interior ] ) {
 assert.equal( EXIT_Z, 9.4 ); assert.equal( HULL[ 0 ].z, -9 );
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
-assert( extN < 12000 && intN < 20000, 'geometry stays inside the review budget' );
+assert( extN < 20000 && intN < 20000, 'geometry stays inside the review budget' );
 console.log( `Static geometry: exterior ${ extN } triangles / ${ exterior.length } draws; interior ${ intN } triangles / ${ interior.length } draws` );
 
 const windows = cockpitWindows();
-assert.equal( windows.length, 7 );
+assert.equal( windows.length, 19 );
 for ( const w of windows ) {
 	const [ a, b, c, d ] = w.pts;
 	const n = b.clone().sub( a ).cross( c.clone().sub( a ) ).normalize();
 	assert( Math.abs( d.clone().sub( a ).dot( n ) ) < 1e-8, `${ w.name } pane is planar` );
 }
-assert( windows[ 0 ].pts.every( p => p.z === windows[ 0 ].pts[ 0 ].z ), 'glassQuad front pane has a constant z' );
+assert(windows[0].normal.length()>0.99 && Math.abs(windows[0].normal.y)>0.1,'glassQuad supplies the tilted front pane normal');
 const eye = new Vector3( 0, CABIN_WALK.floor + CABIN_WALK.eye, -7.65 - SEAT.z );
 const rays = windows.flatMap( w => w.pts.map( p => p.clone().sub( eye ) ) );
 assert( Math.max( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) > Math.PI / 2, 'starboard glazing wraps past 90 degrees at the bow' );
 assert( Math.min( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) < -Math.PI / 2, 'port glazing wraps past 90 degrees at the bow' );
-console.log( 'Seven planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
+console.log( 'Nineteen planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
 
 const walk = Object.create( Cockpit.prototype );
 Object.assign( walk, { _walk: CABIN_WALK, feet: new Vector3( ...CABIN_WALK.seat ), walking: true, walkYaw: 0, walkPitch: 0 } );
 assert( walk._floorAt( walk.feet.x, walk.feet.z ), 'standing spawn is clear' );
 for ( let i = 0; i < 220; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
 for ( let i = 0; i < 56; i ++ ) walk.walkStep( 1 / 60, 0, 1, false, 0, 0 );
-assert( walk.feet.z + SEAT.z < -7.4 && Math.abs( walk.feet.x ) < 0.1, 'walk from seat around the helm to the front glass' );
+assert( walk.feet.z + SEAT.z < -7.0 && Math.abs( walk.feet.x ) < 0.1, 'walk from seat around the helm to the front glass' );
 for ( let i = 0; i < 60; i ++ ) walk.walkStep( 0.25, 1, 0, true, 0, 0 );
-assert( walk.feet.z + SEAT.z >= -8 + CABIN_WALK.radius, 'cannot tunnel through front glass' );
+assert( walk.feet.z >= Math.min(...CABIN_WALK.boundary.map(p=>p[1])) + CABIN_WALK.radius - 0.001, 'cannot tunnel through front glass' );
 walk.feet.set( ...CABIN_WALK.seat ); walk.walkYaw = Math.PI;
 for ( let i = 0; i < 70; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
 for ( let i = 0; i < 56; i ++ ) walk.walkStep( 1 / 60, 0, -1, false, 0, 0 );
@@ -78,3 +78,22 @@ for ( const [ k, q ] of Object.entries( ck.quads ) ) {
 	}
 }
 console.log( 'All six screen dimensions and unobstructed seat/zoom sightlines pass' );
+
+// A walking observer sees the top of each console wing. Regress the old eye-facing
+// normal heuristic, which culled these surfaces and exposed the instrument backs.
+for (const x of [-0.5,0.5]) {
+	ray.origin.set(x,0.5,-1.08); ray.direction.set(0,-1,0);
+	let top=-Infinity;
+	const p=ck.dash.attributes.position.array;
+	for(let i=0;i<p.length;i+=9) {
+		a.fromArray(p,i);b.fromArray(p,i+3);c.fromArray(p,i+6);
+		if(ray.intersectTriangle(a,b,c,true,hit))top=Math.max(top,hit.y);
+	}
+	assert(top>-0.8 && top<-0.5,'closed console wing has an outward upper surface');
+}
+for(const key of ['dash','seat']) {
+	const p=ck[key].attributes.position.array;
+	const ys=Array.from(p).filter((_,i)=>i%3===1);
+	assert(Math.min(...ys)>=CABIN_WALK.floor-0.002,`${key} terminates at the finished floor`);
+}
+console.log('Console upper faces, finished floor and complete chair clearance pass');

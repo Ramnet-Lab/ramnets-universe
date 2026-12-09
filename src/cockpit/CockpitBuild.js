@@ -215,14 +215,14 @@ function buildShell() {
 // ---- dash -----------------------------------------------------------------------------------------
 
 // profile points ( dz from the plan curve, y )
-const FACE_Y1 = - 1.10;
+const FACE_Y1 = - 0.65;
 const PROFILE = [
-	[ - 0.3, - 0.78 ], // short freestanding helm; the promenade passes in front
+	[ - 0.20, - 0.31 ], // short freestanding helm; the promenade passes in front
 	[ 0.0, LIP_Y ], // lip crest
 	[ 0.022, FACE_TOP_Y + 0.013 ],
 	[ 0.04, FACE_TOP_Y ], // top of the face
 	[ 0.04 + ( FACE_TOP_Y - FACE_Y1 ) * FACE_TILT, FACE_Y1 ],
-	[ 0.04 + ( FACE_TOP_Y + 1.66 ) * FACE_TILT, - 1.66 ],
+	[ 0.04 + ( FACE_TOP_Y + 0.72 ) * FACE_TILT, - 0.72 ],
 ];
 
 function dashLoft( soup, x0, x1, col ) {
@@ -252,22 +252,24 @@ function dashLoft( soup, x0, x1, col ) {
 			t1.subVectors( b, a );
 			t2.subVectors( d, a );
 			const nn = new Vector3().crossVectors( t1, t2 ).normalize();
-			if ( nn.dot( a ) > 0 ) nn.negate(); // face the eye (the origin)
+			nn.negate(); // outward normal of the closed profile, including the upper rear slope
 			soup.quad( a, b, c, d, nn, col );
 
 		}
 
 	}
 
-	// end caps
+	// Close the rear and underside. The previous mockup only supplied the eye-facing skin.
+	const rearBottom = i => V( grid[ 0 ][ i ].x, -0.72, grid[ 0 ][ i ].z );
+	for ( let i = 0; i < n; i ++ ) {
+		soup.quad( grid[ 0 ][ i ], grid[ 0 ][ i + 1 ], rearBottom( i + 1 ), rearBottom( i ), V( 0, 0, -1 ), col );
+		soup.quad( rearBottom( i ), rearBottom( i + 1 ), grid.at( -1 )[ i + 1 ], grid.at( -1 )[ i ], V( 0, -1, 0 ), col );
+	}
 	for ( const side of [ 0, n ] ) {
-
-		const pts = PROFILE.map( ( _, k ) => grid[ k ][ side ] );
-		const floor0 = V( pts[ 0 ].x, - 1.66, pts[ 0 ].z );
-		const cap = [ ...pts, floor0 ];
-		const nn = V( side === 0 ? - 1 : 1, 0, 0 );
-		for ( let m = 2; m < cap.length; m ++ ) soup.tri( cap[ 1 ], cap[ m ], cap[ ( m + 1 ) % cap.length ], nn, nn, nn, [ 0, 0 ], [ 0, 0 ], [ 0, 0 ], col, nn );
-
+		const cap = [ ...grid.map( row => row[ side ] ), rearBottom( side ) ];
+		const center = cap.reduce( ( v, p ) => v.add( p ), new Vector3() ).multiplyScalar( 1 / cap.length );
+		const normal = V( side === 0 ? -1 : 1, 0, 0 );
+		for ( let i = 0; i < cap.length; i ++ ) soup.tri( center, cap[ i ], cap[ ( i + 1 ) % cap.length ], normal, normal, normal, [0,0], [0,0], [0,0], col, normal );
 	}
 
 }
@@ -279,7 +281,7 @@ function frameRect( soup, q, border, height, col, pad = 0.0 ) {
 	const mk = ( cx, cy, sx, sy ) => {
 
 		const c = q.center.clone().addScaledVector( q.right, cx ).addScaledVector( q.up, cy ).addScaledVector( q.normal, half - 0.004 );
-		const g = new RoundedBoxGeometry( sx * 2, sy * 2, half * 2, 2, Math.min( 0.0035, sx, sy, half ) );
+		const g = new RoundedBoxGeometry( sx * 2, sy * 2, half * 2, 1, Math.min( 0.0035, sx, sy, half ) );
 		soup.addGeometry( g, col, basisMatrix( q.right, q.up, q.normal, c ) );
 
 	};
@@ -296,57 +298,60 @@ function buildDash( quads ) {
 	const dash = new Soup(), seat = new Soup();
 	const TRIM = [ 1, 0, 0 ], BODY = [ 0, 0, 0 ], KNOB = [ 2, 0, 0 ];
 
-	// the pilot's seat, as a first-person eye just sees it at the lower left: a padded armrest with a seam and stitch
-	// lines over a darker side panel, a throttle lever with a worn metal cap, and the side bolster behind it.
-	// colour variants: 4 matte upholstery, 5 dark panel and seams, 6 worn metal
+	// Complete pilot chair, authored in eye space. Rounded cushions sit on an independent
+	// composite shell; controls stay below the screen sightlines and all sides are closed.
 	{
-
-		const SEAT = [ 4, 0, 0 ], PANEL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
-		const at = ( cx, cy, cz ) => new Matrix4().makeTranslation( cx, cy, cz );
-		const pad = ( cx, cy, cz, hx, hy, hz, r, col = SEAT ) => seat.addGeometry( new RoundedBoxGeometry( hx * 2, hy * 2, hz * 2, 4, r ), col, at( cx, cy, cz ) );
-		const plank = ( cx, cy, cz, hx, hy, hz, col ) => seat.box( V( cx, cy, cz ), V( 1, 0, 0 ), UP, V( 0, 0, 1 ), hx, hy, hz, col );
-		const AX = - 0.4, AZ = - 0.36;
-
-		// armrest: the pad overhangs a dark side panel that carries the mounting plate and three bolts
-		pad( AX, - 0.405, AZ, 0.062, 0.03, 0.27, 0.024 );
-		pad( AX, - 0.462, AZ, 0.046, 0.034, 0.25, 0.01, PANEL );
-		plank( AX + 0.0465, - 0.466, AZ, 0.0015, 0.02, 0.17, METAL );
-		for ( const dz of [ - 0.13, 0, 0.13 ] ) seat.addGeometry( new SphereGeometry( 0.0052, 8, 5 ).scale( 0.5, 1, 1 ), METAL, at( AX + 0.049, - 0.466, AZ + dz ) );
-
-		// the seam down the middle of the pad and two cross stitch lines
-		for ( const dx of [ - 0.036, 0.036 ] ) plank( AX + dx, - 0.3748, AZ, 0.0022, 0.0012, 0.255, PANEL );
-		plank( AX, - 0.3748, AZ + 0.17, 0.04, 0.0012, 0.0022, PANEL );
-
-		// throttle lever: base plate and boss on the pad, a tilted stalk, a worn cap
-		const bz = AZ - 0.06, tilt = - 0.3, d = V( 0, Math.cos( tilt ), Math.sin( tilt ) );
-		plank( AX, - 0.3732, bz, 0.034, 0.0022, 0.055, METAL );
-		seat.addGeometry( new CylinderGeometry( 0.016, 0.019, 0.016, 16, 1 ), METAL, at( AX, - 0.3645, bz ) );
-		const base = V( AX, - 0.3565, bz );
-		const along = ( t ) => base.clone().addScaledVector( d, t );
-		const rx = ( c ) => new Matrix4().makeRotationX( tilt ).setPosition( c );
-		seat.addGeometry( new CylinderGeometry( 0.0085, 0.0095, 0.07, 12, 1 ), METAL, rx( along( 0.035 ) ) );
-		seat.addGeometry( new CylinderGeometry( 0.0185, 0.0155, 0.04, 20, 1 ), METAL, rx( along( 0.09 ) ) );
-		seat.addGeometry( new SphereGeometry( 0.0185, 16, 8 ).scale( 1, 0.45, 1 ), METAL, rx( along( 0.11 ) ) );
-
-		// side bolster behind the arm, with vertical seams on its inboard face
-		pad( - 0.47, - 0.45, - 0.2, 0.05, 0.2, 0.24, 0.04 );
-		for ( const z of [ - 0.32, - 0.2, - 0.08 ] ) plank( - 0.4204, - 0.45, z, 0.0012, 0.19, 0.0022, PANEL );
-		pad( - 0.3, - 0.64, - 0.1, 0.24, 0.05, 0.45, 0.04 ); // cushion
-
+		const PAD = [4,0,0], SHELL = [5,0,0], METAL = [6,0,0];
+		const at = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
+		const pad = ( x, y, z, w, h, d, r, color = PAD ) => seat.addGeometry( new RoundedBoxGeometry( w, h, d, 1, r ), color, at( x,y,z ) );
+		const box = ( x,y,z,w,h,d,color=SHELL ) => seat.box( V(x,y,z),V(1,0,0),UP,V(0,0,1),w/2,h/2,d/2,color );
+		// Floor plate, telescopic pedestal, swivel collar and cushion pan.
+		pad(0,-1.62,0.2,0.86,0.08,0.85,0.035,SHELL);
+		seat.addGeometry(new CylinderGeometry(0.13,0.18,0.43,16),METAL,at(0,-1.365,0.2));
+		seat.addGeometry(new CylinderGeometry(0.25,0.25,0.08,20),SHELL,at(0,-1.115,0.2));
+		pad(0,-1.04,0.14,0.85,0.16,0.86,0.06,SHELL);
+		pad(0,-0.92,0.08,0.66,0.16,0.72,0.065);
+		for(const x of [-0.355,0.355]) pad(x,-0.83,0.1,0.15,0.24,0.72,0.06);
+		// Back shell and individually upholstered lumbar, thoracic and head sections.
+		pad(0,-0.38,0.56,0.85,1.3,0.18,0.075,SHELL);
+		pad(0,-0.63,0.432,0.64,0.36,0.17,0.055);
+		pad(0,-0.21,0.445,0.60,0.43,0.16,0.055);
+		pad(0,0.23,0.49,0.48,0.32,0.17,0.06);
+		for(const x of [-0.355,0.355]) pad(x,-0.27,0.43,0.16,0.7,0.24,0.055);
+		// Piping and stitch channels have real relief; no large quilt texture on the seat.
+		for(const x of [-0.25,0.25]) {
+			box(x,-0.835,0.06,0.008,0.004,0.57,METAL);
+			box(x,-0.25,0.358,0.006,0.33,0.004,METAL);
+		}
+		for(const z of [-0.16,0.02,0.2]) box(0,-0.837,z,0.49,0.003,0.005);
+		// Two cantilevered arms, padded wrists and recessed controller wells.
+		for(const sx of [-1,1]) {
+			pad(sx*0.49,-0.77,0.35,0.075,0.48,0.13,0.02,SHELL);
+			pad(sx*0.49,-0.55,-0.02,0.18,0.12,0.69,0.035,SHELL);
+			pad(sx*0.49,-0.477,0.12,0.15,0.05,0.31,0.024);
+			box(sx*0.49,-0.482,-0.22,0.14,0.015,0.17,METAL);
+			seat.addGeometry(new CylinderGeometry(0.028,0.035,0.035,12),SHELL,at(sx*0.49,-0.46,-0.22));
+			seat.addGeometry(new CylinderGeometry(0.012,0.016,0.09,10),METAL,at(sx*0.49,-0.405,-0.22));
+			pad(sx*0.49,-0.35,-0.22,0.055,0.055,0.075,0.018,SHELL);
+		}
+		// Rear service cover, tension ribs, shoulder anchors and foot brace.
+		pad(0,-0.41,0.665,0.56,0.68,0.035,0.025,SHELL);
+		for(const x of [-0.32,0.32]) box(x,-0.38,0.67,0.026,0.86,0.025,METAL);
+		for(const x of [-0.21,0.21]) pad(x,0.12,0.60,0.10,0.045,0.12,0.015,METAL);
+		pad(0,-1.45,-0.37,0.62,0.055,0.14,0.02,METAL);
 	}
 
 	// the centre stack column, from the mockup box, in front of the dash plane
 	const s0 = onDash( 669, 420 ), s1 = onDash( 923, 420 );
 	const xl = s0.x, xr = s1.x;
-	dashLoft( dash, - 0.82, xl, BODY );
-	dashLoft( dash, xr, 0.82, BODY );
+	dashLoft( dash, - 0.72, xl, BODY );
+	dashLoft( dash, xr, 0.72, BODY );
 	// the stack: front on the dash plane, top at the mockup's top edge, deep behind
-	const sb = onDash( 669, 740 ), sbr = onDash( 923, 740 );
-	const depth = 0.3;
-	const front = [ s0, s1, sbr, sb ];
+	const depth = 0.20;
+	const front = [ s0, s1, V(xr,-0.79,dashFaceZ(xr,-0.79)), V(xl,-0.79,dashFaceZ(xl,-0.79)) ];
 	const back = front.map( ( p ) => V( p.x, p.y, p.z - depth ) );
 	// the front follows the dash surface exactly ( strips along x ), so the screens sit on it
-	const yt = s0.y, yb = - 1.66, ns = 10;
+	const yt = s0.y, yb = - 0.79, ns = 10;
 	for ( let i = 0; i < ns; i ++ ) {
 
 		const xa = xl + ( xr - xl ) * i / ns, xb = xl + ( xr - xl ) * ( i + 1 ) / ns;
@@ -359,6 +364,29 @@ function buildDash( quads ) {
 	dash.quad( front[ 0 ], front[ 1 ], back[ 1 ], back[ 0 ], UP, BODY ); // top
 	dash.quad( front[ 0 ], back[ 0 ], back[ 3 ], front[ 3 ], V( - 1, 0, 0 ), BODY ); // left
 	dash.quad( front[ 1 ], back[ 1 ], back[ 2 ], front[ 2 ], V( 1, 0, 0 ), BODY ); // right
+
+	dash.quad( back[1],back[0],back[3],back[2],V(0,0,-1),BODY );
+	dash.quad( front[3],front[2],back[2],back[3],V(0,-1,0),BODY );
+	// Continuous plinth and layered access covers make the helm read as a built object from the promenade.
+	const block = (x,y,z,w,h,d,col=BODY) => dash.addGeometry(new RoundedBoxGeometry(w,h,d,1,Math.min(0.025,h/4,d/4)),col,new Matrix4().makeTranslation(x,y,z));
+	block(0,-1.285,-1.05,1.02,0.09,0.66,TRIM);
+	block(0,-1.02,-1.05,0.46,0.48,0.36,BODY);
+	block(0,-0.79,-1.05,1.4,0.07,0.24,TRIM);
+	block(0,-0.41,-1.253,0.40,0.62,0.028,TRIM);
+	block(0,-0.32,-1.272,0.31,0.32,0.018,BODY);
+	for(let i=0;i<5;i++) block(0,-0.55-i*0.026,-1.274,0.26,0.008,0.015,KNOB);
+	for(const x of [-0.49,0.49]) {
+		const z=dashZ0(x)-0.214;
+		block(x,-0.51,z,0.34,0.31,0.025,TRIM);
+		for(let i=0;i<5;i++) block(x,-0.43-i*0.027,z-0.017,0.25,0.009,0.012,KNOB);
+		block(x,-0.68,z-0.017,0.09,0.018,0.025,KNOB);
+		for(const dx of [-0.14,0.14]) for(const y of [-0.38,-0.63]) dash.addGeometry(new CylinderGeometry(0.007,0.007,0.005,6).rotateX(Math.PI/2),[6,0,0],new Matrix4().makeTranslation(x+dx,y,z-0.018));
+	}
+	// Shoulder caps and inset service seams add thickness around the freestanding control wings.
+	for(const sx of [-1,1]) {
+		block(sx*0.713,-0.51,-0.99,0.025,0.39,0.26,TRIM);
+		block(sx*0.731,-0.51,-0.99,0.012,0.25,0.16,KNOB);
+	}
 
 	// screen bezels
 	for ( const k of [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ] ) frameRect( dash, quads[ k ], k === 'worlds' ? 0.016 : 0.012, 0.014, TRIM, 0.004 );
@@ -490,7 +518,7 @@ export function buildCockpitGeometry( canopy = null ) {
 		wall: shell.wall.toGeometry(),
 		glass: shell.glass.toGeometry(),
 		dash: dash.toGeometry().translate( 0, - DASH_DROP, 0 ),
-		seat: dash.seat.toGeometry().translate( -0.08, -0.24, 0.15 ),
+		seat: dash.seat.toGeometry(),
 		lamps: lamps.toGeometry().translate( 0, - DASH_DROP, 0 ),
 		mars: mars.toGeometry(),
 	};

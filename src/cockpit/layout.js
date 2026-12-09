@@ -93,7 +93,7 @@ const MOCK_BOX = {
 // Mars: the robot standing in the co-pilot position, turned to face the pilot
 export const MARS = {
 	h: 2.05, d: 0.16, slab: 0.21, gap: 0.004, // taller than a standing person
-	base: new Vector3( 1.98, - 1.66, - 2.05 ), // far enough back that the floor under his feet is in frame at 16:9
+	base: new Vector3( 7.15, - 1.66, - 0.45 ), // starboard side bay, leaving the forward panorama open
 	normal: new Vector3(),
 	right: new Vector3(),
 	screenTop: 0.17, screenBottom: 0.35, // fraction of the height, from the top

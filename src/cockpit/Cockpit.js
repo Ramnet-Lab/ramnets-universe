@@ -556,7 +556,9 @@ export class Cockpit {
 	glassQuad( x, y, wPx, hPx, w, h, fov, out = [] ) {
 
 		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th, a = w / h;
-		const zg = SHIP_GEO.cockpitWindows().find( ( q ) => q.name === 'front' ).pts[ 0 ].z - COCKPIT_EYE.z; // the band's plane, ahead of the seat
+		const front = SHIP_GEO.cockpitWindows().find( ( q ) => q.name === 'front' );
+		const normal = front.normal;
+		const planeDistance = _v.copy( front.pts[ 0 ] ).sub( COCKPIT_EYE ).dot( normal );
 		_q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
 		_q2.copy( this.headQuat ).invert();
 		out.length = 0;
@@ -564,8 +566,9 @@ export class Cockpit {
 
 			const px = k === 1 || k === 2 ? x + wPx : x, py = k >= 2 ? y + hPx : y;
 			_dir.set( ( px / w * 2 - 1 ) * th * a, ( 1 - py / h * 2 ) * th, - 1 ).applyQuaternion( _q );
-			if ( _dir.z > - 1e-3 ) return null;
-			_v.copy( _dir ).multiplyScalar( zg / _dir.z ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
+			const denominator = _dir.dot( normal );
+			if ( Math.abs( denominator ) < 1e-6 || planeDistance / denominator <= 0 ) return null;
+			_v.copy( _dir ).multiplyScalar( planeDistance / denominator ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
 			if ( _v.z > - 0.05 ) return null;
 			out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
 
