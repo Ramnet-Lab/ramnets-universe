@@ -3,7 +3,7 @@ import { composeShader, createShaderModule, getBindGroupLayout, group0ForBlock }
 import { buildMeshShader } from './MeshShader.js';
 import { blendState } from './Material.js';
 import { SceneLighting } from './wgsl/lighting.js';
-import { FrameUniforms } from './Frame.js';
+import { FrameUniforms, getRenderOrigin } from './Frame.js';
 import { Frustum, Matrix4, Sphere, Vector3 } from '../math/index.js';
 
 // Draws scene meshes: geometry upload, pipeline cache, per-draw uniforms, culling and sorting.
@@ -27,6 +27,25 @@ const _v = new Vector3();
 const _camPos = new Vector3();
 
 const _layouts = new WeakMap();
+
+// T( -origin ) * m into d at o: the model matrix relative to the render origin, composed in f64 before the f32 store
+function writeRelative( d, o, m ) {
+
+	d.set( m, o );
+	const O = getRenderOrigin();
+	if ( O.x === 0 && O.y === 0 && O.z === 0 ) return;
+	for ( let c = 0; c < 4; c ++ ) {
+
+		const w = m[ c * 4 + 3 ];
+		if ( w === 0 ) continue;
+		d[ o + c * 4 ] = m[ c * 4 ] - O.x * w;
+		d[ o + c * 4 + 1 ] = m[ c * 4 + 1 ] - O.y * w;
+		d[ o + c * 4 + 2 ] = m[ c * 4 + 2 ] - O.z * w;
+
+	}
+
+}
+
 let _listToken = 0; // one per drawItems call (see BindingSet.getBindGroup)
 
 const DRAW_STRIDE = 256; // minUniformBufferOffsetAlignment
@@ -92,7 +111,8 @@ export class MeshRenderer {
 	_slot( obj ) {
 
 		let g = obj.__draw;
-		if ( ! g ) g = obj.__draw = { frame: - 1, slot: 0, cur: new Float32Array( 16 ), prev: new Float32Array( 16 ), has: false };
+		// f64: the matrices are kept absolute and shifted to the render origin ( Frame.setRenderOrigin ) when written
+		if ( ! g ) g = obj.__draw = { frame: - 1, slot: 0, cur: new Float64Array( 16 ), prev: new Float64Array( 16 ), has: false };
 		if ( g.frame === GPU.frame ) return g.slot;
 		if ( this.drawCount >= this.capacity ) throw new Error( 'MeshRenderer: draw buffer full' );
 		g.frame = GPU.frame;
@@ -105,8 +125,8 @@ export class MeshRenderer {
 		obj.resetVelocity = false;
 		const o = g.slot * DRAW_STRIDE / 4;
 		const d = this.drawData;
-		d.set( g.cur, o );
-		d.set( obj.staticVelocity ? g.cur : g.prev, o + 16 );
+		writeRelative( d, o, g.cur );
+		writeRelative( d, o + 16, obj.staticVelocity ? g.cur : g.prev );
 		const p = obj.drawParams;
 		d[ o + 32 ] = obj.id ?? 0;
 		d[ o + 33 ] = p ? p[ 0 ] : 0;

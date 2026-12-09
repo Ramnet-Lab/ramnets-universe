@@ -11,6 +11,7 @@ import { exploreTetrad, boostTetrad } from '../flight/tetrad.js';
 import { diskModule } from './disk.wgsl.js';
 import { createBodiesModule, MAX_BODIES, LIGHT_COUNT, BODY_BINS, BODY_KIND } from './bodies.wgsl.js';
 import { seedRotation } from './Starfield.js';
+import { Matrix4 } from '../engine/math/index.js';
 
 // The Kerr tracer. For every internal-resolution pixel it builds the world ray from
 // frame.invViewProj (the jittered camera, reversed-Z), aberrates it for a moving observer, and
@@ -57,6 +58,8 @@ import { seedRotation } from './Starfield.js';
 // of the bins it spans and tests only those bodies (the loop over all of them cost more than the RK4).
 
 const TAU0 = 3;
+const _vpAbs = new Matrix4();
+const _shift = new Matrix4();
 const NO_PICK = 0xffffffff;
 
 export class Trace {
@@ -306,7 +309,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let px = vec2i( gid.xy );
 	let uv = ( vec2f( gid.xy ) + 0.5 ) / vec2f( size );
 	let nView = viewRay( uv );
-	let C = frame.cameraPos;
+	let C = frame.origin + frame.cameraPos; // absolute world position ( frame positions are relative to frame.origin )
 	let nLoc = normalize( vec3f( dot( nView, traceParams.camRight.xyz ), dot( nView, traceParams.camUp.xyz ), dot( nView, traceParams.camBack.xyz ) ) );
 	let P0 = kerrToKS( C );
 	let gCam = kerrTetradEnergy( P0, traceParams.camE0, traceParams.camE1, traceParams.camE2, traceParams.camE3, nLoc );
@@ -454,7 +457,8 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	var depth = 0.0;
 	var vel = vec2f( 0.0 );
 	if ( sDepth >= 0.0 ) {
-		let A = vec4f( C + nView * sDepth, 1.0 );
+		// relative to the render origin, as the frame matrices take it: exact however far the camera is from the hole
+		let A = vec4f( frame.cameraPos + nView * sDepth, 1.0 );
 		let clip = frame.viewProj * A;
 		depth = select( 0.0, clamp( clip.z / clip.w, 0.0, 1.0 ), clip.w > 1e-4 );
 		// a body carries its surface point along: the same apparent point one frame ago sat one body step back
@@ -529,8 +533,8 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 		let t = this.cameraTetrad;
 		if ( ! t ) {
 
-			const c = FrameUniforms.fields.cameraPos.value;
-			t = exploreTetrad( toKS( [ c.x, c.y, c.z ] ) );
+			const c = FrameUniforms.fields.cameraPos.value, o = FrameUniforms.fields.origin.value;
+			t = exploreTetrad( toKS( [ c.x + o.x, c.y + o.y, c.z + o.z ] ) );
 			const b = this.params.fields.obsBeta.value;
 			const beta = Array.isArray( b ) || ArrayBuffer.isView( b ) ? [ b[ 0 ], b[ 1 ], b[ 2 ] ] : [ b.x, b.y, b.z ];
 			t = boostTetrad( t, beta );
@@ -615,7 +619,9 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 		const rOut = Math.max( kerrParams.fields.rDiskOut.value + 4, F.bodyCount.value > 0 ? F.bodyRMax.value + 2 : 0, 30 );
 		P.set( 'rEscape', rOut );
 		// fewer steps while the view changes ( the temporal upscale converges the missing rays at rest )
-		const vp = FrameUniforms.fields.viewProjNoJitter.value.elements;
+		// ( absolute: the frame matrix is relative to the render origin, which follows the camera )
+		const O = FrameUniforms.fields.origin.value;
+		const vp = _vpAbs.copy( FrameUniforms.fields.viewProjNoJitter.value ).multiply( _shift.makeTranslation( - O.x, - O.y, - O.z ) ).elements;
 		// a slow drift ( the ship always falls ) still counts as still: under about 1e-4 relative change a frame, the
 		// temporal upscale keeps up, so the full step budget is affordable
 		let moving = ! this._lastView;

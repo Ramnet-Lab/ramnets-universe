@@ -7,7 +7,7 @@ import { UniformBlock } from '../engine/gpu/Shader.js';
 import { ComputeKernel } from '../engine/gpu/Compute.js';
 import { RenderTarget, StorageBuffer, Texture } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
-import { FrameUniforms, setFrameCamera } from '../engine/render/Frame.js';
+import { FrameUniforms, setFrameCamera, setRenderOrigin } from '../engine/render/Frame.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { Matrix4, Vector2, Vector3, MathUtils } from '../engine/math/index.js';
 import { TemporalUpscale } from './TemporalUpscale.js';
@@ -15,6 +15,7 @@ import { MotionBlur } from './MotionBlur.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
 const SHUTTER_S = 1 / 48;
+const _origin = new Vector3(); // this frame's render origin ( the camera position )
 
 // full-screen passes overwrite every pixel: clear instead of load (no tile load of the old contents on
 // tile-based GPUs)
@@ -467,6 +468,9 @@ fn fragment( in: FSIn ) -> vec4f {
 		const cam = this.camera;
 		cam.updateMatrixWorld();
 		if ( cam.matrixWorldInverse ) cam.matrixWorldInverse.copy( cam.matrixWorld ).invert();
+		// floating origin at the camera: the GPU sees every position relative to it ( Frame.setRenderOrigin ), so the view
+		// rays and the craft and cockpit stay exact however far the camera is from the hole
+		setRenderOrigin( _origin.setFromMatrixPosition( cam.matrixWorld ) );
 		this.motionBlur.updateCamera( cam ); // the unjittered camera: the jitter never blurs
 		this.taau.advance();
 		const [ jx, jy ] = this.taau.jitter();
@@ -476,12 +480,14 @@ fn fragment( in: FSIn ) -> vec4f {
 			jitterX: - jx, jitterY: jy,
 			prevViewProj: this._hasPrev ? this._prevVP : null,
 			prevCameraPos: this._hasPrev ? this._prevCamPos : null,
+			prevOrigin: this._hasPrev ? this._prevOrigin : null,
 		} );
 		const F = FrameUniforms.fields;
 		F.outputResolution.value.set( this._outW, this._outH );
 		F.exposure.value = this.params.exposure.value;
 		this._prevVP.copy( F.viewProjNoJitter.value );
 		this._prevCamPos.copy( F.cameraPos.value );
+		( this._prevOrigin = this._prevOrigin || _origin.clone() ).copy( _origin );
 		this._hasPrev = true;
 
 	}

@@ -2,8 +2,10 @@ import { GPU } from '../engine/gpu/GPU.js';
 import { UniformBlock } from '../engine/gpu/Shader.js';
 import { RenderTarget, StorageBuffer, Texture } from '../engine/gpu/Texture.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
-import { FrameUniforms } from '../engine/render/Frame.js';
-import { Matrix4, Vector2 } from '../engine/math/index.js';
+import { FrameUniforms, getRenderOrigin } from '../engine/render/Frame.js';
+import { Matrix4, Vector2, Vector3 } from '../engine/math/index.js';
+
+const _shift = new Matrix4();
 
 // full-screen passes overwrite every pixel: clear instead of load (no tile load of the old contents on
 // tile-based GPUs)
@@ -642,13 +644,17 @@ DEBUG_OUTPUT
 		// frame sees this frame's inverse view-projection
 		this._nextPrev = this._nextPrev || new Matrix4();
 		this._nextPrev.copy( FrameUniforms.fields.invViewProj.value );
+		( this._nextOrigin = this._nextOrigin || new Vector3() ).copy( getRenderOrigin() );
 
 	}
 
-	// called by beginFrame of the next frame before render()
+	// called by beginFrame of the next frame before render(), after the next frame's render origin is set: last frame's
+	// inverse view-projection gave positions relative to last frame's origin, re-expressed relative to this one ( f64 )
 	advance() {
 
-		if ( this._nextPrev ) this.uniforms.fields.prevInvViewProj.value.copy( this._nextPrev );
+		if ( ! this._nextPrev ) return;
+		const O = getRenderOrigin(), P = this._nextOrigin;
+		this.uniforms.fields.prevInvViewProj.value.copy( this._nextPrev ).premultiply( _shift.makeTranslation( P.x - O.x, P.y - O.y, P.z - O.z ) );
 
 	}
 

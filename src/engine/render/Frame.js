@@ -56,6 +56,10 @@ const FRAME_FIELDS = {
 	// 1 when the frame renders with reversed depth (always, except shadow maps)
 	reversedDepth: [ 'f32', 1 ],
 	pad0: [ 'f32', 0 ],
+	// the render origin (see setRenderOrigin): every world position on the GPU is relative to it, so the absolute
+	// world position of a point is origin + p. Zero unless an app opts in.
+	origin: [ 'vec3f', new Vector3() ],
+	pad1: [ 'f32', 0 ],
 	// free slots for experiments / debug views
 	debug: [ 'vec4f', new Vector4() ],
 };
@@ -108,16 +112,44 @@ export const G = {
 export const GRAVITY = 9.81;
 
 const _m = new Matrix4();
+const _origin = new Vector3();
 
-// Write the camera state for a draw. `jitter` in pixels (internal resolution).
-export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 0, prevViewProj = null, prevCameraPos = null, block = FrameUniforms } = {} ) {
+// Floating origin. The GPU has no f64: a world position of size r is stored in steps of about r / 8e6, and a
+// camera far from the world origin then sees nearby geometry (and its own view rays) shake and blur. With a render
+// origin set, typically the camera position each frame, every matrix that goes to the GPU is composed here in f64
+// (JS numbers) relative to it: the view matrix has no translation, mesh model matrices (MeshRenderer) and shadow
+// matrices (Shadows) are shifted by -origin, so the GPU only sees small offsets. frame.origin carries the origin for
+// shaders that need absolute positions (absolute = frame.origin + relative). The default ( 0, 0, 0 ) changes nothing.
+// Set it once per frame, before setFrameCamera and before any mesh is drawn.
+export function setRenderOrigin( v ) {
+
+	_origin.copy( v );
+	FrameUniforms.fields.origin.value.copy( v );
+
+}
+
+export function getRenderOrigin() {
+
+	return _origin;
+
+}
+
+// Write the camera state for a draw. `jitter` in pixels (internal resolution). prevViewProj / prevCameraPos are
+// relative to prevOrigin ( the render origin of the frame they come from; default: the current one ) and are
+// re-expressed relative to the current origin.
+export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 0, prevViewProj = null, prevCameraPos = null, prevOrigin = null, block = FrameUniforms } = {} ) {
 
 	const F = block.fields;
 	camera.updateMatrixWorld();
 	if ( camera.matrixWorldInverse ) camera.matrixWorldInverse.copy( camera.matrixWorld ).invert();
-	const view = camera.matrixWorldInverse;
+	const O = _origin;
+	// the camera relative to the origin, in f64: its inverse is the view matrix of origin-relative positions
+	const invView = camera.matrixWorld.clone();
+	const e = invView.elements;
+	e[ 12 ] -= O.x * e[ 15 ]; e[ 13 ] -= O.y * e[ 15 ]; e[ 14 ] -= O.z * e[ 15 ];
+	const view = invView.clone().invert();
 	const proj = camera.projectionMatrix;
-	F.view.value = view.clone();
+	F.view.value = view;
 	F.proj.value = proj.clone();
 	const vp = new Matrix4().multiplyMatrices( proj, view );
 	F.viewProjNoJitter.value = vp.clone();
@@ -126,12 +158,14 @@ export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 
 	_m.makeTranslation( jx, jy, 0 );
 	const vpj = new Matrix4().multiplyMatrices( _m, vp );
 	F.viewProj.value = vpj;
-	F.invView.value = camera.matrixWorld.clone();
+	F.invView.value = invView;
 	F.invProj.value = proj.clone().invert();
 	F.invViewProj.value = vpj.clone().invert();
-	F.prevViewProjNoJitter.value = prevViewProj ? prevViewProj.clone() : vp.clone();
-	F.cameraPos.value = new Vector3().setFromMatrixPosition( camera.matrixWorld );
-	F.prevCameraPos.value = prevCameraPos ? prevCameraPos.clone() : F.cameraPos.value.clone();
+	// x relative to prevOrigin = x relative to the origin + ( origin - prevOrigin )
+	const dx = prevOrigin ? O.x - prevOrigin.x : 0, dy = prevOrigin ? O.y - prevOrigin.y : 0, dz = prevOrigin ? O.z - prevOrigin.z : 0;
+	F.prevViewProjNoJitter.value = prevViewProj ? prevViewProj.clone().multiply( _m.makeTranslation( dx, dy, dz ) ) : vp.clone();
+	F.cameraPos.value = new Vector3().setFromMatrixPosition( invView );
+	F.prevCameraPos.value = prevCameraPos ? prevCameraPos.clone().sub( new Vector3( dx, dy, dz ) ) : F.cameraPos.value.clone();
 	F.near.value = camera.near;
 	F.far.value = camera.far;
 	F.resolution.value = new Vector2( width, height );
