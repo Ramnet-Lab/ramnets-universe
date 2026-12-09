@@ -81,6 +81,8 @@ const NAV_PX = 0.5; // canvas px: a body or the craft must move this far before 
 const NAV_S = 4, NAV_CX = 127, NAV_SQ = 22 / 96; // NavScreen's canvas scale, centre and ellipse squash
 const REVEAL_FRAMES = 3, REVEAL_MAX_MS = 6000;
 const HOME = 'Ramnet-Lab';
+// a GitHub username: 1 to 39 letters, digits and single inner hyphens
+const GH_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const VIEW_KEYS = [ [ 'Digit1', 'cockpit' ], [ 'Numpad1', 'cockpit' ], [ 'Digit2', 'chase' ], [ 'Numpad2', 'chase' ], [ 'Digit3', 'explore' ], [ 'Numpad3', 'explore' ] ];
 const TRAVEL_DIVE = 1.6, TRAVEL_THROAT = 0.3, TRAVEL_EMERGE = 1.6, TRAVEL_ABORT = 0.6; // s: about 3.5 s in all
 const TRAVEL_FOV = 0.45; // the field of view at the throat, as a fraction of the mode's own
@@ -271,11 +273,11 @@ export class App {
 		if ( ! qs.has( 'ui' ) ) this.ui.setHidden( true ); // the interface starts hidden behind the Controls button ( ?ui=1 shows it )
 		if ( EMBED ) {
 
-			// embedded: the wheel scrolls the host page, the key legend starts hidden ( K shows it ), the music waits for the Sound
-			// panel, and the host page shows its own card for the selection ( ui.css hides this one )
+			// embedded: the wheel scrolls the host page, the key legend starts hidden ( K shows it ), and the host page shows its
+			// own card for the selection ( ui.css hides this one ). The music stays on: audio starts once the view is ready
+			// ( _autoAudio ), as the host's Engage click lets the iframe play
 			this.input.passWheel = true;
 			this.ui.setKeys( false, false );
-			this.ui.setMusic( false );
 			this.ui.el.dataset.embed = '';
 
 		}
@@ -313,7 +315,8 @@ export class App {
 
 	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
 	// ramnet:resume starts them again, ramnet:select {repo} selects that planet of the home system ( selectByName posts ramnet:selected
-	// to the host for a pick made here )
+	// to the host for a pick made here ), ramnet:travel {login} dives to that GitHub account's system and ramnet:home back home.
+	// Every finished jump, from the host or from inside the view, posts ramnet:arrived ( _postArrived )
 	_bindHost() {
 
 		window.addEventListener( 'message', ( e ) => {
@@ -323,8 +326,42 @@ export class App {
 			if ( d.type === 'ramnet:pause' ) this.setPaused( true );
 			else if ( d.type === 'ramnet:resume' ) this.setPaused( false );
 			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
+			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
+			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
 
 		} );
+
+	}
+
+	// a jump the host asked for: while another jump runs, the latest request waits and starts when that one ends ( _travelEnded ).
+	// A request for the system already shown answers ramnet:arrived at once, so the host never waits on it
+	_hostTravel( login ) {
+
+		if ( this._travel ) { this._travelNext = login; return; }
+		this._travelNext = null;
+		if ( login.toLowerCase() === String( this.world.login ).toLowerCase() ) { this._postArrived(); return; }
+		if ( ! this.travel( login ) ) this._postArrived();
+
+	}
+
+	// tells the host which system shows now: login is null for the home system. aborted marks a jump that failed and backed out
+	_postArrived( aborted ) {
+
+		if ( ! EMBED ) return;
+		const login = this.world.login === HOME ? null : this.world.login;
+		const msg = { type: 'ramnet:arrived', login };
+		if ( aborted ) { msg.aborted = true; msg.error = this.travelError || null; }
+		window.parent.postMessage( msg, location.origin );
+
+	}
+
+	// a jump finished ( done or aborted ): report it, then take the host's queued request, if any
+	_travelEnded( aborted ) {
+
+		this._postArrived( aborted );
+		const next = this._travelNext;
+		this._travelNext = null;
+		if ( next ) this._hostTravel( next );
 
 	}
 
@@ -344,9 +381,31 @@ export class App {
 
 			if ( ctx && a.started && ctx.state === 'suspended' ) ctx.resume().catch( () => {} );
 			if ( this._musicWas ) a.playMusic();
+			if ( this._audioPending ) this._autoAudio();
 			this.engine.start( ( dt ) => this._frame( dt ) );
 
 		}
+
+	}
+
+	// embedded: start the sound and the music without waiting for a press in the view. The host's Engage click gives the parent
+	// page user activation and the iframe has allow="autoplay", so the browser usually lets it play. If it refuses, the context
+	// stays suspended and the music stays wanted, and the first pointer or key press in the view starts both ( _initAudio ).
+	// While the host has the view paused this waits for ramnet:resume
+	_autoAudio() {
+
+		if ( this.paused ) { this._audioPending = true; return; }
+		this._audioPending = false;
+		this._startAudio();
+
+	}
+
+	_startAudio() {
+
+		const a = this.audio;
+		a.start().catch( () => {} );
+		a.setTrack( TRACKS[ this.ui.track ] || TRACKS.immersed );
+		if ( this.ui.musicOn ) a.playMusic();
 
 	}
 
@@ -363,9 +422,9 @@ export class App {
 
 			window.removeEventListener( 'pointerdown', first, true );
 			window.removeEventListener( 'keydown', first, true );
-			a.start().catch( () => {} );
-			a.setTrack( TRACKS[ this.ui.track ] || TRACKS.immersed );
-			if ( this.ui.musicOn ) a.playMusic();
+			if ( this.paused ) { this._audioPending = true; return; }
+			this._audioPending = false;
+			this._startAudio();
 
 		};
 
@@ -512,7 +571,13 @@ export class App {
 		const el = this._bootEl;
 		if ( el ) { el.style.opacity = '0'; setTimeout( () => el.remove(), 450 ); }
 		this.revealed = true;
-		if ( EMBED ) window.parent.postMessage( { type: 'ramnet:ready' }, location.origin );
+		if ( EMBED ) {
+
+			window.parent.postMessage( { type: 'ramnet:ready' }, location.origin );
+			this._autoAudio();
+
+		}
+
 		this._judgeAt = performance.now() + JUDGE_DELAY_MS;
 		// the cockpit is built in idle time so entering it is usually instant; its feed still waits for the first entry
 		( window.requestIdleCallback || ( ( f ) => setTimeout( f, 2000 ) ) )( () => { try { this._ensureCockpit(); } catch { /* built on entry instead */ } }, { timeout: 8000 } );
@@ -1081,6 +1146,7 @@ export class App {
 				this.travelPhases.push( 'done' );
 				this._travel = null;
 				this._startPose( 1 );
+				this._travelEnded( false );
 
 			}
 
@@ -1095,6 +1161,7 @@ export class App {
 
 				this.travelPhases.push( 'aborted' );
 				this._travel = null;
+				this._travelEnded( true );
 
 			}
 
