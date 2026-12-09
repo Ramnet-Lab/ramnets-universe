@@ -1,0 +1,356 @@
+{
+	"source": "snapshot",
+	"fetched": 1796858125451,
+	"profile": {
+		"name": "ghzgod",
+		"github": "https://github.com/ghzgod",
+		"slogan": "Just a nerd who never clocks out.",
+		"avatar": "https://ghzgod.github.io/assets/avatar_128.webp",
+		"rack": "GHZ-01",
+		"page": "https://ghzgod.github.io/",
+		"apps": 11,
+		"sites": 6,
+		"games": 1,
+		"stars": 13,
+		"contributions": 798,
+		"avatarLocal": "ghz/avatar_128.webp"
+	},
+	"servers": [
+		{
+			"id": "cw",
+			"name": "CyberWatch",
+			"group": "site",
+			"host": "cyberwatch24.com",
+			"url": "https://cyberwatch24.com/",
+			"repo": null,
+			"go": "Open cyberwatch24.com",
+			"desc": "Live dashboard of cyber attacks, ransomware claims, internet outages and new vulnerabilities.",
+			"highlights": [
+				"Checks 118 news, government CERT and outage sources every minute",
+				"Scores a live threat level for the last 24 hours",
+				"Reads new alerts aloud with a voice that runs in the browser"
+			],
+			"stack": {
+				"Frontend": [
+					"React",
+					"TypeScript",
+					"Tailwind"
+				],
+				"Backend": [
+					"TypeScript",
+					"SQL"
+				]
+			},
+			"built": [
+				"React",
+				"TypeScript"
+			],
+			"arch": [
+				"118 news, CERT and outage feeds",
+				"Poller that runs every minute",
+				"Database of events",
+				"React dashboard"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_cyberwatch.webp",
+			"thumbLocal": "ghz/thumb_cyberwatch.webp"
+		},
+		{
+			"id": "fww",
+			"name": "FlyWriteWin",
+			"group": "site",
+			"host": "flywritewin.com",
+			"url": "https://flywritewin.com/",
+			"repo": null,
+			"go": "Open flywritewin.com",
+			"desc": "An Air Force professional writing tool suite.",
+			"highlights": [
+				"Imports an EPB, OPB or AF 1206 PDF you already have, so nothing gets retyped",
+				"Reads a CDB, SURF and past reports to pull medal history and the Oak Leaf Cluster count for a citation",
+				"AI Copy builds a GenAI.mil prompt for each field with names, units and numbers swapped for placeholders",
+				"Every file is parsed in the browser; nothing is uploaded"
+			],
+			"stack": {
+				"Frontend": [
+					"React",
+					"TypeScript",
+					"Tailwind"
+				],
+				"Backend": [
+					"Python",
+					"FastAPI"
+				]
+			},
+			"built": [
+				"React",
+				"Python"
+			],
+			"arch": [
+				"React app in the browser",
+				"PDF import and fill, done locally",
+				"FastAPI service",
+				"Signed memo export"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_flywritewin_dark_editor.webp",
+			"thumbLocal": "ghz/thumb_flywritewin_dark_editor.webp"
+		},
+		{
+			"id": "gw",
+			"name": "Ghostwriter",
+			"group": "site",
+			"host": "github.com/ghzgod/ghostwriter",
+			"url": "https://github.com/ghzgod/ghostwriter/releases",
+			"repo": "https://github.com/ghzgod/ghostwriter",
+			"go": "Download Ghostwriter",
+			"desc": "Feature-rich speech-to-text for Mac, Windows and Linux that types into any app.",
+			"highlights": [
+				"Speech recognition runs on your computer, with no account and nothing sent anywhere",
+				"The Ghost Bar shows your words as you speak, and the text is typed when you let go of the key",
+				"Ghost Edit drops the ums and repeats, adds question marks and writes numbers as digits",
+				"A dictionary teaches it your names and terms once"
+			],
+			"stack": {
+				"Frontend": [
+					"React",
+					"TypeScript",
+					"Tailwind"
+				],
+				"Backend": [
+					"Rust",
+					"Tauri"
+				],
+				"Speech": [
+					"Whisper",
+					"Parakeet"
+				]
+			},
+			"built": [
+				"React",
+				"Rust",
+				"Whisper"
+			],
+			"arch": [
+				"Global shortcut and microphone",
+				"Voice activity detection skips silence",
+				"Local speech model",
+				"Ghost Edit, then paste into the app in focus"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_ghostwriter.webp",
+			"thumbLocal": "ghz/thumb_ghostwriter.webp"
+		},
+		{
+			"id": "vi",
+			"name": "The Value Investor",
+			"group": "site",
+			"host": "ghzgod.github.io/value_investing",
+			"url": "https://ghzgod.github.io/value_investing/",
+			"repo": "https://github.com/ghzgod/value_investing",
+			"go": "Open The Value Investor",
+			"desc": "Benjamin Graham intrinsic-value screener with live market data.",
+			"highlights": [
+				"Scans the S&P 500 for names trading below intrinsic value",
+				"Backtests the Graham method",
+				"Runs entirely on GitHub Pages"
+			],
+			"stack": {
+				"Frontend": [
+					"JavaScript",
+					"HTML",
+					"CSS"
+				]
+			},
+			"built": [
+				"JavaScript"
+			],
+			"arch": [
+				"S&P 500 dataset",
+				"Live quotes",
+				"Graham valuation",
+				"Screener"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_value.webp",
+			"thumbLocal": "ghz/thumb_value.webp"
+		},
+		{
+			"id": "st",
+			"name": "Stonks",
+			"group": "site",
+			"host": "ghzgod.github.io/stonks",
+			"url": "https://ghzgod.github.io/stonks/",
+			"repo": "https://github.com/ghzgod/stonks",
+			"go": "Open Stonks",
+			"desc": "Stock gains and capital-gains tax what-if calculator.",
+			"highlights": [
+				"Short-term and long-term tax side by side",
+				"Projected value and after-tax proceeds per holding",
+				"One HTML file, no build step"
+			],
+			"stack": {
+				"Frontend": [
+					"JavaScript",
+					"HTML",
+					"CSS"
+				]
+			},
+			"built": [
+				"JavaScript"
+			],
+			"arch": [
+				"Your holdings",
+				"Tax brackets",
+				"Projection"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_stonks.webp",
+			"thumbLocal": "ghz/thumb_stonks.webp"
+		},
+		{
+			"id": "tf",
+			"name": "Theta Farm",
+			"group": "site",
+			"host": "ghzgod.github.io/theta-farm",
+			"url": "https://ghzgod.github.io/theta-farm/",
+			"repo": "https://github.com/ghzgod/theta-farm",
+			"go": "Open Theta Farm",
+			"desc": "Practice selling covered calls and cash-secured puts on real option chains.",
+			"highlights": [
+				"Delayed option chains for 35 stocks and ETFs, refreshed every 30 minutes while the market is open",
+				"Shows what you collect, the chance of assignment, the break-even and the payoff at expiration",
+				"Saves scenarios and shares any setup as a link"
+			],
+			"stack": {
+				"Frontend": [
+					"JavaScript",
+					"HTML",
+					"CSS"
+				],
+				"Data": [
+					"Python"
+				]
+			},
+			"built": [
+				"JavaScript",
+				"Python"
+			],
+			"arch": [
+				"Delayed option chains",
+				"Scheduled fetch every 30 minutes",
+				"One JSON file per ticker",
+				"Payoff simulator"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_thetafarm.webp",
+			"thumbLocal": "ghz/thumb_thetafarm.webp"
+		},
+		{
+			"id": "ed",
+			"name": "Emberdeep",
+			"group": "game",
+			"host": "ghzgod.github.io/emberdeep",
+			"url": "https://ghzgod.github.io/emberdeep/",
+			"repo": "https://github.com/ghzgod/emberdeep",
+			"go": "Play Emberdeep",
+			"desc": "3D dungeon crawler in the browser with 4-player online co-op.",
+			"highlights": [
+				"Up to 4 players, connected peer to peer over WebRTC",
+				"Bosses that learn how you play, with TensorFlow.js",
+				"Character voices generated in a web worker"
+			],
+			"stack": {
+				"Engine": [
+					"three.js"
+				],
+				"Network": [
+					"WebRTC"
+				],
+				"Learning": [
+					"TensorFlow.js"
+				]
+			},
+			"built": [
+				"three.js",
+				"WebRTC",
+				"TensorFlow.js"
+			],
+			"arch": [
+				"three.js renderer",
+				"WebRTC mesh, up to 4 players",
+				"TensorFlow.js boss model",
+				"Voice worker"
+			],
+			"thumb": "https://ghzgod.github.io/assets/thumb_emberdeep.webp",
+			"thumbLocal": "ghz/thumb_emberdeep.webp"
+		}
+	],
+	"plugins": [
+		{
+			"name": "Modern App Store",
+			"repo": "https://github.com/ghzgod/unraid-modern-appstore",
+			"desc": "A modern front end for Community Applications.",
+			"stars": 4,
+			"downloads": 487,
+			"lang": "JavaScript",
+			"icon": "https://ghzgod.github.io/assets/pl_modern_appstore.png",
+			"app": true,
+			"iconLocal": "ghz/pl_modern_appstore.png"
+		},
+		{
+			"name": "Docker Page Speedup",
+			"repo": "https://github.com/ghzgod/unraid-docker-page-speedup",
+			"desc": "A faster Docker page with less CPU and GPU load.",
+			"stars": 3,
+			"downloads": 528,
+			"lang": "Shell",
+			"icon": "https://ghzgod.github.io/assets/pl_docker_speedup.png",
+			"app": true,
+			"iconLocal": "ghz/pl_docker_speedup.png"
+		},
+		{
+			"name": "Signal Notification",
+			"repo": "https://github.com/ghzgod/signal-notification-unraid",
+			"desc": "Use Signal as a notification tool for Unraid alerts.",
+			"stars": 2,
+			"downloads": 0,
+			"lang": "PHP",
+			"icon": "https://ghzgod.github.io/assets/pl_signal.png",
+			"app": true,
+			"iconLocal": "ghz/pl_signal.png"
+		},
+		{
+			"name": "Docker Filter",
+			"repo": "https://github.com/ghzgod/unraid-docker-filter",
+			"desc": "Instant search box for the Docker page.",
+			"stars": 1,
+			"downloads": 0,
+			"lang": "JavaScript",
+			"icon": null,
+			"app": true,
+			"iconLocal": null
+		}
+	],
+	"upstream": [
+		{
+			"repo": "storytold/craft-anything",
+			"stars": 48094,
+			"prs": 5,
+			"url": "https://github.com/storytold/craft-anything/pulls?q=is%3Apr+author%3Aghzgod+is%3Amerged",
+			"thumb": "https://ghzgod.github.io/assets/up_craft_anything.webp",
+			"thumbLocal": "ghz/up_craft_anything.webp"
+		},
+		{
+			"repo": "Heroesjouney/AIMovieStudiov2",
+			"stars": 215,
+			"prs": 1,
+			"url": "https://github.com/Heroesjouney/AIMovieStudiov2/pulls?q=is%3Apr+author%3Aghzgod+is%3Amerged",
+			"thumb": "https://ghzgod.github.io/assets/up_aimoviestudio.webp",
+			"thumbLocal": "ghz/up_aimoviestudio.webp"
+		}
+	],
+	"status": {
+		"cw": "up",
+		"fww": "up",
+		"gw": "up",
+		"vi": "up",
+		"st": "up",
+		"tf": "up",
+		"ed": "up"
+	},
+	"checkedAt": 1796857614000
+}
