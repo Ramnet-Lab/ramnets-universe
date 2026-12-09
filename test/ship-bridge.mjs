@@ -5,7 +5,7 @@ import { Vector3, Ray } from '../src/engine/index.js';
 import { Cockpit } from '../src/cockpit/Cockpit.js';
 import { buildShipGeometry, cockpitWindows, CABIN_WALK, SEAT, EXIT_Z, HULL } from '../src/ship/ShipGeometry.js';
 import { shipLabelGeometry } from '../src/ship/ShipLabels.js';
-import { CANVAS, screenQuads } from '../src/cockpit/layout.js';
+import { CANVAS, screenQuads, MARS } from '../src/cockpit/layout.js';
 
 const ship = buildShipGeometry(), ck = ship.cockpit;
 const triangles = g => ( g.index?.count || g.attributes.position.count ) / 3;
@@ -34,6 +34,28 @@ assert( Math.max( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) > Math.PI / 2, '
 assert( Math.min( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) < -Math.PI / 2, 'port glazing wraps past 90 degrees at the bow' );
 console.log( 'Nineteen planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
 
+// Mars docks beside the helm, inside the seated view, without covering the window band: every top corner of his
+// rack and cradle sits below the sill edge of the pane behind it, seen from the seated eye.
+const sillElevation = yaw => {
+	const dx = Math.sin( yaw ), dz = - Math.cos( yaw );
+	let best = null;
+	for ( const w of windows ) {
+		const [ p, q ] = w.pts, ex = q.x - p.x, ez = q.z - p.z, det = - dx * ez + dz * ex;
+		if ( Math.abs( det ) < 1e-9 ) continue;
+		const t = ( - p.x * ez + p.z * ex ) / det, s = ( dx * p.z - dz * p.x ) / det;
+		if ( t > 0 && s >= 0 && s <= 1 && ( ! best || t < best.t ) ) best = { t, e: Math.atan2( p.y + s * ( q.y - p.y ), t ) };
+	}
+	return best.e;
+};
+const marsYaw = Math.atan2( MARS.base.x, - MARS.base.z ) * 180 / Math.PI;
+assert( Math.hypot( MARS.base.x, MARS.base.z ) < 2 && marsYaw > 30 && marsYaw < 52, 'Mars stands beside the helm, inside the seated view' );
+for ( const u of [ - 0.49, 0, 0.49 ] ) for ( const [ v, top ] of [ [ MARS.d / 2, MARS.h ], [ - 0.13, MARS.h + 0.005 ] ] ) {
+	const p = MARS.base.clone().addScaledVector( MARS.right, u ).addScaledVector( MARS.normal, v );
+	const yaw = Math.atan2( p.x, - p.z ), e = Math.atan2( MARS.base.y + top, Math.hypot( p.x, p.z ) );
+	assert( e < sillElevation( yaw ), `Mars top (${ u }, ${ v }) stays below the window sill line` );
+}
+console.log( `Mars docks ${ Math.hypot( MARS.base.x, MARS.base.z ).toFixed( 2 ) } m from the seat, ${ marsYaw.toFixed( 0 )} degrees right, below the window sill line` );
+
 const walk = Object.create( Cockpit.prototype );
 Object.assign( walk, { _walk: CABIN_WALK, feet: new Vector3( ...CABIN_WALK.seat ), walking: true, walkYaw: 0, walkPitch: 0 } );
 assert( walk._floorAt( walk.feet.x, walk.feet.z ), 'standing spawn is clear' );
@@ -49,6 +71,19 @@ for ( let i = 0; i < 250; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
 assert( walk.feet.z + SEAT.z > 3.5 && Math.abs( walk.feet.x ) < 0.1, 'aft cabin connects to the bridge without a step' );
 for ( const b of CABIN_WALK.obstacles ) assert.equal( walk._floorAt( ( b.min[ 0 ] + b.max[ 0 ] ) / 2, ( b.min[ 2 ] + b.max[ 2 ] ) / 2 ), null, 'furniture blocks feet' );
 assert.equal( walk.feet.y, CABIN_WALK.floor );
+// Starboard aisle: a walker gets from the bow to the aft cabin around Mars, who docks beside the helm.
+{
+	const step = 0.1, start = [ 1.5, - 3.0 ], goal = z => z + SEAT.z > 3.5, seen = new Set(), queue = [ start ];
+	let found = false;
+	while ( queue.length && ! found ) {
+		const [ x, z ] = queue.shift(), id = `${ Math.round( x / step ) },${ Math.round( z / step ) }`;
+		if ( seen.has( id ) || x < 0.3 || ! walk._floorAt( x, z ) ) continue;
+		seen.add( id );
+		if ( goal( z ) ) found = true;
+		for ( const [ dx, dz ] of [ [ step, 0 ], [ - step, 0 ], [ 0, step ], [ 0, - step ] ] ) queue.push( [ x + dx, z + dz ] );
+	}
+	assert( walk._floorAt( ...start ) && found, 'starboard route from the bow to the aft cabin passes Mars' );
+}
 console.log( 'Walking: front promenade, aft cabin, furniture, walls and step-free floor pass' );
 
 // Every screen keeps its physical size and canvas contract. Trace opaque geometry from the eye
