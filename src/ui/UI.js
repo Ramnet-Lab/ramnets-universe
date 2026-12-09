@@ -107,6 +107,7 @@ export class UI {
  <button type="button" class="ctlbtn tbtn" data-hold="thrust" aria-pressed="false" aria-label="Thrust">Thrust</button>
  <button type="button" class="ctlbtn tbtn" data-hold="reverse" aria-pressed="false" aria-label="Reverse">Reverse</button>
 </div>
+<button type="button" class="ctlbtn skip" data-a="skip" hidden aria-label="Skip the opening">Skip<kbd>Esc</kbd></button>
 <div class="dock">
  <button type="button" class="ctlbtn" data-a="controls" aria-pressed="true" aria-label="Controls">Controls<kbd>H</kbd></button>
  <button type="button" class="ctlbtn" data-a="sound" aria-pressed="true" aria-expanded="false" aria-controls="ru-snd">Sound</button>
@@ -117,7 +118,7 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
@@ -476,6 +477,14 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	}
 
 	// the Home control shows only away from the home system
+	// the opening scene's Skip button: outside the fade layer, so it shows with the interface hidden ( and embedded )
+	setSkip( v ) {
+
+		this.$.skip.hidden = ! v;
+		if ( ! v && document.activeElement === this.$.skip ) this.$.skip.blur();
+
+	}
+
 	setHomeVisible( v ) {
 
 		this.$.home.hidden = ! v;
@@ -642,6 +651,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 			case 'fly': if ( this.selected && this.cb.onFly ) this.cb.onFly( this.selected ); break;
 			case 'return': this._return(); break;
 			case 'home': if ( this.cb.onHome ) this.cb.onHome(); break;
+			case 'skip': if ( this.cb.onSkip ) this.cb.onSkip(); break;
 
 		}
 

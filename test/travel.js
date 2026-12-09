@@ -47,6 +47,7 @@ async function run() {
 
 		};
 
+		{ const q = new URLSearchParams( location.search ); q.set( 'prologue', '0' ); history.replaceState( null, '', '?' + q ); } // the old start: no opening scene
 		await import( '../src/main.js' );
 		await until( () => window.__app && window.__app.engine.frame > 20, 90000 );
 		await until( () => window.__app.revealed, 20000 );

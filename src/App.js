@@ -88,6 +88,10 @@ const TRAVEL_DIVE = 1.6, TRAVEL_THROAT = 0.3, TRAVEL_EMERGE = 1.6, TRAVEL_ABORT 
 const TRAVEL_FOV = 0.45; // the field of view at the throat, as a fraction of the mode's own
 const TRAVEL_DIM = 0.35; // exposure at the midpoint
 const WORMHOLE_TRIGGER = 1.5; // body radii
+// the opening scene ( World.setPrologue ): a slow drift toward its wormhole, ending where the usual dive takes over
+const PROLOGUE_DRIFT = 16; // s
+const PROLOGUE_END_RADII = 6; // the drift stops this many wormhole radii short of it; the dive covers the rest
+const PROLOGUE_HULL_R = 30; // M: in the opening the craft is lit as if this far from the hole, in the hole's direction
 const LABELS_KEY = 'ru.labels';
 const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forecast ( a full one can take 10 ms )
 const readLabels = () => { try { return localStorage.getItem( LABELS_KEY ) === '1'; } catch { return false; } };
@@ -267,6 +271,10 @@ export class App {
 		// built on first need ( _ensureCockpit ): in idle time after the reveal, or at once on entering cockpit mode
 		this.mode = 'explore';
 		this.setMode( qs.get( 'mode' ) || 'explore' ); // a first visit opens in the free-fly view; ?mode=cockpit or ?mode=chase starts aboard
+		// the opening scene: every visit, unless ?prologue=0 or the system asks for reduced motion
+		const reduce = !! ( window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches );
+		if ( qs.get( 'prologue' ) !== '0' && ! reduce ) this._enterPrologue();
+		window.addEventListener( 'keydown', ( e ) => { if ( e.code === 'Escape' && this._prologue ) this.skipPrologue(); } );
 		this._bindPointer( engine.canvas );
 		this._initAudio();
 		this.ui.setLabels( this.labels );
@@ -274,8 +282,8 @@ export class App {
 		if ( EMBED ) {
 
 			// embedded: the wheel scrolls the host page, the key legend starts hidden ( K shows it ), and the host page shows its
-			// own card for the selection ( ui.css hides this one ). The music stays on: audio starts once the view is ready
-			// ( _autoAudio ), as the host's Engage click lets the iframe play
+			// own card for the selection ( ui.css hides this one ). The music stays on: audio starts at the host's first
+			// ramnet:resume after the reveal ( _autoAudio ), which follows its Engage click and lets the iframe play
 			this.input.passWheel = true;
 			this.ui.setKeys( false, false );
 			this.ui.el.dataset.embed = '';
@@ -324,7 +332,14 @@ export class App {
 			if ( e.source !== window.parent || e.origin !== location.origin ) return;
 			const d = e.data || {};
 			if ( d.type === 'ramnet:pause' ) this.setPaused( true );
-			else if ( d.type === 'ramnet:resume' ) this.setPaused( false );
+			else if ( d.type === 'ramnet:resume' ) {
+
+				this.setPaused( false );
+				// the first resume after the reveal is the visitor's Engage: the sound and the opening start then, not before
+				if ( this.revealed && ! this._hostResumed ) { this._hostResumed = true; this._autoAudio(); this._startPrologue(); }
+
+			}
+			else if ( d.type === 'ramnet:skip' ) this.skipPrologue();
 			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
 			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
@@ -337,6 +352,8 @@ export class App {
 	// A request for the system already shown answers ramnet:arrived at once, so the host never waits on it
 	_hostTravel( login ) {
 
+		// during the opening's drift a request ends it at once: home is then already the answer
+		if ( this._prologue && ! this._travel ) { this.skipPrologue(); if ( login === HOME ) return; }
 		if ( this._travel ) { this._travelNext = login; return; }
 		this._travelNext = null;
 		if ( login.toLowerCase() === String( this.world.login ).toLowerCase() ) { this._postArrived(); return; }
@@ -358,6 +375,7 @@ export class App {
 	// a jump finished ( done or aborted ): report it, then take the host's queued request, if any
 	_travelEnded( aborted ) {
 
+		if ( this._prologue ) this._endPrologue();
 		this._postArrived( aborted );
 		const next = this._travelNext;
 		this._travelNext = null;
@@ -574,9 +592,11 @@ export class App {
 		if ( EMBED ) {
 
 			window.parent.postMessage( { type: 'ramnet:ready' }, location.origin );
-			this._autoAudio();
+			if ( ! this._prologue ) this._postPrologue( 'done', true ); // no opening this visit: the host need not wait for one
 
 		}
+
+		this._startPrologue();
 
 		this._judgeAt = performance.now() + JUDGE_DELAY_MS;
 		// the cockpit is built in idle time so entering it is usually instant; its feed still waits for the first entry
@@ -622,7 +642,7 @@ export class App {
 	// the current system's repos in the interface's own shape: the home snapshot, or the planets built from another account's graph entry
 	_repoList() {
 
-		if ( this.world.login === HOME ) return this.home.repos || [];
+		if ( this.world.login === HOME || this.world.isPrologue ) return this.home.repos || [];
 		return this.world.bodies.filter( ( b ) => b.kind === 'planet' || b.kind === 'fork' ).map( ( b ) => {
 
 			const r = b.repo;
@@ -770,6 +790,7 @@ export class App {
 			onTravel: ( login ) => this.travel( login ),
 			onView: ( mode ) => this.setMode( mode ),
 			onHome: () => this.goHome(),
+			onSkip: () => this.skipPrologue(),
 			onReturn: () => this.onReturn(),
 			onSound: ( on ) => this._onSound( on ),
 			onMusic: ( on ) => this._onMusic( on ),
@@ -868,15 +889,16 @@ export class App {
 
 	_bodyName( b ) {
 
-		return b.kind === 'moon' ? b.branch : b.kind === 'wormhole' ? b.login : b.repo.name;
+		return b.kind === 'moon' ? b.branch : b.kind === 'wormhole' ? b.login : b.kind === 'prologue' ? b.name : b.repo.name;
 
 	}
 
 	_bodySub( b ) {
 
 		const r = b.params.orbitRadius;
-		if ( b.kind === 'moon' ) return 'branch';
+		if ( b.kind === 'moon' ) return b.prologue ? 'moon' : 'branch';
 		if ( b.kind === 'wormhole' ) return 'wormhole';
+		if ( b.kind === 'prologue' ) return 'gas giant';
 		return ( b.kind === 'fork' ? 'fork, ' : '' ) + 'r ' + r.toFixed( 1 ) + ' M';
 
 	}
@@ -886,12 +908,16 @@ export class App {
 		const i = name ? this._bodyIndex( name ) : - 1;
 		this.selected = i;
 		this.world.focus( i );
-		if ( EMBED && ! fromHost && i >= 0 && this.world.login === HOME ) {
+		if ( EMBED && ! fromHost && i >= 0 && ! this.world.isPrologue ) {
 
-			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data
-			const r = this.ui.byName.get( name ) || {};
-			const card = { description: r.description || '', language: r.language || '', fork: !! r.fork, branches: ( r.branches || [] ).map( String ) };
-			window.parent.postMessage( { type: 'ramnet:selected', repo: name, card }, location.origin );
+			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data. In
+			// another account's system full ( owner/name ) and owner let it link the repo on GitHub
+			const login = this.world.login;
+			const br = this.world.bodies[ i ].repo || {};
+			const r = login === HOME ? this.ui.byName.get( name ) || br : br;
+			const card = { description: r.description || r.d || '', language: r.language || r.lang || '', fork: !! r.fork, branches: ( r.branches || r.moons || [] ).map( String ) };
+			const full = br.full || `${ login }/${ name }`;
+			window.parent.postMessage( { type: 'ramnet:selected', repo: name, full, owner: full.split( '/' )[ 0 ], login: login === HOME ? null : login, card }, location.origin );
 
 		}
 		if ( i < 0 ) {
@@ -953,10 +979,14 @@ export class App {
 	// The wormhole jump ( about 3.5 s, driven by the frame's dt ): the camera dives at the throat, fov narrowing and the throat
 	// growing; at the midpoint the throat fills the screen, the system is swapped ( bodies, spin, sky ) and the camera pulls
 	// back out at the new system's start pose, in the same view mode. travelPhases records dive, throat, emerge, done.
-	travel( login ) {
+	// opts.prologue: the opening's own dive ( no jump logged, the opening ends with it ); opts.k0: the dive's starting speed as a
+	// slope of its progress curve, so it carries on from the drift instead of starting from rest. Any other jump asked for
+	// during the opening skips the opening first
+	travel( login, opts = {} ) {
 
+		if ( this._prologue && ! opts.prologue && ! this._travel ) this.skipPrologue();
 		if ( this._travel || ! login || login === this.world.login ) return false;
-		const T = this._travel = { login, phase: 'dive', t: 0, s: 0, mul: 1, dim: 1, ready: false, failed: null, body: null, from: null, q0: null, look: null, loading: false };
+		const T = this._travel = { login, phase: 'dive', t: 0, s: 0, mul: 1, dim: 1, ready: false, failed: null, body: null, from: null, q0: null, look: null, loading: false, prologue: !! opts.prologue, k0: opts.k0 || 0 };
 		this.travelPhases = [ 'dive' ];
 		this.ui.setTravelError( null );
 		this._fly = null;
@@ -1055,7 +1085,7 @@ export class App {
 	}
 
 	// midpoint: swap bodies, spin, sky and the interface that lists them
-	_swapSystem( login ) {
+	_swapSystem( login, quiet ) {
 
 		this.world.setSystem( login );
 		this.selected = - 1;
@@ -1074,6 +1104,14 @@ export class App {
 		setTideUniforms();
 		this.fly.setPose( new Vector3( 0, 6, 38 ), 0, Math.atan2( - 6, 38 ) );
 		this._startPose( 0.5 );
+		if ( quiet ) {
+
+			// the opening's arrival: no jump to log, the screens just list the home system
+			if ( this.cockpit ) { this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login ); this._galaxyScreen(); }
+			return;
+
+		}
+
 		const jump = `jumped to ${ login }`;
 		this._jumps.push( jump );
 		if ( this._jumps.length > 20 ) this._jumps.shift();
@@ -1115,7 +1153,9 @@ export class App {
 
 		if ( T.phase === 'dive' ) {
 
-			T.s = easeInOut( Math.min( 1, T.t / TRAVEL_DIVE ) );
+			const u = Math.min( 1, T.t / TRAVEL_DIVE );
+			// cubic Hermite from slope k0 to rest: plain easeInOut when k0 is 0
+			T.s = T.k0 ? ( 3 - 2 * u ) * u * u + T.k0 * u * ( 1 - u ) * ( 1 - u ) : easeInOut( u );
 			T.mul = 1 - ( 1 - TRAVEL_FOV ) * T.s;
 			const k = Math.max( 0, ( T.t / TRAVEL_DIVE - 0.65 ) / 0.35 );
 			T.dim = 1 - ( 1 - TRAVEL_DIM ) * Math.min( 1, k );
@@ -1125,7 +1165,7 @@ export class App {
 				log( 'throat' );
 				T.mul = TRAVEL_FOV;
 				T.dim = TRAVEL_DIM;
-				this._swapSystem( T.login );
+				this._swapSystem( T.login, T.prologue );
 
 			}
 
@@ -1172,7 +1212,7 @@ export class App {
 	// ship modes: flying within WORMHOLE_TRIGGER body radii of a wormhole takes it ( a refused jump blocks that wormhole until the craft backs away )
 	_wormholeCheck() {
 
-		if ( this._travel || this.flight.state === 'lost' ) return;
+		if ( this._travel || this._prologue || this.flight.state === 'lost' ) return;
 		const p = this.ship.position;
 		for ( const b of this.world.bodies ) {
 
@@ -1182,6 +1222,120 @@ export class App {
 			if ( d < WORMHOLE_TRIGGER * b.radius ) { this.travel( b.login ); return; }
 
 		}
+
+	}
+
+	// ------------------------------------------------------------------ the opening scene
+
+	// the opening's body set and the first pose, before the first frame ( so home never flashes up first ). It waits, held
+	// still, until _startPrologue: at the reveal, or embedded at the host's first ramnet:resume ( its Engage click )
+	_enterPrologue() {
+
+		this.world.setPrologue();
+		const P = this.world.prologue;
+		const c0 = new Vector3( ...P.camera ), worm = new Vector3( ...P.wormhole.position );
+		const dir = _tmp.copy( worm ).sub( c0 );
+		const dist = dir.length();
+		dir.normalize();
+		const end = worm.clone().addScaledVector( dir, - PROLOGUE_END_RADII * P.wormhole.radius );
+		const drift = end.distanceTo( c0 );
+		// the dive runs from the drift's end to 1.1 radii short of the throat ( _travelPose ); the drift ends at 2 L / T ( s = u^2 )
+		const dive = Math.max( dist - drift - 1.1 * P.wormhole.radius, 1 );
+		const k0 = Math.min( 2, ( 2 * drift / PROLOGUE_DRIFT ) * TRAVEL_DIVE / dive );
+		this._prologue = { phase: 'wait', t: 0, c0, end, look0: new Vector3( ...P.look ), worm, k0, skipped: false, pos: new Vector3(), look: new Vector3() };
+		this.flight.setPose( { world: P.camera, observer: 'static' } );
+		this._prologuePose( c0, this._prologue.look0 );
+		this.ui.setSkip( true );
+
+	}
+
+	_startPrologue() {
+
+		const P = this._prologue;
+		if ( ! P || P.phase !== 'wait' || ! this.revealed || ( EMBED && ! this._hostResumed ) ) return;
+		P.phase = 'drift';
+		this._postPrologue( 'start' );
+
+	}
+
+	_prologueStep( dt ) {
+
+		const P = this._prologue;
+		if ( ! P || P.phase === 'dive' ) return;
+		if ( P.phase === 'drift' ) P.t += dt;
+		const u = Math.min( 1, P.t / PROLOGUE_DRIFT );
+		P.pos.copy( P.c0 ).lerp( P.end, u * u );
+		P.look.copy( P.look0 ).lerp( P.worm, easeInOut( u ) );
+		this._prologuePose( P.pos, P.look );
+		if ( u >= 1 ) {
+
+			P.phase = 'dive';
+			this.travel( HOME, { prologue: true, k0: P.k0 } );
+			this._postPrologue( 'dive' );
+
+		}
+
+	}
+
+	// the camera ( explore ) or the craft ( ship views ) at pos, looking at look
+	_prologuePose( pos, look ) {
+
+		if ( this.mode === 'explore' ) {
+
+			const d = _tmp3.copy( look ).sub( pos );
+			const len = d.length() || 1;
+			this.fly.velocity.set( 0, 0, 0 );
+			this.fly.setPose( pos, Math.atan2( - d.x, - d.z ), Math.asin( MathUtils.clamp( d.y / len, - 1, 1 ) ) );
+
+		} else {
+
+			const ship = this.ship;
+			ship.velocity.set( 0, 0, 0 );
+			ship.position.copy( pos );
+			ship.lookAt( look );
+			const o = this.flight.positionOut;
+			o[ 0 ] = pos.x; o[ 1 ] = pos.y; o[ 2 ] = pos.z;
+
+		}
+
+	}
+
+	get prologuePhase() {
+
+		return this._prologue ? this._prologue.phase : null;
+
+	}
+
+	// Skip ( the button, Esc, ramnet:skip, or any jump asked for meanwhile ): straight to the home start pose, in any phase
+	skipPrologue() {
+
+		const P = this._prologue;
+		if ( ! P ) return false;
+		P.skipped = true;
+		if ( this._travel ) { this._travel = null; this.travelPhases.push( 'skipped' ); }
+		if ( this.world.isPrologue ) this._swapSystem( HOME, true );
+		this._startPose( 1 );
+		this._travelEnded( false );
+		return true;
+
+	}
+
+	// the opening is over ( arrived home, or skipped ): _travelEnded calls this before its ramnet:arrived
+	_endPrologue() {
+
+		const P = this._prologue;
+		this._prologue = null;
+		this.ui.setSkip( false );
+		this._postPrologue( 'done', P.skipped );
+
+	}
+
+	_postPrologue( phase, skipped ) {
+
+		if ( ! EMBED ) return;
+		const msg = { type: 'ramnet:prologue', phase };
+		if ( skipped ) msg.skipped = true;
+		window.parent.postMessage( msg, location.origin );
 
 	}
 
@@ -1281,7 +1435,7 @@ export class App {
 
 			const id = await this.pickAt( x, y );
 			const b = this.world.bodies[ id ];
-			if ( id < 0 || ! b ) this.selectByName( null );
+			if ( id < 0 || ! b || b.prologue ) this.selectByName( null );
 			else if ( b.kind === 'moon' ) this.selectByName( this._bodyName( this.world.bodies[ b.parent ] ) );
 			else if ( b.kind !== 'wormhole' ) { this.selectByName( this._bodyName( b ) ); if ( ! EMBED ) this.ui.revealForSelection(); }
 
@@ -1302,7 +1456,8 @@ export class App {
 
 			this._hoverBusy = false;
 			this.hoverId = this._hoverXY ? id : - 1;
-			this.engine.canvas.style.cursor = this.hoverId >= 0 && this.world.bodies[ this.hoverId ]?.kind !== 'wormhole' ? 'pointer' : '';
+			const hb = this.hoverId >= 0 ? this.world.bodies[ this.hoverId ] : null;
+			this.engine.canvas.style.cursor = hb && hb.kind !== 'wormhole' && ! hb.prologue ? 'pointer' : '';
 
 		} );
 
@@ -1424,7 +1579,7 @@ export class App {
 		const ae = document.activeElement;
 		const typing = !! ae && ( ae.tagName === 'INPUT' && ae.type !== 'range' || ae.tagName === 'TEXTAREA' || ae.isContentEditable );
 		const uiMode = this.ui.mode;
-		this.input.enabled = ! typing && uiMode !== 'galaxy' && uiMode !== 'lost' && ! this._travel;
+		this.input.enabled = ! typing && uiMode !== 'galaxy' && uiMode !== 'lost' && ! this._travel && ! this._prologue;
 		if ( this.input.hit( 'KeyC' ) ) this.cycleMode();
 		if ( this.input.hit( 'KeyL' ) ) this.setLabels( ! this.labels );
 		for ( const [ key, mode ] of VIEW_KEYS ) if ( this.input.hit( key ) && this.mode !== mode ) this.setMode( mode );
@@ -1444,7 +1599,8 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		this.shipControl.update( dt, shipMode );
-		if ( shipMode && ! this._travel ) this._flightStep( dt );
+		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
+		this._prologueStep( dt );
 		this._travelStep( dt );
 		if ( shipMode ) this._wormholeCheck();
 		this._tideFrame();
@@ -1457,7 +1613,8 @@ export class App {
 		}
 
 		this._cameraFrame( shipMode, dt );
-		applyDiskLight( this.ship.position );
+		// far out in the opening the disk's 1 / d^2 would leave the hull black: light it as if nearer, from the same direction
+		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
 
 		this.post.beginFrame();
 		const s = this.post.internalSize( this._v );

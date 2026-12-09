@@ -3,7 +3,7 @@ import { kerrParams, setSpin } from '../physics/kerr.js';
 import * as K from '../physics/kerrCPU.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
 import { BODY_KIND, MAX_BODIES, LIGHT_COUNT, BODY_BINS } from '../render/bodies.wgsl.js';
-import { bodyParams, moonParams, planSystem, fnv1a } from '../data/seed.js';
+import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOGIN } from '../data/seed.js';
 
 // The world of orbiting bodies: the home system's planets and forks, the focused planet's moons, and
 // the wormholes to other accounts. Positions come from the circular-orbit model: every body circles
@@ -19,6 +19,13 @@ import { bodyParams, moonParams, planSystem, fnv1a } from '../data/seed.js';
 //   world.skySeed( login ) / hasSystem( login )
 //   world.setSystem( login ) rebuild from another account: new bodies, sky and spin
 //   world.update( dt, timeM ) positions, GPU buffers, broad-phase bounds, the disk light ring
+//   world.setPrologue()      the opening scene's own body set ( a giant, its moons, the wormhole home ), far out
+//
+// The opening scene is a separate body set, never mixed with a system's: the tracer's broad phase bins the bodies over
+// bodyRMin .. bodyRMax, and one far body among the home planets would spread the bins over 1500 M. Its bodies sit still
+// ( `fixed` ) apart from the moons, and are flagged `prologue` so picks and the host card leave them alone. Out there the
+// disk's 1 / d^2 light would leave the giant black, so the light ring is scaled up by ( d / LIGHT_REF_R )^2 while it shows:
+// the disk still lights it, from the hole's direction, as brightly as a planet at LIGHT_REF_R.
 
 const SURFACE_KIND = {
 	barren: BODY_KIND.ROCKY, gas: BODY_KIND.GAS, ice: BODY_KIND.ICE, terran: BODY_KIND.OCEAN, lava: BODY_KIND.LAVA,
@@ -35,6 +42,7 @@ const MOON_RATE = 0.5; // moon omega = MOON_RATE / r^1.5 (r in world units)
 const BOUND_MARGIN = 0.3; // Boyer-Lindquist r against |centre| differs by this much at most out here
 const LIGHT_TOTAL = 2200; // sum of the ring's intensities: a planet at r = 20 gets daylight-like irradiance
 const GOLDEN = 2.399963229728653;
+const LIGHT_REF_R = 20; // the opening scene's giant is lit as a planet at this radius would be
 
 const TAU = Math.PI * 2;
 const fract = ( x ) => x - Math.floor( x );
@@ -57,6 +65,8 @@ export class World {
 		this._lightCol = new Float32Array( LIGHT_COUNT * 4 );
 		this._lights = [];
 		this._homeSeed = starfield.seed; // the sky the app booted with (?seed=), restored when coming home
+		this.prologue = null; // the opening scene's parameters while its body set shows
+		this._lightBoost = 1;
 		this._build( HOME );
 
 	}
@@ -95,6 +105,8 @@ export class World {
 		this.login = login;
 		this.focused = - 1;
 		this.bodies = [];
+		this.prologue = null;
+		this._lightBoost = 1;
 
 		let planets, forks;
 
@@ -124,6 +136,53 @@ export class World {
 		this._rebuildLights();
 		this._placeAll();
 		return true;
+
+	}
+
+	// the opening scene: home spin and sky ( it is the home spacetime, far out ), its own bodies. login becomes
+	// PROLOGUE_LOGIN, so travel( 'Ramnet-Lab' ) is a jump like any other
+	setPrologue() {
+
+		const P = prologueParams();
+		this.login = P.login;
+		this.focused = - 1;
+		this.bodies = [];
+		this.prologue = P;
+		const g = P.giant;
+		this.bodies.push( {
+			index: 0, kind: 'prologue', name: g.name, prologue: true, fixed: new Vector3( ...g.position ),
+			params: { seed: g.seed, hue: g.hue, flags: g.flags, orbitRadius: Math.hypot( ...g.position ) },
+			radius: g.radius, reach: g.reach, surface: BODY_KIND.GAS, position: new Vector3(), parent: null,
+		} );
+		const w = P.wormhole;
+		this.bodies.push( {
+			index: 1, kind: 'wormhole', login: HOME, name: w.name, prologue: true, fixed: new Vector3( ...w.position ),
+			params: { seed: w.seed, hue: w.hue, flags: w.flags, radius: w.radius, orbitRadius: Math.hypot( ...w.position ) },
+			radius: w.radius, surface: BODY_KIND.WORMHOLE, position: new Vector3(), parent: null,
+		} );
+		for ( const m of P.moons ) {
+
+			this.bodies.push( {
+				index: this.bodies.length, kind: 'moon', branch: m.name, prologue: true,
+				params: { seed: m.seed, radius: m.radius, orbitRadius: m.orbitRadius, phase: m.phase },
+				radius: m.radius, surface: BODY_KIND.MOON, position: new Vector3(), parent: 0,
+			} );
+
+		}
+
+		this._moonStart = this.bodies.length; // focus( -1 ) keeps the scene's own moons
+		setSpin( HOME_SPIN );
+		this.starfield.setSeed( this._homeSeed );
+		this._rebuildLights();
+		this._lightBoost = ( Math.hypot( ...g.position ) / LIGHT_REF_R ) ** 2;
+		this._placeAll();
+		return true;
+
+	}
+
+	get isPrologue() {
+
+		return !! this.prologue;
 
 	}
 
@@ -173,7 +232,7 @@ export class World {
 		this.focused = - 1;
 		const planet = this.bodies[ index ];
 
-		if ( planet && ( planet.kind === 'planet' || planet.kind === 'fork' ) ) {
+		if ( planet && ! this.prologue && ( planet.kind === 'planet' || planet.kind === 'fork' ) ) {
 
 			this.focused = index;
 			const branches = ( planet.repo.branches || planet.repo.moons || [] ).slice( 0, MAX_MOONS );
@@ -213,6 +272,7 @@ export class World {
 
 			const p = b.params;
 			if ( b.kind === 'moon' ) continue;
+			if ( b.fixed ) { b.position.copy( b.fixed ); continue; }
 			const omega = b.kind === 'wormhole' ? 0 : 1 / ( Math.pow( p.orbitRadius, 1.5 ) + a );
 			// disk sense: phi_KS = atan2( Y, X ) with ( X, Y ) = ( x, - z ) grows with t
 			const th = p.orbitPhase + omega * t;
@@ -256,11 +316,13 @@ export class World {
 
 	_updateLights( t ) {
 
+		const k = this._lightBoost;
 		this._lights.forEach( ( l, i ) => {
 
 			const phi = l.phi + l.omega * t;
+			const s = l.scale * k;
 			this._lightPos.set( [ l.r * Math.cos( phi ), 0, - l.r * Math.sin( phi ), 1 ], i * 4 );
-			this._lightCol.set( [ l.rgb[ 0 ] * l.scale, l.rgb[ 1 ] * l.scale, l.rgb[ 2 ] * l.scale, 1 ], i * 4 );
+			this._lightCol.set( [ l.rgb[ 0 ] * s, l.rgb[ 1 ] * s, l.rgb[ 2 ] * s, 1 ], i * 4 );
 
 		} );
 		this.trace.params.set( 'lightPos', this._lightPos );

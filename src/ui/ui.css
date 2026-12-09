@@ -154,6 +154,10 @@
 .ru-ui .ctlbtn[aria-pressed="true"] { color: var(--ink); border-color: rgba(255, 255, 255, .22); }
 .ru-ui[data-mode="lost"] .ctlbtn, .ru-ui[data-mode="galaxy"] .ctlbtn { display: none; } /* the music host in the dock stays rendered */
 
+/* the opening scene's Skip: top centre, clear of the wordmark, the readouts and the phone's dock; outside the fade layer */
+.ru-ui .skip { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); z-index: 5; }
+.ru-ui[data-touch="on"] .skip kbd { display: none; }
+
 /* the view switcher and the travel error: bottom centre, above the key hints and clear of the ship HUD's tapes; the phone takes the top edge */
 .ru-ui .views { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; max-width: min(520px, calc(100% - 28px)); pointer-events: none; }
 .ru-ui[data-mode="ship"] .views { left: auto; right: 32px; bottom: 30px; transform: none; align-items: flex-end; }
@@ -203,6 +207,7 @@
 	.ru-ui[data-touch="on"].is-hidden .hotkeys { top: 54px; }
 	.ru-ui .thrust { right: 14px; bottom: 14px; gap: 6px; }
 	.ru-ui .dock { left: auto; right: 14px; bottom: auto; top: 10px; }
+	.ru-ui .skip { top: auto; bottom: 24px; } /* the dock has the top edge here */
 	.ru-ui:not(.is-hidden) .dock { right: 54px; }
 	.ru-ui .ctlbtn kbd { display: none; }
 	.ru-ui .views, .ru-ui[data-mode="ship"] .views { top: 54px; bottom: auto; left: 50%; right: auto; transform: translateX(-50%); flex-direction: column; align-items: center; }

@@ -44,7 +44,7 @@ async function run() {
 
 	try {
 
-		history.replaceState( null, '', '?mode=cockpit' ); // the default is explore; these checks need the cockpit
+		history.replaceState( null, '', '?mode=cockpit&prologue=0' ); // the default is explore; these checks need the cockpit
 		await import( '../src/main.js' );
 		await until( () => window.__app && window.__app.engine.frame > 20, 90000 );
 		const t0 = performance.now(); // the feed starts during init: 5 s from the first frames
@@ -205,7 +205,7 @@ async function run() {
 		// a first visit with no ?mode opens in explore: a second page of the app in a frame
 		const fr = document.createElement( 'iframe' );
 		fr.style.cssText = 'position:fixed;left:0;top:0;width:640px;height:400px;border:0;opacity:0;pointer-events:none';
-		fr.src = '/?scale=0.5';
+		fr.src = '/?scale=0.5&prologue=0';
 		document.body.appendChild( fr );
 		const up = await until( () => fr.contentWindow && fr.contentWindow.__app && fr.contentWindow.__app.engine.frame > 10, 90000 );
 		const dm = up ? fr.contentWindow.__app : null;

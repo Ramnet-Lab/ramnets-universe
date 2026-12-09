@@ -12,7 +12,7 @@ try {
 	const W = 1280, H = 720;
 	const fr = document.createElement( 'iframe' );
 	fr.style.cssText = `position:fixed;left:0;top:0;width:${ W }px;height:${ H }px;border:0`;
-	fr.src = '/?scale=1&dpr=1&mode=explore';
+	fr.src = '/?scale=1&dpr=1&mode=explore&prologue=0';
 	document.body.appendChild( fr );
 	const win = fr.contentWindow;
 	for ( let i = 0; i < 600 && ! ( win.__app && win.__app.engine.frame > 90 ); i ++ ) await wait( 100 );
