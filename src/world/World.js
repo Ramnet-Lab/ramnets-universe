@@ -34,7 +34,8 @@ const SURFACE_KIND = {
 };
 const HOME = 'Ramnet-Lab';
 const HOME_SPIN = 0.94;
-const MAX_MOONS = 7;
+const MAX_MOONS = 7; // the graph keeps at most 7 branches a repo ( b ); its nb is the true count, for the cards
+const MAX_WORMHOLES = 8;
 const MAX_PLANETS = 24; // systems of other accounts: keeps planets + wormholes + moons under MAX_BODIES
 const WORMHOLE_RADIUS = 3;
 const WORMHOLE_RING = [ 90, 110 ];
@@ -117,19 +118,32 @@ export class World {
 
 		} else {
 
-			// graph repos use short field names: adapt the ones bodyParams reads
-			planets = sys.planets.slice( 0, MAX_PLANETS ).map( ( p ) => ( { ...p, name: p.n, stars: p.sg, language: p.lang, branches: p.moons, size: 0 } ) );
-			forks = [];
+			// galaxy.system() planets carry the long field names bodyParams reads ( planetOf ). A fork ( known only for an
+			// account from the GitHub API ) orbits with the forks, as at home. At most MAX_PLANETS bodies, in the account's order.
+			// Picks and cards find a planet by name, so a later repo whose short name is taken ( two starred 'dotfiles' ) goes by
+			// owner/name
+			const names = new Set();
+			const shown = sys.planets.slice( 0, MAX_PLANETS ).map( ( p ) => {
+
+				const name = names.has( p.name ) ? p.full || p.name : p.name;
+				names.add( name );
+				return name === p.name ? p : { ...p, name };
+
+			} );
+			planets = shown.filter( ( p ) => ! p.fork );
+			forks = shown.filter( ( p ) => p.fork );
 
 		}
+
+		this.repoTotal = isHome ? planets.length + forks.length : sys.planets.length; // the account's repos, shown or not
 
 		// one archetype and palette position per body for the whole system ( no two bodies share a look )
 		const [ planPlanets, planForks ] = planSystem( planets, forks );
 		planets.forEach( ( repo, i ) => this._addBody( 'planet', repo, bodyParams( repo, i, 'planet', planets.length, planPlanets[ i ] ) ) );
 		forks.forEach( ( repo, i ) => this._addBody( 'fork', repo, bodyParams( repo, i, 'fork', forks.length, planForks[ i ] ) ) );
 
-		const logins = sys ? sys.wormholes : [];
-		logins.forEach( ( name, i ) => this._addWormhole( name, i, logins.length ) );
+		const logins = sys ? [ ...new Set( sys.wormholes ) ].filter( ( l ) => l !== login ).slice( 0, MAX_WORMHOLES ) : [];
+		logins.forEach( ( name, i ) => this._addWormhole( name, i, logins.length, sys.communities ) );
 		this._moonStart = this.bodies.length;
 
 		setSpin( isHome ? HOME_SPIN : 0.3 + 0.65 * ( ( fnv1a( login ) >>> 8 ) / 16777216 ) );
@@ -202,7 +216,8 @@ export class World {
 
 	}
 
-	_addWormhole( login, i, n ) {
+	// communities: the home slice's own record of each wormhole's community, for accounts outside the slice
+	_addWormhole( login, i, n, communities ) {
 
 		const account = this.galaxy.accounts.get( login );
 		const seed = fnv1a( login );
@@ -210,7 +225,8 @@ export class World {
 		const r = WORMHOLE_RING[ 0 ] + ( WORMHOLE_RING[ 1 ] - WORMHOLE_RING[ 0 ] ) * ( i % 2 ? 1 : 0.2 );
 		const phase = TAU * i / n + 0.4;
 		const tilt = ( i % 2 ? - 0.3 : 0.3 ) * ( 0.6 + 0.4 * fract( seed / 977 ) );
-		const community = account && account.c != null ? account.c : seed;
+		const known = account && account.c != null ? account.c : communities && communities[ login ] != null ? communities[ login ] : null;
+		const community = known ?? seed;
 		this.bodies.push( {
 			index: this.bodies.length,
 			kind: 'wormhole',
@@ -235,7 +251,7 @@ export class World {
 		if ( planet && ! this.prologue && ( planet.kind === 'planet' || planet.kind === 'fork' ) ) {
 
 			this.focused = index;
-			const branches = ( planet.repo.branches || planet.repo.moons || [] ).slice( 0, MAX_MOONS );
+			const branches = ( planet.repo.branches || planet.repo.moons || [] ).filter( ( b ) => b != null ).slice( 0, MAX_MOONS );
 			branches.forEach( ( name, i ) => {
 
 				const m = moonParams( name, i, planet.radius );

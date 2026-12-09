@@ -109,6 +109,7 @@ export function scoreArchetypes( repo ) {
 	}
 
 	for ( const a of LANG_VOTE[ repo.language || repo.lang ] || [] ) score[ a ] += LANG_WEIGHT;
+	if ( repo.archived ) score.ice += FIELD_WEIGHT.topics; // an archived repo is a frozen world, as one tagged 'archive' is
 	return score;
 
 }

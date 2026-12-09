@@ -22,7 +22,10 @@ export function buildGalaxyHome( graph ) {
 		const follows = a.follows || [];
 		const known = follows.filter( ( l ) => all[ l ] );
 		known.sort( ( x, y ) => ( all[ y ].fw || 0 ) - ( all[ x ].fw || 0 ) );
-		return { wh: known.slice( 0, MAX_WORMHOLES ), un: follows.filter( ( l ) => ! all[ l ] ).slice( 0, MAX_UNCHARTED ) };
+		const wh = known.slice( 0, MAX_WORMHOLES );
+		// each wormhole's community ( its colour ): most of them lead outside the slice, where the account itself is unknown
+		const whc = Object.fromEntries( wh.filter( ( l ) => all[ l ].c != null ).map( ( l ) => [ l, all[ l ].c ] ) );
+		return { wh, whc, un: follows.filter( ( l ) => ! all[ l ] ).slice( 0, MAX_UNCHARTED ) };
 
 	};
 

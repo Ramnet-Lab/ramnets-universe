@@ -9,6 +9,8 @@ const HOME_URL = './data/galaxy-home.json';
 const SYSTEMS_KEY = 'ru-systems';
 const MAX_WORMHOLES = 8;
 const MAX_UNCHARTED = 4;
+const API_REPOS = 16; // an account from the GitHub API: as many planets as the graph keeps for one ( top + own )
+const API_FOLLOWS = 30;
 
 async function fetchJson( url, timeoutMs, cache ) {
 
@@ -89,7 +91,37 @@ function loadGraph( url, cache, timeoutMs = 60000 ) {
 function stubRepo( full ) {
 
 	const parts = full.split( '/' );
-	return { n: parts[ 1 ] || full, full, sg: 0, lang: null, d: '', owner: parts[ 0 ], db: 'main', url: 'https://github.com/' + full, by: [], b: [], nb: 0 };
+	return { n: parts[ 1 ] || full, full, sg: 0, lang: null, d: '', owner: parts[ 0 ], db: 'main', url: 'https://github.com/' + full, by: [], b: [], nb: 0, stub: true };
+
+}
+
+// A graph repo ( short field names ) as a planet: the long names seed.js and the cards read, alongside the short ones.
+// branches are the moons, at most the graph's own cap ( 7 ); branchCount is the true count ( nb ), never below the list,
+// or null when it is unknown ( an account from the GitHub API, where only the default branch is fetched ).
+export function planetOf( r, starred ) {
+
+	const branches = ( Array.isArray( r.b ) ? r.b : [] ).filter( ( x ) => typeof x === 'string' || typeof x === 'number' ).map( String );
+	const nb = Number.isFinite( r.nb ) ? r.nb : null;
+	return {
+		...r,
+		starred: !! starred,
+		name: r.n || r.name || ( r.full ? r.full.split( '/' )[ 1 ] : '' ),
+		description: r.d || r.description || '',
+		language: r.lang || r.language || null,
+		stars: r.sg || r.stars || 0,
+		fork: !! r.fork,
+		archived: !! r.archived,
+		branches,
+		branchCount: nb === null ? ( r.stub ? 0 : null ) : Math.max( nb, branches.length ),
+		moons: branches.slice()
+	};
+
+}
+
+// the accounts a login links to, in graph order: each once, never itself
+function linksOf( login, list ) {
+
+	return [ ...new Set( list || [] ) ].filter( ( l ) => typeof l === 'string' && l && l !== login );
 
 }
 
@@ -112,8 +144,7 @@ export function indexGraph( json ) {
 
 	function planet( full, starred ) {
 
-		const r = repos.get( full ) || stubRepo( full );
-		return { ...r, starred, moons: ( r.b || [] ).slice() };
+		return planetOf( repos.get( full ) || stubRepo( full ), starred );
 
 	}
 
@@ -141,9 +172,9 @@ export function indexGraph( json ) {
 
 		}
 
-		if ( ! g.full && account.wh ) return { account, planets, wormholes: account.wh.slice( 0, MAX_WORMHOLES ), uncharted: ( account.un || [] ).slice( 0, MAX_UNCHARTED ) };
+		if ( ! g.full && account.wh ) return { account, planets, wormholes: linksOf( login, account.wh ).slice( 0, MAX_WORMHOLES ), uncharted: linksOf( login, account.un ).slice( 0, MAX_UNCHARTED ), communities: account.whc || {} };
 
-		const follows = account.follows || [];
+		const follows = linksOf( login, account.follows );
 		const known = follows.filter( ( l ) => accounts.has( l ) );
 		known.sort( ( a, b ) => ( accounts.get( b ).fw || 0 ) - ( accounts.get( a ).fw || 0 ) );
 
@@ -389,7 +420,9 @@ export async function loadUncharted( login ) {
 
 	const name = encodeURIComponent( login );
 	const user = await ghGet( 'https://api.github.com/users/' + name );
-	const list = await ghGet( 'https://api.github.com/users/' + name + '/repos?sort=pushed&per_page=10' );
+	const list = await ghGet( 'https://api.github.com/users/' + name + '/repos?sort=pushed&per_page=' + API_REPOS );
+	// the accounts it follows become its wormholes ( those in the graph ) and uncharted links; a failure here costs only those
+	const following = await ghGet( 'https://api.github.com/users/' + name + '/following?per_page=' + API_FOLLOWS ).catch( () => [] );
 
 	const account = {
 		login: user.login,
@@ -400,14 +433,15 @@ export async function loadUncharted( login ) {
 		fg: user.following,
 		rp: user.public_repos,
 		org: user.type === 'Organization',
-		follows: [],
+		follows: Array.isArray( following ) ? following.map( ( f ) => f && f.login ).filter( Boolean ) : [],
 		top: [],
 		own: list.map( ( r ) => r.full_name ),
 		depth: null,
 		c: null
 	};
 
-	const planets = list.map( ( r ) => ( {
+	// only the default branch is known without one more request per repo: nb stays unknown rather than a false 1
+	const planets = list.map( ( r ) => planetOf( {
 		n: r.name,
 		full: r.full_name,
 		sg: r.stargazers_count,
@@ -416,12 +450,16 @@ export async function loadUncharted( login ) {
 		owner: r.owner.login,
 		db: r.default_branch,
 		url: r.html_url,
+		homepage: r.homepage || '',
+		topics: r.topics || [],
+		size: r.size || 0,
+		forks: r.forks_count || 0,
+		fork: !! r.fork,
+		archived: !! r.archived,
 		by: [],
-		b: [ r.default_branch ],
-		nb: 1,
-		starred: false,
-		moons: [ r.default_branch ]
-	} ) );
+		b: r.default_branch ? [ r.default_branch ] : [],
+		nb: null
+	}, false ) );
 
 	return { account, planets, wormholes: [], uncharted: [] };
 
@@ -436,8 +474,7 @@ export function registerSystem( galaxy, sys ) {
 	for ( const p of sys.planets ) {
 
 		const repo = { ...p };
-		delete repo.starred;
-		delete repo.moons;
+		for ( const k of [ 'starred', 'moons', 'name', 'description', 'language', 'stars', 'branches', 'branchCount' ] ) delete repo[ k ];
 		galaxy.repos.set( p.full, repo );
 
 	}
