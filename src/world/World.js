@@ -3,7 +3,8 @@ import { kerrParams, setSpin } from '../physics/kerr.js';
 import * as K from '../physics/kerrCPU.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
 import { BODY_KIND, MAX_BODIES, LIGHT_COUNT, BODY_BINS } from '../render/bodies.wgsl.js';
-import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOGIN } from '../data/seed.js';
+import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOGIN, centerOf, orbitLayout } from '../data/seed.js';
+import { setCenterLight } from '../ship/ShipRenderer.js';
 
 // The world of orbiting bodies: the home system's planets and forks, the focused planet's moons, and
 // the wormholes to other accounts. Positions come from the circular-orbit model: every body circles
@@ -20,6 +21,17 @@ import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOG
 //   world.setSystem( login ) rebuild from another account: new bodies, sky and spin
 //   world.update( dt, timeM ) positions, GPU buffers, broad-phase bounds, the disk light ring
 //   world.setPrologue()      the opening scene's own body set ( a giant, its moons, the wormhole home ), far out
+//   world.center             what sits at the origin: { kind: 'star' | 'hole', radius ( a star's, M; a hole's horizon ),
+//                            lum ( light relative to the home disk ), temp ( K, a star's ), color ( linear rgb, max 1 ), diskOut,
+//                            fw, dp } ( seed.js centerOf ). Every system but the home one and a stable 5 % has a star.
+//   world.layout             the system's orbits ( seed.js orbitLayout ): { planets: [ r ], forks: [ r ], inner, outer, ratio,
+//                            wormholes: [ rMin, rMax ] } in M; outer is the outermost planet or fork. null in the opening scene
+//   world.setSpin( a )       a new spin that keeps the system's disk and lights
+//
+// A star system: the star is the light. The ring of disk lights becomes LIGHT_COUNT point lights spread over a sphere inside
+// the star ( soft terminators ), coloured by its temperature, LIGHT_TOTAL x lum in all. The tracer marches straight rays
+// ( Trace.js, starMode ). The spin is low ( STAR_SPIN ): a slowly turning star, whose exterior the ship and the planets keep
+// following on Kerr orbits ( at r > 3 M that is Newtonian gravity with small corrections ).
 //
 // The opening scene is a separate body set, never mixed with a system's: the tracer's broad phase bins the bodies over
 // bodyRMin .. bodyRMax, and one far body among the home planets would spread the bins over 1500 M. Its bodies sit still
@@ -38,12 +50,13 @@ const MAX_MOONS = 7; // the graph keeps at most 7 branches a repo ( b ); its nb 
 const MAX_WORMHOLES = 8;
 const MAX_PLANETS = 24; // systems of other accounts: keeps planets + wormholes + moons under MAX_BODIES
 const WORMHOLE_RADIUS = 3;
-const WORMHOLE_RING = [ 90, 110 ];
 const MOON_RATE = 0.5; // moon omega = MOON_RATE / r^1.5 (r in world units)
 const BOUND_MARGIN = 0.3; // Boyer-Lindquist r against |centre| differs by this much at most out here
 const LIGHT_TOTAL = 2200; // sum of the ring's intensities: a planet at r = 20 gets daylight-like irradiance
 const GOLDEN = 2.399963229728653;
-const LIGHT_REF_R = 16; // the opening scene's giant is lit as a planet at this radius would be
+const LIGHT_REF_R = 16;
+const STAR_SPIN = 0.1;
+const HOME_DISK_BRIGHTNESS = 9; // Trace's diskBrightness at home // the opening scene's giant is lit as a planet at this radius would be
 
 const TAU = Math.PI * 2;
 const fract = ( x ) => x - Math.floor( x );
@@ -68,6 +81,7 @@ export class World {
 		this._homeSeed = starfield.seed; // the sky the app booted with (?seed=), restored when coming home
 		this.prologue = null; // the opening scene's parameters while its body set shows
 		this._lightBoost = 1;
+		this.center = centerOf( HOME, null, null );
 		this._build( HOME );
 
 	}
@@ -139,15 +153,17 @@ export class World {
 
 		// one archetype and palette position per body for the whole system ( no two bodies share a look )
 		const [ planPlanets, planForks ] = planSystem( planets, forks );
-		planets.forEach( ( repo, i ) => this._addBody( 'planet', repo, bodyParams( repo, i, 'planet', planets.length, planPlanets[ i ] ) ) );
-		forks.forEach( ( repo, i ) => this._addBody( 'fork', repo, bodyParams( repo, i, 'fork', forks.length, planForks[ i ] ) ) );
+		const center = centerOf( login, isHome ? this.galaxy.accounts.get( login ) || this.home.account : sys.account, isHome ? null : sys.planets );
+		const L = this.layout = orbitLayout( login, planets.length, forks.length, center );
+		planets.forEach( ( repo, i ) => this._addBody( 'planet', repo, bodyParams( repo, i, 'planet', planets.length, planPlanets[ i ], L.planets[ i ] ) ) );
+		forks.forEach( ( repo, i ) => this._addBody( 'fork', repo, bodyParams( repo, i, 'fork', forks.length, planForks[ i ], L.forks[ i ] ) ) );
 
 		const logins = sys ? [ ...new Set( sys.wormholes ) ].filter( ( l ) => l !== login ).slice( 0, MAX_WORMHOLES ) : [];
 		logins.forEach( ( name, i ) => this._addWormhole( name, i, logins.length, sys.communities ) );
 		this._moonStart = this.bodies.length;
 
-		setSpin( isHome ? HOME_SPIN : 0.3 + 0.65 * ( ( fnv1a( login ) >>> 8 ) / 16777216 ) );
-		this._rebuildLights();
+		this._setCenter( center );
+		this.setSpin( isHome ? HOME_SPIN : this.center.kind === 'star' ? STAR_SPIN : 0.3 + 0.65 * ( ( fnv1a( login ) >>> 8 ) / 16777216 ) );
 		this._placeAll();
 		return true;
 
@@ -159,6 +175,7 @@ export class World {
 
 		const P = prologueParams();
 		this.login = P.login;
+		this.layout = null;
 		this.focused = - 1;
 		this.bodies = [];
 		this.prologue = P;
@@ -185,12 +202,37 @@ export class World {
 		}
 
 		this._moonStart = this.bodies.length; // focus( -1 ) keeps the scene's own moons
-		setSpin( HOME_SPIN );
+		this._setCenter( centerOf( HOME, null, null ) );
+		this.setSpin( HOME_SPIN );
 		this.starfield.setSeed( this._homeSeed );
-		this._rebuildLights();
 		this._lightBoost = ( Math.hypot( ...g.position ) / LIGHT_REF_R ) ** 2;
 		this._placeAll();
 		return true;
+
+	}
+
+	// the centre body of the system being built: the tracer's mode, the disk's size and brightness, the flight's surface
+	_setCenter( c ) {
+
+		const star = c.kind === 'star';
+		c.color = star ? blackbodyRGB( c.temp ) : null;
+		this.center = c;
+		const P = this.trace.params;
+		P.set( 'starMode', star ? 1 : 0 );
+		P.set( 'star', [ star ? c.radius : 0, star ? c.lum : 0, star ? c.temp : 0, star ? c.bright : 0 ] );
+		P.set( 'diskBrightness', star ? 0 : HOME_DISK_BRIGHTNESS * Math.pow( c.lum, 0.6 ) );
+		// the flight and the orbit game end a path at the star's surface ( kerrCPU's parameter sets carry it, setSpinCPU keeps it )
+		K.cpuParams.rSurface = star ? c.radius : 0;
+		K.shipParams.rSurface = K.cpuParams.rSurface;
+		setCenterLight( star ? { temp: c.temp, scale: c.lum, flat: false } : { temp: 0, scale: c.lum, flat: true } );
+
+	}
+
+	// a spin for the current system: a hole keeps its disk size, then the lights follow ( the disk's ISCO moves )
+	setSpin( a ) {
+
+		setSpin( a, this.center.kind === 'hole' ? this.center.diskOut : 22 );
+		this._rebuildLights();
 
 	}
 
@@ -221,8 +263,9 @@ export class World {
 
 		const account = this.galaxy.accounts.get( login );
 		const seed = fnv1a( login );
-		// a ring at r = 90 .. 110, alternately tilted either way so the ring is not a plane
-		const r = WORMHOLE_RING[ 0 ] + ( WORMHOLE_RING[ 1 ] - WORMHOLE_RING[ 0 ] ) * ( i % 2 ? 1 : 0.2 );
+		// a ring beyond the outermost orbit ( orbitLayout ), alternately tilted either way so the ring is not a plane
+		const [ w0, w1 ] = this.layout.wormholes;
+		const r = w0 + ( w1 - w0 ) * ( i % 2 ? 1 : 0.2 );
 		const phase = TAU * i / n + 0.4;
 		const tilt = ( i % 2 ? - 0.3 : 0.3 ) * ( 0.6 + 0.4 * fract( seed / 977 ) );
 		const known = account && account.c != null ? account.c : communities && communities[ login ] != null ? communities[ login ] : null;
@@ -313,6 +356,25 @@ export class World {
 	_rebuildLights() {
 
 		const par = K.cpuParams;
+		const c = this.center;
+		if ( c && c.kind === 'star' ) {
+
+			// Fibonacci points on a sphere at half the star's radius: from any planet they span the star's disc, so the terminator
+			// softens as a real star's does, and they shine with the star's colour
+			const lights = [];
+			const rgb = c.color;
+			for ( let i = 0; i < LIGHT_COUNT; i ++ ) {
+
+				const y = 1 - 2 * ( i + 0.5 ) / LIGHT_COUNT, rr = Math.sqrt( 1 - y * y ), ph = GOLDEN * i;
+				lights.push( { pos: [ 0.5 * c.radius * rr * Math.cos( ph ), 0.5 * c.radius * y, 0.5 * c.radius * rr * Math.sin( ph ) ], rgb, scale: LIGHT_TOTAL * c.lum / LIGHT_COUNT } );
+
+			}
+
+			this._lights = lights;
+			return;
+
+		}
+
 		const r0 = 1.15 * par.rIsco, r1 = 10;
 		const lights = [];
 		let sum = 0;
@@ -325,7 +387,8 @@ export class World {
 
 		}
 
-		for ( const l of lights ) l.scale = LIGHT_TOTAL * l.w / sum;
+		const lum = c ? c.lum : 1;
+		for ( const l of lights ) l.scale = LIGHT_TOTAL * lum * l.w / sum;
 		this._lights = lights;
 
 	}
@@ -335,9 +398,14 @@ export class World {
 		const k = this._lightBoost;
 		this._lights.forEach( ( l, i ) => {
 
-			const phi = l.phi + l.omega * t;
 			const s = l.scale * k;
-			this._lightPos.set( [ l.r * Math.cos( phi ), 0, - l.r * Math.sin( phi ), 1 ], i * 4 );
+			if ( l.pos ) this._lightPos.set( [ ...l.pos, 1 ], i * 4 );
+			else {
+
+				const phi = l.phi + l.omega * t;
+				this._lightPos.set( [ l.r * Math.cos( phi ), 0, - l.r * Math.sin( phi ), 1 ], i * 4 );
+
+			}
 			this._lightCol.set( [ l.rgb[ 0 ] * s, l.rgb[ 1 ] * s, l.rgb[ 2 ] * s, 1 ], i * 4 );
 
 		} );
@@ -379,13 +447,15 @@ export class World {
 
 		// the tracer's radial bins: body i sets bit i of the masks of every bin its shell touches
 		const bins = this._bins.fill( 0 );
-		const inv = BODY_BINS / Math.max( hi - lo, 1e-3 );
+		// even in log r ( Trace.js trBodies ): the orbits grow geometrically, so each bin holds a few of them
+		const l0 = Math.max( lo, 1 ), inv = BODY_BINS / Math.max( Math.log( Math.max( hi, l0 * 1.001 ) / l0 ), 1e-3 );
+		const bin = ( r ) => Math.floor( Math.log( Math.max( r, l0 ) / l0 ) * inv );
 		this.bodies.forEach( ( b, i ) => {
 
 			const d = b.position.length();
 			const reach = b.reach ?? b.radius;
-			const first = Math.max( Math.floor( ( d - reach - BOUND_MARGIN - lo ) * inv ), 0 );
-			const last = Math.min( Math.floor( ( d + reach + BOUND_MARGIN - lo ) * inv ), BODY_BINS - 1 );
+			const first = Math.max( bin( ( d - reach - BOUND_MARGIN ) * 0.999 ), 0 ); // ( a little slack: f32 logs on the GPU )
+			const last = Math.min( bin( ( d + reach + BOUND_MARGIN ) * 1.001 ), BODY_BINS - 1 );
 			for ( let k = first; k <= last; k ++ ) bins[ k * 2 + ( i >> 5 ) ] |= 1 << ( i & 31 );
 
 		} );

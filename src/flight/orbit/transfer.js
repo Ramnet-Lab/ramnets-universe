@@ -14,7 +14,7 @@
 // Times: proper time tau ( the ship's ), world time ( App.timeM, the planets' clock ) = timeM0 + tOut( s ) - tOut( s0 ).
 
 import * as K from '../../physics/kerrCPU.js';
-import { clone, finite, coastStep, coastH, coastTo, tOut, observe, burn, sp, op, CROSS_R, norm, len, sub, dot, cross } from './sim.js';
+import { clone, finite, coastStep, coastH, coastTo, tOut, observe, burn, sp, op, CROSS_R, failRadius, norm, len, sub, dot, cross } from './sim.js';
 import { trajectory } from './predict.js';
 import { bodyPositionAt, aimPositionAt, aimVelocityAt } from './bodies.js';
 import { relativeSpeed } from './sim.js';
@@ -22,7 +22,7 @@ import { relativeSpeed } from './sim.js';
 export const LEAD = 40; // M of proper time before the departure burn ( 4 s ): time to turn the craft
 const MISS = 0.15; // M: a shot this close to the body has converged
 const TOF_MUL = [ 0.55, 0.7, 0.85, 1, 1.15 ];
-const TIME_COST = 2e-5; // c of delta-v one M of waiting and flying is worth: 0.02 c per 1000 M ( 100 s )
+const TIME_COST = 0.02; // c of delta-v that waiting and flying for one Hohmann time of this transfer is worth ( at home, near 0.02 c per 1000 M )
 const REFINE = 4; // candidates shot with the integrator
 
 // ---------------------------------------------------------------------------------- Lambert ( Newtonian, mu = 1 )
@@ -70,7 +70,7 @@ export function lambert( r1v, r2v, T, h ) {
 function coastToOut( s, tGoal ) {
 
 	let t = tOut( s ), rate = K.shipTimeRate( s.P, s.p, s.pt, sp ), n = 0;
-	const rFail = CROSS_R * op.rHorizon;
+	const rFail = failRadius();
 	while ( t < tGoal - 1e-4 && n ++ < 20000 ) {
 
 		const h = Math.min( coastH( s.P ), Math.max( 1e-3, ( tGoal - t ) / Math.max( rate, 1e-3 ) ) );
@@ -165,6 +165,7 @@ export function solveTransfer( args ) {
 	const ctx = { target, timeM0, t0, spin };
 	const path = trajectory( state, { revs: 1.5, keep: true, maxSteps: 900 } );
 	const rT = target.moon ? len( bodyPositionAt( target, timeM0, spin ) ) : target.orbitRadius;
+	const tCost = TIME_COST / ( Math.PI * Math.pow( 0.5 * ( len( observe( state ).pos ) + rT ), 1.5 ) ); // per M
 	const cands = [];
 	const step = Math.max( 1, Math.floor( path.n / 36 ) );
 	for ( let i = 0; i < path.n; i += step ) {
@@ -185,7 +186,7 @@ export function solveTransfer( args ) {
 			const dv1 = len( sub( L.v1, ob.vel ) );
 			const dv2 = len( sub( aimVelocityAt( target, depW + T, spin ), L.v2 ) );
 			if ( dv1 > 0.45 ) continue;
-			cands.push( { sd, depW, T, guess: sub( L.v1, ob.vel ), est: dv1 + dv2 + TIME_COST * ( depW - timeM0 + T ) } );
+			cands.push( { sd, depW, T, guess: sub( L.v1, ob.vel ), est: dv1 + dv2 + tCost * ( depW - timeM0 + T ) } );
 
 		}
 
@@ -197,7 +198,7 @@ export function solveTransfer( args ) {
 
 		const n = newton( c.sd, c.guess, ctx, c.depW + c.T );
 		if ( ! n ) continue;
-		const cost = n.dv1 + n.dv2 + TIME_COST * ( n.arrW - timeM0 );
+		const cost = n.dv1 + n.dv2 + tCost * ( n.arrW - timeM0 );
 		if ( ! best || cost < best.cost ) best = { depTau: c.sd.tau, depW: c.depW, dv: n.x, dv1: n.dv1, dv2: n.dv2, arrTau: n.arrTau, arrW: n.arrW, tof: c.T, miss: n.miss, cost, est: c.est };
 
 	}

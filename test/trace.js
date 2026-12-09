@@ -269,6 +269,80 @@ async function checkWorld( blackbody ) {
 
 }
 
+// A star system ( World centre 'star' ): the star kernel. The star fills the centre of the view, no NaN anywhere, the planets are
+// lit from the star, a bigger following gives a bigger disc, more deployments a brighter one, and the frame costs no more than
+// the hole's. The home system keeps its hole.
+async function checkStar( blackbody ) {
+
+	const { home, galaxy } = await loadWorldData();
+	const starfield = new Starfield( { seed: 1, size: 1024, base: '/sky/' } );
+	await starfield.bake();
+	const W = 640, H = 360;
+	const rig = makeRig( starfield, W, H, blackbody );
+	const world = new World( { trace: rig.trace, starfield, home, galaxy } );
+	check( 'home keeps its hole', world.center.kind === 'hole' && rig.trace.params.get( 'starMode' ) === 0, world.center.kind );
+	const stars = [ ...galaxy.accounts.values() ].filter( ( a ) => a.login !== 'Ramnet-Lab' && galaxy.system( a.login ) && galaxy.system( a.login ).planets.length >= 3 );
+	stars.sort( ( a, b ) => ( b.fw || 0 ) - ( a.fw || 0 ) );
+	const big = stars.find( ( a ) => { world.setSystem( a.login ); return world.center.kind === 'star'; } );
+	const small = [ ...stars ].reverse().find( ( a ) => { world.setSystem( a.login ); return world.center.kind === 'star'; } );
+	const view = async ( login, dp ) => {
+
+		galaxy.accounts.get( login ).dp = dp;
+		world.setSystem( login );
+		await GPU.pipelinesReady();
+		const px = await shoot( rig, [ 0, 6, 38 ], [ 0, 0, 0 ], 60, () => world.update( 1 / 60, 50 ) );
+		// the star's disc: bright pixels on the centre row
+		const y = Math.round( H / 2 - ( 6 / 38 ) * 0 );
+		let run = 0, peak = 0;
+		for ( let x = 0; x < W; x ++ ) { const l = lum( px, y * W + x ); if ( l > 3 ) run ++; peak = Math.max( peak, l ); }
+		return { px, run, peak, R: world.center.radius, lum: world.center.lum };
+
+	};
+
+	const A = await view( big.login, 40 );
+	const B = await view( small.login, 0 );
+	check( 'star system renders', nonFinite( A.px ) === 0 && nonFinite( B.px ) === 0 && rig.trace.params.get( 'starMode' ) === 1, `${ big.login } R ${ fmt( A.R, 3 ) } lum ${ fmt( A.lum, 3 ) }, ${ small.login } R ${ fmt( B.R, 3 ) } lum ${ fmt( B.lum, 3 ) }` );
+	check( 'more followers, bigger star; more deployments, brighter', A.run > B.run && A.peak > B.peak, `disc width ${ A.run } vs ${ B.run } px, peak ${ fmt( A.peak, 4 ) } vs ${ fmt( B.peak, 4 ) } linear` );
+
+	// a planet seen from beside it, the star behind the camera: its sunlit face is lit
+	world.setSystem( big.login );
+	world.update( 1 / 60, 50 );
+	const pl = world.bodies.find( ( b ) => b.kind === 'planet' );
+	const toStar = pl.position.clone().negate().normalize();
+	const cam = pl.position.clone().addScaledVector( toStar, 6 * pl.radius );
+	const pp = await shoot( rig, cam.toArray(), pl.position.toArray(), 40, () => world.update( 0, 50 ) );
+	check( 'planet lit by the star', lum( pp, ( H >> 1 ) * W + ( W >> 1 ) ) > 0.02 && nonFinite( pp ) === 0, `centre ${ fmt( lum( pp, ( H >> 1 ) * W + ( W >> 1 ) ), 4 ) } linear` );
+
+	// cost: the star kernel against the hole's, same size and view
+	const time = async ( login ) => {
+
+		world.setSystem( login );
+		await GPU.pipelinesReady();
+		point( rig, [ 0, 6, 38 ], [ 0, 0, 0 ], 60 );
+		const t = [];
+		for ( let i = 0; i < 20; i ++ ) {
+
+			const t0 = performance.now();
+			GPU.beginFrame();
+			world.update( 1 / 60, 60 + i );
+			rig.trace.render( W, H );
+			GPU.submit();
+			await GPU.queue.onSubmittedWorkDone();
+			t.push( performance.now() - t0 );
+
+		}
+
+		t.sort( ( a, b ) => a - b );
+		return t[ 10 ];
+
+	};
+
+	const tHole = await time( 'Ramnet-Lab' ), tStar = await time( big.login );
+	check( 'star frame no slower than the hole', tStar <= tHole * 1.1 + 0.5, `star ${ tStar.toFixed( 2 ) } ms, hole ${ tHole.toFixed( 2 ) } ms ( ${ W } x ${ H } )` );
+	world.setSystem( 'Ramnet-Lab' );
+
+}
+
 try {
 
 	await GPU.init( { canvas: document.createElement( 'canvas' ) } );
@@ -277,6 +351,7 @@ try {
 	await checkDisk( blackbody );
 	await checkAberration( blackbody );
 	await checkWorld( blackbody );
+	await checkStar( blackbody );
 	window.__result = { checks };
 
 } catch ( e ) {

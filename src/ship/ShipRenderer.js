@@ -20,14 +20,25 @@ const DISK_I_MAX = 60;
 // Light of the accretion disk on the craft: the key light is the direction toward the hole, tilted a
 // quarter of the way toward the disk plane, warm white (blackbody 5500 K) with 1 / max( d^2, 4 )
 // falloff; starlight is the only other term (see installSpaceLighting for the fill).
+// The system's centre ( World._setCenter ): a hole's disk ( flat: the key light leans toward the disk plane ) or a star
+// ( temp: its colour ). scale: its light relative to the home disk.
+const _center = { temp: 0, scale: 1, flat: true, rgb: blackbodyRGB( DISK_K_TEMP ) };
+
+export function setCenterLight( { temp = 0, scale = 1, flat = true } = {} ) {
+
+	_center.temp = temp; _center.scale = scale; _center.flat = flat;
+	_center.rgb = blackbodyRGB( temp > 0 ? temp : DISK_K_TEMP );
+
+}
+
 export function applyDiskLight( position, out = {} ) {
 
 	const d2 = position.lengthSq();
-	const I = Math.min( DISK_K / Math.max( d2, 4 ), DISK_I_MAX );
+	const I = Math.min( DISK_K * _center.scale / Math.max( d2, 4 ), DISK_I_MAX );
 	const dir = new Vector3().copy( position ).negate().normalize();
-	dir.y *= 0.75;
+	if ( _center.flat ) dir.y *= 0.75;
 	dir.normalize();
-	const bb = blackbodyRGB( DISK_K_TEMP );
+	const bb = _center.rgb;
 	G.sunDir.value.copy( dir );
 	G.sunColor.value.setRGB( bb[ 0 ] * I, bb[ 1 ] * I, bb[ 2 ] * I );
 	G.skyIrradiance.value.setRGB( 0.0017, 0.002, 0.0026 );
