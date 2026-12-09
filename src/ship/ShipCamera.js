@@ -55,7 +55,8 @@ export class ShipCamera {
 
 			// 80 degrees vertical; portrait screens get cockpitView's wider or phone-tight fov ( the Cockpit adds its pitch )
 			// the near plane follows the cockpit's zoom: a screen read up close sits nearer than the seat's 12 cm near plane
-			const fov = cockpitView( cam.aspect ).fov;
+			// a zoomed screen narrows it ( Cockpit.fov )
+			const fov = this.cockpit && this.cockpit.active ? this.cockpit.fov() : cockpitView( cam.aspect ).fov;
 			const near = ( this.cockpit ? this.cockpit.nearM : COCKPIT_NEAR_M ) * SHIP_SCALE;
 			if ( Math.abs( cam.fov - fov ) > 1e-3 || cam.near !== near ) { cam.fov = fov; cam.near = near; cam.updateProjectionMatrix(); }
 
