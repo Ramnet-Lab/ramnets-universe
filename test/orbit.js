@@ -170,6 +170,7 @@ async function appCase() {
 	key( 'KeyT' );
 	const planned = await until( () => o.autopilot.active && o.autopilot.phase !== 'plan' && o.command, 15000 );
 	check( 'app: T starts the autopilot transfer', !! planned, `${ o.autopilot.phase } ${ o.autopilot.text }` );
+	await until( () => app.cockpit.screens.flight.f.status === 'AUTOPILOT' || app.cockpit.screens.flight.f.orbitLine, 1000 ); // the feed refreshes at 15 Hz
 	check( 'app: the FLIGHT screen shows the autopilot', app.cockpit.screens.flight.f.status === 'AUTOPILOT' || !! app.cockpit.screens.flight.f.orbitLine, app.cockpit.screens.flight.f.orbitLine );
 	key( 'KeyW', 100 );
 	await wait( 400 );
@@ -240,6 +241,64 @@ async function appCase() {
 	await click( 'nav', P[ pi * 2 ] * 4 / nav.width, P[ pi * 2 + 1 ] * 4 / nav.height );
 	check( 'app: a click on the predicted path places a node there', !! o.node && o.node.tau > app.flight.s.tau + 20, o.node ? `${ ( o.node.tau - app.flight.s.tau ).toFixed( 0 ) } M ahead` : 'none' );
 	o.node = null;
+
+	// the NAV plot's zoom: the wheel ( or a trackpad's two-finger scroll, a pinch ) over the NAV screen changes its scale, within its
+	// limits; elsewhere it does not; markers and the path still pick at another scale; FIT frames the predicted path
+	const wheelAt = ( name, u, v, deltaY, extra = {} ) => {
+
+		const [ x, y ] = toXY( name, u, v ), r = cv.getBoundingClientRect();
+		const e = new W.WheelEvent( 'wheel', { clientX: r.left + x, clientY: r.top + y, deltaY, deltaMode: 0, bubbles: true, cancelable: true, ...extra } );
+		cv.dispatchEvent( e );
+		return e.defaultPrevented;
+
+	};
+	const s0 = nav.rOutT;
+	const taken = wheelAt( 'nav', 0.5, 0.5, 200 );
+	check( 'nav zoom: the wheel over NAV zooms out, and is taken ( no page scroll )', nav.rOutT > s0 * 1.2 && taken, `${ s0 } -> ${ nav.rOutT.toFixed( 1 ) } M, prevented ${ taken }` );
+	const s1 = nav.rOutT;
+	wheelAt( 'nav', 0.5, 0.5, 3, { deltaMode: 1 } ); // a Firefox mouse wheel: lines
+	check( 'nav zoom: a wheel in lines zooms as in px', nav.rOutT > s1 * 1.05, `${ s1.toFixed( 1 ) } -> ${ nav.rOutT.toFixed( 1 ) }` );
+	const s2 = nav.rOutT;
+	wheelAt( 'nav', 0.5, 0.5, - 10, { ctrlKey: true } ); // a pinch apart
+	check( 'nav zoom: a trackpad pinch zooms in', nav.rOutT < s2, `${ s2.toFixed( 1 ) } -> ${ nav.rOutT.toFixed( 1 ) }` );
+	for ( let i = 0; i < 80; i ++ ) wheelAt( 'nav', 0.5, 0.5, 400 );
+	const hi = nav.rOutT;
+	for ( let i = 0; i < 120; i ++ ) wheelAt( 'nav', 0.5, 0.5, - 400 );
+	const lo = nav.rOutT;
+	check( 'nav zoom: stays within its limits', hi <= 20000 && hi > 5000 && lo >= 6 && lo < 7, `${ lo } .. ${ hi } M` );
+	nav.setScale( 40 );
+	const ft = ck.screens.flight.throttleUV( 0.5 );
+	const s3 = nav.rOutT;
+	wheelAt( 'flight', ft.u, 0.6, 300 );
+	check( 'nav zoom: the wheel over another screen leaves the NAV scale', nav.rOutT === s3, `${ s3 } -> ${ nav.rOutT }` );
+	nav.setScale( 400 );
+	await until( () => nav.rOut === 400, 3000 );
+	await wait( 200 );
+	const mk = nav.bodies.find( ( b ) => b.name && b.r > 10 ), muv = mk && nav.markerUV( mk.name );
+	const picked = muv && nav.bodyAt( muv.u, muv.v, {} );
+	check( 'nav zoom: markers still pick at 400 M', !! picked && picked.name === mk.name, mk ? `${ mk.name } -> ${ picked && picked.name }` : 'no marker' );
+	o.node = null;
+	{
+
+		const P = nav._path, n2 = P.length / 2, sel = nav.selected;
+		let pi = - 1;
+		for ( let i = Math.floor( n2 / 3 ); i < n2 && pi < 0; i ++ ) { const h = nav.hit( P[ i * 2 ] * 4 / nav.width, P[ i * 2 + 1 ] * 4 / nav.height, { zoomed: true } ); if ( h && h.op === 'nodeAt' ) pi = i; }
+		nav.setSelected( sel );
+		if ( pi >= 0 ) await click( 'nav', P[ pi * 2 ] * 4 / nav.width, P[ pi * 2 + 1 ] * 4 / nav.height );
+		check( 'nav zoom: a click on the path at 400 M places a node', !! o.node, `sample ${ pi }` );
+		o.node = null;
+
+	}
+
+	nav.setScale( 8000, true );
+	await wait( 200 );
+	await click( 'nav', ( 228 + 12.5 ) * 4 / nav.width, ( 48 + 4 ) * 4 / nav.height ); // FIT
+	await until( () => nav.rOut === nav.rOutT, 4000 );
+	let maxR = 0;
+	const pth = o.view.path;
+	for ( let i = 0; i < pth.length; i += 3 ) maxR = Math.max( maxR, Math.hypot( pth[ i ], pth[ i + 2 ] ) );
+	check( 'nav zoom: FIT frames the predicted path and the target', nav.rOut >= maxR && nav.rOut < maxR * 1.6 && ( ! o.view.target || nav.rOut >= Math.hypot( o.view.target.pos[ 0 ], o.view.target.pos[ 2 ] ) ), `path out to ${ maxR.toFixed( 1 ) } M, scale ${ nav.rOut.toFixed( 1 ) } M` );
+	nav.setScale( 40, true );
 
 	// the throttle: W / S thrust at the set level ( 10 % to start ), [ / ] step it, Caps Lock a tenth, Shift full; a click on the FLIGHT
 	// screen's bar sets it; the NAV prediction follows the burn. Reverse thrust ( S ) measures it: prograde would meet the cruise cap

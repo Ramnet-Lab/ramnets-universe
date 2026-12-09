@@ -1590,7 +1590,9 @@ export class App {
 		canvas.addEventListener( 'wheel', ( e ) => {
 
 			const c = ck();
-			if ( c && c.wheel( e.clientX, e.clientY, e.deltaY, window.innerWidth, window.innerHeight ) ) e.preventDefault();
+			// px: lines ( a Firefox mouse wheel ) and pages turned to css px, so the NAV zoom feels the same on a wheel and a trackpad
+			const px = e.deltaY * ( e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1 );
+			if ( c && c.wheel( e.clientX, e.clientY, e.deltaY, window.innerWidth, window.innerHeight, { px, pinch: e.ctrlKey } ) ) e.preventDefault();
 
 		}, { passive: false } );
 		window.addEventListener( 'keydown', ( e ) => {
