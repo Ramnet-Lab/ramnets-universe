@@ -20,6 +20,8 @@ import { AutoSteer } from './flight/orbit/steer.js';
 import { setTideUniforms } from './ship/ShipMaterials.js';
 import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { MarsVoice } from './audio/MarsVoice.js';
+import { MarsChat } from './mars/MarsChat.js';
+import { ChatBox } from './mars/ChatBox.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { HoloTable } from './cockpit/HoloTable.js';
@@ -433,6 +435,7 @@ export class App {
 		const a = this.audio, ctx = a && a.ctx;
 		if ( on ) {
 
+			if ( this.marsChat ) this.marsChat.interrupt(); // the host paused: Mars stops mid-word
 			this.engine.stop();
 			this._musicWas = !! ( a && ( a.musicPlaying || a.musicWanted ) ); // a SoundCloud widget still loading counts: it would start behind the pause
 			if ( this._musicWas ) a.pauseMusic();
@@ -666,10 +669,52 @@ export class App {
 		// his lines stay text
 		this.cockpit.screens.mars.onSay = ( text ) => { if ( this.mode === 'cockpit' && ( ! EMBED || this.marsVoice.state !== 'idle' ) ) this.marsVoice.say( text ); };
 		this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
+		this._installMarsChat();
 		this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login );
 		this._galaxyScreen();
 		this.galaxy.onChange( () => this._galaxyScreen() );
 		return this.cockpit;
+
+	}
+
+	// talking with Mars ( src/mars ): the text box and captions, M to open ( tap ) or push-to-talk ( hold ), the TALK button on his
+	// screen. Nothing is fetched here: the models load on the first question. Only in the cockpit, never during the opening or a pause
+	_installMarsChat() {
+
+		const box = new ChatBox( this.ui.el || document.body, {
+			onSend: ( t ) => this.marsChat.send( t ),
+			onPtt: ( on ) => this.marsChat.ptt( on ),
+			onOpen: () => { this.input.keys.clear(); if ( document.pointerLockElement ) document.exitPointerLock(); },
+			onClose: () => { if ( this.cockpit ) this.cockpit.screens.mars.setTalking( false ); },
+		} );
+		const chat = this.marsChat = new MarsChat( this, box, {
+			home: HOME, screen: this.cockpit.screens.mars, voice: this.marsVoice,
+			canTalk: () => this.mode === 'cockpit' && ! this._prologue && ! this.paused,
+			isMuted: () => ! this.audio || this.audio.muted,
+			onAction: ( a ) => this._marsAction( a ),
+			variant: new URLSearchParams( location.search ).get( 'marsllm' ) || undefined, // ?marsllm=smol-wasm forces the CPU ( src/mars/models.js ), for testing
+		} );
+		const typing = ( e ) => { const t = e.target; return t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ); };
+		window.addEventListener( 'keydown', ( e ) => { if ( e.code === 'KeyM' && ! typing( e ) && ! e.ctrlKey && ! e.metaKey && ! e.altKey ) chat.key( true, e.repeat ); } );
+		window.addEventListener( 'keyup', ( e ) => { if ( e.code === 'KeyM' ) chat.key( false ); } );
+
+	}
+
+	// what Mars may do when asked ( src/mars/actions.js ): false when it cannot be done now
+	_marsAction( a ) {
+
+		const o = this.orbit, ap = o && o.autopilot;
+		switch ( a.type ) {
+
+			case 'select': this.selectByName( a.name ); return this.selected >= 0 || this._cardName === a.name;
+			case 'course': this.selectByName( a.name ); this.setCourse( a.name, true ); return this.course === a.name;
+			case 'deselect': this.selectByName( null ); return true;
+			case 'transfer': if ( ! o || ! o.active || ! o.target ) return false; if ( ! ( ap.active && ap.kind === 'transfer' ) ) o.action( { op: 'transfer' } ); return true;
+			case 'stop': if ( ! ap || ! ap.active ) return false; ap.cancel( 'cancelled' ); return true;
+			case 'hud': this.setHolo( a.on === null ? ! this.holoOn : a.on ); return true;
+			default: return false;
+
+		}
 
 	}
 
@@ -729,6 +774,7 @@ export class App {
 			case 'chart': this.ui.openChart(); break;
 			case 'orbit': this.orbit.action( a ); break;
 			case 'throttle': this.setThrottle( a.level ); break;
+			case 'marsTalk': if ( this.marsChat ) this.marsChat.open(); break;
 
 		}
 
@@ -1858,6 +1904,7 @@ export class App {
 		if ( mode !== 'chase' && document.pointerLockElement ) document.exitPointerLock(); // only the chase view steers by a locked mouse: the cockpit drags to look
 		if ( mode === 'cockpit' ) { this._ensureCockpit(); this._startFeed(); if ( ! EMBED ) this.marsVoice.enter(); }
 		if ( this.cockpit ) this.cockpit.setActive( mode === 'cockpit' );
+		if ( this.marsChat && mode !== 'cockpit' ) this.marsChat.close();
 		this.input.consumeLook();
 		if ( this.ui ) this.ui.setView( mode );
 		if ( this.ui ) this.ui.setWalking( !! this.cockpit && this.cockpit.walking );

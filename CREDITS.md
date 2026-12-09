@@ -23,3 +23,8 @@ Changes: converted to 160 kbps MP3 and tags reduced to title and artist; no edit
 ## Voice (Mars speaks in the cockpit, run in the browser)
 - Kokoro-82M text to speech model, Apache License 2.0: https://huggingface.co/hexgrad/Kokoro-82M (ONNX weights from onnx-community/Kokoro-82M-v1.0-ONNX, fetched on first use, not bundled)
 - kokoro-js, Apache License 2.0: https://github.com/hexgrad/kokoro
+
+## Conversation (talking with Mars, run in the browser, fetched from the Hugging Face hub on first use, not bundled)
+- SmolLM2-360M-Instruct (Hugging Face TB), Apache License 2.0: https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct (its ONNX q4 weights, run with WebGPU, or on the CPU where WebGPU is missing)
+- Whisper base.en (OpenAI), MIT License: https://huggingface.co/openai/whisper-base.en (ONNX q8 weights from onnx-community/whisper-base.en, speech to text for push-to-talk)
+- Transformers.js (@huggingface/transformers), Apache License 2.0: https://github.com/huggingface/transformers.js

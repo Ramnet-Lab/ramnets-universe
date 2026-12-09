@@ -275,3 +275,22 @@
 @media (prefers-reduced-motion: reduce) {
 	.ru-ui .layer { transition: none; }
 }
+
+/* talking with Mars ( src/mars/ChatBox.js ): captions above a slim text bar at the bottom centre */
+.ru-ui .marschat { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); width: min(620px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: stretch; gap: 8px; z-index: 6; pointer-events: none; }
+.ru-ui .marschat .mc-cap { display: flex; flex-direction: column; gap: 4px; opacity: 0; transition: opacity .6s; text-align: center; }
+.ru-ui .marschat.caps .mc-cap { opacity: 1; }
+.ru-ui .marschat .mc-cap p { align-self: center; max-width: 100%; padding: 5px 12px; border-radius: var(--r); background: rgba(6, 8, 9, .78); font: 400 15px/1.35 var(--body); color: var(--ink); text-shadow: 0 1px 2px #000; }
+.ru-ui .marschat .mc-you { color: #f0c070; }
+.ru-ui .marschat .mc-mars { color: #c6f2d2; }
+.ru-ui .marschat .mc-bar { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 14px; border: 1px solid rgba(79, 196, 106, .45); border-radius: 999px; background: var(--panel); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.ru-ui .marschat .mc-who { font: 400 11px/1 var(--num); letter-spacing: .12em; color: #4fc46a; }
+.ru-ui .marschat .mc-in { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: none; font: 400 15px/1 var(--body); color: var(--ink); }
+.ru-ui .marschat .mc-in::placeholder { color: var(--ink3); }
+.ru-ui .marschat button { display: flex; align-items: center; justify-content: center; height: 28px; padding: 0 10px; border: 1px solid var(--hair); border-radius: 999px; font: 400 12px/1 var(--body); color: var(--ink2); }
+.ru-ui .marschat button:hover { color: var(--ink); border-color: var(--ink4); }
+.ru-ui .marschat .mc-mic { width: 34px; padding: 0; touch-action: none; }
+.ru-ui .marschat .mc-mic svg { width: 16px; height: 16px; fill: currentColor; }
+.ru-ui .marschat .mc-mic[data-state="rec"] { color: #fff; background: #b8322a; border-color: #ff5a4d; }
+.ru-ui .marschat .mc-status { position: absolute; left: 16px; top: -18px; font: 400 10px/1 var(--num); letter-spacing: .08em; color: #4fc46a; text-transform: uppercase; white-space: nowrap; }
+@media (max-width: 720px) { .ru-ui .marschat { bottom: 130px; } }
