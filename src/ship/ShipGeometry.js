@@ -293,6 +293,15 @@ export const CABIN_LIGHTS = [
 ];
 
 const box = (x0,z0,x1,z1) => ({min:[x0-SEAT.x,CAB.floor-SEAT.y,z0-SEAT.z],max:[x1-SEAT.x,CAB.floor-SEAT.y+0.02,z1-SEAT.z]});
+// Mars' rack and cradle footprint in hull metres: slab faces, cradle back and posts, grown by the body radius.
+const marsBox = () => {
+ const xs=[], zs=[];
+ for(const u of [-0.5,0.5]) for(const v of [MARS.d/2,-0.165]) {
+  const p=MARS.base.clone().add(SEAT).addScaledVector(MARS.right,u).addScaledVector(MARS.normal,v);
+  xs.push(p.x); zs.push(p.z);
+ }
+ return box(Math.min(...xs)-0.23,Math.min(...zs)-0.23,Math.max(...xs)+0.23,Math.max(...zs)+0.23);
+};
 // Obstacles include body clearance. The pressure-shell footprint follows the facets rather than a bounding box.
 export const CABIN_WALK = {
  eye:1.65, floor:CAB.floor-SEAT.y, ceiling:1.95-SEAT.y,
@@ -303,7 +312,7 @@ export const CABIN_WALK = {
  obstacles:[
   box(-1.04,-5.22,1.03,-3.86), // freestanding helm and its rounded shoulders
   box(-0.65,-3.92,0.65,-2.37), // pilot chair, arms and pedestal
-  box(6.75,-4.6,7.65,-3.1), // Mars robot rack, including its rotated slab corners
+  marsBox(), // Mars, docked at the helm's starboard wing, including his rotated slab corners
   box(-2.4,3.3,-1.35,5.3), // aft lounge bench
   box(1.5,3.3,2.4,5.4), // equipment cabinets
  ],
@@ -483,15 +492,20 @@ export function buildInteriorGeometry() {
  }
  // Floor expansion joints are flush; illuminated aisle lines lead around the central helm.
  for(const sx of [-1,1]) {
-  for(let z=-6.4;z<5;z+=0.85) lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
+  for(let z=-6.4;z<5;z+=0.85) {
+   // The starboard aisle steps outboard around Mars, so its floor lamps stop at his dock.
+   const m=CABIN_WALK.obstacles[2], ex=sx*1.12-SEAT.x, ez=z-SEAT.z;
+   if(ex>m.min[0]&&ex<m.max[0]&&ez+0.105>m.min[2]&&ez-0.105<m.max[2]) continue;
+   lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
+  }
   beam(frame,V3(sx*2.27,-0.81,0),V3(sx*2.27,-0.81,5.4),0.035);
  }
- // Mars service cradle, aligned to the same basis as the animated slabs and clickable display.
+ // Mars docking cradle beside the helm, aligned to the same basis as the animated slabs and clickable display.
  const rack=MARS.base.clone().add(SEAT), back=rack.clone().addScaledVector(MARS.normal,-0.13);
  const at=(x,y)=>back.clone().addScaledVector(MARS.right,x).add(V3(0,y,0));
  beam(frame,at(-0.49,0.06),at(0.49,0.06),0.06);
- beam(frame,at(-0.49,2.08),at(0.49,2.08),0.045);
- for(const x of [-0.49,0.49])beam(frame,at(x,0.05),at(x,2.08),0.035);
+ beam(frame,at(-0.49,MARS.h-0.04),at(0.49,MARS.h-0.04),0.045);
+ for(const x of [-0.49,0.49])beam(frame,at(x,0.05),at(x,MARS.h-0.04),0.035);
  // Port lounge: upholstered bench, separated cushions, brass grips and a wall reading light.
  frame.box(V3(-1.97,-0.67,4.3),0.37,0.28,0.9);
  for(let i=0;i<3;i++) {

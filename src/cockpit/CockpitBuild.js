@@ -496,7 +496,7 @@ export function buildMarsCue( b ) {
 
 	const soup = new Soup();
 	const c = MARS.base.clone().addScaledVector( MARS.right, 0.5 * MARS.pitch ).addScaledVector( MARS.normal, MARS.d / 2 + 0.0012 );
-	c.y = MARS.base.y + MARS.h * ( 1 - 0.07 );
+	c.y = MARS.base.y + MARS.h * ( 1 - 0.04 );
 	soup.box( c, MARS.right, UP, MARS.normal, 0.009, 0.009, 0.0012, [ b, 0, 0 ] );
 	return soup.toGeometry();
 

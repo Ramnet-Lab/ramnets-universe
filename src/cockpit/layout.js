@@ -90,13 +90,16 @@ const MOCK_BOX = {
 	galaxy: [ 1033, 590, 116 ],
 };
 
-// Mars: the robot standing in the co-pilot position, turned to face the pilot
+// Mars: the robot docked at the starboard wing of the helm, turned to face the pilot. He stands 1.7 m from the eye,
+// 43 degrees right of the bow, inside the seated view and next to the console. His height is set so the top of the
+// rack stays just under the window sill line as seen from the seat ( test/ship-bridge.mjs checks this ), leaving the
+// whole panoramic band clear. The screen keeps its physical size ( 0.369 m tall ) on the shorter rack.
 export const MARS = {
-	h: 2.05, d: 0.16, slab: 0.21, gap: 0.004, // taller than a standing person
-	base: new Vector3( 7.15, - 1.66, - 0.45 ), // starboard side bay, leaving the forward panorama open
+	h: 1.33, d: 0.16, slab: 0.21, gap: 0.004, // a low docked stance, below the sill line
+	base: new Vector3( 1.15, - 1.66, - 1.25 ), // beside the console's starboard wing, forward of the seat
 	normal: new Vector3(),
 	right: new Vector3(),
-	screenTop: 0.17, screenBottom: 0.35, // fraction of the height, from the top
+	screenTop: 0.08, screenBottom: 0.08 + 0.369 / 1.33, // fraction of the height, from the top
 };
 MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
