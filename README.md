@@ -15,6 +15,7 @@ Live: https://ghzgod.github.io/ramnets-universe/
 | Arrow keys | Steer the ship. Up pushes the nose down and Down pulls it up, like a flight stick; Left and Right turn |
 | Mouse wheel | Scrolls the screen you are pointing at in the cockpit |
 | Click Mars in the cockpit | Click Mars in the cockpit to hear him. The first time loads his voice (about 90 MB, once); lines stay text if it cannot load |
+| M in the cockpit, or TALK on his screen | Tap to type to Mars (Enter sends, Esc closes). Hold M, or hold the microphone button in the box, to speak to him; release to send. See "Talking with Mars" below |
 | 1, 2, 3 | Cockpit, chase and explore views |
 | C | Cycle explore, chase, cockpit |
 | 0 | Return home (when you are in another system) |
@@ -37,6 +38,12 @@ The interface also has a volume slider and a black hole spin slider (0 to 0.998,
 ## The physics in plain words
 
 The black hole is a rotating (Kerr) one, and every pixel is a light ray traced backwards from the camera through the Kerr metric in Kerr-Schild coordinates. Those coordinates stay smooth across the horizon, so rays and the ship can fall straight in without the maths breaking down. The bright accretion disk is lit by its own temperature, peaking at 9000 K, and its colour and brightness are shifted by the motion of the gas (Doppler) and by climbing out of the hole's gravity (gravitational redshift), so the side turning toward you looks brighter and bluer. The hole is set to 100 million solar masses. The ship's own clock and the clock far away run at different rates, and the readouts show both; deep in the well the ship clock runs slow compared with the outside one. For a hole this heavy the horizon crossing is gentle, because the tidal pull across the ship at the horizon is small. Once inside, the pull grows toward the singularity and the hull is stretched along its length. In the simulation that ends about 8 seconds of ship time after the crossing, at which point the ship clock stops and the screen tells you that outside, that moment never arrives. The spin slider changes the horizon radius, the innermost stable orbit and the disk, so you can compare a slowly turning hole with a nearly maximal one.
+
+## Talking with Mars
+
+In the cockpit you can talk with Mars, typed or spoken, and everything runs in your browser: nothing you say leaves the page. Tap M (or press TALK on his screen) to open a text box; hold M, or hold the microphone button, to speak. His answers stream onto his screen and as captions, and he says them out loud with his usual voice (captions only when Sound is off). He answers from what the ship knows right now: the system you are in, its planets (repositories), the selected planet and its project card, speed, distance from the black hole, the orbit's periapsis, apoapsis and eccentricity, the target, the autopilot and the size of the galaxy. Questions about those numbers, and about a planet you name, are answered straight from the live state without the model, so they are exact and instant; the model handles the rest of the conversation, and when the answer is not there he says he does not know. A few plain requests he carries out himself: "select kerr-notes", "fly to dotfiles", "start the transfer", "autopilot off", "turn the HUD off".
+
+Nothing is downloaded on a visit. His voice (about 90 MB) loads with his first spoken reply, as when you click him. The language model loads on the first question the ship's numbers cannot answer, once, and the browser keeps it: SmolLM2-360M-Instruct (about 390 MB), on the GPU through WebGPU, or on the CPU where WebGPU is missing (much slower there). The first push-to-talk also loads Whisper base.en (about 80 MB) for speech to text; the browser asks for the microphone then, and only then. His screen shows "warming up" with a percentage while a model loads. If a model cannot load he says so and stays text only. Add `?marsllm=smol-wasm` to the address to force the CPU.
 
 ## Requirements
 
@@ -66,6 +73,7 @@ Full list in [CREDITS.md](CREDITS.md).
 - Yale Bright Star Catalog, 5th revised edition, public domain: http://tdc-www.harvard.edu/catalogs/bsc5.html
 - Music by Kevin MacLeod (incompetech.com), CC BY 4.0: "Immersed", "Mirage", "Eternal Hope".
 - Fonts, SIL Open Font License 1.1 (`public/fonts/OFL.txt`): Michroma, Barlow, Martian Mono.
+- Mars' voice and conversation models, fetched from the Hugging Face hub on first use and not bundled: Kokoro-82M and SmolLM2-360M-Instruct (Apache 2.0), Whisper base.en (MIT).
 
 ## License
 
