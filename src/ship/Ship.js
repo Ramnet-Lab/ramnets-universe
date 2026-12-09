@@ -3,9 +3,10 @@ import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { dashMaterial, marsMaterial, lampMaterial as cockpitLampMaterial, glassMaterial as cockpitGlassMaterial } from '../cockpit/CockpitMaterials.js';
 import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, EXIT_Z, THROAT_Z, COCKPIT_EYE, HULL_OFFSET } from './ShipGeometry.js';
 import { bakeShipTextures } from './ShipTextures.js';
+import { shipLabelTexture, shipLabelGeometry } from './ShipLabels.js';
 import {
 	hullMaterial, tileMaterial, carbonMaterial, edgeMaterial, cabinMaterial, cabinLightMaterial, glassMaterial, metalMaterial, nozzleMaterial, lampMaterial, plumeMaterial, exhaustMaterial, throatMaterial,
-	installSpaceLighting,
+	installSpaceLighting, shipLabelMaterial,
 } from './ShipMaterials.js';
 
 // World scale: the craft is modelled in metres (18.4 m long) and drawn under a Group scaled by 1/300, so
@@ -62,7 +63,7 @@ export class Ship {
 		const t0 = performance.now();
 		const blackbody = this.blackbody;
 		const tex = this.textures = bakeShipTextures();
-		this.stats.textureBytes = tex.bytes;
+		this.stats.textureBytes = tex.bytes + Math.round( 1024 * 512 * 4 * 4 / 3 ); // shared marking atlas, including mips
 		const geo = this.geometry = buildExteriorGeometry();
 		const mat = this.materials = {
 			hull: hullMaterial( tex ), tiles: tileMaterial( tex ), carbon: carbonMaterial(), edge: edgeMaterial(), glass: glassMaterial(),
@@ -90,6 +91,7 @@ export class Ship {
 		solid( 'edge', geo.edge, mat.edge );
 		solid( 'metal', geo.metal, mat.metal );
 		solid( 'nozzle', geo.nozzle, mat.nozzle );
+		solid( 'markings', shipLabelGeometry( false ), shipLabelMaterial( shipLabelTexture() ) ).castShadow = false;
 		solid( 'lights', geo.lights.port, mat.port );
 		solid( 'lights2', geo.lights.starboard, mat.starboard ).castShadow = false;
 		solid( 'lights3', geo.lights.strobe, mat.strobe ).castShadow = false;
@@ -169,7 +171,7 @@ export class Ship {
 		this.addInterior( 'cockpit_seat', new Mesh( ck.seat, cabinMaterial( 'seat' ) ) );
 		for ( const k of [ 'frame', 'wall', 'lamps' ] ) this.addInterior( 'cabin_' + k, new Mesh( ck.cabin[ k ], cmat[ k ] ) );
 		this.addInterior( 'cabin_lights', new Mesh( ck.cabin.lights, cabinLightMaterial() ) );
-		this.addInterior( 'cabin_glass', new Mesh( ck.cabin.glass, cmat.glass ) ).layers.set( LAYERS.TRANSPARENT );
+		this.addInterior( 'cabin_markings', new Mesh( shipLabelGeometry( true ), shipLabelMaterial( shipLabelTexture(), true ) ) );
 		this.stats.interiorMs = performance.now() - t0;
 
 	}

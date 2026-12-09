@@ -88,8 +88,46 @@ try {
 		}
 
 		await page.screenshot( { path: `${ out }/ck_${ name }_after.png` } );
+		// Architectural views follow real collision-tested routes from the standing spawn.
+		if ( name === 'desktop' ) {
+			await page.evaluate( () => {
+				__app.flight.setPose( { world: [ 0, 4, 40 ], observer: 'static' } );
+				__app.flight.update = () => {};
+				__app.ship.position.set( 0, 4, 40 );
+				__app.ship.lookAt( __app.ship.position.clone().set( 0, 0, 0 ) );
+				__app.setHolo( false );
+				const c = __app.cockpit;
+				c.zoomTo( null ); c.setWalking( true );
+				__app.ui.setWalking( true );
+				for ( let i = 0; i < 220; i ++ ) c.walkStep( 1 / 60, 1, 0, false, 0, 0 );
+				for ( let i = 0; i < 56; i ++ ) c.walkStep( 1 / 60, 0, 1, false, 0, 0 );
+				for ( let i = 0; i < 40; i ++ ) c.walkStep( 1 / 60, -1, 0, false, 0, 0 );
+				c.walkYaw = 0; c.walkPitch = -0.04;
+			} );
+			await page.waitForTimeout( 1200 );
+			await page.screenshot( { path: `${ out }/ck_desktop_front.png` } );
+			console.log( 'standing front', await page.evaluate( () => __app.cockpit.feet.toArray() ) );
+			await page.evaluate( () => {
+				const c = __app.cockpit;
+				c.feet.set( ...c._walk.seat ); c.walkYaw = Math.PI; c.walkPitch = 0;
+				for ( let i = 0; i < 70; i ++ ) c.walkStep( 1 / 60, 1, 0, false, 0, 0 );
+				for ( let i = 0; i < 56; i ++ ) c.walkStep( 1 / 60, 0, -1, false, 0, 0 );
+				for ( let i = 0; i < 130; i ++ ) c.walkStep( 1 / 60, 1, 0, false, 0, 0 );
+			} );
+			await page.waitForTimeout( 1200 );
+			await page.screenshot( { path: `${ out }/ck_desktop_aft.png` } );
+			console.log( 'aft cabin', await page.evaluate( () => __app.cockpit.feet.toArray() ) );
+		}
 		await ctx.close();
 
+	}
+	// The actual far-out opening, not a manually placed ship against the normal system.
+	if ( ! only.length || only.includes( 'desktop' ) ) {
+		const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+		await page.goto( `http://127.0.0.1:${ PORT }/?mode=cockpit&embed=1&scale=1` );
+		await page.waitForFunction( () => window.__app?.cockpit && __app.engine.frame > 70, null, { timeout: 90000 } );
+		await page.screenshot( { path: `${ out }/ck_opening.png` } );
+		await page.close();
 	}
 
 } finally {

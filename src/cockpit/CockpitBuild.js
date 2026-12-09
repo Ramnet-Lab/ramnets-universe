@@ -217,7 +217,7 @@ function buildShell() {
 // profile points ( dz from the plan curve, y )
 const FACE_Y1 = - 1.10;
 const PROFILE = [
-	[ - 1.6, - 0.78 ], // far end of the hidden slope, under the sight line of the lip
+	[ - 0.3, - 0.78 ], // short freestanding helm; the promenade passes in front
 	[ 0.0, LIP_Y ], // lip crest
 	[ 0.022, FACE_TOP_Y + 0.013 ],
 	[ 0.04, FACE_TOP_Y ], // top of the face
@@ -338,8 +338,8 @@ function buildDash( quads ) {
 	// the centre stack column, from the mockup box, in front of the dash plane
 	const s0 = onDash( 669, 420 ), s1 = onDash( 923, 420 );
 	const xl = s0.x, xr = s1.x;
-	dashLoft( dash, - 2.25, xl - 0.0, BODY );
-	dashLoft( dash, xr + 0.0, 0.52, BODY );
+	dashLoft( dash, - 0.82, xl, BODY );
+	dashLoft( dash, xr, 0.82, BODY );
 	// the stack: front on the dash plane, top at the mockup's top edge, deep behind
 	const sb = onDash( 669, 740 ), sbr = onDash( 923, 740 );
 	const depth = 0.3;
@@ -478,10 +478,10 @@ export function buildMarsCue( b ) {
 export function buildCockpitGeometry( canopy = null ) {
 
 	const quads = screenQuads();
-	// the console sits DASH_DROP lower than the mockup: its top stays well below the eye, so it frames the bottom of the window
-	for ( const k in quads ) if ( k !== 'mars' ) quads[ k ].center.y -= DASH_DROP;
 	const shell = canopy ? { frame: { toGeometry: () => canopy.frame }, wall: { toGeometry: () => canopy.wall }, glass: { toGeometry: () => canopy.glass } } : buildShell();
 	const dash = buildDash( quads );
+	// Build the bezels in the same frame as the unshifted console, then lower both once.
+	for ( const k in quads ) if ( k !== 'mars' ) quads[ k ].center.y -= DASH_DROP;
 	const lamps = buildLamps();
 	const mars = buildMars();
 	return {
@@ -490,7 +490,7 @@ export function buildCockpitGeometry( canopy = null ) {
 		wall: shell.wall.toGeometry(),
 		glass: shell.glass.toGeometry(),
 		dash: dash.toGeometry().translate( 0, - DASH_DROP, 0 ),
-		seat: dash.seat.toGeometry(),
+		seat: dash.seat.toGeometry().translate( -0.08, -0.24, 0.15 ),
 		lamps: lamps.toGeometry().translate( 0, - DASH_DROP, 0 ),
 		mars: mars.toGeometry(),
 	};

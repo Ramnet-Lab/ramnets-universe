@@ -152,9 +152,9 @@ export function setTideUniforms( t ) {
 
 const rgb = ( r, g, b ) => new Color().setRGB( r, g, b );
 
-// Upper surfaces: matte ceramic white from the baked plan-view map ( panel lines, seams, rivets, grime, scorch aft, ambient
+// Upper surfaces: slate ceramic-metal composite from the baked plan-view map ( panel lines, seams, rivets, grime, scorch aft, ambient
 // occlusion ), sampled by ship-space x, z. Steep faces ( the canopy facets seen edge on, the sides ) fall back to a plain
-// panel grid in the same white so nothing smears.
+// panel grid in the same slate so nothing smears.
 export function hullMaterial( tex ) {
 
 	return tideMaterial( {
@@ -171,18 +171,18 @@ export function hullMaterial( tex ) {
 	let q = shPlane( p, ln );
 	let panels = shGrid( q, vec2f( 1.9, 1.35 ), 0.007 );
 	let grime = mx_fractal_noise_float3( p * vec3f( 0.8, 1.6, 0.22 ), 3, 2.0, 0.5 );
-	var alb2 = vec3f( 0.6 ) * ( 1.0 - 0.07 * sat( grime * 1.4 + 0.25 ) );
+	var alb2 = vec3f( 0.19, 0.27, 0.3 ) * ( 1.0 - 0.07 * sat( grime * 1.4 + 0.25 ) );
 	alb2 = mix( alb2, alb2 * vec3f( 0.25, 0.25, 0.27 ), panels.x * 0.6 );
 	let g = ( tn.xy - 0.5 ) / ${ GRAD.toFixed( 3 ) };
 	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up );
 	s.normal = shRot( draw.model ) * nc;
 	s.albedo = mix( alb2, ta.rgb, up );
 	s.roughness = mix( 0.6, ta.a, up );
-	s.metalness = 0.0;
+	s.metalness = 0.38;
 	s.ao = mix( 1.0 - 0.3 * panels.x, tn.z, up );
-	// a small scattered-glow fill on upward faces, scaled by the key light, so the white deck reads white from behind
+	// a small scattered-glow fill on upward faces, scaled by the key light, so the deck remains legible from behind
 	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * 0.6 * sat( ln.y ) * key * s.ao + shRim( in.N, in.V, frame.sunDir, key );
+	s.emissive = s.albedo * ( 0.45 + 0.35 * key ) * ( 0.35 + 0.65 * sat( ln.y ) ) * s.ao + shRim( in.N, in.V, frame.sunDir, key );
 `,
 	} );
 
@@ -246,7 +246,7 @@ export function carbonMaterial() {
 
 }
 
-// The lit white leading edge of the wing blades: matte ceramic white, so the swept shape reads against the black sky.
+// Copper service bands: satin metal with a restrained self-lit edge, readable against the black sky.
 export function edgeMaterial() {
 
 	return tideMaterial( {
@@ -254,11 +254,11 @@ export function edgeMaterial() {
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let n = mx_fractal_noise_float3( p * 14.0, 2, 2.0, 0.5 );
-	s.albedo = vec3f( 0.74, 0.74, 0.72 ) * ( 0.94 + 0.08 * n );
+	s.albedo = vec3f( 0.58, 0.23, 0.085 ) * ( 0.94 + 0.08 * n );
 	s.roughness = 0.5;
 	s.metalness = 0.0;
 	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * 0.35 * key + shRim( in.N, in.V, frame.sunDir, key ) + vec3f( 0.01, 0.012, 0.016 );
+	s.emissive = s.albedo * ( 0.16 + 0.35 * key ) + shRim( in.N, in.V, frame.sunDir, key ) + vec3f( 0.01, 0.012, 0.016 );
 `,
 	} );
 
@@ -290,7 +290,7 @@ export function cabinMaterial( kind ) {
 	let n = normalize( in.vs.vLN );
 	var acc = vec3f( 0.0 );
 	${ cabinLightWgsl }
-	let fill = vec3f( 1.0, 0.98, 1.0 ) + vec3f( 0.08, 0.13, 0.2 ) * ( 0.5 + 0.5 * n.y );
+	let fill = vec3f( 0.19, 0.24, 0.3 ) + vec3f( 0.04, 0.07, 0.12 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
 	let fine = mx_noise_float3( p * 40.0 );
 	${ seat ? `
@@ -303,17 +303,18 @@ export function cabinMaterial( kind ) {
 	let db = abs( fract( c.x - c.y ) - 0.5 );
 	let st = 1.0 - smoothstep( 0.012, 0.03, min( da, db ) );
 	let puff = sat( 1.0 - 2.0 * length( vec2f( da, db ) - 0.25 ) );
-	var alb = vec3f( 0.44, 0.39, 0.3 ) * ( 0.72 + 0.28 * puff ) * ( 0.97 + 0.03 * fine );
-	alb = mix( alb, vec3f( 0.55, 0.5, 0.4 ), st * 0.7 );
+	var alb = vec3f( 0.105, 0.13, 0.145 ) * ( 0.72 + 0.28 * puff ) * ( 0.97 + 0.03 * fine );
+	alb = mix( alb, vec3f( 0.075, 0.095, 0.105 ), st * 0.7 );
 	` : `
 	let g = shGrid( q, vec2f( 0.9, 0.6 ), 0.006 );
-	var alb = vec3f( 0.36, 0.365, 0.375 ) * ( 0.93 + 0.07 * fine );
+	var alb = vec3f( 0.085, 0.11, 0.135 ) * ( 0.93 + 0.07 * fine );
 	alb = mix( alb, alb * 0.35, g.x * 0.8 );
 	alb *= mix( 1.0, 0.6, smoothstep( 0.8, 0.95, n.y ) ); // the floor is darker
 	alb *= mix( 1.0, 0.66, smoothstep( 0.8, 0.95, - n.y ) ); // the ceiling a touch darker, light grey
 	` }
 	s.albedo = vec3f( 0.0 );
-	s.emissive = alb * ( fill + acc );
+	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
+	s.emissive = alb * ( fill + acc ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
 `,
 	} );
 
@@ -326,10 +327,19 @@ export function cabinLightMaterial() {
 		name: 'ship cabin lights', modules: [ shipModule ], varyings: VARY, vertex: VERT, lit: false, receiveShadows: false,
 		surface: /* wgsl */`
 	s.albedo = vec3f( 0.0 );
-	s.emissive = vec3f( 1.0, 0.8, 0.55 ) * 3.0;
+	s.emissive = select( vec3f( 0.25, 0.65, 1.0 ), vec3f( 1.0, 0.66, 0.32 ), in.vs.vL.z > 3.0 ) * 1.8;
 `,
 	} );
 
+}
+
+export function shipLabelMaterial( texture, interior = false ) {
+	const make = interior ? o => new Material( o ) : tideMaterial;
+	return make( {
+		name: 'Asterline markings', lit: false, receiveShadows: false, alphaTest: 0.2,
+		textures: { lettering: texture },
+		surface: `let t = textureSample( lettering, smpAnisoClamp, in.uv ); s.alpha = t.a; s.albedo = vec3f( 0.0 ); s.emissive = t.rgb * ${ interior ? '0.5' : '0.2' };`,
+	} );
 }
 
 // Cockpit interior: charcoal soft-touch console (albedo ~0.07, roughness 0.7), one recessed panel, two rows of six
