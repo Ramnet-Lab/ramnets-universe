@@ -318,6 +318,8 @@ export class Cockpit {
 
 			this.headQuat.setFromEuler( _e.set( this.walkPitch, this.walkYaw, 0 ) );
 			this.eye.set( this.feet.x, this.feet.y + this._walk.eye, this.feet.z );
+			this.th = this._seatTh(); // on foot: the seat's field of view, no zoom
+			this.nearM = SEAT_NEAR;
 			return;
 
 		}
