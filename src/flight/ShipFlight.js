@@ -5,7 +5,7 @@
 // on the geodesic Hamiltonian H = -1/2 with an engine 4-force on top. Everything the renderer needs is
 // converted to the OUTGOING chart ( charts.js ): the chart the photons are traced in.
 //
-//   proper time  tau   advances dtWall * TIME_RATE per wall second
+//   proper time  tau   advances dtWall * TIME_RATE * warp per wall second
 //   coordinate   t     the outgoing-chart time, the distant observer's clock; world time advances by dtdtau per tau
 //
 // Engine: each substep u += A dtau e with e the unit spacelike vector orthogonal to u along the commanded
@@ -39,6 +39,20 @@ const WARN_STAR = 1.35; // x the star's radius: the 'star' warning
 export const surfaceRadius = () => sp.rSurface || 0;
 // where a path ends: the star's surface, or just outside the horizon ( the crossing starts there )
 export const failRadius = () => Math.max( CROSS_R * op.rHorizon, surfaceRadius() );
+// Time warp: warp ( set by the app each frame, 1 by default ) multiplies the proper time a frame advances. Under thrust it is held to
+// PHYSICS_WARP, flown on the flight's own substeps; coasting above that rides the rails: the orbit game's own coasting step ( coastH,
+// about 200 a revolution, the same integrator as the prediction ), so a warped coast follows the predicted path. Off 'flying' it is 1.
+export const WARP_LEVELS = [ 1, 2, 5, 10, 50, 100, 1000 ];
+export const PHYSICS_WARP = 4;
+// the coasting step at P: a small fraction of the local orbital time r^1.5, and of r ( a radial fall ), never below 0.02 M. Far out
+// that is a quarter of r: a few thousand steps a revolution of an outer planet's orbit
+export function coastH( P ) {
+
+	const r = K.radius( P, sp );
+	return Math.max( 0.02, Math.min( 0.03 * r * Math.sqrt( r ), 0.25 * r ) );
+
+}
+
 const CROSS_SECONDS = 1.2;
 const DTDTAU_MAX = 50;
 const R_STOP = 0.3; // below this the integration freezes ( ring singularity )
@@ -134,6 +148,8 @@ export class ShipFlight {
 	constructor( { startWorld = START_WORLD, timeRate = TIME_RATE } = {} ) {
 
 		this.timeRate = timeRate;
+		this.warp = 1; // time warp asked for ( WARP_LEVELS ); warpNow: the one the last update ran at
+		this.warpNow = 1;
 		this.thrust = THRUST;
 		this.afterburner = AFTERBURNER;
 		this.startWorld = startWorld;
@@ -232,6 +248,29 @@ export class ShipFlight {
 			if ( r < Math.max( R_STOP, surfaceRadius() ) || ! Number.isFinite( r ) ) break;
 			const h = Math.min( left, flightSubstep( s.P ) );
 			this._substep( s, h, A, fwd, cap );
+			if ( ! finiteState( s ) ) { save( s, good ); break; }
+			save( good, s );
+			left -= h;
+
+		}
+
+		return this;
+
+	}
+
+	// coast ( no thrust ) by dtau on the rails: the prediction's step ( coastH ). A step that leaves a non-finite state is undone
+	coastProper( dtau ) {
+
+		const s = this.s;
+		const good = this._good || ( this._good = { P: [ 0, 0, 0 ], p: [ 0, 0, 0 ], pt: 0, t: 0, tau: 0 } );
+		save( good, s );
+		let left = dtau, n = 0;
+		while ( left > 1e-12 && n ++ < MAX_SUBSTEPS ) {
+
+			const r = K.radius( s.P, sp );
+			if ( r < Math.max( R_STOP, failRadius() ) || ! Number.isFinite( r ) ) break;
+			const h = Math.min( left, coastH( s.P ) );
+			K.shipStep( s, null, h, sp );
 			if ( ! finiteState( s ) ) { save( s, good ); break; }
 			save( good, s );
 			left -= h;
@@ -346,7 +385,12 @@ export class ShipFlight {
 
 		}
 
-		this.advanceProper( dtWall * this.timeRate, ctl.forward ? { forward: this.forward, throttle: ctl.throttle || 0, afterburner: !! ctl.afterburner } : null );
+		const thrusting = !! ( ctl.forward && ctl.throttle );
+		let w = this.state === 'flying' ? Math.max( 1, this.warp || 1 ) : 1;
+		if ( thrusting ) w = Math.min( w, PHYSICS_WARP );
+		this.warpNow = w; // the warp this frame actually ran at
+		if ( w > PHYSICS_WARP ) this.coastProper( dtWall * this.timeRate * w );
+		else this.advanceProper( dtWall * this.timeRate * w, ctl.forward ? { forward: this.forward, throttle: ctl.throttle || 0, afterburner: !! ctl.afterburner } : null );
 		const r = K.radius( this.s.P, sp );
 		const rS = surfaceRadius();
 		if ( this.state === 'flying' && rS > 0 && r <= rS * 1.001 ) {

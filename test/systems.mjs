@@ -262,7 +262,7 @@ report( 'home sky is the booted one', starfield.cur === 7 );
 	world.setSystem( 'api-person' );
 	const ps = world.bodies.filter( ( b ) => b.kind === 'planet' ), fs = world.bodies.filter( ( b ) => b.kind === 'fork' ), ws = world.bodies.filter( ( b ) => b.kind === 'wormhole' );
 	report( 'API account: 2 planets and 1 fork', ps.length === 2 && fs.length === 1 && fs[ 0 ].repo.name === 'theirs' );
-	report( 'API account: fork orbits with the forks', fs[ 0 ].params.orbitRadius > 50 );
+	report( 'API account: fork orbits with the forks', fs[ 0 ].params.orbitRadius > 1.2 * Math.max( ...ps.map( ( p ) => p.params.orbitRadius ) ) ); // the fork belt lies beyond the planets
 	report( 'API account: archived repo leans ice', ps.find( ( b ) => b.repo.name === 'old' ).params.surface === 'ice' );
 	report( 'API account: one moon ( the default branch ), true count unknown', ps.every( ( b ) => b.repo.branches.length === 1 && b.repo.branchCount === null ) );
 	const wantW = inGraph.filter( ( l ) => galaxy.accounts.has( l ) ).sort( ( x, y ) => ( galaxy.accounts.get( y ).fw || 0 ) - ( galaxy.accounts.get( x ).fw || 0 ) );

@@ -170,7 +170,7 @@ export class Autopilot {
 
 				// the capture burn is centred on the arrival
 				const rel = relativeTo( f.s, this.target, ctx.timeM, ctx.spin );
-				const dur = relativeSpeed( rel.ob, aimVelocityAt( this.target, ctx.timeM, ctx.spin ) ) / thrustAt( f.s.P, true );
+				const dur = this._capDur = relativeSpeed( rel.ob, aimVelocityAt( this.target, ctx.timeM, ctx.spin ) ) / thrustAt( f.s.P, true );
 				if ( f.s.tau >= tArr - dur / 2 ) this.phase = 'capture';
 				// a coast that has gone well past the arrival without getting close: plan again
 				if ( f.s.tau > tArr + 200 ) this.phase = 'plan', this._asked = false;
@@ -225,6 +225,26 @@ export class Autopilot {
 		}
 
 		return cmd;
+
+	}
+
+	// the proper time of the next thing the autopilot must not skip under time warp ( warp.js ): a burn's start, the mid-course
+	// correction, the capture; now while it plans, waits for the worker or burns; null when it is not flying
+	nextEventTau( f ) {
+
+		if ( ! this.active ) return null;
+		const now = f.s.tau;
+		if ( this._asked || this.phase === 'plan' || this.phase === 'capture' || this.phase === 'approach' ) return now;
+		if ( this.phase === 'burn' ) return this._burn ? this._burn.startTau : now;
+		if ( this.phase === 'coast' && this._plan ) {
+
+			const p = this._plan, from = this._coastFrom ?? now;
+			const corr = this._corrected ? Infinity : from + CORRECT_AT * ( p.arrTau - from );
+			return Math.min( corr, p.arrTau - ( this._capDur || 0 ) / 2 - LEAD );
+
+		}
+
+		return now;
 
 	}
 

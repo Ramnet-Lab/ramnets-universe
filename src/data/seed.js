@@ -238,14 +238,61 @@ function ringFor( repo, surface, seed ) {
 
 }
 
+// ---- orbit layout: where the bodies of a system orbit
+//
+// Planets on a geometric ( Titius-Bode-like ) ladder: each orbit ORBIT_Q times the one inside it, a per-system ratio in that range
+// from a hash of the login, jittered per orbit. The innermost orbit clears the centre: R_INNER for a hole ( far outside its ISCO
+// and photon orbit ), or two star radii and more for a star. The ladder's ratio is lowered where it would carry the outermost
+// planet past PLANET_MAX ( only the ladders with the largest ratios; below 1.4 only for systems of more than 16 planets ). Forks orbit beyond the planets in a belt ( FORK_BELT x the
+// outermost planet, evenly in log r ), and the wormholes beyond everything ( WORMHOLE_RING x the outermost orbit ).
+export const ORBIT_Q = [ 1.4, 1.8 ];
+export const R_INNER = 14;
+const ORBIT_JITTER = 0.07; // each step's ratio varies by up to this fraction of the system's
+const PLANET_MAX = 16000; // M
+const FORK_BELT = [ 1.3, 2.2 ];
+export const WORMHOLE_RING = [ 1.4, 1.7 ];
+
+export function orbitLayout( login, nPlanets, nForks = 0, center = null ) {
+
+	const seed = fnv1a( 'orbits:' + String( login ) );
+	const rIn = center && center.kind === 'star' ? Math.max( R_INNER, 2 * center.radius + 2 ) : R_INNER;
+	const r0 = rIn * ( 1 + 0.12 * rand( seed, 1 ) );
+	const q = ORBIT_Q[ 0 ] + ( ORBIT_Q[ 1 ] - ORBIT_Q[ 0 ] ) * rand( seed, 2 );
+	const steps = Array.from( { length: Math.max( 0, nPlanets - 1 ) }, ( _, i ) => Math.log( clamp( q * ( 1 + ORBIT_JITTER * ( 2 * rand( seed, 11 + i ) - 1 ) ), ORBIT_Q[ 0 ], ORBIT_Q[ 1 ] ) ) );
+	// past PLANET_MAX: each step's excess over the smallest ratio shrinks by one factor; a ladder too long even at the smallest
+	// ratio throughout ( more than 16 planets ) gets one even ratio below it
+	const total = steps.reduce( ( a, b ) => a + b, 0 ), lo = Math.log( ORBIT_Q[ 0 ] ), room = Math.log( PLANET_MAX / r0 );
+	if ( total > room ) {
+
+		const excess = total - lo * steps.length, k = ( room - lo * steps.length ) / Math.max( excess, 1e-9 );
+		for ( let i = 0; i < steps.length; i ++ ) steps[ i ] = k >= 0 ? lo + k * ( steps[ i ] - lo ) : room / steps.length;
+
+	}
+
+	const planets = [];
+	for ( let i = 0, r = r0; i < nPlanets; i ++ ) {
+
+		if ( i ) r *= Math.exp( steps[ i - 1 ] );
+		planets.push( r );
+
+	}
+
+	const rP = planets.length ? planets[ planets.length - 1 ] : r0;
+	const f0 = rP * FORK_BELT[ 0 ], f1 = rP * FORK_BELT[ 1 ];
+	const forks = Array.from( { length: nForks }, ( _, i ) => f0 * Math.pow( f1 / f0, nForks > 1 ? i / ( nForks - 1 ) : 0 ) * ( 1 + 0.02 * ( 2 * rand( seed, 100 + i ) - 1 ) ) );
+	const outer = Math.max( rP, ...forks );
+	return { planets, forks, inner: r0, outer, ratio: planets.length > 1 ? Math.pow( rP / r0, 1 / ( planets.length - 1 ) ) : q, wormholes: [ outer * WORMHOLE_RING[ 0 ], outer * WORMHOLE_RING[ 1 ] ] };
+
+}
+
 // count is the number of bodies of this kind (spreads the orbits); defaults match the live account.
 // plan: { surface, hue } from planSystem(); without one the repo stands alone ( best archetype, hashed palette position ).
-export function bodyParams( repo, index, kind, count, plan ) {
+// orbit: the orbit's radius ( orbitLayout ); without one, the home ladder's
+export function bodyParams( repo, index, kind, count, plan, orbit ) {
 
 	const seed = repoSeed( repo );
 	const isFork = kind === 'fork';
 	const n = count || 15;
-	const t = n > 1 ? clamp( index / ( n - 1 ), 0, 1 ) : 0;
 
 	const stars = repo.stars || 0;
 	const sizeKB = repo.size || 0;
@@ -255,8 +302,7 @@ export function bodyParams( repo, index, kind, count, plan ) {
 	if ( isFork ) radius = 0.25 + 0.2 * clamp( ( raw - 0.45 ) / 1.15, 0, 1 );
 	else radius = clamp( raw, 0.45, 1.6 );
 
-	const jitter = ( rand( seed, 1 ) * 2 - 1 ) * 1.2;
-	const orbitRadius = isFork ? 54 + 26 * t + jitter : 14 + 32 * t + jitter;
+	const orbitRadius = orbit ?? ( isFork ? orbitLayout( HOME_LOGIN, 15, n ).forks[ index ] : orbitLayout( HOME_LOGIN, n ).planets[ index ] );
 
 	let orbitTilt;
 
@@ -324,7 +370,7 @@ export function moonParams( branchName, i, planetRadius ) {
 // with its terminator facing the camera. Radii and distances in M. The whole path ( the drift, then the dive into the
 // wormhole ) stays well clear of the giant, its ring and its moons.
 export const PROLOGUE_LOGIN = '~opening'; // a pseudo-login: never a GitHub account ( a login cannot start with ~ )
-const PROLOGUE_D = 1500; // distance of the camera's start from the hole
+const PROLOGUE_D = 100000; // distance of the camera's start from the hole: well beyond the home system's wormholes ( orbitLayout )
 const DEG = Math.PI / 180;
 
 // unit ( R, U, F ) vector of a bearing

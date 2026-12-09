@@ -32,6 +32,7 @@ import { TagPass } from './render/TagPass.js';
 import { kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
 import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
+import { warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
 
 // GPU frame time the adaptive quality aims for (ms). Every step re-creates the internal targets, so it is calm:
 // a 2 s window median over 1.3 x target jumps at once to the rung that should fit ( 2 s apart at most ); between 1 x and 1.3 x it takes
@@ -96,6 +97,7 @@ const TRAVEL_FOV = 0.45; // the field of view at the throat, as a fraction of th
 const TRAVEL_DIM = 0.35; // exposure at the midpoint
 const SPACE_REF_LUM = 0.012, SPACE_MAX_EXPOSURE = 2.0; // SpacePost's own auto exposure defaults
 const COCKPIT_REF_LUM = 0.08, COCKPIT_MAX_EXPOSURE = 24; // the lit cabin meters like an interior
+const SPACE_PEAK = 1.5, COCKPIT_STAR_PEAK = 0.6; // SpacePost's highlight cap ( exposed value ), and the cockpit's under a star
 const WORMHOLE_TRIGGER = 1.5; // body radii
 // the opening scene ( World.setPrologue ): a slow drift toward its wormhole, ending where the usual dive takes over
 const PROLOGUE_DRIFT = 16; // s
@@ -191,6 +193,10 @@ export class App {
 		this._flightCtl = { forward: this._fwdA, up: this._upA, throttle: 0, afterburner: false };
 		this.throttleLevel = loadThrottle();
 		this.thrustCmd = { throttle: 0, afterburner: false, level: this.throttleLevel, fine: false }; // _throttleFrame's, for the engine and the plume
+		this.warpLevel = 1; // time warp the pilot asked for ( , and . step it ); autoWarp ( / ): the autopilot and nodes warp on their own
+		this.autoWarp = false;
+		this.warp = 1; // the warp this frame runs at ( _warpFrame )
+		this.timeWarp = this._timeWarpApi();
 		this._pulseW = 0; this._pulseS = 0;
 		this._shipS = { speedC: 0, radiusM: 0, rHorizon: 0, rPhoton: 0, rIsco: 0, thrust: 0, shipClock: 0, outsideClock: 0, warn: 'none', nearest: null, bearingDeg: 0, course: null, tide: null, fpm: null, cockpit: false };
 		this._nearest = { name: '', dist: 0 };
@@ -1355,16 +1361,22 @@ export class App {
 	// ship modes: flying within WORMHOLE_TRIGGER body radii of a wormhole takes it ( a refused jump blocks that wormhole until the craft backs away )
 	_wormholeCheck() {
 
-		if ( this._travel || this._prologue || this.flight.state === 'lost' ) return;
+		if ( this._travel || this._prologue || this.flight.state === 'lost' ) { this._wormPrev = null; return; }
+		// against the path since the last frame, not the point: under time warp a frame can carry the craft past a throat
 		const p = this.ship.position;
+		const q = this._wormPrev && this._wormPrev.distanceTo( p ) < 1e4 ? this._wormPrev : p;
+		const seg = _tmp2.copy( p ).sub( q ), L2 = Math.max( seg.lengthSq(), 1e-12 );
 		for ( const b of this.world.bodies ) {
 
 			if ( b.kind !== 'wormhole' ) continue;
-			const d = b.position.distanceTo( p );
+			const k = Math.min( 1, Math.max( 0, _tmp.copy( b.position ).sub( q ).dot( seg ) / L2 ) );
+			const d = b.position.distanceTo( _tmp.copy( q ).addScaledVector( seg, k ) );
 			if ( b.login === this._wormBlock ) { if ( d > 2.5 * b.radius ) this._wormBlock = ''; continue; }
-			if ( d < WORMHOLE_TRIGGER * b.radius ) { this.travel( b.login ); return; }
+			if ( d < WORMHOLE_TRIGGER * b.radius ) { this._wormPrev = null; this.travel( b.login ); return; }
 
 		}
+
+		( this._wormPrev || ( this._wormPrev = new Vector3() ) ).copy( p );
 
 	}
 
@@ -1846,6 +1858,7 @@ export class App {
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		this._orbitFrame( dt, shipMode, walking );
 		this._throttleFrame( dt, shipMode, walking );
+		this._warpFrame( shipMode, walking );
 		this.shipControl.cmd = this.thrustCmd;
 		this.shipControl.update( dt, shipMode && ! walking );
 		this._orbitSteer( dt );
@@ -1886,7 +1899,9 @@ export class App {
 		this.post.beginFrame();
 		const s = this.post.internalSize( this._v );
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
-		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * ( shipMode ? this.flight.dtdtau : 1 );
+		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks
+		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
+		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
 		this.world.update( dt, this.timeM );
 		this.trace.render( s.x, s.y );
 		this.shipRenderer.render( this.camera, s.x, s.y );
@@ -2168,7 +2183,51 @@ export class App {
 		ctx.nose = this._noseA;
 		ctx.world = this.world;
 		ctx.selected = this._prologue || this._travel ? - 1 : this.selected;
+		ctx.warp = this.flight.warpNow; // the autopilot sizes a burn's last frame by the time a frame covers
 		o.update( dt, ctx );
+
+	}
+
+	// The time-warp API for other parts of the app ( the planet card's Warp button ): level ( asked, one of levels ), now ( the
+	// warp this frame actually runs at, after the caps ), auto ( auto-warp on ), set( x ) ( snaps to the nearest level at or below x ),
+	// setAuto( on )
+	_timeWarpApi() {
+
+		const app = this;
+		return {
+			levels: WARP_LEVELS,
+			get level() { return app.warpLevel; },
+			get now() { return app.warp; },
+			get auto() { return app.autoWarp; },
+			set( x ) { let L = 1; for ( const w of WARP_LEVELS ) if ( w <= x ) L = w; app.warpLevel = L; return L; },
+			setAuto( on ) { app.autoWarp = !! on; return app.autoWarp; },
+		};
+
+	}
+
+	// time warp: , and . step the level ( WARP_LEVELS ), / turns auto-warp on and off. warpFor holds it down near the autopilot's burns
+	// and arrival, a planned node or an encounter, to x4 under thrust, and to 1 in the opening, a jump, the explore view's glide and
+	// once the flight has ended. The flight runs at it ( ShipFlight.warp ), and so do the planets and the clocks ( the frame's timeM )
+	_warpFrame( shipMode, walking ) {
+
+		const inp = this.input;
+		const blocked = !! ( this._prologue || this._travel || this.world.isPrologue || this._fly || this.flight.state !== 'flying' );
+		if ( ! blocked ) {
+
+			if ( inp.hit( 'Period' ) ) this.warpLevel = stepLevel( this.warpLevel, 1 );
+			if ( inp.hit( 'Comma' ) ) this.warpLevel = stepLevel( this.warpLevel, - 1 );
+			if ( inp.hit( 'Slash' ) ) this.autoWarp = ! this.autoWarp;
+
+		}
+
+		const o = this.orbit, v = o.view || {};
+		const forced = this.shipControl.forced;
+		const thrusting = shipMode && ! walking && ( ( forced ? forced.throttle : this.thrustCmd.throttle ) !== 0 || !! ( o.command && o.command.throttle > 0 ) );
+		this.warp = warpFor( {
+			level: this.warpLevel, auto: this.autoWarp && shipMode, autopilot: shipMode ? o.autopilot : null, flight: shipMode ? this.flight : null, timeRate: TIME_RATE,
+			nodeInS: shipMode && v.node ? v.node.inS : NaN, encounterInS: shipMode && v.closest && v.closest.encounter ? ( v.closest.inS ?? NaN ) : NaN, thrusting, blocked,
+		} );
+		this.flight.warp = shipMode ? this.warp : 1;
 
 	}
 
@@ -2267,6 +2326,8 @@ export class App {
 		const inside = this.mode === 'cockpit';
 		this.post.autoExposure.ref.value = inside ? COCKPIT_REF_LUM : SPACE_REF_LUM;
 		this.post.autoExposure.max.value = inside ? COCKPIT_MAX_EXPOSURE : SPACE_MAX_EXPOSURE;
+		// a star through the glass is a large bright disc the cabin's metering would blow out to a flat blob: hold its highlights lower
+		this.post.autoExposure.peak.value = inside && this.world.center && this.world.center.kind === 'star' ? COCKPIT_STAR_PEAK : SPACE_PEAK;
 		if ( this._travel ) { this._fovBase = this.camera.fov; this.camera.fov = this._fovBase * this._travel.mul; }
 		this._lensShift( shipMode, dt );
 

@@ -265,7 +265,7 @@ async function appCase() {
 	const hi = nav.rOutT;
 	for ( let i = 0; i < 120; i ++ ) wheelAt( 'nav', 0.5, 0.5, - 400 );
 	const lo = nav.rOutT;
-	check( 'nav zoom: stays within its limits', hi <= 20000 && hi > 5000 && lo >= 6 && lo < 7, `${ lo } .. ${ hi } M` );
+	check( 'nav zoom: stays within its limits', hi <= 100000 && hi > 50000 && lo >= 6 && lo < 7, `${ lo } .. ${ hi } M` );
 	nav.setScale( 40 );
 	const ft = ck.screens.flight.throttleUV( 0.5 );
 	const s3 = nav.rOutT;

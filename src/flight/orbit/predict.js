@@ -22,11 +22,16 @@ const MAX_TAU = 12000; // M
 // keep: also return the sample states ( the transfer search departs from them )
 export function trajectory( s0, opts = {} ) {
 
-	const revs = opts.revs ?? PREDICT_REVS, maxSteps = opts.maxSteps ?? MAX_STEPS, maxTau = opts.maxTau ?? MAX_TAU;
 	const s = clone( s0 );
+	const E = - s.pt;
+	// a bound orbit is followed for its revolutions however long they take ( a Newtonian period from the energy: an outer
+	// planet's orbit lasts millions of M ); an unbound one ends as an escape once well past where it started
+	const aN = E < 1 ? 1 / ( 2 * ( 1 - E ) ) : Infinity;
+	const revs = opts.revs ?? PREDICT_REVS, maxSteps = opts.maxSteps ?? MAX_STEPS;
+	const maxTau = opts.maxTau ?? Math.min( 1e10, Math.max( MAX_TAU, ( revs + 0.5 ) * TAU2 * Math.pow( aN, 1.5 ) ) );
 	const rH = op.rHorizon, rFail = failRadius();
 	const r0 = K.radius( s.P, sp );
-	const rEsc = Math.max( 300, 4 * r0 );
+	const rEsc = E < 1 ? Math.max( 300, 4 * r0, 4 * aN ) : Math.max( 300, 4 * r0 );
 	const pts = new Float32Array( ( maxSteps + 1 ) * 3 ), taus = new Float64Array( maxSteps + 1 ), touts = new Float64Array( maxSteps + 1 ), rs = new Float64Array( maxSteps + 1 );
 	const states = opts.keep ? [] : null;
 	const t0 = opts.tOut0 ?? tOut( s );
@@ -51,7 +56,6 @@ export function trajectory( s0, opts = {} ) {
 	};
 
 	push();
-	const E = - s.pt;
 	while ( n <= maxSteps && s.tau - s0.tau < maxTau && phi < revs * TAU2 ) {
 
 		coastStep( s );

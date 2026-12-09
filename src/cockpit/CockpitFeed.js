@@ -69,7 +69,7 @@ export class CockpitFeed {
 
 			this.fastT = 0;
 			this._flight( sc.flight );
-			sc.clocks.setClocks( this.shipT, this.outT, this.transit ? 1 : app.flight.dtdtau );
+			sc.clocks.setClocks( this.shipT, this.outT, this.transit ? 1 : app.flight.dtdtau, app.warp || 1, !! app.autoWarp );
 			this._nav( sc.nav );
 
 		}
@@ -149,6 +149,8 @@ export class CockpitFeed {
 		q.radiusM = r;
 		q.rHorizon = rH;
 		q.star = star;
+		q.warp = app.warp || 1;
+		q.autoWarp = !! app.autoWarp;
 		q.proximity = ! ( r > 0 && rH > 0 ) ? 0 : r <= rH ? 1 : Math.max( 0, Math.min( 1, 1 - Math.log( r / rH ) / Math.log( 40 / rH ) ) );
 		q.tideGPerM = f.tide ? ( Number( formatTide( f.tide.tideGPerM ) ) || 0 ) : 0;
 		q.spin = fin( kerrParams.get( 'spin' ), 0 );

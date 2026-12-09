@@ -38,17 +38,21 @@ export class ClocksScreen extends Screen {
 		this.ship = formatClock( 872 );
 		this.outside = formatClock( 11528, true );
 		this.dilation = '';
+		this.warp = '';
 
 	}
 
-	setClocks( shipSeconds, outsideSeconds, dilation ) {
+	// warp: the time warp both clocks run at ( printed from x2 up, or with auto-warp on )
+	setClocks( shipSeconds, outsideSeconds, dilation, warp = 1, autoWarp = false ) {
 
 		const a = formatClock( shipSeconds, false, this.tenths ), b = formatClock( outsideSeconds, true, this.tenths );
 		const k = dilation === undefined ? '' : formatDilation( dilation );
-		if ( a === this.ship && b === this.outside && k === this.dilation ) return;
+		const w = warp > 1 || autoWarp ? `WARP x${ warp }${ autoWarp ? ' AUTO' : '' }` : '';
+		if ( a === this.ship && b === this.outside && k === this.dilation && w === this.warp ) return;
 		this.ship = a;
 		this.outside = b;
 		this.dilation = k;
+		this.warp = w;
 		this.dirty = true;
 
 	}
@@ -60,6 +64,7 @@ export class ClocksScreen extends Screen {
 		ctx.scale( 4, 4 );
 		// the bezel lip hides a few pixels at each edge and the glass is viewed at a slant: a wide safe margin on every side
 		text( ctx, 'SHIP', LEFT, 17, { size: 6, color: C.dim, ls: 1 } );
+		if ( this.warp ) text( ctx, this.warp, LEFT + LEFT_W, 17, { size: 6, color: C.amber, align: 'right' } );
 		text( ctx, 'OUTSIDE', RIGHT_X, 17, { size: 6, color: C.dim, ls: 1 } );
 		if ( this.dilation ) text( ctx, 'dt/dτ ' + this.dilation, RIGHT_X + RIGHT_W, 17, { size: 6, color: C.amber, align: 'right' } );
 		this.numerals( ctx, this.ship, LEFT, LEFT_W, C.text );

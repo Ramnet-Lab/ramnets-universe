@@ -69,16 +69,19 @@ const NO_PICK = 0xffffffff;
 // A star bends light by 4 M / b: under a pixel at the distances the planets keep, so the ray is a line from the camera,
 // turned only by the wormholes. The line is cut into segments at the bends ( at most STAR_SEGMENTS ); in each, trBodies
 // finds the nearest surface, portal, ring crossing and wormhole bend at once, and the star is a sphere at the origin.
-// The star's surface: blackbody at its temperature, limb darkened and reddened, granulation cells that boil slowly, larger
-// turbulent cells and a few spots; its corona: a glow by the sight line's closest approach, part of it hidden by whatever
-// ends the ray in front. Bright enough ( HDR ) for the bloom to carry the rest.
+// The star's surface: blackbody at its temperature, deeply limb darkened and shifting warmer and darker toward the edge,
+// granulation cells that boil slowly, larger turbulent cells and dark spots with penumbrae. The disc sits where ACES keeps its
+// colour ( a few times the exposure's mid grey ): a red dwarf reads orange-red and a hot star blue-white; only a small core near the
+// disc's centre burns past white for the bloom. The corona: a bright inner ring, a wide halo and slow streamer rays, mostly hidden
+// in front of the disc so it never fogs it.
 const STAR_MAIN = /* wgsl */`
 const STAR_SEGMENTS: u32 = 6u;
-const STAR_SURF: f32 = 16.0; // surface radiance of a lum 1 star ( the home disk's inner edge reads about 9 to 40 )
+const STAR_SURF: f32 = 3.0; // mid-disc radiance of a lum 1 star: colour survives the tone curve there
+const STAR_CORE: f32 = 7.0; // the extra at the very centre of the disc ( the bloom's source )
 
-// a star's colour, a little richer than the blackbody's ( as the disk reads on screen ): the hot ones blue, the cool ones orange
+// a star's colour, richer than the blackbody's ( which is near white from 5000 K up ): the hot ones blue, the cool ones orange-red
 fn trStarColor( T: f32 ) -> vec3f {
-	let c = pow( blackbodyColor( T ), vec3f( 1.7 ) );
+	let c = pow( blackbodyColor( T ), vec3f( 2.3 ) );
 	return c / max( max( c.x, c.y ), max( c.z, 1e-6 ) );
 }
 
@@ -89,34 +92,41 @@ fn trStarSurface( N: vec3f, mu: f32, cellPx: f32 ) -> vec3f {
 	let ca = cos( a );
 	let sa = sin( a );
 	let q = vec3f( N.x * ca - N.z * sa, N.y, N.x * sa + N.z * ca );
-	// granulation: bright cell centres, dark lanes, slowly boiling; faded out where the cells shrink under a few pixels
-	let g = bodyVoronoi( q * 48.0 + vec3f( 0.0, t * 0.006, t * 0.004 ) );
-	let gAmp = 0.12 * smoothstep( 1.5, 4.0, cellPx );
-	let gran = 1.0 - gAmp + gAmp * smoothstep( 0.02, 0.3, g.edge ) * ( 0.85 + 0.3 * g.id.x );
+	// granulation: bright cell centres, dark lanes, slowly boiling; faded out where the cells shrink under a few pixels, and
+	// foreshortened away at the limb
+	let g = bodyVoronoi( q * 40.0 + vec3f( 0.0, t * 0.006, t * 0.004 ) );
+	let gAmp = 0.32 * smoothstep( 1.2, 3.5, cellPx ) * smoothstep( 0.05, 0.4, mu );
+	let gran = 1.0 - gAmp + gAmp * smoothstep( 0.02, 0.35, g.edge ) * ( 0.8 + 0.4 * g.id.x );
 	// supergranulation and turbulence
 	let n = perlin3( q * 3.2 + vec3f( t * 0.0021, - t * 0.0013, 0.0 ) ) + 0.5 * perlin3( q * 7.5 - vec3f( 0.0, t * 0.003, t * 0.002 ) );
-	// spots: low and mid latitudes, more on cool stars
-	let sn = perlin3( q * 2.4 + vec3f( 17.0, 3.0, 5.0 ) );
-	let spots = smoothstep( 0.5, 0.6, sn ) * ( 1.0 - smoothstep( 0.45, 0.75, abs( q.y ) ) ) * mix( 0.9, 0.45, sp.w );
-	// limb darkening ( quadratic law ) and reddening: deeper, hotter layers at the centre of the disc
-	let m1 = 1.0 - mu;
-	let limb = max( 1.0 - 0.55 * m1 - 0.25 * m1 * m1, 0.05 );
-	let T = sp.z * ( 0.86 + 0.14 * mu ) * ( 1.0 + 0.04 * n ) * ( 1.0 - 0.25 * spots );
-	// surface brightness grows slowly with the light ( the exposure would flatten a bright disc to white ): the disc's size and the
-	// corona carry the rest
-	// the centre of the disc burns toward white, the limb keeps the star's colour
-	let col = mix( trStarColor( T ), vec3f( 1.0 ), 0.55 * mu * mu * mu );
-	return col * ( STAR_SURF * pow( sp.y, 0.4 ) * limb * ( 0.7 + 0.6 * mu * mu ) * gran * ( 1.0 + 0.1 * n ) * ( 1.0 - 0.75 * spots ) );
+	// spots: low and mid latitudes, more on cool stars; a dark umbra inside a penumbra, drifting slowly
+	let sn = perlin3( q * 2.4 + vec3f( 17.0, 3.0, 5.0 + t * 0.0004 ) ) + 0.25 * perlin3( q * 9.0 );
+	let band = 1.0 - smoothstep( 0.4, 0.72, abs( q.y ) );
+	let pen = smoothstep( 0.42, 0.5, sn ) * band * mix( 1.0, 0.55, sp.w );
+	let umb = smoothstep( 0.55, 0.62, sn ) * band * mix( 1.0, 0.55, sp.w );
+	// limb darkening ( a strong power law: the edge falls to a few per cent ) and reddening: the edge shows cooler, higher layers
+	let limb = 0.06 + 0.94 * pow( mu, 0.75 );
+	let T = sp.z * ( 0.68 + 0.32 * sqrt( mu ) ) * ( 1.0 + 0.04 * n ) * ( 1.0 - 0.12 * pen - 0.25 * umb );
+	let col = trStarColor( T );
+	// the core: the disc's centre brightens past white for the bloom, its colour kept at the edge of the hot spot
+	let core = STAR_CORE * pow( mu, 16.0 );
+	let lit = pow( sp.y, 0.35 ) * limb * gran * ( 1.0 + 0.12 * n ) * ( 1.0 - 0.45 * pen ) * ( 1.0 - 0.8 * umb );
+	return col * ( STAR_SURF * lit ) + mix( col, vec3f( 1.0 ), 0.3 ) * ( core * pow( sp.y, 0.35 ) * gran * ( 1.0 - 0.9 * umb ) );
 }
 
-// the corona's glow for a sight line passing the centre at impact parameter b: a bright inner corona a few tenths of a radius
-// thick and a wide faint halo
-fn trCorona( b: f32 ) -> vec3f {
+// the corona's glow for a sight line passing the centre at impact parameter b, its closest point along u ( a unit vector from the
+// centre ): a bright inner corona a few tenths of a radius thick, a wide faint halo, and streamers: rays that come and go with
+// the angle around the star, turning slowly
+fn trCorona( b: f32, u: vec3f ) -> vec3f {
 	let sp = traceParams.star;
 	let R = sp.x;
 	let x = max( b, R ) / R;
-	let col = trStarColor( sp.z * 1.1 );
-	return col * ( pow( sp.y, 0.8 ) * ( 6.0 * exp( - ( x - 1.0 ) / 0.12 ) + 1.2 * exp( - ( x - 1.0 ) / 0.6 ) + 0.18 * pow( 1.0 / x, 2.5 ) ) );
+	let col = trStarColor( sp.z * 1.05 );
+	let t = kerrParams.timeM;
+	let sv = perlin3( u * 3.0 + vec3f( 0.0, t * 0.0008, 0.0 ) ) + 0.5 * perlin3( u * 7.0 - vec3f( t * 0.0011, 0.0, 0.0 ) );
+	let rays = pow( sat( 0.5 + 0.9 * sv ), 4.0 );
+	let streamer = rays * 0.7 * exp( - ( x - 1.0 ) / 0.45 ) * smoothstep( 1.0, 1.08, x );
+	return col * ( pow( sp.y, 0.8 ) * ( 2.2 * exp( - ( x - 1.0 ) / 0.1 ) + 0.55 * exp( - ( x - 1.0 ) / 0.5 ) + 0.1 * pow( 1.0 / x, 2.5 ) + streamer ) );
 }
 
 @compute @workgroup_size( WG_X, WG_Y, 1 )
@@ -194,7 +204,9 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		let b = length( p + dir * x0 );
 		let w = max( Rs, 0.5 * b );
 		let cov = sat( 0.5 + ( min( tNext, L ) - x0 ) / ( 2.0 * w ) ) * sat( 0.5 + x0 / ( 2.0 * w ) );
-		acc += T * trCorona( b ) * cov;
+		let cp = p + dir * x0;
+		// in front of the disc only a little of it shows: the disc must not be fogged
+		acc += T * trCorona( b, cp / max( length( cp ), 1e-6 ) ) * cov * select( 1.0, 0.2, tStar <= L );
 
 		if ( tRing < tEnd && tRing <= tBend ) {
 			// a planetary ring: a translucent layer, then the line goes on from just past it
@@ -245,7 +257,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 			let P = p + dir * tStar;
 			let N = P / Rs;
 			let mu = sat( - dot( N, dir ) );
-			let cellPx = ( Rs / 48.0 ) / max( ( s + tStar ) * pxAng, 1e-6 );
+			let cellPx = ( Rs / 40.0 ) / max( ( s + tStar ) * pxAng, 1e-6 );
 			acc += T * trStarSurface( N, mu, cellPx );
 			if ( sDepth < 0.0 ) { sDepth = s + tStar; }
 			T = 0.0;
@@ -326,7 +338,7 @@ export class Trace {
 			farStep: [ 'f32', 1.2 ], // extra step growth far from the hole ( 1 + farStep at r > 30 )
 			starMode: [ 'u32', 0 ], // 1: the system's centre is a star ( World._setCenter ): starKernel traces it
 			star: [ 'vec4f', [ 0, 0, 0, 0 ] ], // the star: radius ( M ), lum ( 1 = the home disk's light ), temperature ( K ), brightness 0 .. 1
-			// bodies by radial shell: 32 bins over bodyRMin .. bodyRMax, each two u32 masks of the bodies touching it
+			// bodies by radial shell: 32 bins over bodyRMin .. bodyRMax, even in log r, each two u32 masks of the bodies touching it
 			binMask: [ 'vec4u[' + BODY_BINS / 2 + ']' ],
 			lightPos: [ 'vec4f[' + LIGHT_COUNT + ']' ],
 			lightCol: [ 'vec4f[' + LIGHT_COUNT + ']' ],
@@ -420,9 +432,11 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32, cam: vec3f, first: bool, 
 	let dd = max( dot( d, d ), 1e-12 );
 	let dh = d * inverseSqrt( dd );
 	let inv = 1.0 / dd;
-	let invBin = f32( BODY_BINS ) / max( traceParams.bodyRMax - traceParams.bodyRMin, 1e-3 );
-	let b0 = u32( clamp( floor( ( rLo - traceParams.bodyRMin ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
-	let b1 = u32( clamp( floor( ( rHi - traceParams.bodyRMin ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
+	// the bins are even in log r ( World._bins ): a system's orbits grow geometrically
+	let binLo = max( traceParams.bodyRMin, 1.0 );
+	let invBin = f32( BODY_BINS ) / max( log( max( traceParams.bodyRMax, binLo * 1.001 ) / binLo ), 1e-3 );
+	let b0 = u32( clamp( floor( log( max( rLo, binLo ) / binLo ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
+	let b1 = u32( clamp( floor( log( max( rHi, binLo ) / binLo ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
 	var mask = vec2u( 0u );
 	for ( var b = b0; b <= b1; b ++ ) {
 		let e = traceParams.binMask[ b >> 1u ];
@@ -589,11 +603,14 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	var endP = vec3f( 0.0 ); // surface: the hit point; portal: toC
 	var endV = vec3f( 0.0 ); // surface: towards the viewer; portal: the ray direction
 	var endB = 0.0; // portal: the impact parameter
+	var goingOut = false; // the last step moved outward
 
 	for ( var i = 0u; i < select( traceParams.maxSteps, 0u, dark ); i ++ ) {
 		// far from the hole the field is weak and the step may grow: the shadow and the photon ring ( r < 12 ) keep the
 		// original step, the far sky gets up to 2.2x
-		let h = kerrStepSize( st.P, traceParams.quality ) * ( 1.0 + traceParams.farStep * smoothstep( 12.0, 30.0, rPrev ) );
+		// ... and outbound far out ( the outer planets, the wormholes: thousands of M ) the field is so weak that a step of half r
+		// still bends the ray by under a hundredth of a radian: the sky past the planets costs a dozen steps, not a hundred
+		let h = kerrStepSize( st.P, traceParams.quality ) * ( 1.0 + traceParams.farStep * smoothstep( 12.0, 30.0, rPrev ) ) * select( 1.0, 1.0 + 2.0 * smoothstep( 80.0, 400.0, rPrev ), goingOut );
 		var nx = kerrStepRK4( st.P, st.p, 1.0, h );
 		var r1 = kerrR( nx.P );
 		let seg = length( nx.P - st.P );
@@ -701,6 +718,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		}
 
 		let outward = r1 > rPrev;
+		goingOut = outward;
 		s += seg;
 		rPrev = r1;
 		st = nx;

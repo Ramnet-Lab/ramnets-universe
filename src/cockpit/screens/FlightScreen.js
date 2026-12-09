@@ -32,6 +32,9 @@ export const formatThrottle = ( v ) => {
 // get room; a click on it sets the level ( the square of where it lands )
 const THR = { x: 55, y: 9.5, w: 28, h: 4 };
 
+// time warp: "WARP x10", "WARP x1 AUTO"
+export const formatWarp = ( w, auto = false ) => `WARP x${ Number.isFinite( w ) ? w : 1 }${ auto ? ' AUTO' : '' }`;
+
 export const formatClosing = ( c ) => ! Number.isFinite( c ) ? '' : `${ c >= 0 ? '+' : '-' }${ Math.abs( c ).toFixed( 3 ) } c`;
 
 // Flight readouts: speed ( fraction of c and km/s ), radius, horizon, tide, hull, spin, the proximity bar, and the target line
@@ -44,7 +47,7 @@ export class FlightScreen extends Screen {
 
 		super( 616, 352 );
 		this.f = { speedC: NaN, radiusM: NaN, rHorizon: NaN, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false, status: 'STANDBY',
-			target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '', throttle: NaN, fine: false, firing: false };
+			target: null, targetDist: NaN, bearing: NaN, closing: NaN, orbitLine: '', orbitKind: '', throttle: NaN, fine: false, firing: false, warp: 1, autoWarp: false };
 		this.key = '';
 
 	}
@@ -54,7 +57,7 @@ export class FlightScreen extends Screen {
 		Object.assign( this.f, f );
 		const v = this.f;
 		const key = [ formatSpeed( v.speedC ), formatRadius( v.radiusM ), formatRadius( v.rHorizon ), v.star ? 1 : 0, formatTide( v.tideGPerM ), v.hull, Number( v.spin ).toFixed( 2 ),
-			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind, formatThrottle( v.throttle ), v.fine, v.firing ].join( '|' );
+			Math.round( v.proximity * 138 ), v.warn, v.status, v.target, formatDist( v.targetDist ), formatBearing( v.bearing ), formatClosing( v.closing ), v.orbitLine, v.orbitKind, formatThrottle( v.throttle ), v.fine, v.firing, formatWarp( v.warp, v.autoWarp ) ].join( '|' );
 		if ( key === this.key ) return;
 		this.key = key;
 		this.dirty = true;
@@ -109,6 +112,7 @@ export class FlightScreen extends Screen {
 
 		const hullBad = f.hull && f.hull !== 'OK';
 		text( ctx, `TIDE ${ formatTide( f.tideGPerM ) } g/m`, 8, 56, { size: 6.2, color: val } );
+		text( ctx, formatWarp( f.warp, f.autoWarp ), 100, 56, { size: 6.2, color: f.warp > 1 ? C.amber : C.dim, align: 'center' } );
 		text( ctx, `HULL ${ f.hull }`, 146, 56, { size: 6.2, color: hullBad || f.warn ? C.amber : C.dim, align: 'right' } );
 
 		ctx.fillStyle = C.track;

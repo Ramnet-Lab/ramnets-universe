@@ -134,7 +134,7 @@ export class OrbitGame {
 		} else this._keys( dt, ctx );
 
 		this._nodeTrack( ctx );
-		this.command = this.autopilot.update( { flight: f, timeM: ctx.timeM, spin: ctx.spin, nose: ctx.nose, dt } );
+		this.command = this.autopilot.update( { flight: f, timeM: ctx.timeM, spin: ctx.spin, nose: ctx.nose, dt: dt * ( ctx.warp || 1 ) } );
 		if ( this.autopilot.phase === 'done' && this.autopilot.kind === 'node' ) { this.node = null; this._dirty = true; this.autopilot.clear(); this.say( 'Node burn complete', 'info', 4 ); }
 		if ( this.autopilot.phase === 'failed' ) { this.say( this.autopilot.text, 'warn' ); this.autopilot.clear(); }
 		this._goal( ctx );

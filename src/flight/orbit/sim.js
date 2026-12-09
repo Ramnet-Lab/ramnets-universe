@@ -7,8 +7,8 @@
 
 import * as K from '../../physics/kerrCPU.js';
 import { pointToOut, jacobianToOut, mulMV, uFromState, dot4 } from '../charts.js';
-import { kickState, afterburnerGain, flightSubstep, failRadius, THRUST, GAMMA_CRUISE, GAMMA_AFTERBURNER } from '../ShipFlight.js';
-export { failRadius };
+import { kickState, afterburnerGain, flightSubstep, failRadius, coastH, THRUST, GAMMA_CRUISE, GAMMA_AFTERBURNER } from '../ShipFlight.js';
+export { failRadius, coastH };
 
 export const sp = K.shipParams, op = K.cpuParams;
 export const CROSS_R = 1.02; // x r+: below this the flight starts the crossing ( a plunge )
@@ -23,13 +23,7 @@ export const len = ( v ) => Math.hypot( v[ 0 ], v[ 1 ], v[ 2 ] );
 
 export const radius = ( s ) => K.radius( s.P, sp );
 
-// the coasting step at P: a small fraction of the local orbital time r^1.5, and of r ( a radial fall ), never below 0.02 M
-export function coastH( P ) {
-
-	const r = K.radius( P, sp );
-	return Math.max( 0.02, Math.min( 0.03 * r * Math.sqrt( r ), 0.25 * r, 25 ) );
-
-}
+// coastH: the coasting step ( ShipFlight.js, which rides the same rails under time warp )
 
 // one coasting step ( at most hMax ); returns the step taken
 export function coastStep( s, hMax = Infinity ) {

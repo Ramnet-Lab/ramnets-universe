@@ -207,10 +207,10 @@ async function runChecks() {
 	check( 'legend: explore rows', rx.length === 11 && has( rx, 'O', 'Holo HUD' ) && has( rx, 'R', 'Reset' ) && has( rx, 'K', 'Hide keys' ) && has( rx, 'WASD', 'Move' ) && has( rx, 'Q E', 'Down and up' ) && has( rx, 'Drag', 'Look' ) && has( rx, 'F', 'Fly to selected' ) && has( rx, 'L', 'Labels' ) && has( rx, 'C', 'Board the ship' ) && has( rx, 'G', 'Galaxy chart' ) && has( rx, 'H', 'Hide interface' ), JSON.stringify( rx ) );
 	ui.setView( 'chase' );
 	const rc = rowsOf();
-	check( 'legend: chase rows ( steer with the mouse )', rc.length <= 12 && has( rc, 'W S', 'Thrust, reverse' ) && has( rc, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rc, 'Shift', 'Afterburner, full' ) && has( rc, 'Arrows Mouse', 'Steer' ) && rc.length === 12 && has( rc, 'O', 'Holo HUD' ) && has( rc, 'R', 'Reset' ) && has( rc, 'K', 'Hide keys' ) && has( rc, 'A D', 'Roll' ) && has( rc, '1 2 3', 'Views' ), JSON.stringify( rc ) );
+	check( 'legend: chase rows ( steer with the mouse )', rc.length <= 13 && has( rc, 'W S', 'Thrust, reverse' ) && has( rc, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rc, 'Shift', 'Afterburner, full' ) && has( rc, 'Arrows Mouse', 'Steer' ) && rc.length === 13 && has( rc, ', .', 'Time warp ( / auto )' ) && has( rc, 'O', 'Holo HUD' ) && has( rc, 'R', 'Reset' ) && has( rc, 'K', 'Hide keys' ) && has( rc, 'A D', 'Roll' ) && has( rc, '1 2 3', 'Views' ), JSON.stringify( rc ) );
 	ui.setView( 'cockpit' );
 	const rk = rowsOf();
-	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 14 && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
+	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 15 && has( rk, ', .', 'Time warp ( / auto )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
 	ui.setMode( 'ship' );
 	const vis = ( el ) => el.getClientRects().length > 0 && getComputedStyle( el ).visibility !== 'hidden';
 	const shown = vis( hk );

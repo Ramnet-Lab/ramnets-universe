@@ -5,9 +5,9 @@ const CX = 127, CY = 42;
 const SQ = 22 / 96;
 const MIN_R = 10, MOUSE_R = 12, TOUCH_R = 22; // pick radius: canvas px at least, else css px for a mouse and a finger
 
-// Plot radius in screen units from a radius in M: log scale, rOut / 20 at 12 and rOut at 96 ( the outer ring ); 2 M and 40 M at the
-// default scale. The wheel over the screen changes rOut ( zoomWheel ), FIT frames the predicted path and the target ( fit )
-export const R_OUT = 40, R_OUT_MIN = 6, R_OUT_MAX = 20000;
+// Plot radius in screen units from a radius in M: log scale, rOut / 20 at 12 and rOut at 96 ( the outer ring ); 6 M and 120 M at the
+// default scale ( the start orbit and the four or five innermost planets of a system's geometric ladder ). The wheel over the screen changes rOut ( zoomWheel ), FIT frames the predicted path and the target ( fit )
+export const R_OUT = 120, R_OUT_MIN = 6, R_OUT_MAX = 100000; // ( a system's wormholes sit up to about 60000 M out )
 export const plotRadius = ( r, rOut = R_OUT ) => Math.max( 12, Math.min( 100, 12 + 84 * Math.log( Math.max( r, 1e-3 ) * 20 / rOut ) / Math.log( 20 ) ) );
 const WHEEL_K = 0.0015, PINCH_K = 0.01; // log scale per px of wheel; a trackpad pinch ( ctrlKey wheel ) sends small deltas
 const ZOOM_RATE = 14; // 1/s: the scale eases to its target
@@ -47,7 +47,7 @@ HANDLES.forEach( ( l, i ) => {
 	buttons.push( { op: 'adj', axis: i, sign: 1, label: '+', x: 248, y: 18 + i * 10, w: 5, h: BTN_H } );
 
 } );
-const fmtS = ( s ) => ! Number.isFinite( s ) ? '--' : s < 60 ? `${ Math.max( 0, Math.ceil( s ) ) }s` : `${ Math.floor( s / 60 ) }m${ String( Math.floor( s % 60 ) ).padStart( 2, '0' ) }s`;
+const fmtS = ( s ) => ! Number.isFinite( s ) ? '--' : s < 60 ? `${ Math.max( 0, Math.ceil( s ) ) }s` : s < 3600 ? `${ Math.floor( s / 60 ) }m${ String( Math.floor( s % 60 ) ).padStart( 2, '0' ) }s` : s < 86400 * 2 ? `${ Math.floor( s / 3600 ) }h${ String( Math.floor( s / 60 % 60 ) ).padStart( 2, '0' ) }m` : `${ Math.floor( s / 86400 ) }d${ String( Math.floor( s / 3600 % 24 ) ).padStart( 2, '0' ) }h`;
 const fmtR = ( r ) => ! Number.isFinite( r ) ? 'inf' : r < 100 ? r.toFixed( 1 ) : r.toFixed( 0 );
 const fmtV = ( v ) => `${ v >= 0 ? '+' : '-' }${ Math.abs( v ).toFixed( 3 ).replace( /^0/, '' ) }`;
 

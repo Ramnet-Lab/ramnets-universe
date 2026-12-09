@@ -18,7 +18,7 @@ const server = await createServer( { root, logLevel: 'error', server: { host: '1
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 
-const swap = async ( [ login, dp, pose ] ) => {
+const swap = async ( [ login, dp, pose, wide ] ) => {
 
 	const a = __app;
 	await a.world.galaxy.ensureFull();
@@ -27,6 +27,14 @@ const swap = async ( [ login, dp, pose ] ) => {
 		const acc = a.world.galaxy.accounts.get( login );
 		if ( acc && dp != null ) acc.dp = dp;
 		a._swapSystem( login, true );
+
+	}
+
+	if ( wide ) {
+
+		// the whole system from above at an angle: out to its farthest planet
+		const R = Math.max( ...a.world.bodies.filter( ( b ) => b.kind === 'planet' || b.kind === 'fork' ).map( ( b ) => b.params.orbitRadius ) );
+		pose = [ [ 0, 0.62 * R, 1.05 * R ], 0, - 0.53 ];
 
 	}
 
@@ -42,6 +50,9 @@ const SHOTS = {
 	mid: { url: '/?prologue=0&scale=1', sys: [ 'karpathy', null, [ [ 6, 9, 30 ], 0.15, - 0.25 ] ] },
 	hole: { url: '/?prologue=0&scale=1', sys: [ 'yyx990803', 12 ] },
 	cockpit: { url: '/?prologue=0&mode=cockpit&scale=1', sys: [ 'torvalds', 40 ], cockpit: true },
+	homewide: { url: '/?prologue=0&scale=1', sys: [ null, null, null, true ] },
+	starwide: { url: '/?prologue=0&scale=1', sys: [ 'torvalds', 40, null, true ] },
+	prologue: { url: '/?scale=1', sys: [ null, null ], wait: 1500 },
 	galaxy: { url: '/?prologue=0&scale=1', sys: [ 'torvalds', 40 ], key: 'g' },
 };
 
@@ -55,12 +66,12 @@ try {
 		page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( `[${ name } error] ${ m.text() }` ); } );
 		page.on( 'pageerror', ( e ) => console.log( `[${ name } exception] ${ e.message }` ) );
 		await page.goto( `http://127.0.0.1:${ PORT }${ s.url }` );
-		await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.engine.frame > 60, null, { timeout: 90000 } );
+		await page.waitForFunction( () => window.__app && ( window.__app.revealed || window.__app.prologuePhase ) && window.__app.engine.frame > 60, null, { timeout: 90000 } );
 		const c = await page.evaluate( swap, s.sys );
 		if ( s.cockpit ) await page.evaluate( () => window.__resetFlight && window.__resetFlight() );
 		if ( s.key ) await page.evaluate( ( k ) => window.dispatchEvent( new KeyboardEvent( 'keydown', { key: k, bubbles: true } ) ), s.key );
-		await page.waitForTimeout( 3000 );
-		const file = `${ out }/suns_${ name }.png`;
+		await page.waitForTimeout( s.wait || 3000 );
+		const file = `${ out }/${ process.env.SHOT_TAG || 'suns' }_${ name }.png`;
 		await page.screenshot( { path: file } );
 		console.log( 'saved', file, c.kind, c.login, 'R', ( c.radius || 0 ).toFixed( 2 ), 'lum', c.lum.toFixed( 2 ), 'T', Math.round( c.temp ), 'disk', c.diskOut );
 		await ctx.close();
