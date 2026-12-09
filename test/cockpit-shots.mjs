@@ -113,7 +113,7 @@ try {
 				{ name: 'helm_front', feet: [0,-1.66,-3.45], target: [0,-0.75,-0.9] },
 				{ name: 'helm_side', feet: [-1.9,-1.66,-1.6], target: [0,-0.65,-0.3] },
 				{ name: 'chair_rear', feet: [1.65,-1.66,2], target: [0,-0.65,-0.3] },
-				{ name: 'mars_bay', feet: [0,-1.66,0], target: [7.15,-0.5,-0.45] },
+				{ name: 'mars_bay', feet: [0,-1.66,0], target: [6.25,-0.5,-0.45] },
 			] ) {
 				await page.evaluate( v => {
 					const c=__app.cockpit; c.feet.set(...v.feet);

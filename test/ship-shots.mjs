@@ -13,6 +13,9 @@ const PREFIX = process.env.OUT || '/tmp/ramnets_ship_';
 const S = [ 0, 4, 40 ];
 const at = ( dx, dy, dz ) => [ S[ 0 ] + dx, S[ 1 ] + dy, S[ 2 ] + dz ];
 const VIEWS = {
+	// A tiny Z offset avoids the free camera's exactly vertical look-at singularity.
+	disc_top: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.085,0.0121), target: at(0,0,0.012), throttle: 0 },
+	disc_front: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.008,-0.072), throttle: 0.3 },
 	chase_far: { mode: 'chase', ship: [0,150,1492.48,0,0,0], throttle: 0.3 },
 	chase_idle: { mode: 'chase', throttle: 0 },
 	chase_full: { mode: 'chase', throttle: 1 },
@@ -81,7 +84,8 @@ try {
 
 				const c = a.fly.camera.position;
 				c.set( ...v.cam );
-				const d = [ s.position.x - c.x, s.position.y - c.y, s.position.z - c.z ], l = Math.hypot( ...d );
+				const target = v.target || s.position.toArray();
+				const d = [ target[0] - c.x, target[1] - c.y, target[2] - c.z ], l = Math.hypot( ...d );
 				a.fly.yaw = Math.atan2( - d[ 0 ], - d[ 2 ] );
 				a.fly.pitch = Math.asin( d[ 1 ] / l );
 				a.fly.velocity.set( 0, 0, 0 );

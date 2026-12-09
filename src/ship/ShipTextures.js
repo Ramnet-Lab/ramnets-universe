@@ -4,7 +4,7 @@ import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { RING_P } from './ShipGeometry.js';
 
 // plan-view window of the top map ( x, z metres ) and the metres one repeat of the tile map covers ( 8 x 8 tiles of 0.3 m )
-export const TOP_MAP = { x0: - 10.5, x1: 10.5, z0: - 9.2, z1: 9.6 };
+export const TOP_MAP = { x0: - 9.3, x1: 9.3, z0: - 9.2, z1: 9.6 };
 export const TILE_METRES = 2.4;
 
 // The hull's baked PBR maps, drawn once on the GPU by fullscreen fragment passes the first time the ship is drawn
@@ -44,8 +44,8 @@ const TOP = /* wgsl */`
 ${ ringWgsl }
 // Deck half width by z
 fn deckW( z: f32 ) -> f32 {
- let t = (z + 1.5) / 6.5;
- return select(2.4, max(2.4,10.0*sqrt(max(0.0,1.0-t*t))), z < 3.4);
+ let t = (z - 0.2) / 8.9;
+ return 8.9*sqrt(max(0.0,1.0-t*t));
 }
 struct Pan { line: f32, id: vec2f, heavy: f32, rivet: f32 }
 fn panelGrid( p: vec2f ) -> Pan {
@@ -65,10 +65,10 @@ fn panelGrid( p: vec2f ) -> Pan {
 	let lx = 1.0 - smoothstep( w - aa, w + aa, dx );
 	o.line = max( lz, lx );
 	o.id = vec2f( floor( cx + 0.5 ), row );
-	// Elliptical armour courses and staggered radial joints follow the saucer's shallow dome.
-	if (p.y < 3.4) {
-	 let v=vec2f(p.x/10.0,(p.y+1.5)/6.5);
-	 let radius=length(v)*9.0;
+	// Circular armour courses and staggered radial joints follow the saucer's shallow dome.
+	{
+	 let v=vec2f(p.x/8.9,(p.y-0.2)/8.9);
+	 let radius=length(v)*8.9;
 	 let ring=floor(radius/0.75);
 	 let angle=atan2(v.y,v.x)+3.14159265;
 	 let sectors=48.0;

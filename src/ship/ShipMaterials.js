@@ -5,7 +5,7 @@ import { surfaceModule, SceneLighting } from '../engine/render/wgsl/lighting.js'
 import { Color } from '../engine/math/index.js';
 import { TAIL_Z, NOSE_Z } from '../flight/tide.js';
 import { TOP_MAP, TILE_METRES, GRAD } from './ShipTextures.js';
-import { CABIN_LIGHTS, SEAT } from './ShipGeometry.js';
+import { CABIN_LIGHTS, SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
 // (`vL`, metres, passed down by the vertex snippet) so patterns stay glued to the hull.
@@ -459,14 +459,14 @@ export function nozzleMaterial() {
 		uniforms: { heat: [ 'f32', 0 ] },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let t = sat( ( p.z - 8.15 ) / 1.25 );
+	let t = sat( ( p.z - ${ NOZZLE_Z.toFixed(4) } ) / ${ NOZZLE_LEN.toFixed(4) } );
 	let n = mx_fractal_noise_float3( p * 5.0, 2, 2.0, 0.5 );
 	let temper = mix( vec3f( 0.11, 0.115, 0.125 ), vec3f( 0.23, 0.15, 0.09 ), smoothstep( 0.6, 1.0, t ) );
 	s.albedo = mix(temper, vec3f(0.12,0.18,0.30), exp(-pow((t-0.72)/0.13,2.0))) * ( 0.92 + 0.12 * n );
 	s.metalness = 0.92;
 	s.roughness = 0.38 + 0.08 * n + 0.1 * t;
 	// thin hot rim right at the throat
-	let rim = exp( - ( p.z - 9.37 ) * ( p.z - 9.37 ) / 0.008 );
+	let rim = exp( - ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) * ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) / 0.008 );
 	s.emissive = vec3f( 1.0, 0.45, 0.16 ) * ( 0.25 + 0.75 * mat.heat ) * 0.5 * rim * ( 0.7 + 0.5 * n );
 `,
 	} );

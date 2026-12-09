@@ -1,7 +1,7 @@
 import { Group, Mesh, Vector3, Quaternion, Matrix4, Color } from '../engine/index.js';
 import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { dashMaterial, marsMaterial, lampMaterial as cockpitLampMaterial, glassMaterial as cockpitGlassMaterial } from '../cockpit/CockpitMaterials.js';
-import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, EXIT_Z, THROAT_Z, COCKPIT_EYE, HULL_OFFSET } from './ShipGeometry.js';
+import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, COCKPIT_EYE, HULL_OFFSET } from './ShipGeometry.js';
 import { bakeShipTextures } from './ShipTextures.js';
 import { shipLabelTexture, shipLabelGeometry } from './ShipLabels.js';
 import {
@@ -110,7 +110,7 @@ export class Ship {
 		for ( const n of NOZZLES ) {
 
 			const th = new Mesh( geo.throat, this.throatMat );
-			th.position.set( n.x, n.y, THROAT_Z );
+			th.position.set( n.x, n.y, n.startZ + 0.28 * ( n.exitZ - n.startZ ) );
 			th.scale.setScalar( n.throatR );
 			th.layers.set( LAYERS.TRANSPARENT );
 			th.frustumCulled = false;
@@ -120,7 +120,7 @@ export class Ship {
 			for ( const L of this.plumeLayers ) {
 
 				const m = new Mesh( geo.exhaust, L.mat );
-				m.position.set( n.x, n.y, EXIT_Z - 0.1 );
+				m.position.set( n.x, n.y, n.exitZ - 0.1 );
 				m.layers.set( LAYERS.TRANSPARENT );
 				m.frustumCulled = false;
 				m.visible = false;

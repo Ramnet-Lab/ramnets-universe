@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { Vector3, Ray } from '../src/engine/index.js';
 import { Cockpit } from '../src/cockpit/Cockpit.js';
-import { buildShipGeometry, cockpitWindows, CABIN_WALK, SEAT, EXIT_Z, HULL } from '../src/ship/ShipGeometry.js';
+import { buildShipGeometry, cockpitWindows, CABIN_WALK, SEAT, EXIT_Z, HULL, DISC, RING_P, NOZZLES } from '../src/ship/ShipGeometry.js';
 import { shipLabelGeometry } from '../src/ship/ShipLabels.js';
 import { CANVAS, screenQuads } from '../src/cockpit/layout.js';
 
@@ -15,6 +15,16 @@ for ( const g of [ ...exterior, ...interior ] ) {
 	for ( const k of [ 'position', 'normal', 'uv' ] ) assert( Array.from( g.attributes[ k ].array ).every( Number.isFinite ), `finite ${ k }` );
 }
 assert.equal( EXIT_Z, 9.4 ); assert.equal( HULL[ 0 ].z, -9 );
+for(const [x,z] of RING_P) assert(Math.abs(Math.hypot(x-DISC.x,z-DISC.z)-DISC.cabinRadius)<1e-8,'bridge perimeter is circular');
+assert.equal(NOZZLES.length,2,'two recessed main engines');
+const nozzle=ship.nozzle.attributes.position.array;
+for(let i=0;i<nozzle.length;i+=3) assert(Math.hypot(nozzle[i]-DISC.x,nozzle[i+2]-DISC.z)<=DISC.radius,'engine geometry is contained by the circular dish');
+for(const g of exterior) {
+ const p=g.attributes.position.array;
+ for(let i=0;i<p.length;i+=3) assert(Math.hypot(p[i]-DISC.x,p[i+2]-DISC.z)<=DISC.radius+0.10,'every hull component stays in the circular dish envelope');
+}
+console.log('Circular bridge footprint and integrated engine envelope pass');
+
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
 assert( extN < 20000 && intN < 20000, 'geometry stays inside the review budget' );
