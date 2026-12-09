@@ -417,6 +417,8 @@ export function screenMaterial( name, texture, { seam = 0, width = 1 } = {} ) {
 		name: 'cockpit screen ' + name, modules: [ cabinModule ], varyings: VARY, vertex: VERT, lit: false, receiveShadows: false,
 		textures: { cpScreenTex: texture },
 		uniforms: { gain: [ 'f32', 1.35 ] },
+		// flags the screen to the temporal upscale ( velocity z ): its lettering changes in place, so it keeps little history
+		output: 'r.velocity.z = 1.0;',
 		surface: /* wgsl */`
 	let t = textureSample( cpScreenTex, smpAnisoClamp, in.uv );
 	var e = t.rgb * t.a * mat.gain;

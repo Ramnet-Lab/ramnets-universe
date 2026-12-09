@@ -2,35 +2,53 @@ import { C, Screen, text, font } from './theme.js';
 
 const p2 = ( v ) => String( v ).padStart( 2, '0' );
 
-// 872 -> "00:14:32"; 274328 with plus -> "+3d 04:12:08"
-export function formatClock( seconds, plus = false ) {
+// 872 -> "00:14:32"; 274328 with plus -> "+3d 04:12:08"; tenths: 4.36 -> "00:00:04.3"
+export function formatClock( seconds, plus = false, tenths = false ) {
 
-	const s = Math.max( 0, Math.floor( seconds ) );
+	const v = Number.isFinite( seconds ) ? Math.max( 0, seconds ) : 0;
+	const s = Math.floor( v );
 	const d = Math.floor( s / 86400 );
-	const body = `${ p2( Math.floor( s / 3600 ) % 24 ) }:${ p2( Math.floor( s / 60 ) % 60 ) }:${ p2( s % 60 ) }`;
+	let body = `${ p2( Math.floor( s / 3600 ) % 24 ) }:${ p2( Math.floor( s / 60 ) % 60 ) }:${ p2( s % 60 ) }`;
+	if ( tenths && d === 0 ) body += '.' + Math.min( 9, Math.floor( ( v - s ) * 10 ) );
 	return ( plus ? '+' : '' ) + ( d > 0 ? `${ d }d ${ body }` : body );
+
+}
+
+// dt / dtau: "x1.000", "x14.2", "x1.2e4"
+export function formatDilation( k ) {
+
+	if ( ! Number.isFinite( k ) || k <= 0 ) return 'x -.---';
+	if ( k < 10 ) return 'x' + k.toFixed( 3 );
+	if ( k < 1000 ) return 'x' + k.toFixed( 1 );
+	return 'x' + k.toExponential( 1 ).replace( 'e+', 'e' );
 
 }
 
 const LEFT = 26, LEFT_W = 112; // logical px ( canvas / 4 ): the canvas is 298 wide
 const RIGHT_X = 166, RIGHT_W = 112;
 
+// Two clocks: the ship's proper time and the outside ( distant observer's ) time, tenths of a second while under a day, and
+// the time dilation factor dt / dtau between them. setClocks repaints only when a printed digit changes.
 export class ClocksScreen extends Screen {
 
 	constructor() {
 
 		super( 1192, 248 );
+		this.tenths = false;
 		this.ship = formatClock( 872 );
 		this.outside = formatClock( 11528, true );
+		this.dilation = '';
 
 	}
 
-	setClocks( shipSeconds, outsideSeconds ) {
+	setClocks( shipSeconds, outsideSeconds, dilation ) {
 
-		const a = formatClock( shipSeconds ), b = formatClock( outsideSeconds, true );
-		if ( a === this.ship && b === this.outside ) return;
+		const a = formatClock( shipSeconds, false, this.tenths ), b = formatClock( outsideSeconds, true, this.tenths );
+		const k = dilation === undefined ? '' : formatDilation( dilation );
+		if ( a === this.ship && b === this.outside && k === this.dilation ) return;
 		this.ship = a;
 		this.outside = b;
+		this.dilation = k;
 		this.dirty = true;
 
 	}
@@ -43,6 +61,7 @@ export class ClocksScreen extends Screen {
 		// the bezel lip hides a few pixels at each edge and the glass is viewed at a slant: a wide safe margin on every side
 		text( ctx, 'SHIP', LEFT, 17, { size: 6, color: C.dim, ls: 1 } );
 		text( ctx, 'OUTSIDE', RIGHT_X, 17, { size: 6, color: C.dim, ls: 1 } );
+		if ( this.dilation ) text( ctx, 'dt/dτ ' + this.dilation, RIGHT_X + RIGHT_W, 17, { size: 6, color: C.amber, align: 'right' } );
 		this.numerals( ctx, this.ship, LEFT, LEFT_W, C.text );
 		this.numerals( ctx, this.outside, RIGHT_X, RIGHT_W, C.amber );
 

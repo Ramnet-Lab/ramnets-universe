@@ -337,7 +337,11 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		}
 	}
 	let vs = vec2i( textureDimensions( taauVelocity ) );
-	let velocity = textureLoad( taauVelocity, clamp( closestPositionTexel, vec2i( 0 ), vs - 1 ), 0 ).xy;
+	let velocity4 = textureLoad( taauVelocity, clamp( closestPositionTexel, vec2i( 0 ), vs - 1 ), 0 );
+	let velocity = velocity4.xy;
+	// a surface that flags itself in the velocity's z ( the cockpit's screens: lettering that changes in place ) keeps little
+	// history and no locks, clamped to a tight box, so a changed digit does not leave its old glyph behind
+	let isReactive = velocity4.z > 0.5;
 	let historyUV = uv - velocity;
 	let hrVelocity = length( velocity * outSize ); // output pixels per frame
 	let isEdge = farthestDepth - closestDepth > taau.edgeDepthDiff;
@@ -491,6 +495,7 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 
 	// ---- accumulation weight (FSR2 ComputeBaseAccumulationWeight)
 	var accumulation = taau.maxAccumulation * select( 0.0, 1.0, isExistingSample ) * ( 1.0 - thisFrameReactive ) * ( 1.0 - depthClip );
+	if ( isReactive ) { accumulation = min( accumulation, upsampledWeight * 2.0 ); }
 	accumulation = min( accumulation, mix( accumulation, upsampledWeight * taau.motionAccumulation, max( select( 0.0, 1.0, inMotionLastFrame ), sat( hrVelocity * 10.0 ) ) ) );
 	accumulation = min( accumulation, mix( accumulation, upsampledWeight, sat( hrVelocity / 20.0 ) ) );
 
@@ -517,13 +522,13 @@ struct TaauOut { @location( 0 ) color: vec4f, @location( 1 ) lock: vec4f, @locat
 		// the sub-pixel plank gaps out of the history, frame after frame); at least 3 sigma here
 		let scaleInfluence = max( taau.boxStill, min( 20.0, pow( 1.0 / abs( downscale.x * downscale.y ), 3.0 ) ) );
 		let boxScaleT = max( depthClip, sat( hrVelocity / 20.0 ) );
-		let boxScale = mix( scaleInfluence, taau.boxMotion, boxScaleT );
+		let boxScale = select( mix( scaleInfluence, taau.boxMotion, boxScaleT ), 1.0, isReactive );
 		let boxMin = max( aabbMin, boxCenter - boxVec * boxScale );
 		let boxMax = min( aabbMax, boxCenter + boxVec * boxScale );
 		if ( any( boxMin > historyColor ) || any( historyColor > boxMax ) ) {
 			let clamped = clamp( historyColor, boxMin, boxMax );
 			// (not on the water: its glints move on their own and would leave trails)
-			let contribution = select( sat( max( max( lumaInstability, lockContribution ), staticKeep ) ), 0.0, isWater );
+			let contribution = select( sat( max( max( lumaInstability, lockContribution ), staticKeep ) ), 0.0, isWater || isReactive );
 			dbgClamp = vec2f( length( clamped - historyColor ) / max( boxVec.x * 2.0, 0.02 ), contribution );
 			historyColor = mix( clamped, historyColor, contribution );
 			accumulation = mix( min( accumulation, 0.1 ), accumulation, contribution );

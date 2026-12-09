@@ -21,7 +21,29 @@ export class NavScreen extends Screen {
 		super( 1016, 296 );
 		this.course = null;
 		this.bodies = [];
-		this.ship = { angle: 3.4, r: 12 };
+		this.ship = { angle: 3.4, r: 12, heading: NaN };
+		this.selected = null;
+		this.readout = '';
+		this.system = '';
+
+	}
+
+	setSelected( name ) {
+
+		const v = name || null;
+		if ( v === this.selected ) return;
+		this.selected = v;
+		this.dirty = true;
+
+	}
+
+	// the bottom line's right side ( distance and bearing to the course or the selected planet ) and the system's name
+	setReadout( str, system = this.system ) {
+
+		if ( str === this.readout && system === this.system ) return;
+		this.readout = str;
+		this.system = system;
+		this.dirty = true;
 
 	}
 
@@ -55,6 +77,7 @@ export class NavScreen extends Screen {
 		ctx.scale( S, S );
 
 		text( ctx, 'NAV', 8, 12, { size: 6, color: C.dim, ls: 1 } );
+		if ( this.system ) { ctx.font = font( 5.5 ); text( ctx, fit( ctx, this.system.toUpperCase() + ' SYSTEM', 90 ), 246, 12, { size: 5.5, color: C.dim, align: 'right', ls: 0.6 } ); }
 
 		ctx.save();
 		ctx.translate( CX, CY );
@@ -79,18 +102,48 @@ export class NavScreen extends Screen {
 		ctx.stroke();
 		ctx.globalAlpha = 1;
 
-		let target = null;
+		let target = null, sel = null;
 		for ( const b of this.bodies ) {
 
 			const [ x, y ] = place( b );
 			if ( this.course && b.name && b.name === this.course ) target = [ x, y ];
-			ctx.fillStyle = C.dim;
+			if ( this.selected && b.name && b.name === this.selected ) sel = [ x, y ];
+			ctx.fillStyle = b.fork ? C.ring : C.dim;
 			ctx.beginPath(); ctx.arc( x, y, 2, 0, Math.PI * 2 ); ctx.fill();
+
+		}
+
+		if ( sel ) {
+
+			// the selected planet ( the holo HUD's and the site's pick ): a bright dot in brackets
+			ctx.fillStyle = C.bright;
+			ctx.beginPath(); ctx.arc( sel[ 0 ], sel[ 1 ], 2.2, 0, Math.PI * 2 ); ctx.fill();
+			ctx.strokeStyle = C.text;
+			ctx.lineWidth = 0.8;
+			const [ x, y ] = sel, a = 4.5, b = 1.6;
+			ctx.beginPath();
+			ctx.moveTo( x - a + b, y - a ); ctx.lineTo( x - a, y - a ); ctx.lineTo( x - a, y + a ); ctx.lineTo( x - a + b, y + a );
+			ctx.moveTo( x + a - b, y - a ); ctx.lineTo( x + a, y - a ); ctx.lineTo( x + a, y + a ); ctx.lineTo( x + a - b, y + a );
+			ctx.stroke();
 
 		}
 
 		const ship = this.ship ? place( this.ship ) : null;
 		if ( ship ) {
+
+			// the craft, with a short tick along its heading ( the nose projected on the disk plane, squashed like the plot )
+			const h = this.ship.heading;
+			if ( Number.isFinite( h ) ) {
+
+				const hx = Math.cos( h ), hy = SQ * Math.sin( h ), hl = 7 / Math.max( 1e-6, Math.hypot( hx, hy ) );
+				ctx.strokeStyle = C.text;
+				ctx.lineWidth = 1;
+				ctx.beginPath();
+				ctx.moveTo( ship[ 0 ], ship[ 1 ] );
+				ctx.lineTo( ship[ 0 ] + hx * hl, ship[ 1 ] + hy * hl );
+				ctx.stroke();
+
+			}
 
 			ctx.fillStyle = C.text;
 			ctx.beginPath(); ctx.arc( ship[ 0 ], ship[ 1 ], 2.5, 0, Math.PI * 2 ); ctx.fill();
@@ -116,7 +169,11 @@ export class NavScreen extends Screen {
 		}
 
 		ctx.font = font( 6 );
-		if ( this.course ) text( ctx, fit( ctx, 'COURSE ' + this.course.toUpperCase(), 238 ), 8, 68, { size: 6, color: C.amber } );
+		const rw = this.readout ? ctx.measureText( this.readout ).width + 8 : 0;
+		if ( this.readout ) text( ctx, this.readout, 246, 68, { size: 6, color: C.text, align: 'right' } );
+		ctx.font = font( 6 );
+		if ( this.course ) text( ctx, fit( ctx, 'COURSE ' + this.course.toUpperCase(), 238 - rw ), 8, 68, { size: 6, color: C.amber } );
+		else if ( this.selected ) text( ctx, fit( ctx, 'SELECTED ' + this.selected.toUpperCase(), 238 - rw ), 8, 68, { size: 6, color: C.text } );
 		else text( ctx, 'NO COURSE SET', 8, 68, { size: 6, color: C.dim } );
 
 	}

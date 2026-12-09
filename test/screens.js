@@ -103,8 +103,8 @@ async function run() {
 	check( 'flight: warn draws', s.flight.draw() === true, 'painted' );
 
 	// galaxy
-	const g = s.galaxy.hit( 0.5, 0.5 );
-	check( 'galaxy: hit returns chart', g && g.type === 'chart', JSON.stringify( g ) );
+	const g = s.galaxy.hit( 0.3, 0.9 );
+	check( 'galaxy: the open chart line returns chart, the rest of the screen zooms', g && g.type === 'chart' && s.galaxy.hit( 0.5, 0.4 ) === null, JSON.stringify( g ) );
 
 	// clocks
 	check( 'clocks: format', formatClock( 872 ) === '00:14:32' && formatClock( 11528, true ) === '+03:12:08' && formatClock( 274328, true ) === '+3d 04:12:08' && formatClock( 90061 ) === '1d 01:01:01', [ formatClock( 872 ), formatClock( 11528, true ), formatClock( 274328, true ) ].join( ' | ' ) );

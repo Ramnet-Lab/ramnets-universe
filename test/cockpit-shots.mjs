@@ -1,0 +1,100 @@
+// Cockpit screen review shots: node test/cockpit-shots.mjs [outDir] [desktop|phone ...]
+//   overview at two moments a few seconds apart ( the values should change ), then each screen zoomed in by a real click on it,
+//   and the overview again after zooming back out. QS=&embed=1 adds query parameters, SCREENS=nav,flight picks the screens.
+import { createServer } from 'vite';
+import { chromium } from 'playwright';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+
+const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
+const PORT = Number( process.env.TEST_PORT || 5331 );
+const args = process.argv.slice( 2 );
+const out = args[ 0 ] && args[ 0 ].includes( '/' ) ? args.shift() : '/tmp';
+mkdirSync( out, { recursive: true } );
+const only = args;
+const EXTRA = process.env.QS || '';
+const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true } } );
+await server.listen();
+const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
+const VIEWS = { desktop: { w: 1440, h: 900 }, phone: { w: 390, h: 844, touch: true } };
+const KEYS = ( process.env.SCREENS || 'worlds,nav,flight,galaxy,clocks,mars' ).split( ',' );
+
+try {
+
+	for ( const [ name, s ] of Object.entries( VIEWS ) ) {
+
+		if ( only.length && ! only.includes( name ) ) continue;
+		const ctx = await browser.newContext( { viewport: { width: s.w, height: s.h }, colorScheme: 'dark', deviceScaleFactor: s.touch ? 2 : 1, hasTouch: !! s.touch, isMobile: !! s.touch } );
+		const page = await ctx.newPage();
+		page.on( 'pageerror', ( e ) => console.log( `[${ name } exception] ${ e.message }` ) );
+		page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( `[${ name } error] ${ m.text() }` ); } );
+		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ EXTRA }` );
+		await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 90000 } );
+		await page.waitForTimeout( 1500 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_overview_a.png` } );
+		await page.waitForTimeout( 4000 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_overview_b.png` } );
+		console.log( `${ name } overview: ${ out }/ck_${ name }_overview_a.png ${ out }/ck_${ name }_overview_b.png` );
+		// the planet card on the windshield glass, then with the head turned ( it stays on the glass ), then closed by Esc
+		await page.evaluate( () => { const b = __app.world.bodies.filter( ( x ) => x.kind === 'planet' ); __app.selectByName( b[ Math.min( 3, b.length - 1 ) ].repo.name ); } );
+		await page.waitForTimeout( 2200 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_card.png` } );
+		await page.evaluate( () => { __app.cockpit.yawT = 0.32; __app.cockpit.pitchT = 0.1; } );
+		await page.waitForTimeout( 1200 );
+		await page.screenshot( { path: `${ out }/ck_${ name }_card_look.png` } );
+		await page.evaluate( () => { __app.cockpit.yawT = 0; __app.cockpit.pitchT = 0; } );
+		await page.keyboard.press( 'Escape' );
+		await page.waitForTimeout( 500 );
+		console.log( `${ name } card: ${ out }/ck_${ name }_card.png ${ out }/ck_${ name }_card_look.png, closed by Esc: ${ await page.evaluate( () => __app.holo.card.hidden ) }` );
+		for ( const k of KEYS.filter( ( k ) => [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ].includes( k ) ) ) {
+
+			await page.evaluate( () => window.__resetFlight() ); // keep clear of the hole for the whole run
+			let xy = await page.evaluate( ( k ) => __app.cockpit.screenCenter( k, innerWidth, innerHeight ), k );
+			if ( ! xy ) {
+
+				// off the view ( a phone's narrow one ): turn the head toward it first, as a drag would
+				await page.evaluate( ( k ) => { const c = __app.cockpit, q = c.quads[ k ]; c.yawT = Math.atan2( - q.center.x, - q.center.z ); }, k );
+				await page.waitForTimeout( 900 );
+				xy = await page.evaluate( ( k ) => __app.cockpit.screenCenter( k, innerWidth, innerHeight ), k );
+
+			}
+
+			if ( ! xy ) { console.log( `${ name } ${ k }: not on screen` ); continue; }
+			if ( s.touch ) await page.touchscreen.tap( xy[ 0 ], xy[ 1 ] ); else await page.mouse.click( xy[ 0 ], xy[ 1 ] );
+			await page.waitForTimeout( 1800 );
+			if ( ! s.touch ) await page.mouse.move( 3, 3 );
+			await page.screenshot( { path: `${ out }/ck_${ name }_zoom_${ k }.png` } );
+			const info = await page.evaluate( () => ( { mode: __app.mode, zoom: __app.cockpit.zoomName, k: +__app.cockpit.zoomK.toFixed( 2 ), near: __app.camera.near, feedMs: +( __app._ckFeed?.ms || 0 ).toFixed( 3 ), screensMs: +__app.cockpit.ms.toFixed( 3 ) } ) );
+			console.log( `${ name } ${ k }: ${ JSON.stringify( info ) } ${ out }/ck_${ name }_zoom_${ k }.png` );
+			if ( s.touch && info.zoom && await page.evaluate( () => __app.cockpit.zoomPanMax > 0 ) ) {
+
+				// pan across a screen wider than the phone's view: a swipe to the left
+				const cdp = await ctx.newCDPSession( page );
+				const pt = ( x ) => [ { x, y: s.h / 2, id: 1 } ];
+				await cdp.send( 'Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: pt( s.w * 0.8 ) } );
+				for ( let i = 1; i <= 10; i ++ ) { await cdp.send( 'Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: pt( s.w * ( 0.8 - 0.06 * i ) ) } ); await page.waitForTimeout( 16 ); }
+				await cdp.send( 'Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] } );
+				await page.waitForTimeout( 400 );
+				await page.screenshot( { path: `${ out }/ck_${ name }_zoom_${ k }_pan.png` } );
+				const pan = await page.evaluate( () => [ __app.cockpit.zoomPan, __app.cockpit.zoomPanMax, __app.cockpit.zoomName ] );
+				console.log( `${ name } ${ k } pan: ${ JSON.stringify( pan ) } ${ out }/ck_${ name }_zoom_${ k }_pan.png` );
+
+			}
+			await page.keyboard.press( 'Escape' );
+			await page.evaluate( () => { __app.cockpit.yawT = 0; } );
+			await page.waitForTimeout( 1600 );
+
+		}
+
+		await page.screenshot( { path: `${ out }/ck_${ name }_after.png` } );
+		await ctx.close();
+
+	}
+
+} finally {
+
+	await browser.close();
+	await server.close();
+
+}

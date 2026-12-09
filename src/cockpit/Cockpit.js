@@ -3,7 +3,7 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, dirOf } from './layout.js';
+import { MARS, DEG, WIND_R, cockpitView, dirOf } from './layout.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildMarsCue, windshieldLoop } from './CockpitBuild.js';
@@ -12,15 +12,18 @@ const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ];
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
-const UPLOAD_EVERY = 0.1; // s, per screen
+const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted )
 const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
 const ZOOM_TIME = 1.2; // s
 const FILL = 0.85; // the zoomed screen fills this share of the view height
+const READ_SCALE = 0.62; // css px per canvas px, at least, for a zoomed screen on a narrow view
+const SEAT_NEAR = 0.12, MIN_NEAR = 0.015; // m: the seat's near plane, and the floor while zoomed ( the screens zoom to 8 .. 14 cm )
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
 const _m = new Matrix4();
 const _q = new Quaternion();
+const _q2 = new Quaternion();
 const _dir = new Vector3();
 const _o = new Vector3();
 
@@ -75,11 +78,15 @@ export class Cockpit {
 		this.zoomPos = new Vector3();
 		this.zoomQuat = new Quaternion();
 		this.aspect = 16 / 9;
+		this.viewH = 900; // css px, from the last pointer event
+		this.zoomD = 0; this.zoomPan = 0; this.zoomPanMax = 0; // zoom distance and sideways pan ( m ) of a screen wider than the view
+		this.nearM = SEAT_NEAR; // the camera's near plane, ship metres: closer while a screen is zoomed ( ShipCamera reads it )
 
 		this.down = null; // { x, y, moved }
 		this.hoverName = null;
 		this.cursor = 'grab';
 		this.time = 0;
+		this.ms = 0;
 
 		// GPU textures, one per screen, created once and refreshed in place
 		this.tex = {};
@@ -231,11 +238,20 @@ export class Cockpit {
 		}
 
 		// target pose: in front of the screen along its normal, the screen filling FILL of the view height
-		// ( or of the width, whichever limits )
+		// ( or of the width, whichever limits ). On a narrow portrait view ( a phone ) a wide screen fit to the width would print its
+		// text at a few px: there it comes in closer, to at least READ_SCALE css px per canvas px ( but never past the full height ),
+		// starts at its left edge and pans sideways with a drag
 		const q = this.quads[ name ];
 		const th = Math.tan( this.camera.fov * DEG / 2 );
-		const d = Math.max( q.h / FILL / ( 2 * th ), q.w / 0.92 / ( 2 * th * this.aspect ) );
-		this.zoomPos.copy( q.center ).addScaledVector( q.normal, d );
+		let d = Math.max( q.h / FILL / ( 2 * th ), q.w / 0.92 / ( 2 * th * this.aspect ) );
+		const cw = this.screens[ name ].canvas.width;
+		const f = this.viewH / 2 / th; // css px per metre at 1 m
+		const dRead = q.w * f / ( cw * READ_SCALE ), dTall = q.h / 0.96 / ( 2 * th );
+		if ( dRead < d ) d = Math.max( dRead, dTall );
+		this.zoomD = d;
+		this.zoomPanMax = Math.max( 0, q.w / 2 - 0.96 * d * th * this.aspect );
+		this.zoomPan = - this.zoomPanMax;
+		this.zoomPos.copy( q.center ).addScaledVector( q.normal, d ).addScaledVector( q.right, this.zoomPan );
 		_m.makeBasis( q.right, q.up, q.normal );
 		this.zoomQuat.setFromRotationMatrix( _m );
 		this.zoomName = name;
@@ -269,6 +285,11 @@ export class Cockpit {
 
 		}
 
+		// a zoomed screen at 8 cm would sit inside the seat's 12 cm near plane and be clipped away ( the view went black ):
+		// the near plane comes in to half the eye's distance from the screen's plane while zoomed
+		const q = this.zoomName !== null && this.zoomK > 0 ? this.quads[ this.zoomName ] : null;
+		this.nearM = q ? Math.max( MIN_NEAR, Math.min( SEAT_NEAR, 0.5 * _v.copy( this.eye ).sub( q.center ).dot( q.normal ) ) ) : SEAT_NEAR;
+
 	}
 
 	update( dt ) {
@@ -294,6 +315,7 @@ export class Cockpit {
 
 		}
 
+		const t0 = performance.now();
 		for ( const k of SCREEN_KEYS ) {
 
 			const s = this.screens[ k ];
@@ -308,20 +330,21 @@ export class Cockpit {
 		}
 
 		if ( this._letterPending ) { this._letterPending = false; this._letterUpload(); }
+		this.ms += ( performance.now() - t0 - this.ms ) * 0.05; // smoothed ms per frame: the screens' paints and uploads
 
 	}
 
-	// the windshield opening on screen ( CSS px, [ x0, y0, x1, y1, ... ] into out ), for the camera's fov and this head pose; points
-	// behind the eye are pushed far out along their direction. The eye's small zoom offset is ignored
+	// the windshield opening on screen ( CSS px, [ x0, y0, x1, y1, ... ] into out ), for the camera's fov, this head pose and the
+	// eye ( which moves up to a metre toward a zoomed screen ); points behind the eye are pushed far out along their direction
 	windowPolygon( w, h, fov, out = [] ) {
 
-		const loop = this._win || ( this._win = windshieldLoop( 72 ).map( ( p ) => dirOf( p[ 0 ], p[ 1 ] ) ) );
+		const loop = this._win || ( this._win = windshieldLoop( 72 ).map( ( p ) => dirOf( p[ 0 ], p[ 1 ] ).multiplyScalar( WIND_R ) ) );
 		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
 		_q.copy( this.headQuat ).invert();
 		out.length = 0;
 		for ( const d of loop ) {
 
-			_v.copy( d ).applyQuaternion( _q );
+			_v.copy( d ).sub( this.eye ).applyQuaternion( _q );
 			const z = Math.min( _v.z, - 0.02 );
 			out.push( w / 2 + _v.x / - z * f, h / 2 - _v.y / - z * f );
 
@@ -331,12 +354,53 @@ export class Cockpit {
 
 	}
 
+	// A patch of the windshield glass for the holo card ( a combiner HUD ): the rect ( left, top, width, height, CSS px ) as seen
+	// from the seat looking straight ahead, laid on the glass WIND_R in front of the eye and facing it, then projected for the
+	// current head pose. Its four corners ( top left, top right, bottom right, bottom left ) go into out, or null when one is
+	// behind the eye. Fixed in the craft: the card stays on the glass while the head turns.
+	glassQuad( x, y, wPx, hPx, w, h, fov, out = [] ) {
+
+		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th, a = w / h;
+		_q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
+		const cx = x + wPx / 2, cy = y + hPx / 2;
+		_dir.set( ( cx / w * 2 - 1 ) * th * a, ( 1 - cy / h * 2 ) * th, - 1 ).normalize().multiplyScalar( WIND_R );
+		const m = - _dir.z / f; // metres per CSS px at the patch
+		_q2.copy( this.headQuat ).invert();
+		out.length = 0;
+		for ( let k = 0; k < 4; k ++ ) {
+
+			const sx = k === 1 || k === 2 ? 1 : - 1, sy = k >= 2 ? - 1 : 1;
+			_v.set( _dir.x + sx * wPx / 2 * m, _dir.y + sy * hPx / 2 * m, _dir.z ).applyQuaternion( _q ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
+			if ( _v.z > - 0.05 ) return null;
+			out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
+
+		}
+
+		return out;
+
+	}
+
+	// a screen's centre in CSS px for this head pose, or null when it is behind the eye or off the view ( tests and shots )
+	screenCenter( name, w, h ) {
+
+		const q = this.quads[ name ];
+		if ( ! q ) return null;
+		const f = ( h / 2 ) / Math.tan( this.camera.fov * DEG / 2 );
+		_q.copy( this.headQuat ).invert();
+		_v.copy( q.center ).sub( this.eye ).applyQuaternion( _q );
+		if ( _v.z > - 1e-3 ) return null;
+		const x = w / 2 + _v.x / - _v.z * f, y = h / 2 - _v.y / - _v.z * f;
+		return x >= 0 && x <= w && y >= 0 && y <= h ? [ x, y ] : null;
+
+	}
+
 	// ---- picking ------------------------------------------------------------------------------------
 
 	// ray through the pointer, ship space ( origin = the camera, direction unit )
 	_ray( x, y, w, h ) {
 
 		this.aspect = w / h;
+		this.viewH = h;
 		const th = Math.tan( this.camera.fov * DEG / 2 );
 		_dir.set( ( x / w * 2 - 1 ) * th * this.aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( this.headQuat );
 		_o.copy( this.eye );
@@ -410,6 +474,16 @@ export class Cockpit {
 		if ( d ) {
 
 			d.moved = Math.max( d.moved, Math.hypot( x - d.x, y - d.y ) );
+			if ( this.zoomName && this.zoomDir > 0 && this.zoomPanMax > 0 && d.moved >= 3 ) {
+
+				// a zoomed screen wider than the view: drag pans along it ( the content follows the finger )
+				const q = this.quads[ this.zoomName ];
+				const mpp = this.zoomD * 2 * Math.tan( this.camera.fov * DEG / 2 ) / h;
+				this.zoomPan = Math.min( this.zoomPanMax, Math.max( - this.zoomPanMax, this.zoomPan - ( x - d.px ) * mpp ) );
+				this.zoomPos.copy( q.center ).addScaledVector( q.normal, this.zoomD ).addScaledVector( q.right, this.zoomPan );
+
+			}
+
 			if ( ! this.zoomName && d.moved >= 3 ) {
 
 				// grab the view: dragging right turns the head left, like a panorama

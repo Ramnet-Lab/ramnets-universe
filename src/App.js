@@ -18,8 +18,7 @@ import { ShipFlight } from './flight/ShipFlight.js';
 import { setTideUniforms } from './ship/ShipMaterials.js';
 import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { Cockpit } from './cockpit/Cockpit.js';
-import { plotRadius } from './cockpit/screens/NavScreen.js';
-import { formatTide } from './cockpit/screens/FlightScreen.js';
+import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
@@ -76,10 +75,6 @@ const FLY_SECONDS = 2.5; // the onFly glide
 const FLY_BODY_RADII = 6; // viewpoint distance from the body
 const CLICK_SLOP = 5; // px: less movement than this is a click, not a drag
 const HOVER_EVERY = 4; // frames between hover picks
-const FLIGHT_HZ = 8; // the cockpit's flight and clock screens
-const NAV_EVERY = 0.25; // s between the bodies' plot checks
-const NAV_PX = 0.5; // canvas px: a body or the craft must move this far before the nav screen repaints
-const NAV_S = 4, NAV_CX = 127, NAV_SQ = 22 / 96; // NavScreen's canvas scale, centre and ellipse squash
 const REVEAL_FRAMES = 3, REVEAL_MAX_MS = 6000;
 const HOME = 'Ramnet-Lab';
 // a GitHub username: 1 to 39 letters, digits and single inner hyphens
@@ -218,13 +213,6 @@ export class App {
 		this.course = null; // name of the laid-in course
 		this._courseIdx = - 1;
 		this._courseS = { name: '', bearingDeg: 0 };
-		this._flightT = 1; // s since the last flight and clock screen update
-		this._navT = 1;
-		this._flightQ = { speedC: 0, radiusM: 0, tideGPerM: 0, hull: 'OK', spin: 0, proximity: 0, warn: false };
-		this._navList = [];
-		this._navPos = []; // plotted canvas px of each listed body: x0, y0, x1, y1 ...
-		this._navShip = { angle: 0, r: 12 };
-		this._navShipPx = [ NaN, NaN ];
 		this.revealed = false;
 		this._travel = null; // the wormhole jump in progress: { login, phase, t, ... }
 		this.travelPhases = []; // the phases the last jump went through, in order
@@ -718,81 +706,10 @@ export class App {
 
 	}
 
-	// the screens' data, cheap: nothing here allocates per frame, and a setter that would repaint is only called when the
-	// displayed value changed ( flight and clocks at 8 Hz, the plot only when something moved 0.5 canvas px )
+	// the screens' data ( src/cockpit/CockpitFeed.js ): flight, clocks, nav, worlds and galaxy, refreshed at 15 and 4 Hz
 	_cockpitFeed( dt ) {
 
-		const sc = this.cockpit.screens, f = this.flight;
-
-		// the craft on the nav plot ( the disk plane: x, z )
-		const p = this.ship.position;
-		const ns = this._navShip;
-		ns.angle = Math.atan2( p.z, p.x );
-		ns.r = Math.hypot( p.x, p.z );
-		const rho = plotRadius( ns.r ) * NAV_S;
-		const sx = NAV_CX * NAV_S + rho * Math.cos( ns.angle ), sy = 42 * NAV_S + rho * NAV_SQ * Math.sin( ns.angle );
-		if ( ! ( Math.hypot( sx - this._navShipPx[ 0 ], sy - this._navShipPx[ 1 ] ) <= NAV_PX ) ) { // NaN on the first call counts as moved
-
-			this._navShipPx[ 0 ] = sx; this._navShipPx[ 1 ] = sy;
-			sc.nav.setShip( ns );
-
-		}
-
-		this._navT += dt;
-		if ( this._navT >= NAV_EVERY ) {
-
-			this._navT = 0;
-			this._navBodies( sc.nav );
-
-		}
-
-		this._flightT += dt;
-		if ( this._flightT >= 1 / FLIGHT_HZ ) {
-
-			this._flightT = 0;
-			const rH = f.rHorizon, r = f.radiusM;
-			const warn = f.warn !== 'none' && f.warn !== undefined;
-			const hull = f.state === 'lost' ? 'LOST' : f.state === 'stretching' ? 'FAILING' : warn ? 'STRAIN' : 'OK';
-			const proximity = r <= rH ? 1 : Math.max( 0, Math.min( 1, 1 - Math.log( r / rH ) / Math.log( 40 / rH ) ) );
-			// rounded to what the screen prints ( and to the bar's pixels ), so a value that changes below the display does not repaint
-			const q = this._flightQ;
-			q.speedC = Number( f.speedC.toFixed( f.speedC >= 0.995 ? 3 : 2 ) );
-			q.radiusM = Number( r.toFixed( r < 100 ? 1 : 0 ) );
-			q.tideGPerM = f.tide ? ( Number( formatTide( f.tide.tideGPerM ) ) || 0 ) : 0;
-			q.hull = hull;
-			q.spin = Number( kerrParams.get( 'spin' ).toFixed( 2 ) );
-			q.proximity = Math.round( proximity * 138 ) / 138;
-			q.warn = warn;
-			sc.flight.setFlight( q );
-			sc.clocks.setClocks( f.shipClock, f.outsideClock );
-
-		}
-
-	}
-
-	// the planets and forks on the plot, mutated in place; setBodies only when one moved
-	_navBodies( nav ) {
-
-		const list = this._navList, pos = this._navPos, bodies = this.world.bodies;
-		let n = 0, moved = false;
-		for ( let i = 0; i < bodies.length; i ++ ) {
-
-			const b = bodies[ i ];
-			if ( b.kind !== 'planet' && b.kind !== 'fork' ) continue;
-			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0 } );
-			const name = this._bodyName( b );
-			if ( e.name !== name ) { e.name = name; moved = true; }
-			e.angle = Math.atan2( b.position.z, b.position.x );
-			e.r = Math.hypot( b.position.x, b.position.z );
-			const rho = plotRadius( e.r ) * NAV_S;
-			const x = NAV_CX * NAV_S + rho * Math.cos( e.angle ), y = 42 * NAV_S + rho * NAV_SQ * Math.sin( e.angle );
-			if ( ! ( Math.hypot( x - ( pos[ n * 2 ] ?? NaN ), y - ( pos[ n * 2 + 1 ] ?? NaN ) ) <= NAV_PX ) ) { pos[ n * 2 ] = x; pos[ n * 2 + 1 ] = y; moved = true; }
-			n ++;
-
-		}
-
-		if ( list.length !== n ) { list.length = n; pos.length = n * 2; moved = true; }
-		if ( moved ) nav.setBodies( list );
+		( this._ckFeed || ( this._ckFeed = new CockpitFeed( this ) ) ).update( dt );
 
 	}
 
@@ -1280,8 +1197,6 @@ export class App {
 		this.ui.setSpinValue( kerrParams.get( 'spin' ) );
 		this.ui.setHomeVisible( login !== HOME );
 		this.setCourse( null, true );
-		this._navList.length = 0;
-		this._navPos.length = 0;
 		this.flight.respawn();
 		this._hasPrevShip = false;
 		this._tideLive = false;
@@ -1857,6 +1772,7 @@ export class App {
 		if ( shipMode ) this._wormholeCheck();
 		this._tideFrame();
 		this._audioFrame( dt, shipMode );
+		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		if ( shipMode ) {
 
 			if ( this.mode === 'cockpit' ) { this._cockpitFeed( dt ); this.cockpit.update( dt ); } // before the camera: it reads the head pose
@@ -1948,10 +1864,12 @@ export class App {
 
 	}
 
-	// the HUD belongs on screen: switched on, past the opening, no jump running, the system view ( not the chart or the lost screen )
+	// the HUD belongs on screen: switched on, past the opening, no jump running, the system view ( not the chart or the lost screen ),
+	// no cockpit screen zoomed
 	_holoWanted() {
 
 		const m = this.ui.mode;
+		if ( this.mode === 'cockpit' && this.cockpit && this.cockpit.zoomName !== null ) return false;
 		return this.holoOn && this.revealed && ! this._prologue && ! this._travel && ! this.world.isPrologue && ( m === 'explore' || m === 'ship' ) && ( this.mode === 'explore' || this.flight.state !== 'lost' );
 
 	}
@@ -1968,6 +1886,7 @@ export class App {
 		f.tagged.clear();
 		for ( const t of this.tags ) f.tagged.add( t.index );
 		f.avoid = this.mode === 'cockpit' ? this._panelRects().concat( this._cockpitRects() ) : this._panelRects();
+		f.glass = this.mode === 'cockpit' ? this.cockpit : null; // the card goes on the windshield glass
 		f.clip = this.mode === 'cockpit' && this.cockpit ? this.cockpit.windowPolygon( f.width, f.height, this.camera.fov, this._winPoly || ( this._winPoly = [] ) ) : null;
 		this.holo.el.toggleAttribute( 'data-ship-touch', this.mode !== 'explore' && this.ui._touch );
 		this.holo.frame( f );
@@ -2021,7 +1940,7 @@ export class App {
 				_tmp.copy( q.center ).addScaledVector( q.right, su * q.w / 2 ).addScaledVector( q.up, sv * q.h / 2 );
 				mesh.localToWorld( _tmp );
 				const v = _tmp2.copy( _tmp ).applyMatrix4( cam.matrixWorldInverse );
-				if ( v.z >= - 1e-3 ) { behind = true; break; }
+				if ( v.z >= - cam.near * 0.5 ) { behind = true; break; } // a zoomed screen sits a few cm ( under 1e-3 world ) from the eye
 				_tmp.project( cam );
 				x0 = Math.min( x0, ( _tmp.x * 0.5 + 0.5 ) * W ); x1 = Math.max( x1, ( _tmp.x * 0.5 + 0.5 ) * W );
 				y0 = Math.min( y0, ( 0.5 - _tmp.y * 0.5 ) * H ); y1 = Math.max( y1, ( 0.5 - _tmp.y * 0.5 ) * H );

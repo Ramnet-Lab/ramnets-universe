@@ -8,7 +8,11 @@
 //
 // f = { show, camera, width, height, lens: [ x, y ], bodies, rings: [ { index, x, y, r } ] ( the lensed images, TagPass ),
 //       tagged: Set of indices the planet labels already ring, selected, hover, avoid: [ [ x0, y0, x1, y1 ] ] ( no lines there ),
-//       dt, touch }
+//       dt, touch, glass: the cockpit ( its glassQuad ) or null }
+//
+// In the cockpit the card is projected on the windshield glass, a combiner HUD: a fixed patch of the glass ( Cockpit.glassQuad )
+// carries the card's DOM, mapped with a CSS matrix3d every frame, so it stays crisp, keeps its links clickable ( the browser hit
+// tests the transformed box ) and moves with the glass when the head turns. The layer is clipped to the windshield.
 //
 // Orbits are drawn in world space from the same circle World places the planets on ( radius orbitRadius, plane tilted by
 // orbitTilt ), projected with the camera ( the off-axis lens shift included ) on the CPU: nothing goes to the GPU, so the
@@ -31,6 +35,20 @@ const HALO = ( a ) => `rgba(0,12,18,${ a })`;
 const esc = ( s ) => String( s ?? '' ).replace( /[&<>"']/g, ( c ) => ( { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } )[ c ] );
 const safeHref = ( h ) => typeof h === 'string' && ( /^https?:\/\//i.test( h ) || /^#[\w-]*$/.test( h ) ) ? h : null;
 const safeColor = ( c ) => typeof c === 'string' && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\)|hsla?\([\d\s.,%deg]+\))$/i.test( c.trim() ) ? c.trim() : null;
+
+// the CSS matrix3d that maps a w x h box ( origin top left ) onto the quad q = [ x0, y0 .. x3, y3 ] ( tl, tr, br, bl ): the
+// square-to-quad homography, scaled to the box
+function quadMatrix( w, h, q ) {
+
+	const [ x0, y0, x1, y1, x2, y2, x3, y3 ] = q;
+	const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+	const den = dx1 * dy2 - dx2 * dy1 || 1e-9;
+	const g = ( dx3 * dy2 - dx2 * dy3 ) / den, k = ( dx1 * dy3 - dx3 * dy1 ) / den;
+	const a = x1 - x0 + g * x1, b = x3 - x0 + k * x3, d = y1 - y0 + g * y1, e = y3 - y0 + k * y3;
+	const m = [ a / w, d / w, 0, g / w, b / h, e / h, 0, k / h, 0, 0, 1, 0, x0, y0, 0, 1 ];
+	return 'matrix3d(' + m.map( ( v ) => +v.toFixed( 7 ) ).join( ',' ) + ')';
+
+}
 
 export class HoloHud {
 
@@ -58,6 +76,9 @@ export class HoloHud {
 		this._scr = new Float64Array( N * 3 ); // view x, y, z ( z > 0: not drawn )
 		this._bin = new Uint8Array( N ); // 0 near ( left out ), 1 middle, 2 far
 		this._cardRect = null;
+		this._glass = false;
+		this._quad = [];
+		this._clipKey = '';
 		this.ms = 0; // CPU time of the last frame() ( ms )
 		this._t = 0;
 		this.card.addEventListener( 'click', ( e ) => this._cardClick( e ) );
@@ -223,6 +244,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		this._rings = f.show && this.on ? f.rings : null;
 		if ( ! f.show || ! this.on ) { this._hide(); this.ms = performance.now() - t0; return; }
 		if ( ! this.visible ) { this.visible = true; this.el.hidden = false; }
+		this._glassFrame( f );
 		this._t += this.reduced ? 0 : Math.min( f.dt || 0, 0.1 );
 		const W = f.width, H = f.height, dpr = Math.min( window.devicePixelRatio || 1, 2 );
 		const pw = Math.round( W * dpr ), ph = Math.round( H * dpr );
@@ -248,11 +270,14 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 		}
 
-		if ( avoid.length ) {
+		const onGlass = this._glass && ! this.card.hidden && this.card.style.visibility !== 'hidden' ? this._quad : null;
+		if ( avoid.length || onGlass ) {
 
 			ctx.beginPath();
 			ctx.rect( 0, 0, W, H );
 			for ( const r of avoid ) ctx.rect( r[ 0 ], r[ 1 ], r[ 2 ] - r[ 0 ], r[ 3 ] - r[ 1 ] );
+			// the card on the glass: no lines through it
+			if ( onGlass ) { ctx.moveTo( onGlass[ 0 ], onGlass[ 1 ] ); for ( let k = 2; k < 8; k += 2 ) ctx.lineTo( onGlass[ k ], onGlass[ k + 1 ] ); ctx.closePath(); }
 			ctx.clip( 'evenodd' );
 
 		}
@@ -262,6 +287,41 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		this._leader( ctx, f );
 		ctx.restore();
 		this.ms = performance.now() - t0;
+
+	}
+
+	// the cockpit: the layer clipped to the windshield, the card on its patch of glass; elsewhere the flat card
+	_glassFrame( f ) {
+
+		const glass = !! ( f.glass && f.clip );
+		if ( glass !== this._glass ) {
+
+			this._glass = glass;
+			this.el.classList.toggle( 'glass', glass );
+			if ( ! glass ) { this.el.style.clipPath = ''; this._clipKey = ''; this.card.style.transform = ''; this.card.style.visibility = ''; this.card.style.width = ''; }
+			this._cardRect = null;
+
+		}
+
+		if ( ! glass ) return;
+		const c = f.clip;
+		let key = 'polygon(';
+		for ( let k = 0; k < c.length; k += 2 ) key += ( k ? ',' : '' ) + c[ k ].toFixed( 0 ) + 'px ' + c[ k + 1 ].toFixed( 0 ) + 'px';
+		key += ')';
+		if ( key !== this._clipKey ) { this._clipKey = key; this.el.style.clipPath = key; }
+		if ( this.card.hidden ) return;
+
+		// the card's place as seen from the seat looking ahead: right of centre above the dashboard ( a phone: across the top, under the touch hint )
+		const W = f.width, H = f.height, phone = W < 768;
+		const cw = phone ? Math.min( 360, W - 24 ) : Math.min( 344, W / 2 - 60 );
+		if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
+		const ch = this.card.offsetHeight || 300;
+		const x = phone ? ( W - cw ) / 2 : Math.min( W - cw - 24, W / 2 + 96 ), y = phone ? 136 : Math.max( 56, H * 0.46 - ch );
+		const q = f.glass.glassQuad( x, y, cw, ch, W, H, f.camera.fov, this._quad );
+		if ( ! q ) { this.card.style.visibility = 'hidden'; this._cardRect = [ 0, 0, 0, 0 ]; return; }
+		this.card.style.visibility = '';
+		this.card.style.transform = quadMatrix( cw, ch, q );
+		this._cardRect = [ Math.min( q[ 0 ], q[ 6 ] ), Math.min( q[ 1 ], q[ 3 ] ), Math.max( q[ 2 ], q[ 4 ] ), Math.max( q[ 5 ], q[ 7 ] ) ];
 
 	}
 
@@ -479,19 +539,40 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		if ( ! this.info || this.card.hidden ) return;
 		const g = ( f.rings || [] ).find( ( x ) => x.index === f.selected );
 		if ( ! g ) return;
-		if ( ! this._cardRect ) { const r = this.card.getBoundingClientRect(); this._cardRect = [ r.left, r.top, r.right, r.bottom ]; }
+		// ( on the glass the rect is the projected patch's bounds, set by _glassFrame )
+		if ( ! this._cardRect ) { if ( this._glass ) return; const r = this.card.getBoundingClientRect(); this._cardRect = [ r.left, r.top, r.right, r.bottom ]; }
 		const [ x0, y0, x1, y1 ] = this._cardRect;
 		if ( x1 <= x0 ) return;
 		const r = Math.min( R_MAX, Math.max( R_MIN, g.r ) ) + 8;
 		// the card's nearest side: left or right edge at its upper third, or its top edge ( phone: the card is below )
 		let ex, ey, side;
-		if ( g.x < x0 ) { ex = x0; ey = y0 + Math.min( 40, ( y1 - y0 ) / 3 ); side = 'x'; } else if ( g.x > x1 ) { ex = x1; ey = y0 + Math.min( 40, ( y1 - y0 ) / 3 ); side = 'x'; } else if ( g.y < y0 ) { ex = Math.min( x1 - 20, Math.max( x0 + 20, g.x ) ); ey = y0; side = 'y'; } else return;
+		const q = this._glass ? this._quad : null;
+		if ( q && q.length === 8 ) {
+
+			// on the glass: the projected card's left or right edge a third of the way down ( tl -> bl, tr -> br ), or, with the
+			// planet under or over the card ( a phone ), its bottom or top edge above the planet
+			const lx = ( q[ 0 ] + q[ 6 ] ) / 2, rx = ( q[ 2 ] + q[ 4 ] ) / 2;
+			if ( g.x < lx || g.x > rx ) {
+
+				const left = g.x < lx, t = Math.min( 1 / 3, 40 / Math.max( 1, Math.hypot( q[ 6 ] - q[ 0 ], q[ 7 ] - q[ 1 ] ) ) );
+				const a = left ? 0 : 2, b = left ? 6 : 4;
+				ex = q[ a ] + ( q[ b ] - q[ a ] ) * t; ey = q[ a + 1 ] + ( q[ b + 1 ] - q[ a + 1 ] ) * t; side = 'x';
+
+			} else {
+
+				const below = g.y > ( q[ 5 ] + q[ 7 ] ) / 2, a = below ? 6 : 0, b = below ? 4 : 2;
+				const t = Math.min( 0.9, Math.max( 0.1, ( g.x - q[ a ] ) / ( q[ b ] - q[ a ] || 1 ) ) );
+				ex = q[ a ] + ( q[ b ] - q[ a ] ) * t; ey = q[ a + 1 ] + ( q[ b + 1 ] - q[ a + 1 ] ) * t; side = below ? 'yb' : 'y';
+
+			}
+
+		} else if ( g.x < x0 ) { ex = x0; ey = y0 + Math.min( 40, ( y1 - y0 ) / 3 ); side = 'x'; } else if ( g.x > x1 ) { ex = x1; ey = y0 + Math.min( 40, ( y1 - y0 ) / 3 ); side = 'x'; } else if ( g.y < y0 ) { ex = Math.min( x1 - 20, Math.max( x0 + 20, g.x ) ); ey = y0; side = 'y'; } else return;
 		const dx = ex - g.x, dy = ey - g.y, d = Math.hypot( dx, dy );
 		if ( d < r + 10 ) return;
 		const sx = g.x + dx / d * r, sy = g.y + dy / d * r;
 		ctx.beginPath();
 		ctx.moveTo( sx, sy );
-		if ( side === 'x' ) { const mx = ex - Math.sign( dx ) * 22; ctx.lineTo( mx, ey ); } else ctx.lineTo( ex, ey - 22 );
+		if ( side === 'x' ) { const mx = ex - Math.sign( dx ) * 22; ctx.lineTo( mx, ey ); } else ctx.lineTo( ex, side === 'yb' ? ey + 22 : ey - 22 );
 		ctx.lineTo( ex, ey );
 		ctx.strokeStyle = HALO( 0.4 ); ctx.lineWidth = 3; ctx.stroke();
 		ctx.strokeStyle = C( 0.75 ); ctx.lineWidth = 1; ctx.stroke();
