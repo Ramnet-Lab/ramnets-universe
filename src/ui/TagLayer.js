@@ -41,7 +41,8 @@ fn tagEval( p: vec2f ) -> TagOut {
 	let n = u32( tagData[ 0 ].x );
 	let dpr = tagData[ 0 ].w;
 	let asz = tagData[ 1 ].xy;
-	let inkRgb = vec3f( ${ ( INK[ 0 ] / 255 ).toFixed( 4 ) }, ${ ( INK[ 1 ] / 255 ).toFixed( 4 ) }, ${ ( INK[ 2 ] / 255 ).toFixed( 4 ) } );
+	// the holo HUD tints the rings and leaders cyan ( tagData[ 1 ].z: 0 white, 1 holo )
+	let inkRgb = mix( vec3f( ${ ( INK[ 0 ] / 255 ).toFixed( 4 ) }, ${ ( INK[ 1 ] / 255 ).toFixed( 4 ) }, ${ ( INK[ 2 ] / 255 ).toFixed( 4 ) } ), vec3f( 0.47, 0.91, 1.0 ), tagData[ 1 ].z );
 	for ( var i = 0u; i < n; i ++ ) {
 		let o0 = ${ HEAD }u + i * ${ PER }u;
 		let bb = tagData[ o0 + 4u ];
@@ -112,6 +113,7 @@ export class TagLayer {
 
 		this.width = width; this.height = height; this.dpr = dpr;
 		this.count = 0;
+		this.holo = false; // rings and leaders in the holo HUD's cyan
 		this.items = []; // what was drawn this frame: { index, name, x, y }
 		this.atlasInk = new Texture( { label: 'tag atlas ink', width: ATLAS, height: ATLAS, format: 'rgba8unorm', usage: [ 'sample', 'copyDst', 'render' ] } );
 		this.atlasShade = new Texture( { label: 'tag atlas shade', width: ATLAS, height: ATLAS, format: 'rgba8unorm', usage: [ 'sample', 'copyDst', 'render' ] } );
@@ -270,7 +272,7 @@ export class TagLayer {
 
 		this.count = n;
 		d[ 0 ] = n; d[ 1 ] = this.width; d[ 2 ] = this.height; d[ 3 ] = this.dpr;
-		d[ 4 ] = ATLAS; d[ 5 ] = ATLAS;
+		d[ 4 ] = ATLAS; d[ 5 ] = ATLAS; d[ 6 ] = this.holo ? 1 : 0;
 		if ( n || this._wasOn ) this.buffer.write( d );
 		this._wasOn = n > 0;
 

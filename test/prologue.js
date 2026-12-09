@@ -161,7 +161,7 @@ async function embed() {
 	check( 'embed: the opening waits for ramnet:resume', app.prologuePhase === 'wait' && ! has( 'ramnet:prologue' ), `phase ${ app.prologuePhase }, messages ${ msgs.map( ( m ) => m.type ).join( ',' ) }` );
 	// a pick on the giant: nothing selected, no host card
 	app.pickAt = async () => 0;
-	await app._click( 100, 100 );
+	await app._sceneTap( 100, 100, false );
 	check( 'embed: a pick on an opening body selects nothing and posts no card', app.selected === - 1 && ! has( 'ramnet:selected' ), `selected ${ app.selected }` );
 	send( { type: 'ramnet:resume' } );
 	const st = await until( () => has( 'ramnet:prologue', ( m ) => m.phase === 'start' ), 5000 );

@@ -25,6 +25,7 @@ import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
 import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
+import { HoloHud } from './hud/HoloHud.js';
 import { TagPass } from './render/TagPass.js';
 import { setSpin, kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
@@ -99,6 +100,11 @@ const PROLOGUE_HULL_R = 150; // M: in the opening the craft is lit as if this fa
 const PROLOGUE_SHIP_EXPOSURE = 2;
 const LABELS_KEY = 'ru.labels';
 const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forecast ( a full one can take 10 ms )
+const HOLO_KEY = 'ru.holo'; // the holographic HUD ( key O ), on unless switched off
+const readHolo = () => { try { return localStorage.getItem( HOLO_KEY ) !== '0'; } catch { return true; } };
+const CENTRE_RATE = 4.5; // 1/s: how fast a pick turns the view onto the planet
+const CENTRE_CANCEL_PX = 3; // look input past this ( px of drag ) hands the view back to the visitor
+const _qa = new Quaternion(), _qb = new Quaternion();
 const readLabels = () => { try { return localStorage.getItem( LABELS_KEY ) === '1'; } catch { return false; } };
 const MOVE_KEYS = [ 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space' ];
 const easeInOut = ( t ) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow( - 2 * t + 2, 3 ) / 2;
@@ -200,6 +206,14 @@ export class App {
 		this._lostShown = false;
 		this.tags = [];
 		this.labels = readLabels(); // planet labels ( key L ), kept in localStorage 'ru.labels'
+		this.holoOn = readHolo();
+		this.holoShown = false; // the HUD is on screen this frame
+		this.projects = new Map(); // the site's curated project info ( ramnet:info ), by repo name
+		this._rings = []; // the lensed planet images of this frame ( TagPass, before the label declutter )
+		this._centre = null; // { index, aligned }: the view turning onto ( then following ) a picked planet
+		this._cardName = null; // the holo card's planet
+		this._touchPop = - 1; // touch: the planet whose popup the first tap opened
+		this._ckScreen = false; // the pointer is on a cockpit screen
 		this.cockpit = null;
 		this.course = null; // name of the laid-in course
 		this._courseIdx = - 1;
@@ -262,6 +276,7 @@ export class App {
 		this._installHud();
 		this._buildUi( home, galaxy );
 		this._watchPanels();
+		this._installHolo();
 
 		// the player's craft: spawns at ( 0, 4, 40 ) facing the hole; modes explore / chase / cockpit (C)
 		this.ship = new Ship( { blackbody: this.blackbody } );
@@ -347,7 +362,10 @@ export class App {
 
 			}
 			else if ( d.type === 'ramnet:skip' ) this.skipPrologue();
-			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
+			// a station picked on the site: centred and carded in any view. One that arrives while paused is applied now and the view
+			// turns onto it once the frames run again
+			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME && ! this._prologue && ! this._travel ) this.selectByName( d.repo, true );
+			else if ( d.type === 'ramnet:info' && Array.isArray( d.projects ) ) this.setProjects( d.projects );
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
 			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
 			// the site's graph.json has a new build: merge it in place, after any jump or the opening
@@ -800,6 +818,7 @@ export class App {
 			onView: ( mode ) => this.setMode( mode ),
 			onHome: () => this.goHome(),
 			onSkip: () => this.skipPrologue(),
+			onHolo: ( on ) => this.setHolo( on ),
 			onReturn: () => this.onReturn(),
 			onSound: ( on ) => this._onSound( on ),
 			onMusic: ( on ) => this._onMusic( on ),
@@ -912,14 +931,16 @@ export class App {
 
 	}
 
-	selectByName( name, fromHost ) {
+	// opts.centre: false keeps the view where it is ( the fly-to glide aims by itself )
+	selectByName( name, fromHost, opts = {} ) {
 
 		const i = name ? this._bodyIndex( name ) : - 1;
+		const had = this.selected >= 0 || !! this._cardName;
 		this.selected = i;
 		this.world.focus( i );
 		if ( EMBED && ! fromHost && i >= 0 && ! this.world.isPrologue ) {
 
-			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data. In
+			// the host lights its station: its own data for a project it lists, else a plain card from this repo's GitHub data. In
 			// another account's system full ( owner/name ) and owner let it link the repo on GitHub
 			const login = this.world.login;
 			const br = this.world.bodies[ i ].repo || {};
@@ -932,12 +953,162 @@ export class App {
 		if ( i < 0 ) {
 
 			this.ui.select( null );
+			this._centre = null;
+			// a project the site lists with no planet here ( a classified one ): its card alone
+			if ( name && this.holoOn && this.world.login === HOME && this.projects.has( name ) ) { this._openCard( name, - 1, null ); return; }
+			this._closeCard( had );
 			return;
 
 		}
 
 		const r = this.world.bodies[ i ].params.orbitRadius, a = kerrParams.get( 'spin' );
-		this.ui.select( name, { orbitRadius: r, clockRate: circularClockRate( r, a ), orbitalSpeed: zamoOrbitalSpeed( r, a ) } );
+		const phys = { orbitRadius: r, clockRate: circularClockRate( r, a ), orbitalSpeed: zamoOrbitalSpeed( r, a ) };
+		this.ui.select( name, phys );
+		if ( this.holoOn ) this._openCard( name, i, phys );
+		if ( opts.centre !== false ) this._centreOn( i );
+
+	}
+
+	// ------------------------------------------------------------------ holographic HUD
+
+	_installHolo() {
+
+		this.holo = new HoloHud( {
+			root: this.ui.root || document.getElementById( 'ui-root' ),
+			onSelect: ( i ) => { this._touchPop = - 1; const b = this.world.bodies[ i ]; if ( b ) this.selectByName( this._bodyName( b ) ); },
+			onClose: () => this.selectByName( null ),
+			onNav: ( href ) => { if ( EMBED ) window.parent.postMessage( { type: 'ramnet:nav', href }, location.origin ); else location.hash = href; },
+			onFly: ( name ) => this.flyTo( name ),
+		} );
+		this.holo.setOn( this.holoOn );
+		this.ui.setHolo( this.holoOn );
+		// the lensed image of every visible planet, before the labels' declutter drops most of them: the HUD rings them all
+		const tp = this.tagPass, dec = tp._declutter.bind( tp );
+		tp._declutter = ( tags, ctx ) => {
+
+			const out = this._rings;
+			out.length = 0;
+			for ( const t of tags ) { const b = ctx.bodies[ t.index ]; if ( b && ( b.kind === 'planet' || b.kind === 'fork' ) ) out.push( t ); }
+			return dec( tags, ctx );
+
+		};
+
+	}
+
+	// the HUD on or off ( key O, the dock's HUD button ), kept in localStorage 'ru.holo'
+	setHolo( on ) {
+
+		this.holoOn = !! on;
+		try { localStorage.setItem( HOLO_KEY, this.holoOn ? '1' : '0' ); } catch { /* private mode */ }
+		this.holo.setOn( this.holoOn );
+		this.ui.setHolo( this.holoOn );
+		if ( ! this.holoOn ) { this._closeCard( false ); this._touchPop = - 1; } else if ( this.selected >= 0 ) this.selectByName( this._bodyName( this.world.bodies[ this.selected ] ), true, { centre: false } );
+
+	}
+
+	// the site's curated projects ( ramnet:info ): the home system's cards show them. An open card is rebuilt with the new data
+	setProjects( list ) {
+
+		this.projects.clear();
+		for ( const p of list ) if ( p && typeof p.repo === 'string' ) this.projects.set( p.repo, p );
+		if ( this._cardName && this.world.login === HOME ) this._openCard( this._cardName, this.selected, this._cardPhys );
+
+	}
+
+	_openCard( name, i, phys ) {
+
+		const login = this.world.login, home = login === HOME && ! this.world.isPrologue;
+		const b = i >= 0 ? this.world.bodies[ i ] : null;
+		const br = ( b && b.repo ) || {};
+		const p = home ? this.projects.get( name ) : null;
+		const r = home ? this.ui.byName.get( name ) || br : br;
+		const science = phys ? { r: phys.orbitRadius, v: phys.orbitalSpeed, clock: phys.clockRate } : null;
+		const full = br.full || `${ login }/${ name }`;
+		const strs = ( a ) => Array.isArray( a ) ? a.filter( ( x ) => typeof x === 'string' || typeof x === 'number' ).map( String ) : [];
+		let info;
+		if ( p ) {
+
+			const cls = !! p.classified;
+			info = { name: typeof p.name === 'string' && p.name ? p.name : name, kicker: cls ? 'Project / restricted' : 'Project', status: typeof p.status === 'string' ? p.status : '', sub: cls ? `${ HOME } / ${ '\u2588'.repeat( 8 ) }` : `${ full }${ r.language ? ' · ' + r.language : '' }`,
+				color: p.color, classified: cls, desc: typeof p.desc === 'string' ? p.desc : '', stack: strs( p.stack ), branches: strs( p.branches ).length ? strs( p.branches ) : strs( r.branches ),
+				links: Array.isArray( p.links ) ? p.links : [], science };
+
+		} else {
+
+			const lang = r.language || r.lang || '';
+			const url = r.url || r.html_url || 'https://github.com/' + full;
+			const fork = !! r.fork || ( b && b.kind === 'fork' );
+			info = { name, kicker: fork ? 'Fork' : 'Repository', status: r.stars || r.sg ? `${ r.stars || r.sg } stars` : '', sub: [ full, lang ].filter( Boolean ).join( ' · ' ), desc: r.description || r.d || '',
+				stack: [], branches: strs( r.branches || r.moons ), links: [ { label: 'Code on GitHub', href: url }, r.homepage ? { label: 'Live site', href: r.homepage } : null ].filter( Boolean ), science };
+
+		}
+
+		info.fly = this.mode === 'explore' && i >= 0;
+		this._cardName = name;
+		this._cardPhys = phys;
+		this.holo.open( info );
+
+	}
+
+	// the card goes; the host hears ramnet:deselected when a selection was open ( post )
+	_closeCard( post = true ) {
+
+		const was = !! this._cardName;
+		this._cardName = null;
+		this._cardPhys = null;
+		if ( this.holo ) this.holo.close();
+		if ( EMBED && post && ( was || post === true ) && this.revealed ) window.parent.postMessage( { type: 'ramnet:deselected' }, location.origin );
+
+	}
+
+	// turn the view onto a planet: the explore camera turns in place, a ship view turns the craft ( it stays where it is )
+	_centreOn( i ) {
+
+		this._centre = { index: i, aligned: false };
+		this._fly = null;
+
+	}
+
+	// cancelled by the visitor's own look or steering ( _frame ); otherwise it keeps the planet centred as it orbits
+	_centreStep( dt, shipMode ) {
+
+		const C = this._centre;
+		const b = C && this.world.bodies[ C.index ];
+		if ( ! b || this._travel || this._prologue ) { this._centre = null; return; }
+		const k = 1 - Math.exp( - Math.min( dt, 0.1 ) * CENTRE_RATE );
+		// the chase view: the craft's nose onto the planet ( the camera behind it would put the craft over it ); else the view's axis
+		const chase = shipMode && this.mode === 'chase';
+		const eye = chase ? this.ship.position : this.camera.position;
+		const d = _tmp.copy( b.position ).sub( eye );
+		const len = d.length();
+		if ( len < 1e-6 ) return;
+		d.multiplyScalar( 1 / len );
+		// near the hole the planet's image is bent away from its true direction: aim at the image ( its lensed ring ), whose world
+		// direction does not change as the view turns in place
+		const g = ! chase && this._rings.find( ( t ) => t.index === C.index );
+		if ( g ) {
+
+			// the projection matrix carries the lens shift, so unproject gives the ray through that pixel as drawn
+			_tmp3.set( ( g.x / window.innerWidth ) * 2 - 1, 1 - ( g.y / window.innerHeight ) * 2, 0.5 ).unproject( this.camera ).sub( this.camera.position ).normalize();
+			if ( _tmp3.dot( d ) > 0.5 ) d.copy( _tmp3 );
+
+		}
+		const fwd = _tmp2.set( 0, 0, - 1 ).applyQuaternion( chase ? this.ship.quaternion : this.camera.quaternion );
+		C.aligned = fwd.dot( d ) > Math.cos( 1.5 * Math.PI / 180 );
+		if ( ! shipMode ) {
+
+			const yaw = Math.atan2( - d.x, - d.z ), pitch = Math.asin( MathUtils.clamp( d.y, - 1, 1 ) );
+			this.fly.yaw = lerpAngle( this.fly.yaw, yaw, k );
+			this.fly.pitch += ( MathUtils.clamp( pitch, - 1.55, 1.55 ) - this.fly.pitch ) * k;
+
+		} else {
+
+			// the turn that takes the view's axis onto the planet, a share of it this frame, applied to the craft in world axes
+			_qa.setFromUnitVectors( fwd, d );
+			_qb.set( 0, 0, 0, 1 ).slerp( _qa, k );
+			this.ship.quaternion.premultiply( _qb ).normalize();
+
+		}
 
 	}
 
@@ -1098,7 +1269,10 @@ export class App {
 	_swapSystem( login, quiet ) {
 
 		this.world.setSystem( login );
+		if ( this.selected >= 0 || this._cardName ) this._closeCard();
 		this.selected = - 1;
+		this._centre = null;
+		this._touchPop = - 1;
 		this.hoverId = - 1;
 		this.tags = [];
 		this._fly = null;
@@ -1396,8 +1570,17 @@ export class App {
 
 	_bindPointer( canvas ) {
 
-		canvas.addEventListener( 'click', () => { if ( this.mode === 'chase' ) this.input.requestLock(); } );
-		// the cockpit owns the pointer in cockpit mode: drag looks around the cabin, a click works the screen under it, the wheel scrolls it
+		// chase: a click on a planet's ring picks it, anywhere else takes the pointer for steering
+		canvas.addEventListener( 'click', ( e ) => {
+
+			if ( this.mode !== 'chase' || e.pointerType === 'touch' ) return;
+			const i = this.holoShown ? this.holo.ringAt( e.clientX, e.clientY ) : - 1;
+			if ( i >= 0 ) this._sceneTap( e.clientX, e.clientY, false );
+			else this.input.requestLock();
+
+		} );
+		// the cockpit owns the pointer in cockpit mode: drag looks around the cabin, a click works the screen under it, the wheel scrolls it.
+		// A click that lands on no screen goes through the windshield to the planets
 		const ck = () => this.mode === 'cockpit' && this.cockpit;
 		canvas.addEventListener( 'pointerdown', ( e ) => {
 
@@ -1410,7 +1593,11 @@ export class App {
 		canvas.addEventListener( 'pointermove', ( e ) => {
 
 			const c = ck();
-			if ( c && ! ( e.pointerType === 'touch' && ! e.isPrimary ) ) canvas.style.cursor = c.pointerMove( e.clientX, e.clientY, window.innerWidth, window.innerHeight ).cursor || '';
+			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
+			const cur = c.pointerMove( e.clientX, e.clientY, window.innerWidth, window.innerHeight ).cursor || '';
+			this._ckScreen = cur === 'pointer' || !! c.down;
+			this._ckCursor = cur;
+			canvas.style.cursor = cur === 'grab' && this.hoverId >= 0 ? 'pointer' : cur;
 
 		} );
 		canvas.addEventListener( 'pointerup', ( e ) => {
@@ -1419,6 +1606,7 @@ export class App {
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
 			const r = c.pointerUp( e.clientX, e.clientY, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
+			else if ( r.empty ) this._sceneTap( e.clientX, e.clientY, e.pointerType === 'touch' );
 
 		} );
 		canvas.addEventListener( 'wheel', ( e ) => {
@@ -1427,61 +1615,97 @@ export class App {
 			if ( c && c.wheel( e.clientX, e.clientY, e.deltaY, window.innerWidth, window.innerHeight ) ) e.preventDefault();
 
 		}, { passive: false } );
-		window.addEventListener( 'keydown', ( e ) => { if ( e.code === 'Escape' && ck() ) ck().escape(); } );
+		window.addEventListener( 'keydown', ( e ) => {
+
+			if ( e.code !== 'Escape' || this._prologue ) return;
+			if ( ck() && ck().escape() ) return;
+			// Esc closes the holo card in any view ( the explore interface's own Esc clears the same selection )
+			if ( this._cardName && ! ( this.ui.mode === 'explore' && this.ui.selected ) ) this.selectByName( null );
+
+		} );
 		canvas.addEventListener( 'pointerdown', ( e ) => { if ( e.button === 0 ) this._down = { x: e.clientX, y: e.clientY }; } );
 		canvas.addEventListener( 'pointerup', ( e ) => {
 
 			const d = this._down;
 			this._down = null;
-			if ( e.button !== 0 || ! d || this.mode !== 'explore' || this.ui.mode !== 'explore' ) return;
+			if ( e.button !== 0 || ! d || this.mode === 'cockpit' ) return;
 			if ( Math.hypot( e.clientX - d.x, e.clientY - d.y ) >= CLICK_SLOP ) return;
-			this._click( e.clientX, e.clientY );
+			const touch = e.pointerType === 'touch';
+			if ( this.mode === 'explore' && this.ui.mode === 'explore' ) this._sceneTap( e.clientX, e.clientY, touch );
+			else if ( this.mode === 'chase' && touch && this.ui.mode === 'ship' ) this._sceneTap( e.clientX, e.clientY, true );
 
 		} );
-		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons ? null : [ e.clientX, e.clientY ]; } );
-		canvas.addEventListener( 'pointerleave', () => { this._hoverXY = null; this.hoverId = - 1; canvas.style.cursor = ''; } );
+		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons || e.pointerType === 'touch' ? null : [ e.clientX, e.clientY ]; } );
+		canvas.addEventListener( 'pointerleave', () => { this._hoverXY = null; this.hoverId = - 1; this._pickHover = - 1; canvas.style.cursor = ''; } );
 
 	}
 
-	async _click( x, y ) {
+	// a planet under a CSS pixel: its HUD ring, else ( explore ) the tracer's pick; a moon counts as its planet. -1: none
+	async _planetAt( x, y ) {
 
-		this._clickBusy = true;
-		try {
+		let i = this.holoShown ? this.holo.ringAt( x, y ) : - 1;
+		if ( i < 0 && this.mode === 'explore' ) {
 
-			const id = await this.pickAt( x, y );
-			const b = this.world.bodies[ id ];
-			if ( id < 0 || ! b || b.prologue ) this.selectByName( null );
-			else if ( b.kind === 'moon' ) this.selectByName( this._bodyName( this.world.bodies[ b.parent ] ) );
-			else if ( b.kind !== 'wormhole' ) { this.selectByName( this._bodyName( b ) ); if ( ! EMBED ) this.ui.revealForSelection(); }
-
-		} finally {
-
-			this._clickBusy = false;
+			this._clickBusy = true;
+			try { i = await this.pickAt( x, y ); } finally { this._clickBusy = false; }
+			const b = this.world.bodies[ i ];
+			if ( b && b.kind === 'moon' ) i = b.parent;
 
 		}
 
+		const b = this.world.bodies[ i ];
+		return b && ( b.kind === 'planet' || b.kind === 'fork' ) && ! b.prologue ? i : - 1;
+
 	}
 
+	// a click or tap in the scene. Touch with the HUD up: the first tap on a planet shows its popup, a second tap ( or a tap on the
+	// popup ) opens it; a tap on nothing closes the popup. A click on nothing clears the selection
+	async _sceneTap( x, y, touch ) {
+
+		if ( ! this.holoShown && this.mode !== 'explore' ) return;
+		const i = await this._planetAt( x, y );
+		if ( touch && this.holoShown ) {
+
+			if ( i >= 0 && i !== this._touchPop && i !== this.selected ) { this._touchPop = i; return; }
+			this._touchPop = - 1;
+			if ( i < 0 ) return;
+
+		}
+
+		if ( i < 0 ) { if ( this.selected >= 0 || this._cardName ) this.selectByName( null ); return; }
+		this.selectByName( this._bodyName( this.world.bodies[ i ] ) );
+		if ( ! EMBED && ! this.holoOn && this.mode === 'explore' ) this.ui.revealForSelection();
+
+	}
+
+	// the planet under the pointer: its HUD ring at once ( every view ), the tracer's pick every few frames ( explore )
 	_hoverStep() {
 
-		if ( ! this._hoverXY || this._hoverBusy || this._clickBusy || this.mode !== 'explore' || this.ui.mode !== 'explore' ) return;
-		if ( this.engine.frame % HOVER_EVERY ) return;
+		const xy = this._hoverXY;
+		let ring = xy && this.holoShown && ! this.input.locked && ! ( this.mode === 'cockpit' && this._ckScreen ) ? this.holo.ringAt( xy[ 0 ], xy[ 1 ] ) : - 1;
+		// a small image near the shadow can drop out of the ring list for a frame: the hover holds a moment on the same spot
+		const now = performance.now(), hh = this._ringHold;
+		if ( ring >= 0 ) this._ringHold = { i: ring, t: now, x: xy[ 0 ], y: xy[ 1 ] };
+		else if ( xy && hh && now - hh.t < 300 && Math.hypot( xy[ 0 ] - hh.x, xy[ 1 ] - hh.y ) < 4 ) ring = hh.i;
+		const explore = this.mode === 'explore' && this.ui.mode === 'explore';
+		this.hoverId = ring >= 0 ? ring : explore ? this._pickHover ?? - 1 : - 1;
+		if ( xy && ! explore && this.mode === 'cockpit' && ! this._ckScreen ) this.engine.canvas.style.cursor = this.hoverId >= 0 ? 'pointer' : this._ckCursor || '';
+		if ( xy && this.mode === 'chase' && ! this.input.locked ) this.engine.canvas.style.cursor = this.hoverId >= 0 ? 'pointer' : '';
+		if ( ! xy || this._hoverBusy || this._clickBusy || ! explore ) { if ( ! explore ) this._pickHover = - 1; else if ( ring >= 0 ) this.engine.canvas.style.cursor = 'pointer'; return; }
+		if ( this.engine.frame % HOVER_EVERY ) { if ( ring >= 0 ) this.engine.canvas.style.cursor = 'pointer'; return; }
 		this._hoverBusy = true;
-		this.pickAt( this._hoverXY[ 0 ], this._hoverXY[ 1 ] ).then( ( id ) => {
+		this.pickAt( xy[ 0 ], xy[ 1 ] ).then( ( id ) => {
 
 			this._hoverBusy = false;
-			this.hoverId = this._hoverXY ? id : - 1;
-			const hb = this.hoverId >= 0 ? this.world.bodies[ this.hoverId ] : null;
-			this.engine.canvas.style.cursor = hb && hb.kind !== 'wormhole' && ! hb.prologue ? 'pointer' : '';
+			const hb = id >= 0 ? this.world.bodies[ id ] : null;
+			this._pickHover = this._hoverXY ? ( hb && hb.kind === 'moon' ? hb.parent : id ) : - 1;
+			const pb = this.world.bodies[ this._pickHover ];
+			this.engine.canvas.style.cursor = this.hoverId >= 0 || ( pb && pb.kind !== 'wormhole' && ! pb.prologue ) ? 'pointer' : '';
 
 		} );
 
 	}
 
-	// ------------------------------------------------------------------ modes
-
-	// Internal render resolution relative to the output (0.5 .. 1), stepped by 0.05: changing it
-	// re-creates the internal targets and restarts the temporal history.
 	setRenderScale( v ) {
 
 		this.renderScale = MathUtils.clamp( Math.round( v * 20 ) / 20, SCALE_MIN, SCALE_MAX );
@@ -1597,16 +1821,28 @@ export class App {
 		this.input.enabled = ! typing && uiMode !== 'galaxy' && uiMode !== 'lost' && ! this._travel && ! this._prologue;
 		if ( this.input.hit( 'KeyC' ) ) this.cycleMode();
 		if ( this.input.hit( 'KeyL' ) ) this.setLabels( ! this.labels );
+		if ( this.input.hit( 'KeyO' ) ) this.setHolo( ! this.holoOn );
 		for ( const [ key, mode ] of VIEW_KEYS ) if ( this.input.hit( key ) && this.mode !== mode ) this.setMode( mode );
 		if ( ( this.input.hit( 'Digit0' ) || this.input.hit( 'Numpad0' ) ) && this.world.login !== HOME ) this.goHome();
 		let keyHeld = false;
 		for ( let i = 0; i < MOVE_KEYS.length; i ++ ) if ( this.input.down( MOVE_KEYS[ i ] ) ) { keyHeld = true; break; }
 		if ( this._fly && ( keyHeld || Math.abs( this.input.look.x ) + Math.abs( this.input.look.y ) > 0 ) ) this._fly = null;
+		// the visitor looks or steers: the view is theirs again ( thrust alone keeps a ship view on the picked planet )
+		if ( this._centre ) {
+
+			const lk = Math.abs( this.input.look.x ) + Math.abs( this.input.look.y ) > CENTRE_CANCEL_PX;
+			const steer = [ 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD' ].some( ( k ) => this.input.down( k ) );
+			const drag = this.mode === 'cockpit' && this.cockpit && this.cockpit.down && this.cockpit.down.moved >= CLICK_SLOP;
+			if ( lk || drag || ( this.mode === 'explore' ? keyHeld : steer ) || this.input.dolly || this.input.pan.x || this.input.pan.y ) this._centre = null;
+
+		}
+
 		// moving: a movement key, a glide, the explore camera still coasting, or the ship's speed changing ( the scale never steps up then )
 		const spd = this.flight.speedC;
 		this._moving = keyHeld || !! this._fly || this.fly.velocity.lengthSq() > 0.01 || Math.abs( spd - this._prevSpeedC ) > 1e-5;
 		this._prevSpeedC = spd;
 		if ( this._moving ) this._lastMoveT = performance.now();
+		if ( this._centre && this.mode === 'explore' ) this._centreStep( dt, false );
 		this.fly.update( dt );
 		if ( this._fly ) this._flyStep();
 		this._plungeCheck();
@@ -1614,6 +1850,7 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		this.shipControl.update( dt, shipMode );
+		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
 		this._prologueStep( dt );
 		this._travelStep( dt );
@@ -1670,7 +1907,8 @@ export class App {
 
 			if ( uiMode === 'ship' ) {
 
-				this.tags = this.labels ? this._tagFrame( dt, internal ) : [];
+				this.tags = this.labels || this._holoWanted() ? this._tagFrame( dt, internal ) : [];
+				if ( ! this.labels ) this.tags = [];
 				state = { mode: 'ship', hidden: ui.hidden, ship: this._shipState( dt ), tags: this.tags };
 
 			} else this.tags = [];
@@ -1694,7 +1932,8 @@ export class App {
 
 			if ( uiMode === 'explore' ) {
 
-				this.tags = this.labels ? this._tagFrame( dt, internal ) : [];
+				this.tags = this.labels || this._holoWanted() ? this._tagFrame( dt, internal ) : [];
+				if ( ! this.labels ) this.tags = [];
 				state = { mode: 'explore', hidden: ui.hidden, tags: this.tags, chevron: this.labels ? this._chevron() : null };
 
 			} else this.tags = [];
@@ -1703,7 +1942,47 @@ export class App {
 
 		if ( ! shipMode ) this._lostShown = false;
 		state.exact = this._manual;
+		this.hud.tagLayer.holo = this.holoShown;
 		this.hud.draw( state );
+		this._holoFrame( dt );
+
+	}
+
+	// the HUD belongs on screen: switched on, past the opening, no jump running, the system view ( not the chart or the lost screen )
+	_holoWanted() {
+
+		const m = this.ui.mode;
+		return this.holoOn && this.revealed && ! this._prologue && ! this._travel && ! this.world.isPrologue && ( m === 'explore' || m === 'ship' ) && ( this.mode === 'explore' || this.flight.state !== 'lost' );
+
+	}
+
+	_holoFrame( dt ) {
+
+		const show = this._holoWanted();
+		if ( show !== this.holoShown ) { this.holoShown = show; if ( ! show ) this._touchPop = - 1; }
+		if ( ! show && ! this.holo.visible ) return;
+		const f = this._holoF || ( this._holoF = { tagged: new Set(), lens: [ 0, 0 ] } );
+		f.show = show; f.dt = dt; f.camera = this.camera; f.width = window.innerWidth; f.height = window.innerHeight;
+		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.rings = this._rings;
+		f.selected = this.selected; f.hover = this.hoverId;
+		f.tagged.clear();
+		for ( const t of this.tags ) f.tagged.add( t.index );
+		f.avoid = this.mode === 'cockpit' ? this._panelRects().concat( this._cockpitRects() ) : this._panelRects();
+		f.clip = this.mode === 'cockpit' && this.cockpit ? this.cockpit.windowPolygon( f.width, f.height, this.camera.fov, this._winPoly || ( this._winPoly = [] ) ) : null;
+		this.holo.el.toggleAttribute( 'data-ship-touch', this.mode !== 'explore' && this.ui._touch );
+		this.holo.frame( f );
+		if ( ! show ) return;
+		// the popup: the hovered planet ( mouse ), or the first tap's ( touch ); not over the open card's own planet
+		const pi = this._touchPop >= 0 ? this._touchPop : this.hoverId;
+		const b = this.world.bodies[ pi ];
+		const g = b && pi !== this.selected && ( b.kind === 'planet' || b.kind === 'fork' ) ? this._rings.find( ( t ) => t.index === pi ) : null;
+		if ( g ) {
+
+			const r = b.repo || {};
+			const lang = this.world.login === HOME ? ( this.ui.byName.get( r.name ) || {} ).language || r.lang : r.lang || r.language;
+			this.holo.hoverPopup( { index: pi, name: this._bodyName( b ), sub: [ b.kind === 'fork' ? 'fork' : 'planet', lang, 'r ' + b.params.orbitRadius.toFixed( 1 ) + ' M' ].filter( Boolean ).join( ' · ' ), x: g.x, y: g.y, r: Math.min( 60, Math.max( 8, g.r ) ) }, this._touchPop >= 0 );
+
+		} else this.holo.hoverPopup( null );
 
 	}
 

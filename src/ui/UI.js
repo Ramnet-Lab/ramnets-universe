@@ -111,6 +111,7 @@ export class UI {
 <div class="dock">
  <button type="button" class="ctlbtn" data-a="controls" aria-pressed="true" aria-label="Controls">Controls<kbd>H</kbd></button>
  <button type="button" class="ctlbtn" data-a="sound" aria-pressed="true" aria-expanded="false" aria-controls="ru-snd">Sound</button>
+ <button type="button" class="ctlbtn holobtn" data-a="holo" aria-pressed="true" aria-label="Holographic HUD">HUD<kbd>O</kbd></button>
  <div class="sndhost" data-sndhost aria-hidden="true"></div>
 </div>`;
 		root.appendChild( el );
@@ -118,7 +119,7 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
@@ -229,8 +230,8 @@ export class UI {
 		if ( this._touch ) {
 
 			// gestures, not keys. The tap rule mirrors App._bindPointer: a tap opens a planet in the explore view with the planet list available
-			const lines = v === 'explore' ? [ 'Drag: look around', 'Pinch: fly forward or back', 'Two fingers: slide', this.mode === 'explore' ? 'Tap a planet: open it' : null ]
-				: [ v === 'chase' ? 'Drag: steer' : 'Drag: look around', 'Hold Thrust, Boost or Reverse to fly' ];
+			const lines = v === 'explore' ? [ 'Drag: look around', 'Pinch: fly forward or back', 'Two fingers: slide', 'Tap a planet: open it' ]
+				: [ v === 'chase' ? 'Drag: steer' : 'Drag: look around', 'Hold Thrust, Boost or Reverse to fly', 'Tap a planet: open it' ];
 			this.$.hotkeys.replaceChildren();
 			for ( const t of lines.filter( Boolean ) ) {
 
@@ -247,11 +248,11 @@ export class UI {
 
 		const rows = ( v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
-			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
 			[ [ 'W' ], 'Thrust' ], [ [ 'S' ], 'Reverse thrust' ], [ [ 'Shift' ], 'Afterburner' ],
 			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Mouse' ], 'Look around' ] : null,
-			[ [ 'A', 'D' ], 'Roll' ], [ [ 'L' ], 'Labels', 'labels' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+			[ [ 'A', 'D' ], 'Roll' ], [ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
 		const el = this.$.hotkeys;
 		el.replaceChildren();
@@ -288,6 +289,14 @@ export class UI {
 		this.$.sound.setAttribute( 'aria-expanded', open ? 'true' : 'false' );
 		if ( open ) this.$.soundmute.focus();
 		else if ( refocus && this.$.snd.contains( document.activeElement ) ) this.$.sound.focus();
+
+	}
+
+	// the holographic HUD switch ( O, the dock's HUD button ): with it on, the holo card stands in for this card
+	setHolo( on ) {
+
+		this.el.dataset.holo = on ? 'on' : 'off';
+		this.$.holo.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
 
 	}
 
@@ -652,6 +661,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 			case 'return': this._return(); break;
 			case 'home': if ( this.cb.onHome ) this.cb.onHome(); break;
 			case 'skip': if ( this.cb.onSkip ) this.cb.onSkip(); break;
+			case 'holo': if ( this.cb.onHolo ) this.cb.onHolo( this.el.dataset.holo !== 'on' ); break;
 
 		}
 
