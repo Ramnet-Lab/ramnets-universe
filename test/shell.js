@@ -36,7 +36,7 @@ async function hdrStats( texture ) {
 
 try {
 
-	history.replaceState( null, '', '?mode=explore' ); // the app opens in the cockpit; these checks look at the free-fly view
+	history.replaceState( null, '', '?mode=explore&prologue=0' ); // the app opens in the cockpit; these checks look at the free-fly view
 	const app = new App( document.getElementById( 'app' ) );
 	await app.init();
 	const t0 = performance.now();

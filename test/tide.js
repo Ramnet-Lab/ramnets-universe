@@ -23,6 +23,7 @@ function loop() {
 
 async function boot() {
 
+	{ const q = new URLSearchParams( location.search ); q.set( 'prologue', '0' ); history.replaceState( null, '', '?' + q ); } // the old start: no opening scene
 	await import( '../src/main.js' );
 	await until( () => window.__app && window.__app.engine.frame > 20, 90000 );
 	const app = window.__app, f = window.__flight;

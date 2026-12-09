@@ -150,7 +150,7 @@ async function run() {
 
 	try {
 
-		history.replaceState( null, '', '?mode=explore&ui=1' ); // these checks start in the free-fly view with the interface up ( the app default is the cockpit, interface hidden )
+		history.replaceState( null, '', '?mode=explore&ui=1&prologue=0' ); // these checks start in the free-fly view with the interface up ( the app default is the cockpit, interface hidden )
 		await import( '../src/main.js' );
 		await until( () => window.__app && window.__app.engine.frame > 20, 90000 );
 		const app = window.__app;
