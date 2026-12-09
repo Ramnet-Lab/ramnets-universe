@@ -60,7 +60,7 @@ async function explore() {
 	check( 'explore: its own body set ( giant, wormhole home, two moons, no home planets )', kinds === 'prologue,wormhole,moon,moon' && w.bodies[ 1 ].login === HOME, kinds );
 	const prm = app.trace.params.fields;
 	check( 'explore: broad phase spans only the far shell', prm.bodyRMin.value > 1200 && prm.bodyRMax.value < 1800, `r ${ prm.bodyRMin.value.toFixed( 0 ) } .. ${ prm.bodyRMax.value.toFixed( 0 ) }` );
-	// irradiance at the giant's centre from the 16 disk lights: like a planet at r = 20 ( 2200 / 400 = 5.5 )
+	// irradiance at the giant's centre from the 16 disk lights: like a planet at r = 16 ( 2200 / 256 = 8.6 )
 	const lp = prm.lightPos.value, lc = prm.lightCol.value, G = w.prologue.giant.position;
 	let irr = 0;
 	for ( let k = 0; k < 16; k ++ ) {
@@ -70,7 +70,7 @@ async function explore() {
 		irr += ( get( lc, 0 ) + get( lc, 1 ) + get( lc, 2 ) ) / 3 / d2;
 
 	}
-	check( 'explore: the disk light is boosted to reach the giant', irr > 2 && irr < 12, `mean irradiance ${ irr.toFixed( 2 ) } ( a planet at r 20: about 5.5 )` );
+	check( 'explore: the disk light is boosted to reach the giant', irr > 2 && irr < 12, `mean irradiance ${ irr.toFixed( 2 ) } ( a planet at r 16: about 8.6 )` );
 	check( 'explore: skip button shown', ! app.ui.$.skip.hidden, `hidden ${ app.ui.$.skip.hidden }` );
 	await until( () => app.prologuePhase === 'drift', 30000 );
 	check( 'explore: the drift starts at the reveal', app.prologuePhase === 'drift', `phase ${ app.prologuePhase }, revealed ${ app.revealed }` );

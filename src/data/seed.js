@@ -314,14 +314,25 @@ export function moonParams( branchName, i, planetRadius ) {
 
 // ---- the opening scene: a ringed gas giant, two small moons and a large wormhole far out in the home spacetime
 //
-// Seeded, not a repo. Everything is laid out in a local frame around the camera's first pose: right R = +x, up U = +y,
-// forward F = -z. The hole ( the world origin ) lies along LIGHT_DIR from the giant, so the disk lights the giant from the
-// right and a little behind the camera: a gibbous face with the terminator in view. The giant sits low in the foreground, the
-// wormhole ahead and a little above it. Radii and distances in M. The camera's whole path ( the drift, then the dive into
-// the wormhole ) stays more than 25 M from the giant's surface and well clear of its ring and moons.
+// Seeded, not a repo. Laid out by where things sit in the first view: a local frame at the camera, right R = +x, up U = +y,
+// forward F = -z ( the explore view's axis; the cockpit pitches its nose down by App's PROLOGUE_COCKPIT_PITCH so the same
+// scene fills the windshield above the dashboard ). Each body is placed by its bearing ( yaw right, pitch up, in degrees )
+// and distance from the camera. The giant fills the left of the view, low, seen a little above its ring plane so the ring
+// sweeps across the frame; the wormhole sits right of centre, just above the ring; the hole itself, the only light out
+// here, is a bright star at the upper right, beyond the giant, so the giant is backlit from the side: a fat crescent
+// with its terminator facing the camera. Radii and distances in M. The whole path ( the drift, then the dive into the
+// wormhole ) stays well clear of the giant, its ring and its moons.
 export const PROLOGUE_LOGIN = '~opening'; // a pseudo-login: never a GitHub account ( a login cannot start with ~ )
-const PROLOGUE_D = 1500; // distance of the giant from the hole
-const LIGHT_DIR = [ 0.75, 0.35, - 0.25 ]; // from the giant toward the hole, in ( R, U, F ): behind the camera's right shoulder
+const PROLOGUE_D = 1500; // distance of the camera's start from the hole
+const DEG = Math.PI / 180;
+
+// unit ( R, U, F ) vector of a bearing
+function bearing( yaw, pitch ) {
+
+	const y = yaw * DEG, p = pitch * DEG;
+	return [ Math.sin( y ) * Math.cos( p ), Math.sin( p ), Math.cos( y ) * Math.cos( p ) ];
+
+}
 
 function ringFlags( inner, outer ) {
 
@@ -330,31 +341,39 @@ function ringFlags( inner, outer ) {
 
 }
 
+export const PROLOGUE_LAYOUT = {
+	hole: [ 40, 14 ], // bearing of the hole ( the light )
+	giant: [ - 22, - 8, 130 ], // bearing and distance of the giant
+	wormhole: [ 13, - 2, 300 ], // and of the wormhole
+	look: [ - 2, 0 ] // the first view's axis
+};
+
 export function prologueParams() {
 
-	const l = Math.hypot( ...LIGHT_DIR );
-	// ( R, U, F ) -> world: R = +x, U = +y, F = -z
+	const Lay = PROLOGUE_LAYOUT;
+	// ( R, U, F ) -> world: R = +x, U = +y, F = -z; the camera sits PROLOGUE_D from the hole ( the origin ), opposite its bearing
 	const world = ( r, u, f ) => [ r, u, - f ];
-	const G = world( ... LIGHT_DIR.map( ( c ) => - PROLOGUE_D * c / l ) );
-	const at = ( r, u, f ) => { const w = world( r, u, f ); return [ G[ 0 ] + w[ 0 ], G[ 1 ] + w[ 1 ], G[ 2 ] + w[ 2 ] ]; };
-	const camera = at( 10, 75, - 170 ); // the giant 170 ahead, 75 below, a touch left
+	const h = bearing( ...Lay.hole );
+	const C = world( ... h.map( ( c ) => - PROLOGUE_D * c ) );
+	const at = ( yaw, pitch, d ) => { const w = world( ... bearing( yaw, pitch ).map( ( c ) => d * c ) ); return [ C[ 0 ] + w[ 0 ], C[ 1 ] + w[ 1 ], C[ 2 ] + w[ 2 ] ]; };
+	const camera = C;
 	const giantR = 50;
 	const ring = ringFlags( 1.5, 2.35 );
 	const gSeed = fnv1a( 'opening/giant' );
 	const giant = {
-		name: 'Ringed giant', seed: gSeed, surface: 'gas', radius: giantR, position: G,
+		name: 'Ringed giant', seed: gSeed, surface: 'gas', radius: giantR, position: at( ...Lay.giant ),
 		flags: ring.flags | ( 1 << 9 ), // variant 1: the cream and gold bands
 		ring: true, ringInner: ring.inner, ringOuter: ring.outer, reach: giantR * ring.outer, hue: 0.11
 	};
-	// moons in the planet's frame of World.focus ( offset r cos th, 0.25 r sin th, - r sin th ): one left of the giant,
-	// one beyond it on the right; both far from the path
+	// moons in the planet's frame of World.focus ( offset r cos th, 0.25 r sin th, - r sin th ): small accents at either side of
+	// the first view, both far off the path
 	const moons = [
-		{ name: 'Inner moon', seed: fnv1a( 'opening/moon-1' ), radius: 4, orbitRadius: 3.2 * giantR, phase: Math.PI },
-		{ name: 'Outer moon', seed: fnv1a( 'opening/moon-2' ), radius: 2.6, orbitRadius: 4.0 * giantR, phase: 0.5 }
+		{ name: 'Inner moon', seed: fnv1a( 'opening/moon-1' ), radius: 6, orbitRadius: 3.2 * giantR, phase: 2.5 }, // beyond the giant, far left
+		{ name: 'Outer moon', seed: fnv1a( 'opening/moon-2' ), radius: 4, orbitRadius: 4.0 * giantR, phase: 0.3 } // right, past the wormhole
 	];
 	const wSeed = fnv1a( 'opening/wormhole' );
-	const wormhole = { name: 'Wormhole', seed: wSeed, radius: 14, position: at( - 10, 95, 30 ), hue: 0.08, flags: 1 << 13 }; // flags bit 13: a portal to the home hole ( wider throat, disk-tinted )
-	const look = at( 5, 60, 30 ); // the first view: 200 ahead, a touch below the horizon line
-	return { login: PROLOGUE_LOGIN, giant, moons, wormhole, camera, look, lightRef: PROLOGUE_D };
+	const wormhole = { name: 'Wormhole', seed: wSeed, radius: 28, position: at( ...Lay.wormhole ), hue: 0.08, flags: 1 << 13 }; // flags bit 13: a portal to the home hole ( wider throat, disk-tinted )
+	const look = at( ...Lay.look, 200 );
+	return { login: PROLOGUE_LOGIN, giant, moons, wormhole, camera, look, lightRef: Math.hypot( ...giant.position ) };
 
 }
