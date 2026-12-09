@@ -102,6 +102,30 @@ try {
 	check( 'no page exceptions in the app', log2.errors.length === 0, log2.errors.join( ' | ' ) || 'none' );
 	await c2.close();
 
+	// ---------------------------------------------------------------- phase 2b
+	// embedded, the site opens in the cockpit on every visit: entering it ( and the host's Engage, its first ramnet:resume ) must not
+	// fetch the ~90 MB model; only a click on Mars does
+	console.log( '\n== embedded: the cockpit start does not load the model, a click on Mars does' );
+	const cE = await browser.newContext( { viewport: { width: 1280, height: 800 } } );
+	const pE = await cE.newPage();
+	const logE = { hf: [], workers: [], errors: [] };
+	watch( pE, logE );
+	await pE.goto( `http://127.0.0.1:${ PORT }/README.md` ); // any page on this origin: the embed needs a same-origin parent
+	await pE.evaluate( () => { document.body.innerHTML = '<iframe id="f" allow="autoplay" style="width:1200px;height:760px" src="/?embed=1&mode=cockpit"></iframe>'; } );
+	const fa = () => pE.frames().find( ( fr ) => /embed=1/.test( fr.url() ) );
+	await pE.waitForFunction( () => { const w = document.getElementById( 'f' ).contentWindow; return w.__app && w.__app.revealed && w.__app.engine.frame > 30; }, null, { timeout: 120000 } );
+	await pE.evaluate( () => document.getElementById( 'f' ).contentWindow.postMessage( { type: 'ramnet:resume' }, location.origin ) );
+	await wait( 10000 );
+	const e1 = await fa().evaluate( () => ( { mode: __app.mode, voice: __app.marsVoice ? __app.marsVoice.state : null } ) );
+	check( 'embed: cockpit start and host resume fetch no model and start no voice worker', e1.mode === 'cockpit' && e1.voice === 'idle' && logE.hf.length === 0 && ! logE.workers.some( ( u ) => /marsVoice/.test( u ) ), JSON.stringify( e1 ) + ', ' + logE.hf.length + ' requests' );
+	await fa().evaluate( () => __app.cockpit.screens.mars.say( 'A line before any click stays text.' ) );
+	check( 'embed: a say() before a click on Mars stays text', await fa().evaluate( () => __app.marsVoice.state === 'idle' ), 'idle' );
+	await fa().evaluate( () => __app.cockpit.onMarsClick() );
+	await wait( 1500 );
+	check( 'embed: a click on Mars starts the voice worker and the model fetch', logE.workers.some( ( u ) => /marsVoice/.test( u ) ) && logE.hf.length > 0, logE.hf.length + ' requests' );
+	check( 'embed: no page exceptions', logE.errors.length === 0, logE.errors.join( ' | ' ) || 'none' );
+	await cE.close();
+
 	// ---------------------------------------------------------------- phase 3
 	console.log( '\n== model host blocked: text only' );
 	const c3 = await browser.newContext( { viewport: { width: 1280, height: 800 } } );

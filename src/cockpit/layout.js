@@ -20,9 +20,10 @@ export const WINDOW = [
 ];
 
 // The view for a given aspect: 80 degrees vertical on landscape, widened on squarer portrait so the windshield keeps a
-// usable width, and on a phone ( aspect <= 0.55 ) tightened to PHONE_FOV and tilted a little up, so the quilted ceiling
-// and the empty lower dash drop out: the windshield and the hole fill the upper half, the screen stack the lower half.
-export const PHONE_FOV = 76, PHONE_PITCH = 2.5 * Math.PI / 180;
+// usable width, and on a phone ( aspect <= 0.55 ) tightened to PHONE_FOV and tilted down, so the cabin ceiling drops out
+// and the lowered console ( CockpitBuild DASH_DROP ) comes in: the window band and the hole in the upper half, the screen
+// stack, the worlds screen included, in the lower half.
+export const PHONE_FOV = 76, PHONE_PITCH = - 7 * Math.PI / 180;
 export function cockpitView( aspect ) {
 
 	const a = Math.min( 1, aspect || 1 );
