@@ -282,8 +282,8 @@ export class App {
 		if ( EMBED ) {
 
 			// embedded: the wheel scrolls the host page, the key legend starts hidden ( K shows it ), and the host page shows its
-			// own card for the selection ( ui.css hides this one ). The music stays on: audio starts once the view is ready
-			// ( _autoAudio ), as the host's Engage click lets the iframe play
+			// own card for the selection ( ui.css hides this one ). The music stays on: audio starts at the host's first
+			// ramnet:resume after the reveal ( _autoAudio ), which follows its Engage click and lets the iframe play
 			this.input.passWheel = true;
 			this.ui.setKeys( false, false );
 			this.ui.el.dataset.embed = '';
@@ -332,7 +332,13 @@ export class App {
 			if ( e.source !== window.parent || e.origin !== location.origin ) return;
 			const d = e.data || {};
 			if ( d.type === 'ramnet:pause' ) this.setPaused( true );
-			else if ( d.type === 'ramnet:resume' ) { this.setPaused( false ); this._hostResumed = true; this._startPrologue(); }
+			else if ( d.type === 'ramnet:resume' ) {
+
+				this.setPaused( false );
+				// the first resume after the reveal is the visitor's Engage: the sound and the opening start then, not before
+				if ( this.revealed && ! this._hostResumed ) { this._hostResumed = true; this._autoAudio(); this._startPrologue(); }
+
+			}
 			else if ( d.type === 'ramnet:skip' ) this.skipPrologue();
 			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME ) this.selectByName( d.repo, true );
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
@@ -587,7 +593,6 @@ export class App {
 
 			window.parent.postMessage( { type: 'ramnet:ready' }, location.origin );
 			if ( ! this._prologue ) this._postPrologue( 'done', true ); // no opening this visit: the host need not wait for one
-			this._autoAudio();
 
 		}
 
@@ -903,12 +908,16 @@ export class App {
 		const i = name ? this._bodyIndex( name ) : - 1;
 		this.selected = i;
 		this.world.focus( i );
-		if ( EMBED && ! fromHost && i >= 0 && this.world.login === HOME ) {
+		if ( EMBED && ! fromHost && i >= 0 && ! this.world.isPrologue ) {
 
-			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data
-			const r = this.ui.byName.get( name ) || {};
-			const card = { description: r.description || '', language: r.language || '', fork: !! r.fork, branches: ( r.branches || [] ).map( String ) };
-			window.parent.postMessage( { type: 'ramnet:selected', repo: name, card }, location.origin );
+			// the host page shows the card: its own for a project it lists, else a plain one from this repo's GitHub data. In
+			// another account's system full ( owner/name ) and owner let it link the repo on GitHub
+			const login = this.world.login;
+			const br = this.world.bodies[ i ].repo || {};
+			const r = login === HOME ? this.ui.byName.get( name ) || br : br;
+			const card = { description: r.description || r.d || '', language: r.language || r.lang || '', fork: !! r.fork, branches: ( r.branches || r.moons || [] ).map( String ) };
+			const full = br.full || `${ login }/${ name }`;
+			window.parent.postMessage( { type: 'ramnet:selected', repo: name, full, owner: full.split( '/' )[ 0 ], login: login === HOME ? null : login, card }, location.origin );
 
 		}
 		if ( i < 0 ) {

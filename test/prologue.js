@@ -84,6 +84,7 @@ async function explore() {
 	check( 'explore: the path keeps clear of the giant and the moons', path.minGiant > 20 && path.minMoon > 20, `closest: giant surface ${ path.minGiant.toFixed( 1 ) } M, moon ${ path.minMoon.toFixed( 1 ) } M` );
 	check( 'explore: frames keep coming during the opening', path.fps > 5, `about ${ path.fps.toFixed( 0 ) } frames per s headless, gpu ${ ( app.gpuMs ?? 0 ).toFixed( 1 ) } ms` );
 	check( 'explore: arrives home through the usual dive', ! app._prologue && w.login === HOME && ! w.isPrologue && app.travelPhases.join( ',' ) === 'dive,throat,emerge,done', `login ${ w.login }, phases ${ app.travelPhases.join( ',' ) }` );
+	await wait( 200 ); // input.enabled follows on the next frame
 	const p = app.camera.position;
 	check( 'explore: at the home start pose', Math.abs( p.x ) < 0.01 && Math.abs( p.y - 6 ) < 0.01 && Math.abs( p.z - 38 ) < 0.01 && app.mode === 'explore', `camera ${ p.x.toFixed( 2 ) }, ${ p.y.toFixed( 2 ) }, ${ p.z.toFixed( 2 ) }` );
 	check( 'explore: home bodies back, skip hidden, input on', w.bodies.some( ( b ) => b.kind === 'planet' ) && app.ui.$.skip.hidden && app.input.enabled, `bodies ${ w.bodies.length }, skip hidden ${ app.ui.$.skip.hidden }, input ${ app.input.enabled }` );
@@ -165,6 +166,14 @@ async function embed() {
 	send( { type: 'ramnet:resume' } );
 	const st = await until( () => has( 'ramnet:prologue', ( m ) => m.phase === 'start' ), 5000 );
 	check( 'embed: ramnet:resume starts it ( ramnet:prologue start )', st && app.prologuePhase === 'drift', `phase ${ app.prologuePhase }` );
+	send( { type: 'ramnet:pause' } );
+	await wait( 300 );
+	const tp = app._prologue.t;
+	await wait( 600 );
+	const frozen = app._prologue.t === tp;
+	send( { type: 'ramnet:resume' } );
+	await wait( 400 );
+	check( 'embed: ramnet:pause freezes the drift, resume carries on', frozen && app._prologue.t > tp && msgs.filter( ( m ) => m.phase === 'start' ).length === 1, `t ${ tp.toFixed( 2 ) } held ${ frozen }, now ${ app._prologue.t.toFixed( 2 ) }` );
 	app._prologue.t = 15.5;
 	const dv = await until( () => has( 'ramnet:prologue', ( m ) => m.phase === 'dive' ), 5000 );
 	check( 'embed: ramnet:prologue dive when the dive begins', dv && app._travel && app._travel.prologue, `travel ${ app._travel && app._travel.phase }` );
