@@ -8,6 +8,7 @@ const _look = new Vector3();
 const _fwd = new Vector3();
 const _want = new Vector3();
 const _eye = new Vector3();
+export const COCKPIT_NEAR_M = 0.12; // the cockpit camera's near plane at the seat, ship metres ( 0.0004 world units )
 
 // Chase offset behind and above the nose-to-tail axis, in world units (the craft is 0.061 long, so the
 // camera sits 1.4 lengths back); the camera looks 0.075 ahead of the craft and LOOK_UP above its axis, which
@@ -39,7 +40,7 @@ export class ShipCamera {
 		this.mode = mode;
 		this.snapNext = true;
 		const cam = this.camera;
-		if ( mode === 'cockpit' ) { cam.fov = 80; cam.near = 0.0004; } else { cam.fov = 62; cam.near = 0.002; }
+		if ( mode === 'cockpit' ) { cam.fov = 80; cam.near = COCKPIT_NEAR_M * SHIP_SCALE; } else { cam.fov = 62; cam.near = 0.002; }
 		cam.far = 5000;
 		cam.updateProjectionMatrix();
 		this.ship.setView( mode === 'cockpit' ? 'cockpit' : 'external' );
@@ -53,8 +54,10 @@ export class ShipCamera {
 		if ( this.mode === 'cockpit' ) {
 
 			// 80 degrees vertical; portrait screens get cockpitView's wider or phone-tight fov ( the Cockpit adds its pitch )
+			// the near plane follows the cockpit's zoom: a screen read up close sits nearer than the seat's 12 cm near plane
 			const fov = cockpitView( cam.aspect ).fov;
-			if ( Math.abs( cam.fov - fov ) > 1e-3 ) { cam.fov = fov; cam.updateProjectionMatrix(); }
+			const near = ( this.cockpit ? this.cockpit.nearM : COCKPIT_NEAR_M ) * SHIP_SCALE;
+			if ( Math.abs( cam.fov - fov ) > 1e-3 || cam.near !== near ) { cam.fov = fov; cam.near = near; cam.updateProjectionMatrix(); }
 
 			// the pilot's eye, plus the head pose and zoom of the cockpit ( ship space, metres ) when one is attached
 			const ck = this.cockpit;

@@ -34,6 +34,17 @@ export class WorldsScreen extends Screen {
 		this.hoverRow = - 1;
 		this.hoverBtn = null;
 		this.hoverArrow = null;
+		this.course = null;
+
+	}
+
+	// the laid-in course: its row carries an amber marker
+	setCourse( name ) {
+
+		const v = name || null;
+		if ( v === this.course ) return;
+		this.course = v;
+		this.dirty = true;
 
 	}
 
@@ -227,11 +238,19 @@ export class WorldsScreen extends Screen {
 
 			}
 
+			if ( r.w.name === this.sel ) {
+
+				ctx.fillStyle = C.text;
+				ctx.fillRect( LIST_X, y, 2.5, r.h );
+
+			}
+
+
 			const lang = r.w.fork ? 'fork' : ( r.w.language || 'mixed' );
 			text( ctx, lang, LIST_X + LIST_W - 4, y + 16, { size: 13.8, color: C.dim, align: 'right' } );
 			ctx.font = font( 13.8 );
 			const room = LIST_W - 12 - ctx.measureText( lang ).width - 12;
-			text( ctx, fit( ctx, r.w.name, room ), LIST_X + 4, y + 16, { size: 13.8, color: on ? C.selText : C.text } );
+			text( ctx, fit( ctx, r.w.name, room ), LIST_X + 6, y + 16, { size: 13.8, color: r.w.name === this.course ? C.amber : on ? C.selText : C.text } );
 
 		} );
 		ctx.restore();
