@@ -22,6 +22,7 @@ import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { MarsVoice } from './audio/MarsVoice.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
+import { HoloTable } from './cockpit/HoloTable.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
@@ -640,6 +641,7 @@ export class App {
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
 		this.cockpit.setActive( this.mode === 'cockpit' );
+		this._holoTableInit();
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
 		this.marsVoice = new MarsVoice( this.audio );
 		this.marsVoice.attach( this.cockpit.screens.mars );
@@ -735,6 +737,90 @@ export class App {
 		if ( on === !! this._zoomOn ) return;
 		this._zoomOn = on;
 		if ( EMBED ) window.parent.postMessage( { type: 'ramnet:zoom', on }, location.origin );
+
+	}
+
+	// ------------------------------------------------------------------ the cartography table ( src/cockpit/HoloTable.js )
+
+	// built with the cockpit: the table's hologram meshes join the cabin
+	_holoTableInit() {
+
+		if ( ! this.holoTable ) this.holoTable = new HoloTable( this.ship );
+
+	}
+
+	// per cockpit frame: the hover follows the centre dot while walking under pointer lock, Q / E turn the map near the table,
+	// then the hologram follows the system, the ship and the orbit game
+	_holoTableFrame( dt ) {
+
+		const ht = this.holoTable, c = this.cockpit;
+		if ( ! ht ) return;
+		if ( c.walking && this.input.locked ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
+		if ( c.walking && ht.distance( c ) < 3.5 ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		ht.update( this, dt, c );
+
+	}
+
+	// the table's pointer handlers, bound before the cockpit's: what lands on the table stops there ( stopImmediatePropagation ),
+	// the rest goes on to the screens and the windshield. A click on a planet selects it the way a click on a screen's marker does
+	_holoTableBind( canvas ) {
+
+		const on = ( e ) => this.mode === 'cockpit' && this.cockpit && this.holoTable && this.cockpit.active && ! ( e.pointerType === 'touch' && ! e.isPrimary ) ? this.cockpit : null;
+		const W = () => window.innerWidth, H = () => window.innerHeight;
+		const stop = ( e ) => { e.stopImmediatePropagation(); };
+		canvas.addEventListener( 'pointerdown', ( e ) => {
+
+			const c = on( e );
+			if ( ! c || e.button !== 0 || c.zoomName ) return;
+			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) return; // the cockpit's handler takes the mouse back first
+			const [ x, y ] = this._pointerAt( c, e );
+			if ( ! this.holoTable.pointerDown( c, x, y, W(), H(), ! this.input.locked ) ) return;
+			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
+			stop( e );
+
+		} );
+		canvas.addEventListener( 'pointermove', ( e ) => {
+
+			const c = on( e );
+			if ( ! c || c.down || c.zoomName ) return;
+			const [ x, y ] = this._pointerAt( c, e );
+			const ht = this.holoTable;
+			if ( ! ht.pointerMove( c, x, y, W(), H() ) ) return;
+			c.pointerLeave();
+			this._hoverXY = null; this._ckScreen = true;
+			const hit = ht.down ? null : ht.pick( c, x, y, W(), H() );
+			canvas.style.cursor = ht.down ? ( ht.down.free && ht.down.moved >= 3 ? 'grabbing' : 'default' ) : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
+			stop( e );
+
+		} );
+		canvas.addEventListener( 'pointerup', ( e ) => {
+
+			const c = on( e ), ht = this.holoTable;
+			if ( ! c || ! ht.down ) return;
+			const [ x, y ] = this._pointerAt( c, e );
+			const r = ht.pointerUp( c, x, y, W(), H(), this.orbit ? this.orbit.view : null, this.world );
+			if ( r.action ) this._cockpitAction( r.action );
+			stop( e );
+
+		} );
+		canvas.addEventListener( 'wheel', ( e ) => {
+
+			const c = on( e );
+			if ( ! c || c.zoomName ) return;
+			const [ x, y ] = this._pointerAt( c, e );
+			if ( ! this.holoTable.wheel( c, x, y, e.deltaY * ( e.deltaMode === 1 ? 33 : 1 ), W(), H() ) ) return;
+			e.preventDefault();
+			stop( e );
+
+		}, { passive: false } );
+		canvas.addEventListener( 'dblclick', ( e ) => {
+
+			const c = on( e );
+			if ( ! c ) return;
+			const [ x, y ] = this._pointerAt( c, e );
+			if ( this.holoTable.pick( c, x, y, W(), H() ) ) this.holoTable.fit( this.orbit ? this.orbit.view : null, this.world );
+
+		} );
 
 	}
 
@@ -1531,6 +1617,8 @@ export class App {
 
 	_bindPointer( canvas ) {
 
+		this._holoTableBind( canvas ); // first: a press, drag or wheel on the cartography table stops here
+
 		// chase: a click on a planet's ring picks it, anywhere else takes the pointer for steering
 		canvas.addEventListener( 'click', ( e ) => {
 
@@ -1858,6 +1946,7 @@ export class App {
 
 				this._cockpitFeed( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
+				this._holoTableFrame( dt );
 
 			}
 			this.shipCamera.update( dt );

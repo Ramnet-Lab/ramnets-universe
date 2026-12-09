@@ -134,3 +134,13 @@ export const LAMPS = [
 	{ x: 366, y: 534, cols: 6, rows: 1, seed: 4, pitchPx: 30 }, // glareshield row, left
 	{ x: 1006, y: 541, cols: 4, rows: 1, seed: 5, pitchPx: 30 },
 ];
+
+// The cartography table: a faceted pedestal on the centre line just aft of the pilot chair, with a hologram of the current
+// system above its emitter lens ( src/cockpit/HoloTable.js ). base is the floor point under its axis ( eye space, like MARS );
+// top the height of its rim above the floor, rim its radius. The hologram's map plane floats holoY above the rim, its radius
+// is holoR and it spans holoDown below and holoUp above that plane. It sits behind the seat, outside every seated sightline.
+export const HOLO_TABLE = {
+	base: new Vector3( 0, - 1.66, 2.35 ), // hull ( 0, -0.95, -1.05 ): 1 m of floor between the chair's back and the rim
+	top: 0.92, rim: 0.6, lens: 0.44,
+	holoY: 0.36, holoR: 0.5, holoDown: 0.3, holoUp: 0.36,
+};

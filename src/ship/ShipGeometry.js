@@ -3,7 +3,7 @@ import {
  mergeGeometries, Vector2, Vector3, Quaternion,
 } from '../engine/index.js';
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
-import { MARS } from '../cockpit/layout.js';
+import { MARS, HOLO_TABLE } from '../cockpit/layout.js';
 
 // Asterline 07: an original observatory launch. A wide glazed bow grows from a dark pressure keel;
 // copper service bands run aft into two outboard cooling shoulders and three fusion bells.
@@ -290,6 +290,8 @@ export const CABIN_LIGHTS = [
  {a:[1.6,1.83,3.5],b:[1.6,1.83,4.7],col:[1,0.65,0.3],k:1.2},
  {a:[-1,2.05,-4.2],b:[1,2.05,-4.2],col:[0.45,0.7,1],k:0.6},
  {a:[0,0.2,-4.5],b:[0,0.2,-4.5],col:[0.2,0.5,1],k:0.8,glow:true},
+ // the cartography table's hologram: a faint cyan spill on the chair back, the deck and the crown
+ {a:[HOLO_TABLE.base.x+SEAT.x,HOLO_TABLE.base.y+SEAT.y+HOLO_TABLE.top+0.3,HOLO_TABLE.base.z+SEAT.z],b:[HOLO_TABLE.base.x+SEAT.x,HOLO_TABLE.base.y+SEAT.y+HOLO_TABLE.top+0.3,HOLO_TABLE.base.z+SEAT.z],col:[0.2,0.75,1],k:0.3,glow:true},
 ];
 
 const box = (x0,z0,x1,z1) => ({min:[x0-SEAT.x,CAB.floor-SEAT.y,z0-SEAT.z],max:[x1-SEAT.x,CAB.floor-SEAT.y+0.02,z1-SEAT.z]});
@@ -301,6 +303,11 @@ const marsBox = () => {
   xs.push(p.x); zs.push(p.z);
  }
  return box(Math.min(...xs)-0.23,Math.min(...zs)-0.23,Math.max(...xs)+0.23,Math.max(...zs)+0.23);
+};
+// The cartography table's round rim, as a square grown by the body radius ( hull metres ).
+const tableBox = () => {
+ const x=HOLO_TABLE.base.x+SEAT.x, z=HOLO_TABLE.base.z+SEAT.z, r=HOLO_TABLE.rim+0.23;
+ return box(x-r,z-r,x+r,z+r);
 };
 // Obstacles include body clearance. The pressure-shell footprint follows the facets rather than a bounding box.
 export const CABIN_WALK = {
@@ -315,6 +322,7 @@ export const CABIN_WALK = {
   marsBox(), // Mars, docked at the helm's starboard wing, including his rotated slab corners
   box(-2.4,3.3,-1.35,5.3), // aft lounge bench
   box(1.5,3.3,2.4,5.4), // equipment cabinets
+  tableBox(), // the cartography table aft of the chair, walked around on either side
  ],
 };
 
@@ -472,6 +480,34 @@ export function buildExteriorGeometry() {
 
 function colored( m, c=[0,0,0] ) { return m.geometry({color:c}); }
 
+// The cartography table: a twelve-faceted lathe ( base plate, waisted column, flared bowl, rim, recessed emitter lens ) in the
+// panel metal, with a lit band under the rim, a floor halo and a ring round the lens in the cabin light strip. Hull metres.
+function holoTable( frame, lights ) {
+ const T=HOLO_TABLE, cx=T.base.x+SEAT.x, cz=T.base.z+SEAT.z, y0=CAB.floor, N=12;
+ const P=[[0.5,0],[0.5,0.045],[0.44,0.07],[0.2,0.09],[0.16,0.5],[0.21,0.62],[0.42,0.76],[0.56,0.84],[T.rim,0.875],[T.rim,T.top],[T.rim-0.06,T.top+0.008],[T.lens+0.03,T.top+0.008],[T.lens,T.top-0.02],[0,T.top-0.02]];
+ const at=(r,y,k)=>{const t=(k+0.5)*Math.PI*2/N;return V3(cx+r*Math.cos(t),y0+y,cz+r*Math.sin(t));};
+ const lathe=(m,prof)=>{
+  for(let i=0;i<prof.length-1;i++) {
+   const [ra,ya]=prof[i],[rb,yb]=prof[i+1], nr=yb-ya, ny=-(rb-ra), l=Math.hypot(nr,ny);
+   for(let k=0;k<N;k++) {
+    const t=(k+1)*Math.PI*2/N, n=V3(nr/l*Math.cos(t),ny/l,nr/l*Math.sin(t));
+    const a=at(ra,ya,k),b=at(ra,ya,k+1),c=at(rb,yb,k+1),d=at(rb,yb,k);
+    if(ra<1e-6) m.tri(a,c,d,{n}); else if(rb<1e-6) m.tri(a,b,c,{n}); else m.quad(a,b,c,d,{n},2);
+   }
+  }
+ };
+ lathe(frame,P);
+ // light bands: under the rim, round the lens and a halo on the deck round the base plate
+ lathe(lights,[[T.rim+0.004,0.887],[T.rim+0.004,0.902]]);
+ lathe(lights,[[T.lens+0.026,T.top+0.0095],[T.lens+0.006,T.top+0.0095]]);
+ lathe(lights,[[0.56,0.003],[0.52,0.003]]);
+ // four service ribs between the column and the bowl
+ for(let k=0;k<4;k++) {
+  const t=(k+0.25)*Math.PI/2, c=Math.cos(t), s=Math.sin(t);
+  beam(frame,V3(cx+0.19*c,y0+0.12,cz+0.19*s),V3(cx+0.46*c,y0+0.78,cz+0.46*s),0.018);
+ }
+}
+
 export function buildInteriorGeometry() {
  const s=shell(true), frame=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher();
  // A continuous low observation rail leaves the full panoramic upper glass clear.
@@ -532,6 +568,7 @@ export function buildInteriorGeometry() {
  const wheel=clean(new TorusGeometry(0.17,0.023,5,20).translate(0.36,0.22,5.47));
  const wc=new Float32Array(wheel.attributes.position.count*3); wheel.setAttribute('color',new Float32BufferAttribute(wc,3));
  wheel.userData.keepUV=true;
+ holoTable(frame,lights);
  const shellGeo={frame:toEye(colored(s.frame)),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
  geo.cabin={frame:toEye(merge([colored(frame),wheel])),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
