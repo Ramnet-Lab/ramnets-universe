@@ -42,10 +42,10 @@ export const GAMMA_MAX = 20; // a thrust kick that would take the ZAMO Lorentz f
 // afterburner ( Shift ) holds 0.5 c: it climbs out of a deep well by pushing against gravity, not by racing to a huge Lorentz factor
 // ( past about 0.5 c the aberrated, Doppler-shifted view swings too fast to read ). Gravity is not capped: a fall still gathers speed.
 export const BETA_CRUISE = 0.2;
-const GAMMA_CRUISE = 1 / Math.sqrt( 1 - BETA_CRUISE * BETA_CRUISE );
+export const GAMMA_CRUISE = 1 / Math.sqrt( 1 - BETA_CRUISE * BETA_CRUISE );
 export const BETA_AFTERBURNER = 0.5;
 export const BETA_BOOST = BETA_AFTERBURNER; // the afterburner's speed cap under its older name
-const GAMMA_AFTERBURNER = 1 / Math.sqrt( 1 - BETA_AFTERBURNER * BETA_AFTERBURNER );
+export const GAMMA_AFTERBURNER = 1 / Math.sqrt( 1 - BETA_AFTERBURNER * BETA_AFTERBURNER );
 const FORECAST_NEAR = 15; // M: the escape forecast exists only this close to the hole
 const FORECAST_EVERY = 250; // ms between forecast recomputes
 const FORECAST_TAU = 300; // M of proper time before a burn that has not failed counts as escaped
@@ -79,6 +79,49 @@ const save = ( to, from ) => {
 
 };
 
+// the flight's substep at P ( ingoing chart ): the same rule everywhere the ship is integrated with thrust
+export function flightSubstep( P ) {
+
+	return Math.min( 0.1, Math.max( 0.004, 0.1 * K.stepSize( P, 1, sp ) ) );
+
+}
+
+// the afterburner's thrust multiplier at P ( ingoing chart ): `full` inside BOOST_NEAR, BOOST beyond BOOST_FAR
+export function afterburnerGain( P, full = AFTERBURNER ) {
+
+	const r = K.radius( P, sp );
+	const t = r > BOOST_NEAR ? Math.min( 1, ( r - BOOST_NEAR ) / ( BOOST_FAR - BOOST_NEAR ) ) : 0;
+	return full + ( BOOST - full ) * t * t * ( 3 - 2 * t );
+
+}
+
+// u += dv e on the state s ( mutated ), e the unit spacelike vector orthogonal to u along the world direction fwd. Skipped when it would
+// raise the ZAMO Lorentz factor past cap ( GAMMA_AFTERBURNER for the afterburner, GAMMA_CRUISE for the main engine, GAMMA_MAX when none
+// is given; a kick that lowers it always applies ). Returns whether it applied. Shared by the flight and the orbit predictor.
+export function kickState( s, dv, fwd, cap = GAMMA_MAX ) {
+
+	const Jf = jacobianToOut( s.P, sp );
+	const o = pointToOut( 0, s.P, sp );
+	const uIn = uFromState( s.P, s.p, s.pt, sp );
+	const uOut = mulMV( Jf, uIn );
+	const g = K.metric( o.P, op );
+	const k = K.toKS( fwd );
+	const n = [ 0, k[ 0 ], k[ 1 ], k[ 2 ] ];
+	const c = dot4( g, uOut, n );
+	const v = n.map( ( x, i ) => x + c * uOut[ i ] );
+	const vn = Math.sqrt( dot4( g, v, v ) );
+	if ( ! ( vn > 1e-9 ) ) return false;
+	const eIn = mulMV( invert4( Jf ), v.map( ( x ) => x / vn ) );
+	const st = stateFromU( s.P, uIn.map( ( x, i ) => x + dv * eIn[ i ] ), sp );
+	const gNew = zamoGamma( s.P, st.p, st.pt, sp );
+	if ( ! Number.isFinite( gNew ) ) return false;
+	if ( gNew > cap && gNew > zamoGamma( s.P, s.p, s.pt, sp ) ) return false;
+	s.p = st.p;
+	s.pt = st.pt;
+	return true;
+
+}
+
 export class ShipFlight {
 
 	constructor( { startWorld = START_WORLD, timeRate = TIME_RATE } = {} ) {
@@ -111,6 +154,9 @@ export class ShipFlight {
 		this.t0 = o.t;
 		this.s.tau = 0;
 		this.state = 'flying';
+		this.epoch = ( this.epoch || 0 ) + 1; // a new state ( reset, respawn, setPose ): plans built on the old one are void
+		this.dvTotal = 0; // delta-v the engines delivered since this state began ( c )
+		this.dvVec = [ 0, 0, 0 ]; // the same as a world vector
 		this.crossT = 0; // seconds into the crossing
 		this.lostT = 0; // seconds since lost
 		this.stretchT = 0; // ship proper seconds since the horizon crossing ( the 'stretching' phase clock )
@@ -176,7 +222,7 @@ export class ShipFlight {
 
 			const r = K.radius( s.P, sp );
 			if ( r < R_STOP || ! Number.isFinite( r ) ) break;
-			const h = Math.min( left, Math.min( 0.1, Math.max( 0.004, 0.1 * K.stepSize( s.P, 1, sp ) ) ) );
+			const h = Math.min( left, flightSubstep( s.P ) );
 			this._substep( s, h, A, fwd, cap );
 			if ( ! finiteState( s ) ) { save( s, good ); break; }
 			save( good, s );
@@ -191,9 +237,7 @@ export class ShipFlight {
 	// the afterburner's thrust multiplier at P ( ingoing chart ): AFTERBURNER inside BOOST_NEAR, BOOST beyond BOOST_FAR
 	_afterburnerGain( P ) {
 
-		const r = K.radius( P, sp );
-		const t = r > BOOST_NEAR ? Math.min( 1, ( r - BOOST_NEAR ) / ( BOOST_FAR - BOOST_NEAR ) ) : 0;
-		return this.afterburner + ( BOOST - this.afterburner ) * t * t * ( 3 - 2 * t );
+		return afterburnerGain( P, this.afterburner );
 
 	}
 
@@ -201,33 +245,20 @@ export class ShipFlight {
 	_substep( s, h, A, fwd, cap = GAMMA_MAX ) {
 
 		K.shipStep( s, null, h, sp );
-		if ( A > 0 ) this._kick( s, A * h, fwd, cap );
+		if ( A > 0 && this._kick( s, A * h, fwd, cap ) && s === this.s ) {
+
+			// delta-v the engines delivered ( c ), total and as a world vector: the orbit game's burn guide and log read it
+			this.dvTotal += A * h;
+			for ( let i = 0; i < 3; i ++ ) this.dvVec[ i ] += A * h * fwd[ i ];
+
+		}
 
 	}
 
-	// u += dv e, e the unit spacelike vector orthogonal to u along the commanded direction. Skipped when it would
-	// raise the ZAMO Lorentz factor past cap ( GAMMA_AFTERBURNER for the afterburner, GAMMA_CRUISE for the main engine, GAMMA_MAX when none
-	// is given; a kick that lowers it always applies ).
+	// see kickState
 	_kick( s, dv, fwd, cap = GAMMA_MAX ) {
 
-		const Jf = jacobianToOut( s.P, sp );
-		const o = pointToOut( 0, s.P, sp );
-		const uIn = uFromState( s.P, s.p, s.pt, sp );
-		const uOut = mulMV( Jf, uIn );
-		const g = K.metric( o.P, op );
-		const k = K.toKS( fwd );
-		const n = [ 0, k[ 0 ], k[ 1 ], k[ 2 ] ];
-		const c = dot4( g, uOut, n );
-		const v = n.map( ( x, i ) => x + c * uOut[ i ] );
-		const vn = Math.sqrt( dot4( g, v, v ) );
-		if ( ! ( vn > 1e-9 ) ) return;
-		const eIn = mulMV( invert4( Jf ), v.map( ( x ) => x / vn ) );
-		const st = stateFromU( s.P, uIn.map( ( x, i ) => x + dv * eIn[ i ] ), sp );
-		const gNew = zamoGamma( s.P, st.p, st.pt, sp );
-		if ( ! Number.isFinite( gNew ) ) return;
-		if ( gNew > cap && gNew > zamoGamma( s.P, s.p, s.pt, sp ) ) return;
-		s.p = st.p;
-		s.pt = st.pt;
+		return kickState( s, dv, fwd, cap );
 
 	}
 
