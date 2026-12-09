@@ -135,7 +135,7 @@ export class HoloHud {
 
 			const chips = ( i.stack || [] ).slice( 0, 8 ).map( ( s ) => `<span>${ esc( s ) }</span>` ).join( '' );
 			const br = ( i.branches || [] ).slice( 0, 6 );
-			const more = ( i.branches || [] ).length - br.length;
+			const more = Math.max( ( i.branches || [] ).length, Number.isFinite( i.branchCount ) ? i.branchCount : 0 ) - br.length; // the graph keeps 7 names a repo; branchCount is the true count
 			body = `${ i.desc ? `<p class="hc-d">${ esc( i.desc ) }</p>` : '<p class="hc-d hc-none">No description.</p>' }
 ${ chips ? `<div class="hc-chips">${ chips }</div>` : '' }
 ${ br.length ? `<div class="hc-br"><span class="hc-lbl">Branches</span>${ br.map( ( b ) => `<span>${ esc( b ) }</span>` ).join( '' ) }${ more > 0 ? `<span class="hc-more">+${ more }</span>` : '' }</div>` : '' }`;

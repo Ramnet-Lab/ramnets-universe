@@ -363,6 +363,7 @@ export class UI {
 		const sub = [ lang, pushed ? `pushed ${ pushed }` : '' ].filter( Boolean ).join( ', ' );
 		const url = repo.url || repo.html_url;
 		const branches = repo.branches || [];
+		const shownOf = Number.isFinite( repo.branchCount ) && repo.branchCount > branches.length ? ` (${ branches.length } of ${ repo.branchCount })` : '';
 		this.$.card.innerHTML = `
 <h2>${ esc( repo.name ) }</h2>
 <div class="lang">${ esc( sub ) }</div>
@@ -373,7 +374,7 @@ export class UI {
  <div class="g3"><div class="lbl">Orbital speed</div><div class="val">${ num( p.orbitalSpeed, 3 ) }<small>c</small></div></div>
  <div class="g4"><div class="lbl">Stars</div><div class="val">${ repo.stars || 0 }</div></div>
 </div>
-${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as moons</span><ul>${ branches.map( ( b ) => `<li>${ esc( b ) }</li>` ).join( '' ) }</ul></div>` : '' }
+${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as moons${ shownOf }</span><ul>${ branches.map( ( b ) => `<li>${ esc( b ) }</li>` ).join( '' ) }</ul></div>` : '' }
 <div class="acts">
  <button type="button" class="btn pri" data-a="fly">${ icon( 'nav' ) }<span class="long">Fly to ${ esc( repo.name ) }</span><span class="short">Fly to</span><kbd>F</kbd></button>
  <a class="btn" href="${ esc( url ) }" target="_blank" rel="noopener">${ icon( 'ext' ) }<span class="long">Open on GitHub</span><span class="short">GitHub</span></a>

@@ -673,7 +673,7 @@ export class App {
 		return this.world.bodies.filter( ( b ) => b.kind === 'planet' || b.kind === 'fork' ).map( ( b ) => {
 
 			const r = b.repo;
-			return { name: r.name, fork: false, language: r.lang || '', description: r.d || '', pushed: null, url: r.url || ( r.full ? 'https://github.com/' + r.full : '' ), stars: r.sg || 0, branches: r.moons || [], homepage: '' };
+			return { name: r.name, fork: !! r.fork, language: r.language || r.lang || '', description: r.description || r.d || '', pushed: null, url: r.url || ( r.full ? 'https://github.com/' + r.full : '' ), stars: r.stars || r.sg || 0, branches: r.branches || r.moons || [], branchCount: r.branchCount ?? null, homepage: r.homepage || '' };
 
 		} );
 
@@ -945,7 +945,7 @@ export class App {
 			const login = this.world.login;
 			const br = this.world.bodies[ i ].repo || {};
 			const r = login === HOME ? this.ui.byName.get( name ) || br : br;
-			const card = { description: r.description || r.d || '', language: r.language || r.lang || '', fork: !! r.fork, branches: ( r.branches || r.moons || [] ).map( String ) };
+			const card = { description: r.description || r.d || '', language: r.language || r.lang || '', fork: !! r.fork, branches: ( r.branches || r.moons || [] ).map( String ), branchCount: Number.isFinite( r.branchCount ) ? r.branchCount : null };
 			const full = br.full || `${ login }/${ name }`;
 			window.parent.postMessage( { type: 'ramnet:selected', repo: name, full, owner: full.split( '/' )[ 0 ], login: login === HOME ? null : login, card }, location.origin );
 
@@ -1039,7 +1039,7 @@ export class App {
 			const url = r.url || r.html_url || 'https://github.com/' + full;
 			const fork = !! r.fork || ( b && b.kind === 'fork' );
 			info = { name, kicker: fork ? 'Fork' : 'Repository', status: r.stars || r.sg ? `${ r.stars || r.sg } stars` : '', sub: [ full, lang ].filter( Boolean ).join( ' · ' ), desc: r.description || r.d || '',
-				stack: [], branches: strs( r.branches || r.moons ), links: [ { label: 'Code on GitHub', href: url }, r.homepage ? { label: 'Live site', href: r.homepage } : null ].filter( Boolean ), science };
+				stack: [], branches: strs( r.branches || r.moons ), branchCount: Number.isFinite( r.branchCount ) ? r.branchCount : null, links: [ { label: 'Code on GitHub', href: url }, r.homepage ? { label: 'Live site', href: r.homepage } : null ].filter( Boolean ), science };
 
 		}
 
