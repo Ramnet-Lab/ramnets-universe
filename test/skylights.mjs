@@ -1,0 +1,114 @@
+// Canopy skylight contracts ( src/ship/ShipGeometry.js SKYLIGHT ): node test/skylights.mjs
+//   the curved panes lie on the dome and continue the windshield's mullions; the bridge and the hull carry the same glass;
+//   from the pilot's seat nothing opaque stands between the eye and any skylight pane ( straight up included ); on the hull no
+//   armour, practical or fitting covers the glass; the helm's overhead lamp hangs from the middle ring; the dome stays sealed.
+import assert from 'node:assert/strict';
+import { Vector3 } from '../src/engine/index.js';
+import { buildShipGeometry, cockpitWindows, cockpitSkylights, SKYLIGHT, SEAT, DISC, CABIN_LIGHTS, CAB } from '../src/ship/ShipGeometry.js';
+import { shipLabelGeometry } from '../src/ship/ShipLabels.js';
+
+const ship = buildShipGeometry(), ck = ship.cockpit;
+const DOME_R = DISC.cabinRadius * 0.88, domeY = ( r ) => CAB.ceil + 0.78 * ( 1 - ( r / DOME_R ) ** 2 );
+const hullOf = ( p ) => p.clone().add( SEAT ); // eye-local to hull metres
+const radius = ( h ) => Math.hypot( h.x - DISC.x, h.z - DISC.z ), angle = ( h ) => Math.atan2( h.x - DISC.x, - ( h.z - DISC.z ) );
+
+// ---- shape: ten curved panes, on the dome, in the five forward sectors, seams on the windshield's mullion lines
+const sky = cockpitSkylights();
+assert.equal( sky.length, 10, 'five sectors, two rows' );
+assert.equal( cockpitWindows().length, 25, 'the windshield band is unchanged' );
+const band = new Set( cockpitWindows().map( ( w ) => w.index ) );
+for ( const w of sky ) {
+	assert( ! band.has( w.index ), 'skylight indices stay clear of the band' );
+	for ( const p of w.pts ) {
+		const h = hullOf( p ), r = radius( h );
+		assert( Math.abs( h.y - domeY( r ) ) < 1e-6, 'skylight glass follows the dome' );
+		assert( Math.abs( angle( h ) ) < SKYLIGHT.t && r > SKYLIGHT.rows[ 0 ] && r < SKYLIGHT.rows[ 2 ], 'inside the forward skylight sector' );
+	}
+	assert( w.normal.y < - 0.9, 'normals face into the cabin' );
+}
+const seg = Math.PI * 2 / DISC.segments;
+for ( let k = 0; k <= SKYLIGHT.sectors; k ++ ) {
+	const t = - SKYLIGHT.t + k * 2 * SKYLIGHT.t / SKYLIGHT.sectors, f = t / seg + 0.5;
+	assert( Math.abs( f - Math.round( f ) ) < 1e-9, 'each skylight seam continues a windshield mullion' );
+}
+console.log( `Skylights: ${ sky.length } curved panes over ${ ( 2 * SKYLIGHT.t * 180 / Math.PI ).toFixed( 1 ) } degrees, r ${ SKYLIGHT.rows[ 0 ] } to ${ SKYLIGHT.rows[ 2 ] } m, seams on the mullions` );
+
+// ---- triangles and a ray test
+const tris = ( g ) => {
+	const A = g.attributes.position.array, I = g.index ? g.index.array : null, n = I ? I.length : A.length / 3, out = [];
+	for ( let t = 0; t < n; t += 3 ) {
+		out.push( [ 0, 1, 2 ].map( ( k ) => { const i = ( I ? I[ t + k ] : t + k ) * 3; return new Vector3( A[ i ], A[ i + 1 ], A[ i + 2 ] ); } ) );
+	}
+	return out;
+};
+const e1 = new Vector3(), e2 = new Vector3(), pv = new Vector3(), tv = new Vector3(), qv = new Vector3();
+const hit = ( o, d, [ a, b, c ] ) => { // Moller-Trumbore distance, or Infinity
+	e1.subVectors( b, a ); e2.subVectors( c, a ); pv.crossVectors( d, e2 );
+	const det = e1.dot( pv ); if ( Math.abs( det ) < 1e-12 ) return Infinity;
+	tv.subVectors( o, a ); const u = tv.dot( pv ) / det; if ( u < 0 || u > 1 ) return Infinity;
+	qv.crossVectors( tv, e1 ); const v = d.dot( qv ) / det; if ( v < 0 || u + v > 1 ) return Infinity;
+	const t = e2.dot( qv ) / det; return t > 1e-4 ? t : Infinity;
+};
+const nearest = ( o, d, list ) => list.reduce( ( m, tr ) => Math.min( m, hit( o, d, tr ) ), Infinity );
+
+// sample points across each pane's glass: its centre and the middle of each quarter
+const samples = ( w ) => {
+	const P = w.pts, c = P.reduce( ( s, p ) => s.add( p ), new Vector3() ).multiplyScalar( 1 / P.length );
+	// lifted onto the dome ( the mean of points on a curved pane sits under it )
+	return [ c, ...[ 2, 6, 10, 14 ].map( ( i ) => c.clone().lerp( P[ i ], 0.6 ) ) ].map( ( p ) => { const h = hullOf( p ); h.y = domeY( radius( h ) ); return h.sub( SEAT ); } );
+};
+
+// ---- the bridge and the hull carry the same glass
+const glassIn = tris( ck.glass ), glassOut = tris( ship.glass ), key = ( p ) => p.toArray().map( ( x ) => x.toFixed( 4 ) ).join( ',' );
+const outKeys = new Set( glassOut.flat().map( key ) );
+const upper = glassIn.flat().filter( ( p ) => p.y + SEAT.y > CAB.ceil + 0.05 );
+assert( upper.length > 0 && upper.every( ( p ) => outKeys.has( key( hullOf( p ) ) ) ), 'interior and exterior skylight glass share every vertex' );
+for ( const w of sky ) for ( const s of samples( w ) ) {
+	const d = s.clone().normalize(), t = nearest( new Vector3(), d, glassIn );
+	assert( Math.abs( t - s.length() ) < 0.02, 'there is glass where the HUD loops say' );
+}
+console.log( 'The bridge and the hull share the skylight glass; the HUD loops match it' );
+
+// ---- from the seat: nothing opaque between the eye and the glass, straight up included
+const opaque = [ ck.frame, ck.wall, ck.dash, ck.seat, ck.lamps, ck.mars, ck.doors, ...Object.values( ck.cabin ), shipLabelGeometry( true ) ].filter( Boolean ).flatMap( ( g ) => tris( g ) );
+const eye = new Vector3();
+let rays = 0;
+for ( const w of sky ) for ( const s of samples( w ) ) {
+	const d = s.clone().normalize();
+	assert( nearest( eye, d, opaque ) > s.length() - 0.01, `the seated sight line to skylight ${ w.index } is clear` );
+	rays ++;
+}
+{
+	const up = new Vector3( 0, 1, 0 ), g = nearest( eye, up, glassIn );
+	assert( Number.isFinite( g ) && nearest( eye, up, opaque ) > g, 'straight up from the seat is skylight glass' );
+	const ahead = new Vector3( 0, Math.sin( 1.15 ), - Math.cos( 1.15 ) ), ga = nearest( eye, ahead, glassIn ); // 66 degrees up, ahead
+	assert( Number.isFinite( ga ) && nearest( eye, ahead, opaque ) > ga, 'high ahead of the seat is skylight glass' );
+}
+console.log( `From the seat: ${ rays } sight lines to the skylights are clear, straight up and high ahead are glass` );
+
+// ---- the hull: no armour, practical or fitting over the glass; the shell stays closed round it
+const outside = [ 'hull', 'armor', 'practicals', 'tiles', 'carbon', 'edge', 'metal' ].flatMap( ( k ) => tris( ship[ k ] ) );
+for ( const w of sky ) for ( const s of samples( w ) ) {
+	const h = hullOf( s ), r = radius( h ), t = angle( h ), k = 1.56 * r / ( DOME_R * DOME_R );
+	const n = new Vector3( k * Math.sin( t ), 1, - k * Math.cos( t ) ).normalize();
+	assert( nearest( h.clone().addScaledVector( n, 0.002 ), n, outside ) > 3, `nothing on the hull covers skylight ${ w.index }` );
+	assert( nearest( h.clone().addScaledVector( n, - 0.002 ), n.clone().negate(), outside ) > 2.5, 'no exterior surface under the glass' );
+}
+// sealed: rays up from the bridge deck meet the dome or the glass, never open sky
+const shellIn = tris( ck.frame ).concat( glassIn );
+for ( let x = - 9; x <= 9; x += 1.5 ) for ( let z = - 6.5; z <= 5; z += 1.5 ) {
+	const o = new Vector3( x, CAB.floor + 0.5, z ).sub( SEAT );
+	if ( Math.hypot( x - DISC.x, z - DISC.z ) > DOME_R - 0.3 ) continue;
+	assert( Number.isFinite( nearest( o, new Vector3( 0, 1, 0 ), shellIn ) ), `the canopy is sealed above ( ${ x }, ${ z } )` );
+}
+console.log( 'Hull armour, practicals and fittings route round the skylights; the dome and glass stay sealed' );
+
+// ---- the helm's overhead lamp hangs under the middle ring
+const lamp = CABIN_LIGHTS.find( ( L ) => ! L.glow && ! L.wall && L.a[ 2 ] < 0 );
+for ( const p of [ lamp.a, lamp.b ] ) {
+	const h = new Vector3( ...p ), r = radius( h );
+	assert( Math.abs( r - SKYLIGHT.rows[ 1 ] ) < SKYLIGHT.w, 'the lamp runs under the middle ring' );
+	const under = domeY( r ) - SKYLIGHT.d - 0.012 - h.y;
+	assert( under > 0.02 && under < 0.08, `the lamp housing meets the ring's underside ( ${ under.toFixed( 3 ) } m )` );
+}
+console.log( 'The helm lamp hangs from the skylights\' middle ring' );

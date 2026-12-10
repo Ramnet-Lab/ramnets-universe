@@ -577,12 +577,12 @@ export class Cockpit {
 	}
 
 	// the glass the pilot sees out through on screen: one CSS px loop [ x0, y0, x1, y1, ... ] per window of the cabin ( the forward
-	// band, the side bays, the canopy panes: ShipGeometry.cockpitWindows ), for the camera's fov, this head pose and the eye ( which
+	// band, the side bays: ShipGeometry.cockpitWindows; the canopy skylights overhead: cockpitSkylights ), for the camera's fov, this head pose and the eye ( which
 	// moves toward a zoomed screen, or walks ). Each loop is cut at a plane just ahead of the eye; loops wholly behind it are left
 	// out. out is an array of arrays, reused
 	windowPolygon( w, h, fov, out = [] ) {
 
-		const wins = SHIP_GEO.cockpitWindows();
+		const wins = this._glassLoops || ( this._glassLoops = SHIP_GEO.cockpitWindows().concat( SHIP_GEO.cockpitSkylights() ) );
 		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
 		_q.copy( this.headQuat ).invert();
 		let n = 0;
