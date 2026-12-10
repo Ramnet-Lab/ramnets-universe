@@ -332,7 +332,7 @@ export class World {
 			const p = b.params;
 			if ( b.kind === 'moon' ) continue;
 			if ( b.fixed ) { b.position.copy( b.fixed ); continue; }
-			const omega = b.kind === 'wormhole' ? 0 : 1 / ( Math.pow( p.orbitRadius, 1.5 ) + a );
+			const omega = 1 / ( Math.pow( p.orbitRadius, 1.5 ) + a ); // wormholes too, on their ring past the planets
 			// disk sense: phi_KS = atan2( Y, X ) with ( X, Y ) = ( x, - z ) grows with t
 			const th = p.orbitPhase + omega * t;
 			const x = p.orbitRadius * Math.cos( th ), zp = - p.orbitRadius * Math.sin( th );

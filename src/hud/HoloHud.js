@@ -700,7 +700,8 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		const P = this._proj( f );
 		const bodies = f.bodies;
 		this._occluders( P, bodies );
-		const planet = ( b ) => b && ( b.kind === 'planet' || b.kind === 'fork' ) && b.params && b.params.orbitRadius > 0;
+		// the planets' and forks' orbits, and the wormholes' rings past them ( the opening's fixed wormhole has none )
+		const planet = ( b ) => b && ( b.kind === 'planet' || b.kind === 'fork' || ( b.kind === 'wormhole' && ! b.fixed ) ) && b.params && b.params.orbitRadius > 0;
 		const sel = f.selected, hov = f.hover;
 		const flick = this.reduced ? 1 : 0.93 + 0.07 * Math.sin( this._t * 9.1 ) * Math.sin( this._t * 2.3 );
 		// the phase index of each planet on its orbit ( for the glowing tail behind it )
@@ -729,11 +730,13 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			if ( ! planet( b ) ) continue;
 			// the planets orbit the system's centre, the world origin
 			const d = Math.hypot( c.x, c.y, c.z ), R = b.params.orbitRadius;
-			const wO = i === tgt ? null : R > d ? smooth( ENC_ZERO, ENC_FULL, d / R ) : 1;
+			const worm = b.kind === 'wormhole';
+			// a wormhole's ring: subtler than a planet's orbit ( half the weight ), no tail
+			const wO = i === tgt ? null : ( R > d ? smooth( ENC_ZERO, ENC_FULL, d / R ) : 1 ) * ( worm ? 0.5 : 1 );
 			if ( wO !== null && wO < LEVEL_MIN ) continue;
 			this._project( P, this._orbitPts( b, i ), wO, Math.max( d, FAR_D ) );
 			if ( i !== sel && i !== hov ) this._trace( null, P, 0, N, null, null, base );
-			if ( i === sel ) continue;
+			if ( i === sel || worm ) continue;
 			const k = phase( b );
 			for ( let step = 0; step < 4; step ++ ) this._trace( null, P, k - ( step + 1 ) * n, k - step * n, null, null, tailLv[ step ] );
 

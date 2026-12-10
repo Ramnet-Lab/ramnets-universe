@@ -72,6 +72,7 @@ export class NavScreen extends Screen {
 		this.pickable = false; // markers answer the pointer ( off during the opening and a jump )
 		this.hoverBody = null; // the marker under the pointer: a bodies entry, or null
 		this.orbit = null; // the orbit game's layer ( setOrbit ), or null
+		this._rings = new Map(); // the wormholes' rings projected on the plot, by name: { src, r ( rOut ), P }
 		this.hoverBtn = null;
 		this.view = [ 0, 1 ]; // the u range in view ( a zoomed screen on a phone shows part of it ): labels stay inside
 		this.rOut = R_OUT; // the plot's scale: the radius on the outer ring ( M ), easing to rOutT
@@ -373,6 +374,24 @@ export class NavScreen extends Screen {
 			ctx.lineWidth = 1;
 			ctx.stroke();
 			ctx.globalAlpha = 1;
+
+		}
+
+		// the wormholes' rings far out: faint amber dashes ( the targeted one's is drawn brighter with the orbit game's layer )
+		for ( const b of this.bodies ) {
+
+			if ( ! b.worm || ! b.orbit ) continue;
+			const c = this._rings.get( b.name );
+			const P = c && c.src === b.orbit && c.r === this.rOut ? c.P : projectPath( b.orbit, this.rOut );
+			if ( ! c || c.P !== P ) this._rings.set( b.name, { src: b.orbit, r: this.rOut, P } );
+			ctx.save();
+			ctx.globalAlpha = b.name === this.selected || b.name === this.course ? 0.5 : 0.22;
+			ctx.strokeStyle = C.amber; ctx.lineWidth = 0.45; ctx.setLineDash( [ 1, 2 ] );
+			ctx.beginPath();
+			let pen = false;
+			for ( let i = 0; i < P.length; i += 2 ) { if ( P[ i ] !== P[ i ] ) { pen = false; continue; } if ( pen ) ctx.lineTo( P[ i ], P[ i + 1 ] ); else ctx.moveTo( P[ i ], P[ i + 1 ] ); pen = true; }
+			ctx.stroke();
+			ctx.restore();
 
 		}
 

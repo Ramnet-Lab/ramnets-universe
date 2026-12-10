@@ -199,7 +199,7 @@ export class CockpitFeed {
 			if ( b.kind !== 'planet' && b.kind !== 'fork' && ( b.kind !== 'wormhole' || b.prologue ) ) continue; // wormholes too: NAV picks them
 			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0, fork: false, worm: false, index: - 1, sub: '' } );
 			const name = app._bodyName( b );
-			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.worm = b.kind === 'wormhole'; e.index = i; e.sub = app._popSub( b ); moved = true; }
+			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.worm = b.kind === 'wormhole'; e.index = i; e.sub = app._popSub( b ); e.orbit = e.worm ? ringPoints( b.params ) : null; moved = true; }
 			e.angle = Math.atan2( b.position.z, b.position.x );
 			e.r = Math.hypot( b.position.x, b.position.z );
 			const rb = plotRadius( e.r, nav.rOut ) * NAV_S;
@@ -303,3 +303,18 @@ export class CockpitFeed {
 
 const fmtR = ( x ) => ! Number.isFinite( x ) ? 'inf' : x < 100 ? x.toFixed( 1 ) : x.toFixed( 0 );
 const fmtT = ( s ) => s < 60 ? `${ Math.round( s ) }s` : `${ Math.floor( s / 60 ) }m${ String( Math.round( s % 60 ) ).padStart( 2, '0' ) }s`;
+
+// a wormhole's ring as world points ( World._place's circle on its tilted plane ), for the NAV plot
+function ringPoints( p, n = 96 ) {
+
+	const out = new Float32Array( ( n + 1 ) * 3 ), r = p.orbitRadius, st = Math.sin( p.orbitTilt || 0 ), ct = Math.cos( p.orbitTilt || 0 );
+	for ( let k = 0; k <= n; k ++ ) {
+
+		const th = 2 * Math.PI * k / n, zp = - r * Math.sin( th );
+		out[ k * 3 ] = r * Math.cos( th ); out[ k * 3 + 1 ] = - st * zp; out[ k * 3 + 2 ] = ct * zp;
+
+	}
+
+	return out;
+
+}
