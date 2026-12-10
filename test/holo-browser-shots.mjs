@@ -1,12 +1,12 @@
 // Review screenshots of the holo browser desk ( port of the helm ): the pilot's forward view, the pilot's head turned to port,
-// walking up to it, seated at it, typing, a repo, a file. GitHub is mocked ( test/holo-browser-mock.mjs ): no network.
+// walking up to it, seated at it, typing, the live page, the CyberWatch tab, the Quantum Link timed out. The relay is mocked by
+// Playwright ( a stand-in page's JPEG as its frame ): no network.
 // OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ),
-// RELAY=ws://localhost:8790/: a real relay ( holo-relay's npm start ); LIVE=1: the live tab on a mock relay ( Playwright plays the relay's protocol with a stand-in page's JPEG ); else the relay is off.
+// RELAY=ws://localhost:8790/: a real relay ( holo-relay's npm start ) in place of the mock.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { ghMock } from './holo-browser-mock.mjs';
 
 const root = fileURLToPath( new URL( '..', import.meta.url ) );
 const PORT = Number( process.env.TEST_PORT || 5447 ), out = process.env.OUT || '/tmp/holo-browser', QS = process.env.QS || '';
@@ -20,8 +20,7 @@ try {
 	const page = await browser.newPage( process.env.PHONE ? { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: VW, height: VH } } ); // PHONE=1: a phone held sideways
 	page.on( 'pageerror', ( e ) => console.log( 'pageerror', e.message ) );
 	page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( 'console', m.text().slice( 0, 200 ) ); } );
-	await page.route( /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, ( r ) => { const a = ghMock( r.request().url() ); r.fulfill( { status: a.status, body: a.body, headers: a.headers } ); } );
-	if ( process.env.LIVE ) {
+	if ( ! process.env.RELAY ) {
 
 		// a stand-in page, rendered once as the relay's JPEG frame
 		const p2 = await browser.newPage( { viewport: { width: 1152, height: 500 } } );
@@ -38,13 +37,19 @@ try {
 			ws.send( JSON.stringify( { t: 'ready', sid: 'mock0001', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } ) );
 			ws.send( JSON.stringify( { t: 'state', url: 'https://github.com/Ramnet-Lab/ramnets-universe', title: 'Ramnet-Lab/ramnets-universe', loading: false, canGoBack: true, canGoForward: false } ) );
 			frame();
-			ws.onMessage( () => {} );
+			ws.onMessage( ( m ) => {
+
+				// a nav: the page's address follows ( the stand-in frame stays )
+				let x; try { x = JSON.parse( m ); } catch { return; }
+				if ( x.t === 'nav' ) ws.send( JSON.stringify( { t: 'state', url: /^https:/.test( x.url ) ? x.url : 'https://' + x.url, title: x.url, loading: false, canGoBack: true, canGoForward: false } ) );
+
+			} );
+			globalThis.__relayEnd = () => { ws.send( JSON.stringify( { t: 'end', reason: 'idle' } ) ); ws.close( { code: 1000 } ); };
 
 		} );
 
 	}
-	await page.addInitScript( () => { try { localStorage.removeItem( 'ru-holo-gh-v1' ); } catch {} } );
-	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&relay=${ process.env.RELAY || ( process.env.LIVE ? 'wss://relay.test/' : 'off' ) }${ QS }` );
+	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&relay=${ process.env.RELAY || 'wss://relay.test/' }${ QS }` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
 	await page.evaluate( () => { __app.setHolo( false ); } );
 	await page.waitForTimeout( 2500 );
@@ -79,15 +84,16 @@ try {
 	await page.keyboard.type( 'ramnet-lab/ramnets-universe' );
 	await shot( 'seated_typing', 400 );
 	await page.keyboard.press( 'Enter' );
-	await head( 0, 12 ); await shot( 'seated_repo', 2500 );
-	await page.evaluate( () => __app.cockpit.zoomTo( 'web_pane' ) ); await shot( 'zoom_repo', 2500 );
-	await page.evaluate( () => __app.cockpit.screens.web_pane.scrollBy( 700 ) ); await shot( 'zoom_readme', 800 );
-	await page.evaluate( () => __app.cockpit.screens.web_pane.navigate( 'github.com/Ramnet-Lab/ramnets-universe/blob/main/src/App.js' ) ); await shot( 'zoom_file', 2000 );
-	await page.evaluate( () => __app.cockpit.screens.web_pane.navigate( 'Ramnet-Lab/ramnets-universe/issues' ) ); await shot( 'zoom_issues', 2000 );
-	await page.evaluate( () => __app.cockpit.screens.web_pane.navigate( 'github.com/Ramnet-Lab' ) ); await shot( 'zoom_user', 2000 );
+	await head( 0, 12 ); await shot( 'seated_live', 2500 );
+	await page.evaluate( () => __app.holoBrowser.pane.selectTab( 1 ) ); await shot( 'seated_cyberwatch', 1500 );
+	await page.evaluate( () => __app.holoBrowser.pane.selectTab( 0 ) );
+	await page.evaluate( () => __app.cockpit.zoomTo( 'web_pane' ) ); await shot( 'zoom_live', 2500 );
+	await page.evaluate( () => __app.cockpit.zoomTo( null ) );
+	if ( ! process.env.RELAY ) await globalThis.__relayEnd(); // the mock relay times the link out
+	await shot( 'seated_timed_out', 2000 );
 	await page.evaluate( () => __app.cockpit.zoomTo( null ) );
 	await page.waitForTimeout( 1500 );
-	console.log( 'screens ms', await page.evaluate( () => __app.cockpit.ms.toFixed( 3 ) ), 'tris', await page.evaluate( () => __app.holoBrowser.triangles ), 'api calls', await page.evaluate( () => __app.holoBrowser.gh.calls ) );
+	console.log( 'screens ms', await page.evaluate( () => __app.cockpit.ms.toFixed( 3 ) ), 'tris', await page.evaluate( () => __app.holoBrowser.triangles ), 'relay', await page.evaluate( () => __app.holoBrowser.relay.state ) );
 
 } finally {
 

@@ -5,14 +5,13 @@ import { HOLO_BROWSER, browserFrame, browserQuads, browserSeat, CABIN_PRACTICALS
 import { CABIN_WALK, SEAT } from '../ship/ShipGeometry.js';
 import { BrowserScreen } from './browser/BrowserScreen.js';
 import { KeyboardScreen } from './browser/KeyboardScreen.js';
-import { GitHubClient } from './browser/github.js';
 import { RelayClient, relayUrl } from './browser/relay.js';
 import { HoloStation, holoMaterial, projectorBar, glassRing, padRect } from './holo/index.js';
 
 // The holo browser: a crew desk on the bridge's port side, abeam of the helm ( layout HOLO_BROWSER, the science station's mirror ). Over
 // the desk's far half floats a browser pane as a hologram, fed by a projector bar along the desk's back edge; on the desk top lies a
-// keyboard made of light ( legends and outlines only, no keycaps ). The browser is a GitHub client ( src/cockpit/browser/ ) over the
-// public API, as github.com itself cannot be framed and no token may live in the page.
+// keyboard made of light ( legends and outlines only, no keycaps ). The browser is the Quantum Link ( src/cockpit/browser/ ): a real
+// browser on the ship's relay, streamed onto the pane, with a GitHub tab on the current system's account and a CyberWatch tab.
 //
 // Wiring ( the App ): new HoloBrowser( app ) once the cockpit and the post are built; frame( dt ) each cockpit frame. It is built on
 // the holo kit ( src/cockpit/holo/ ): a HoloStation gives the seat ( station 'browser': sit with F beside it, Esc stands up ), mounts
@@ -146,15 +145,14 @@ export const holoCanvasMaterial = ( name, texture, kind = 0 ) => holoMaterial( '
 
 export class HoloBrowser {
 
-	// opts: fetch, storage ( the GitHub client's ), relay: false for no live tab, or { url, WebSocket, decode } ( tests: a mock )
-	constructor( app, { fetch: fetchFn, storage, relay } = {} ) {
+	// opts: relay: { url, WebSocket, decode } ( tests: a mock relay )
+	constructor( app, { relay } = {} ) {
 
 		this.app = app;
 		const c = this.cockpit = app.cockpit, ship = c.ship;
-		this.gh = new GitHubClient( { fetch: fetchFn, storage } );
 		const res = typeof window !== 'undefined' && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ? 1.1 : 1.5;
-		this.relay = relay === false ? null : new RelayClient( { url: relayUrl(), ...( relay || {} ) } );
-		this.pane = new BrowserScreen( this.gh, () => this.homeRoutes(), res, { relay: this.relay } );
+		this.relay = new RelayClient( { url: relayUrl(), ...( relay || {} ) } );
+		this.pane = new BrowserScreen( this.relay, res, { login: this.login() } );
 		this._farT = 0;
 		this.keys = new KeyboardScreen( Math.min( 1.5, res ) );
 		this.keys.onKey = ( e ) => this.key( e );
@@ -174,29 +172,17 @@ export class HoloBrowser {
 		st.mount( { pane: { screen: this.pane, quad: q.web_pane }, keys: { screen: this.keys, quad: q.web_keys, desk: true } }, { act: ( a ) => this.act( a ), beams: { pane: projectorEnds() } } );
 		st.glass( deskGlass() );
 		st.keyboard( { onKey: ( e ) => this.pane.key( e ), pad: this.keys, paste: ( t ) => this.pane.paste( t ),
-			mods: ( e ) => /^[lLaArR]$/.test( e.key ) || ( this.pane.isLive && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
+			mods: ( e ) => /^[lLaArR]$/.test( e.key ) || ( this.relay.live && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
 		this.holo = st.holo;
 		this.meshes.push( ...st.meshes );
 
 	}
 
-	// the first tabs: the ship's own account ( or the system's ), and the selected planet's repo when one is selected
-	homeRoutes() {
+	// the GitHub account of the system the ship is in ( the GitHub tab follows it )
+	login() {
 
-		const app = this.app, w = app.world || {}, login = /^[A-Za-z0-9-]{1,39}$/.test( w.login || '' ) ? w.login : 'Ramnet-Lab';
-		const out = [ { kind: 'user', owner: login, tab: 'overview' } ];
-		try {
-
-			const name = app._cardName;
-			const b = name && ( w.bodies || [] ).find( ( x ) => x.repo && x.repo.name === name );
-			const r = b && b.repo;
-			const full = r && ( r.full || ( r.owner && r.name ? r.owner + '/' + r.name : login + '/' + r.name ) );
-			const m = full && /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9_.-]{1,100})$/.exec( full );
-			if ( m ) out.push( { kind: 'repo', owner: m[ 1 ], repo: m[ 2 ] } );
-
-		} catch { /* no selection */ }
-
-		return out;
+		const l = this.app.world && this.app.world.login;
+		return typeof l === 'string' && /^[A-Za-z0-9-]{1,39}$/.test( l ) ? l : 'Ramnet-Lab';
 
 	}
 
@@ -206,11 +192,11 @@ export class HoloBrowser {
 	frame( dt = 0 ) {
 
 		const near = this.station.near;
-		if ( near && ! this.pane.started ) this.pane.start();
+		this.pane.setLogin( this.login() ); // arrival, a galaxy jump: the GitHub tab follows
 		this.station.frame( dt );
 		// the live session is the relay's scarce slot: let it go 20 s after the operator walks away
 		this._farT = near ? 0 : this._farT + dt;
-		if ( this.relay && this.relay.open && this._farT > 20 ) this.relay.close();
+		if ( this.relay.open && this._farT > 20 ) this.relay.close();
 
 	}
 

@@ -1,22 +1,40 @@
 // The holo browser's desk on the bridge ( layout HOLO_BROWSER, src/cockpit/HoloBrowser.js ), run by test/run.mjs ( node test/run.mjs
-// holo-browser ). GitHub is mocked ( test/holo-browser-mock.mjs ): the client's fetch is swapped before anything is asked.
+// holo-browser ). The relay is mocked ( MockWS below, the protocol's server side played here ): no network, ever.
 //   layout    the pane faces the seated eye and keeps its canvas' aspect, the keyboard lies flat on the desk top under the operator's
 //             hands; the pane is in view from the seat at rest, the keys a glance down; from the helm the desk is abeam to port, past Mars; its walk
 //             boxes keep off the helm, Mars, the chart table and the science station, and out of the aft perimeter consoles' band
-//   app       nothing is fetched before the first approach; F beside the desk sits there ( F elsewhere still sits at the helm ); the
-//             flight keys are off there; the real keys type into the address bar and light the desk key; Enter opens the page; a
-//             tap on a desk key types it; a click on a link opens it in the hologram, Open on github.com opens a real tab; the wheel
-//             scrolls; Esc stands up behind the chair; on foot the keys are the walker's again
-//   live      on a mock relay socket: the live tab connects on first use, paints frames in the page area ( and uploads only that ),
-//             maps pointer, wheel and keys to the viewport, drives the address bar, history and bookmarks, refuses other hosts
-//             itself, and falls back to the API tabs when the relay is unreachable or full
+//   app       nothing connects before the operator sits; F beside the desk sits there ( F elsewhere still sits at the helm ); the
+//             flight keys are off there; seated, the Quantum Link opens on the system's GitHub account; the real keys go to the page,
+//             Ctrl L to the address bar ( lighting the desk keys ); a tap on a desk key types it; Open opens a real tab; the CyberWatch
+//             tab navigates the one session; the wheel scrolls the page; a timed-out link shows its card and Enter re-enables it; the
+//             GitHub tab follows a system change; Esc stands up behind the chair; on foot the keys are the walker's again
+//   live      the pane on its own: frames painted in the page area ( and uploaded only there ), pointer, wheel and keys mapped to the
+//             viewport, the address bar and history driving the session, other hosts refused, and the Quantum Link card for timed
+//             out, offline and busy, with Re-enable and no other way
 import { HOLO_BROWSER, browserQuads, browserSeat, MARS, DEG, SCIENCE_STATION } from '../src/cockpit/layout.js';
 import { CABIN_WALK } from '../src/ship/ShipGeometry.js';
 import { browserObstacles } from '../src/cockpit/HoloBrowser.js';
-import { ghMock } from './holo-browser-mock.mjs';
 import { BrowserScreen } from '../src/cockpit/browser/BrowserScreen.js';
-import { GitHubClient } from '../src/cockpit/browser/github.js';
 import { RelayClient } from '../src/cockpit/browser/relay.js';
+
+// a relay socket: records what the client sends; the test plays the server through it
+class MockWS {
+
+	static all = [];
+	constructor( url ) { this.url = url; this.readyState = 1; this.sent = []; MockWS.all.push( this ); }
+	send( s ) { this.sent.push( JSON.parse( s ) ); }
+	close() { this.readyState = 3; }
+	msg( m ) { this.onmessage( { data: JSON.stringify( m ) } ); }
+	end( code ) { this.readyState = 3; this.onclose( { code } ); }
+	frame( seq ) { const b = new Uint8Array( 8 ); b[ 0 ] = 1; new DataView( b.buffer ).setUint32( 1, seq ); this.onmessage( { data: b.buffer } ); }
+	of( t ) { return this.sent.filter( ( m ) => m.t === t ); }
+	get first() { return new URL( this.url ).searchParams.get( 'url' ); }
+
+}
+// a frame: a canvas standing in for the decoded JPEG ( light: a page the relay could not darken )
+const decode = async () => { const cv = document.createElement( 'canvas' ); cv.width = 1152; cv.height = 500; const x = cv.getContext( '2d' ); x.fillStyle = '#fff'; x.fillRect( 0, 0, 1152, 500 ); return cv; };
+const ready = ( ws ) => ws.msg( { t: 'ready', sid: 'sess1234', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } );
+const state = ( ws, url, more = {} ) => ws.msg( { t: 'state', url, title: url.replace( /^https:\/\//, '' ), loading: false, canGoBack: true, canGoForward: false, ...more } );
 
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -65,16 +83,13 @@ async function run() {
 
 	// ---- app ----
 	const fr = document.createElement( 'iframe' );
-	fr.src = '/?prologue=0&mode=cockpit&relay=off'; // the API client's own checks ( the live tab has its own below, on a mock relay )
+	fr.src = '/?prologue=0&mode=cockpit&relay=wss://relay.test/';
 	document.body.appendChild( fr );
 	const app = await until( () => { const a = fr.contentWindow.__app; return a && a.revealed && a.cockpit && a.holoBrowser && a.engine.frame > 30 && a; } );
 	if ( ! app ) throw new Error( 'app did not start' );
-	const W = fr.contentWindow, c = app.cockpit, ui = app.ui.el, hb = app.holoBrowser, pane = hb.pane;
+	const W = fr.contentWindow, c = app.cockpit, ui = app.ui.el, hb = app.holoBrowser, pane = hb.pane, R = hb.relay;
 	app.setHolo( false );
-	// GitHub mocked: no network, ever
-	const urls = [];
-	hb.gh.fetch = async ( url ) => { urls.push( url ); const a = ghMock( url ); return new W.Response( a.body, { status: a.status, headers: a.headers } ); };
-	hb.gh.clear();
+	R.WS = MockWS; R.decode = decode; // the relay mocked: nothing reaches the network
 	const opened = [];
 	W.open = ( u, t, f ) => { opened.push( [ u, t, f ] ); return null; };
 	// at the page's body, as a real key ( dispatched at the window itself, the window's listeners would run in their order of
@@ -82,7 +97,8 @@ async function run() {
 	const key = ( k, code, down = true, o = {} ) => W.document.body.dispatchEvent( new W.KeyboardEvent( down ? 'keydown' : 'keyup', { key: k, code, bubbles: true, cancelable: true, ...o } ) );
 	await wait( 800 );
 	check( 'app: the desk, chair, beam and hologram meshes are on the bridge; the two canvases are cockpit screens', hb.meshes.length >= 3 && c.meshes.web_pane && c.meshes.web_keys && c.tex.web_pane && app.post.holo.meshes.includes( c.meshes.web_pane ) && hb.holo.length === 3 && hb.holo.every( ( m ) => app.post.holo.meshes.includes( m ) ), `${ hb.meshes.length } meshes, ${ hb.triangles } triangles` );
-	check( 'app: nothing is fetched before anyone comes near the desk', ! pane.started && urls.length === 0 && hb.gh.calls === 0, urls.join( ' ' ) );
+	check( 'app: no API client: the pane is the Quantum Link only, with a GitHub and a CyberWatch tab', ! hb.gh && pane.tabs.map( ( t ) => t.label ).join() === 'GitHub,CyberWatch' );
+	check( 'app: nothing connects before anyone sits at the desk', ! MockWS.all.length && R.state === 'off' );
 
 	// F away from the desk sits at the helm
 	app.setWalking( true );
@@ -109,11 +125,10 @@ async function run() {
 	}
 	// keys typed on foot stay the walker's
 	key( 'a', 'KeyA' ); key( 'a', 'KeyA', false );
-	check( 'app: on foot the keys are not taken by the browser', ! pane.addr.focus, pane.addr.text );
-	await until( () => pane.started && pane.tab && pane.tab.page, 20000 );
-	check( 'app: near the desk the browser opens on the ship\'s account ( mocked GitHub )', pane.started && pane.tab.page && /Ramnet/i.test( pane.tab.page.title ) && urls.every( ( u ) => /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//.test( u ) ), `${ pane.tab.page && pane.tab.page.title } ${ urls.length } calls` );
+	await wait( 300 );
+	check( 'app: on foot the keys are not taken by the browser, and standing beside the desk opens no link', ! pane.addr.focus && ! MockWS.all.length, pane.addr.text );
 
-	// F beside the desk sits there
+	// F beside the desk sits there; the link opens on the system's GitHub account
 	app.setWalking( false );
 	await wait( 400 );
 	check( 'app: F beside the desk sits in its chair', c.station === 'browser' && ! c.walking && c.eye.distanceTo( seat.eye ) < 1e-6 && app.atBrowser && ! app.atScience, `${ c.station } eye ${ f3( c.eye ) }` );
@@ -123,23 +138,27 @@ async function run() {
 		check( 'app: seated, the view faces the pane', d.z < - 0.9 && Math.abs( d.x ) < 0.15, f3( d ) );
 
 	}
-	check( 'app: the note and the legend say how the desk works', ui.dataset.sci === 'on' && /Holo browser/.test( ui.querySelector( '.scinote' ).textContent ) && /type into the browser/.test( ui.querySelector( '.hotkeys' ).textContent ), ui.querySelector( '.scinote' ).textContent );
+	check( 'app: the note and the legend say how the desk works', ui.dataset.sci === 'on' && /Holo browser/.test( ui.querySelector( '.scinote' ).textContent ) && /type into the page/.test( ui.querySelector( '.hotkeys' ).textContent ) && /Re-enable/.test( ui.querySelector( '.hotkeys' ).textContent ), ui.querySelector( '.hotkeys' ).textContent );
+	let ws = MockWS.all[ 0 ];
+	const login = hb.login();
+	check( 'app: seated, the Quantum Link opens on the system\'s GitHub account', MockWS.all.length === 1 && ws.first === 'https://github.com/' + login, ws && ws.url );
+	ready( ws ); state( ws, 'https://github.com/' + login ); ws.frame( 1 );
+	await wait( 300 );
 
-	// flight keys off: W types, the engines stay quiet
+	// flight keys off: W goes to the page, the engines stay quiet
 	{
 
 		const lvl = app.throttleLevel;
-		pane.addr.focus = false;
 		key( 'w', 'KeyW' ); key( 'ShiftLeft', 'ShiftLeft' );
 		await wait( 400 );
 		const thr = app.thrustCmd.throttle, ab = app.thrustCmd.afterburner;
 		key( 'w', 'KeyW', false ); key( 'ShiftLeft', 'ShiftLeft', false );
 		check( 'app: W and Shift do not fire the engines at the desk', thr === 0 && ! ab && app.throttleLevel === lvl, `throttle ${ thr }, afterburner ${ ab }` );
-		check( 'app: a letter typed with the address bar closed starts a new address', pane.addr.focus && pane.addr.text === 'w', JSON.stringify( pane.addr ) );
+		check( 'app: a letter typed goes to the live page', ws.of( 'text' ).some( ( m ) => m.text === 'w' ) && ! pane.addr.focus, JSON.stringify( ws.sent.slice( - 4 ) ) );
 
 	}
 
-	// the real keyboard types the address, the desk key lights, Enter opens
+	// the real keyboard types the address, the desk key lights, Enter navigates the session
 	{
 
 		key( 'l', 'KeyL', true, { ctrlKey: true } );
@@ -149,8 +168,8 @@ async function run() {
 		const ev = new W.KeyboardEvent( 'keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true } );
 		W.document.body.dispatchEvent( ev );
 		check( 'app: the key events are kept from the game ( default prevented )', ev.defaultPrevented );
-		await until( () => pane.tab.page && pane.tab.page.route.kind === 'repo', 10000 );
-		check( 'app: Enter opens the repository', pane.tab.page && pane.tab.page.route.kind === 'repo' && pane.route.repo === 'ramnets-universe' && ! pane.addr.focus, pane.tab.page && pane.tab.page.title );
+		check( 'app: Enter sends the address to the session', ws.of( 'nav' ).at( - 1 )?.url === 'Ramnet-Lab/ramnets-universe' && ! pane.addr.focus, JSON.stringify( ws.of( 'nav' ) ) );
+		state( ws, 'https://github.com/Ramnet-Lab/ramnets-universe' );
 
 	}
 
@@ -176,80 +195,95 @@ async function run() {
 
 	};
 	const click = ( k, u, v ) => { const [ x, y ] = at( k, u, v ), w = W.innerWidth, h = W.innerHeight; c.pointerMove( x, y, w, h ); c.pointerDown( x, y, w, h ); return c.pointerUp( x, y, w, h ); };
+	const [ PW, PH ] = B.canvas.pane;
 	await wait( 600 );
 	{
 
-		// Open on github.com: the button at the toolbar's right end
-		const r = click( 'web_pane', ( 1536 - 150 ) / B.canvas.pane[ 0 ], 75 / B.canvas.pane[ 1 ] );
-		check( 'app: Open on github.com opens the real page in a new tab ( no opener )', r.holo && opened.length === 1 && opened[ 0 ][ 0 ] === 'https://github.com/Ramnet-Lab/ramnets-universe' && /noopener/.test( opened[ 0 ][ 2 ] ), JSON.stringify( opened ) + ' ' + JSON.stringify( r ) );
+		const r = click( 'web_pane', ( PW - 78 ) / PW, 75 / PH );
+		check( 'app: Open opens the live page in a real tab ( no opener )', r.holo && opened.length === 1 && opened[ 0 ][ 0 ] === 'https://github.com/Ramnet-Lab/ramnets-universe' && /noopener/.test( opened[ 0 ][ 2 ] ), JSON.stringify( opened ) + ' ' + JSON.stringify( r ) );
 		check( 'app: a click on the pane neither zooms nor flies', c.zoomName !== 'web_pane' && r.action === null, `${ c.zoomName }` );
+		ws.sent.length = 0;
+		click( 'web_pane', 0.5, 0.55 );
+		check( 'app: a click on the page clicks the live page', ws.of( 'mouse' ).some( ( m ) => m.type === 'down' ) );
 
 	}
 	{
 
-		// the first file row ( a folder ) in the repo's file list
-		const hits = pane.lay.hits.filter( ( h ) => h.act && h.act.route && h.act.route.kind === 'tree' );
-		const h = hits[ 0 ], TOP = 46 + 58;
-		const r = click( 'web_pane', ( h.x + 40 ) / B.canvas.pane[ 0 ], ( TOP + h.y + h.h / 2 - pane.tab.scroll ) / B.canvas.pane[ 1 ] );
-		await until( () => pane.tab.page && pane.tab.page.route.kind === 'tree', 8000 );
-		check( 'app: a click on a folder opens it in the hologram', pane.tab.page.route.kind === 'tree' && r.holo, pane.tab.page && pane.tab.page.title );
-		pane.back();
-		await until( () => pane.tab.page && pane.tab.page.route.kind === 'repo', 8000 );
-		check( 'app: Back returns to the repository', pane.route.kind === 'repo' );
+		ws.sent.length = 0;
+		const r = click( 'web_pane', ( 10 + 460 + 230 ) / PW, 26 / PH );
+		check( 'app: the CyberWatch tab navigates the one session', r.holo && pane.cur === 1 && MockWS.all.length === 1 && ws.of( 'nav' ).at( - 1 )?.url === 'https://cyberwatch24.com', JSON.stringify( ws.sent ) );
+		state( ws, 'https://www.cyberwatch24.com/' );
+		click( 'web_pane', ( 10 + 230 ) / PW, 26 / PH );
+		check( 'app: and the GitHub tab goes back to its last page', pane.cur === 0 && ws.of( 'nav' ).at( - 1 )?.url === 'https://github.com/Ramnet-Lab/ramnets-universe', JSON.stringify( ws.of( 'nav' ) ) );
+		state( ws, 'https://github.com/Ramnet-Lab/ramnets-universe' );
 
 	}
 	{
 
+		ws.sent.length = 0;
+		const [ x, y ] = at( 'web_pane', 0.5, 0.6 );
+		c.pointerMove( x, y, W.innerWidth, W.innerHeight );
+		const used = c.wheel( x, y, 300, W.innerWidth, W.innerHeight, { px: 300 } );
+		check( 'app: the wheel over the pane scrolls the live page', used && ws.of( 'wheel' ).length === 1, JSON.stringify( ws.sent ) );
+
+	}
+
+	// a system change: the GitHub tab, browsed away, keeps its page and offers the new account
+	{
+
+		ws.sent.length = 0;
+		hb.login = () => 'octo-sys';
+		await wait( 300 );
+		check( 'app: a system change leaves a browsed GitHub tab alone and offers Go to octo-sys', pane.chip === 'octo-sys' && ! ws.of( 'nav' ).length );
+		state( ws, 'https://github.com/' + login );
+		pane.tabs[ 0 ].url = 'https://github.com/octo-sys'; pane.tabs[ 0 ].home = pane.tabs[ 0 ].url; pane.tabs[ 0 ].login = 'octo-sys'; pane.chip = null;
+		state( ws, 'https://github.com/octo-sys' );
+		hb.login = () => 'next-sys';
+		await wait( 300 );
+		check( 'app: a system change moves a GitHub tab still on the old system\'s page', ws.of( 'nav' ).at( - 1 )?.url === 'https://github.com/next-sys' && ! pane.chip, JSON.stringify( ws.of( 'nav' ) ) );
+		state( ws, 'https://github.com/next-sys' );
+
+	}
+
+	// timed out: the card, and Enter re-enables
+	{
+
+		ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 );
 		await wait( 300 );
 		pane.draw();
-		const s0 = pane.tab.scroll, [ x, y ] = at( 'web_pane', 0.5, 0.6 );
-		const used = c.wheel( x, y, 300, W.innerWidth, W.innerHeight, { px: 300 } );
-		check( 'app: the wheel over the pane scrolls the page', used && pane.tab.scroll > s0, `${ s0 } -> ${ pane.tab.scroll }` );
+		check( 'app: an idle link shows Quantum Link timed out with Re-enable, and nothing reconnects by itself', R.state === 'ended' && pane.chromeHits.some( ( h ) => h.key === 'link:enable' ) && MockWS.all.length === 1 );
+		key( 'Enter', 'Enter' );
+		ws = MockWS.all.at( - 1 );
+		check( 'app: Enter while seated re-enables the link on the shown tab\'s page', MockWS.all.length === 2 && ws.first === 'https://github.com/next-sys', ws.url );
+		ready( ws );
 
 	}
-	check( 'app: no other host was ever asked, and every API answer came through the cache-aware client', urls.every( ( u ) => /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//.test( u ) ) && hb.gh.calls === urls.length, `${ urls.length } urls, ${ hb.gh.calls } calls` );
 
 	// Esc stands up behind the chair; then the keys are the walker's again
 	key( 'Escape', 'Escape' );
 	await wait( 200 );
 	check( 'app: Esc stands up behind the desk\'s chair on open floor', c.walking && c._floorAt( c.feet.x, c.feet.z ) && c.feet.distanceTo( stand ) < 0.1 && ui.dataset.sci === 'off', `${ f3( c.feet ) } note ${ ui.dataset.sci }` );
-	const t0 = pane.addr.text;
+	const n0 = ws.sent.length;
 	key( 'q', 'KeyQ' ); key( 'q', 'KeyQ', false );
-	check( 'app: standing, the keys are not typed into the browser', pane.addr.text === t0 && ! pane.addr.focus );
+	check( 'app: standing, the keys are not typed into the browser', ws.sent.length === n0 && ! pane.addr.focus );
 	app.setWalking( false, 'helm' );
 
 }
 
-
-// ---- live: the pane on a mock relay ( the protocol's server side played here )
+// ---- live: the pane on its own, on a mock relay
 async function runLive() {
 
-	class MockWS {
-
-		static all = [];
-		constructor( url ) { this.url = url; this.readyState = 1; this.sent = []; MockWS.all.push( this ); }
-		send( s ) { this.sent.push( JSON.parse( s ) ); }
-		close() { this.readyState = 3; }
-		msg( m ) { this.onmessage( { data: JSON.stringify( m ) } ); }
-		end( code ) { this.readyState = 3; this.onclose( { code } ); }
-		of( t ) { return this.sent.filter( ( m ) => m.t === t ); }
-
-	}
-	// a frame: a canvas standing in for the decoded JPEG
-	const decode = async () => { const cv = document.createElement( 'canvas' ); cv.width = 1152; cv.height = 500; const x = cv.getContext( '2d' ); x.fillStyle = '#fff'; x.fillRect( 0, 0, 1152, 500 ); return cv; };
-	const gh = new GitHubClient( { fetch: async ( url ) => { const a = ghMock( url ); return new Response( a.body, { status: a.status, headers: a.headers } ); }, storage: null } );
-	const make = () => { const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode } ); const p = new BrowserScreen( gh, [ { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } ], 1, { relay: r } ); p.start(); p.direct = true; p.draw(); return [ p, r ]; };
+	const make = () => { const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode } ); const p = new BrowserScreen( r, 1 ); p.direct = true; p.draw(); return [ p, r ]; };
+	const n0 = MockWS.all.length;
 	const [ p, r ] = make();
 	const [ W, H ] = HOLO_BROWSER.canvas.pane, TOP = 104, BOT = H - 30;
-	check( 'live: the first tab is the live one, and nothing connects before the pane is used', p.isLive && p.tabs.length === 2 && ! MockWS.all.length && r.state === 'off' );
-	p.hit( 0.5, 0.6 );
-	const ws = MockWS.all[ 0 ];
+	p.update( 0.016 );
+	const ws = MockWS.all.at( - 1 );
 	const q = ws && new URL( ws.url ).searchParams;
-	check( 'live: a click on the pane opens a session at the page area\'s aspect', ws && r.state === 'connecting' && Math.abs( q.get( 'w' ) / q.get( 'h' ) - W / ( BOT - TOP ) ) < 0.01, ws && ws.url );
-	ws.msg( { t: 'ready', sid: 'sess1234', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } );
-	ws.msg( { t: 'state', url: 'https://github.com/Ramnet-Lab', title: 'Ramnet-Lab · GitHub', loading: false, canGoBack: true, canGoForward: false } );
+	check( 'live: worked, the pane opens a session at the page area\'s aspect', MockWS.all.length === n0 + 1 && r.state === 'connecting' && Math.abs( q.get( 'w' ) / q.get( 'h' ) - W / ( BOT - TOP ) ) < 0.01, ws && ws.url );
+	ready( ws ); state( ws, 'https://github.com/Ramnet-Lab' );
 	p.draw(); await wait( 400 ); p.draw(); // settle ( the fonts' own repaint )
-	ws.onmessage( { data: ( () => { const b = new Uint8Array( 8 ); b[ 0 ] = 1; new DataView( b.buffer ).setUint32( 1, 1 ); return b.buffer; } )() } );
+	ws.frame( 1 );
 	await wait( 50 );
 	check( 'live: a frame is acked and repaints only the page area', ws.of( 'ack' ).length === 1 && p.dirty && ( p.draw(), JSON.stringify( p.dirtyRect ) === JSON.stringify( [ 0, TOP, W, BOT - TOP ] ) ), JSON.stringify( p.dirtyRect ) );
 	const px = p.ctx.getImageData( Math.round( W / 2 * p.res ), Math.round( ( TOP + 200 ) * p.res ), 1, 1 ).data;
@@ -271,25 +305,23 @@ async function runLive() {
 	p.focusAddress(); p.addr.text = 'cyberwatch24.com'; p.key( { key: 'Enter', code: 'Enter' } );
 	p.back(); p.key( { key: 'ArrowRight', code: 'ArrowRight', alt: true } ); p.reload();
 	check( 'live: the address bar and back, forward, reload drive the session', ws.of( 'nav' )[ 0 ]?.url === 'cyberwatch24.com' && ws.sent.map( ( m ) => m.t ).slice( 1 ).join( ',' ) === 'back,forward,reload', JSON.stringify( ws.sent ) );
-	ws.sent.length = 0;
 	p.draw();
-	const bm = p.chromeHits.filter( ( h ) => h.key === 'bm:gh' || h.key === 'bm:cw' );
-	bm.forEach( ( h ) => p.hit( ( h.x + h.w / 2 ) / W, ( h.y + h.h / 2 ) / H ) );
-	check( 'live: the GitHub and CyberWatch bookmarks', bm.length === 2 && ws.of( 'nav' ).map( ( m ) => m.url ).join( ',' ) === 'github.com/Ramnet-Lab,cyberwatch24.com', JSON.stringify( ws.sent ) );
 	const open = p.chromeHits.find( ( h ) => h.key === 'open' );
-	check( 'live: Open goes to the live page\'s real address', open && open.act && open.act.open === 'https://github.com/Ramnet-Lab' );
-	ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 ); p.draw();
-	const again = p.chromeHits.find( ( h ) => h.key === 'live:again' );
-	check( 'live: an ended session shows a card that offers to reconnect, and nothing reconnects by itself', r.state === 'ended' && again && MockWS.all.length === 1 );
-	p.hit( ( again.x + again.w / 2 ) / W, ( again.y + again.h / 2 ) / H );
-	check( 'live: Try again opens a new session', MockWS.all.length === 2 && r.state === 'connecting' );
-	// unreachable, or full, at the first try: the API tab takes over
-	for ( const [ how, close ] of [ [ 'unreachable', 1006 ], [ 'busy', 4503 ] ] ) {
+	check( 'live: Open goes to the live page\'s real address; no API mode anywhere', open && open.act && open.act.open === 'https://github.com/Ramnet-Lab' && ! p.chromeHits.some( ( h ) => /api|bm:/.test( h.key ) ) );
+	// the card: timed out, offline, busy; Re-enable each time, never by itself
+	const card = () => { p.draw(); return p.chromeHits.find( ( h ) => h.key === 'link:enable' ); };
+	for ( const [ how, end, want ] of [ [ 'idle', ( w ) => { w.msg( { t: 'end', reason: 'idle' } ); w.end( 1000 ); }, 'Quantum Link timed out' ], [ 'hard cap', ( w ) => { w.msg( { t: 'end', reason: 'max-duration' } ); w.end( 1000 ); }, 'Quantum Link timed out' ], [ 'offline', ( w ) => w.end( 1006 ), 'Quantum Link offline' ], [ 'busy', ( w ) => { w.msg( { t: 'error', code: 'busy' } ); w.end( 4503 ); }, 'Quantum Link busy' ] ] ) {
 
-		const [ p2, r2 ] = make();
-		p2.hit( 0.5, 0.6 );
-		MockWS.all[ MockWS.all.length - 1 ].end( close );
-		check( `live: ${ how } at the first try falls back to the API tabs`, ! p2.isLive && p2.tab && ! p2.tab.live && r2.state === ( how === 'busy' ? 'busy' : 'offline' ), r2.state );
+		const w = MockWS.all.at( - 1 ), n = MockWS.all.length;
+		if ( how !== 'offline' && how !== 'busy' ) ready( w );
+		end( w );
+		for ( let i = 0; i < 6; i ++ ) p.update( 0.5 );
+		const b = card();
+		const ok = b && MockWS.all.length === n;
+		const head = ( await import( '../src/cockpit/browser/linkCard.js' ) ).linkCard( r )[ 0 ];
+		check( `live: ${ how } shows the ${ want } card with Re-enable, and nothing reconnects by itself`, ok && head === want, `${ head } ${ MockWS.all.length - n }` );
+		p.hit( ( b.x + b.w / 2 ) / W, ( b.y + b.h / 2 ) / H );
+		check( `live: ${ how }: Re-enable opens a new session`, MockWS.all.length === n + 1 && r.state === 'connecting' );
 
 	}
 
