@@ -140,7 +140,7 @@ try {
 		if ( only.length && ! only.includes( name ) ) continue;
 		const ctx = await browser.newContext( { viewport: { width: VIEW.width, height: VIEW.height }, deviceScaleFactor: VIEW.dpr, colorScheme: 'dark', hasTouch: PHONE, isMobile: PHONE } );
 		const page = await ctx.newPage();
-		page.setDefaultTimeout( 120000 );
+		page.setDefaultTimeout( 300000 );
 		page.on( 'pageerror', ( e ) => console.log( `[${ name } exception] ${ e.message }` ) );
 		page.on( 'console', ( m ) => { if ( m.type() === 'error' && ! /unload/.test( m.text() ) ) console.log( `[${ name } error] ${ m.text() }` ); } );
 		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=${ v.mode }${ QS }` );
@@ -162,7 +162,7 @@ try {
 
 			await page.evaluate( ( [ on, c ] ) => { __app.post.aoEnabled = on; __app.post.screens.enabled = c; }, [ ao, crisp ] );
 			await page.waitForTimeout( 1500 );
-			const file = `${ out }/post_${ PHONE ? 'phone_' : '' }${ name }_ao${ ao ? 'on' : 'off' }.png`;
+			const file = `${ out }/post_${ PHONE ? 'phone_' : '' }${ name }_${ tag }.png`;
 			await page.screenshot( { path: file } );
 			const t = await profile( page );
 			const q = await page.evaluate( () => ( { scale: __app.renderScale, dpr: __app.engine.renderScale, gpuMs: +( __app.gpuMs ?? 0 ).toFixed( 2 ) } ) );
