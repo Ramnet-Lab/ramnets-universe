@@ -66,10 +66,13 @@ inner pair's joined soles (the two inner soles meet on that line, 4 mm apart, so
 than a drag), then the outer pair sets down. Turns are taken in increments of up to 60° at about 110°/s, with a settle
 between increments. Paths are therefore straight legs joined by pivot turns: Mars stops, turns, walks.
 
-**Walking backwards.** The same gait run in reverse; used to back into the dock cradle so he docks facing the pilot.
+**Walking backwards.** The same gait run in reverse; used to back out of the dock and for a short step back when the
+target is behind him.
 
 **Docked pose.** Standing pose and docked pose are the same: both pairs upright, every sole flat on the floor, rails
-at zero. Undocking is a straight walk out of the cradle; docking is a pivot to face the helm then a short backward walk.
+at zero. The dock is two guide posts either side of him with nothing spanning between them (the old cradle's rails would
+have blocked him), tucked into the corner of the helm console. Undocking is a straight walk backwards between the posts
+to a porch 0.95 m behind the dock; docking is the reverse: a walk forwards in from the porch, then a pivot to face the helm.
 
 **Rolling.** The replica's roll needs curved feet, a clear straight run of several metres and room for the slabs to
 splay into a 1.3 m wheel. The bridge has the room, but the corridor and the rooms aft are short runs between doors, a
@@ -79,7 +82,37 @@ more alarming than useful. Mars does not roll; long runs use the brisk pace inst
 ## Navigation
 
 A 0.1 m grid is built once from `CABIN_WALK` (pressure-hull boundary, walls, furniture, stations, desks, chairs, props)
-with Mars' clearance (0.47 m from his centre, his half-width plus a margin), doors treated as passable. Paths are A*
+with Mars' clearance (0.5 m from his centre, his half-width plus a margin), doors treated as passable. His own dock box
+is left out and the two dock posts are added; the helm console's box is grown 0.18 m more, because its wings reach past
+the box on his side of the binnacle. Paths are A*
 over the grid, string-pulled to straight legs. At run time Mars asks each door on his leg to open (the same presence
 rule the player uses) and waits at the threshold until it is open. He keeps 0.75 m from the player: he holds at the next
 foot strike when the player is on his leg ahead and replans around the player if they stay.
+
+## In the app
+
+- **Behaviours** (`src/mars/MarsBody.js`): docked, with a tour every 70 to 120 s of two to four of the purposeful spots
+  (the science desk, the browser desk, the chart table, the orrery, both side windows, the bow, the lounge, the systems
+  room, engineering, the aft common room), resting 14 to 30 s at each, facing what is there; come to the player; follow
+  the player; stay; go to a named spot; return to the dock. He holds still while his screen is zoomed.
+- **Asking him** (`src/mars/actions.js`): in the chat, "come here", "follow me", "stay", "go back to your dock",
+  "wander around", "go to the lounge" (any spot by its usual name). Ship places are read before planet names. Seated,
+  "come here" brings him back beside the helm.
+- **Key**: P calls him while walking; P again once he is beside you makes him follow; P while he follows makes him
+  stay; Shift+P sends him to his dock.
+- **Automation**: under `navigator.webdriver` he stays docked (the screenshot suites stay deterministic) unless the page
+  has `?mars=roam`; `?mars=dock` keeps him docked anywhere.
+- **Sound** (`src/mars/MarsSound.js`): a soft low thud with a short metallic tick on each strike, a brief servo whine
+  on each lift, a hiss as the rails settle, quieter with distance. A handful of WebAudio nodes per event.
+- **Rendering**: the slab meshes keep their docked-pose vertices and are carried by their transforms, so the brushed
+  pattern stays on the metal. The material's window sun and mirror image are looked up where he stands
+  (`mat.marsBody`, set by the cockpit when it changes). The screen light the cabin lights cast from his screen stays at
+  the dock.
+- **Cost**: about 2 µs of CPU a frame walking or standing (gait kinematics, two look-ahead checks, eight transforms), no
+  allocations per frame. The grid is built once, on his first walk (about 8 ms). A path is 0.1 to 5 ms, planned only at
+  the start of a walk or a replan, never per frame.
+- **Tests**: `node test/mars-walk.mjs` (gait slip, floor, rails; docked identity; a tour of every room and back with his
+  footprint checked against walls, furniture, the console's own triangles near the dock, the posts and the hull every
+  frame and doors never closed on him; the player in the corridor; come, follow, dock; the walker blocked by his body;
+  the chat requests). `node test/mars-walk-shots.mjs [outDir]` records frame sequences: a step cycle from the side, a
+  turn in place, a door transit and leaving the dock.

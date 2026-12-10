@@ -1,4 +1,4 @@
-import { Mesh, Vector3, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
+import { Mesh, Vector3, Vector4, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
@@ -307,6 +307,14 @@ export class Cockpit {
 		m.hold = this.zoomName === 'mars';
 		m.update( dt, this.walking ? this.feet : null );
 		m.applyTo( this.slabs, this._marsInner, this.quads.mars, this.marsQuad0 );
+		// the metal's window lookups follow him ( marsMaterial )
+		const mat = this.slabs[ 0 ]?.material, b = this._marsBodyU ??= new Vector4();
+		if ( mat?.uniformBlock && mat.uniforms.marsBody ) {
+
+			const g = m.gait.hip, x = m.docked ? MARS.base.x : g.x, z = m.docked ? MARS.base.z : g.z, y = m.docked ? 0 : m.yaw - m.dockYaw;
+			if ( b.x !== x || b.y !== z || b.z !== y ) { b.set( x, z, y, 0 ); mat.set( 'marsBody', b ); }
+
+		}
 
 	}
 

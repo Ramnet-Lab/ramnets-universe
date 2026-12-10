@@ -325,3 +325,27 @@ function gap( g, x, z ) {
 	console.log( 'PASS: the walker is stopped by his body' );
 
 }
+
+// ---- 6. asked in the chat ( src/mars/actions.js ): walking requests come before planet names -----------------------------------
+{
+
+	const { parseRequest, describe, confirm } = await import( '../src/mars/actions.js' );
+	const names = [ 'Kepler', 'lounge-bot' ];
+	const cases = [
+		[ 'Mars, come here', { what: 'come' } ], [ 'follow me please', { what: 'follow' } ], [ 'stay put', { what: 'stay' } ],
+		[ 'go back to your dock', { what: 'dock' } ], [ 'wander around', { what: 'roam' } ], [ 'go to the lounge', { what: 'goto', spot: 'lounge' } ],
+		[ 'walk to engineering', { what: 'goto', spot: 'engineering' } ], [ 'go to the science desk', { what: 'goto', spot: 'science' } ],
+		[ 'head to the port window', { what: 'goto', spot: 'portWindow' } ],
+	];
+	for ( const [ t, want ] of cases ) {
+
+		const [ a ] = parseRequest( t, { names } );
+		assert( a && a.type === 'walk' && a.what === want.what && ( a.spot || null ) === ( want.spot || null ), `"${ t }" is a walk: ${ JSON.stringify( a ) }` );
+		assert( describe( a ) && confirm( a, true ), `"${ t }" is described and confirmed` );
+
+	}
+
+	assert.deepEqual( parseRequest( 'go to Kepler', { names } ), [ { type: 'course', name: 'Kepler' } ], 'a planet is still a course' );
+	console.log( 'PASS: walking requests in the chat: come, follow, stay, dock, roam and every room; planets stay courses' );
+
+}
