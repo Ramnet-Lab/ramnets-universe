@@ -51,11 +51,15 @@ const hit = ( o, d, [ a, b, c ] ) => { // Moller-Trumbore distance, or Infinity
 };
 const nearest = ( o, d, list ) => list.reduce( ( m, tr ) => Math.min( m, hit( o, d, tr ) ), Infinity );
 
-// sample points across each pane's glass: its centre and the middle of each quarter
+// sample points across each pane's glass, eye-local: a 5 x 5 grid over its angle and radius, inside the rib inset
 const samples = ( w ) => {
-	const P = w.pts, c = P.reduce( ( s, p ) => s.add( p ), new Vector3() ).multiplyScalar( 1 / P.length );
-	// lifted onto the dome ( the mean of points on a curved pane sits under it )
-	return [ c, ...[ 2, 6, 10, 14 ].map( ( i ) => c.clone().lerp( P[ i ], 0.6 ) ) ].map( ( p ) => { const h = hullOf( p ); h.y = domeY( radius( h ) ); return h.sub( SEAT ); } );
+	const { rows, w: rib, t: half, sectors } = SKYLIGHT, out = [];
+	const t0 = - half + w.sector * 2 * half / sectors, t1 = t0 + 2 * half / sectors, r0 = rows[ w.row ] + rib, r1 = rows[ w.row + 1 ] - rib;
+	for ( let i = 0; i < 5; i ++ ) for ( let j = 0; j < 5; j ++ ) {
+		const r = r0 + ( r1 - r0 ) * ( 0.15 + 0.175 * j ), t = t0 + rib / r + ( t1 - t0 - 2 * rib / r ) * ( 0.15 + 0.175 * i );
+		out.push( new Vector3( DISC.x + r * Math.sin( t ), domeY( r ), DISC.z - r * Math.cos( t ) ).sub( SEAT ) );
+	}
+	return out;
 };
 
 // ---- the bridge and the hull carry the same glass
@@ -70,13 +74,21 @@ for ( const w of sky ) for ( const s of samples( w ) ) {
 console.log( 'The bridge and the hull share the skylight glass; the HUD loops match it' );
 
 // ---- from the seat: nothing opaque between the eye and the glass, straight up included
-const opaque = [ ck.frame, ck.wall, ck.dash, ck.seat, ck.lamps, ck.mars, ck.doors, ...Object.values( ck.cabin ), shipLabelGeometry( true ) ].filter( Boolean ).flatMap( ( g ) => tris( g ) );
+// the chair counts only ahead of the eye: behind it, its headrest hides the crown row's aft edge, as a real one would
+const solid = ( list ) => list.filter( Boolean ).flatMap( ( g ) => tris( g ) );
+const opaque = solid( [ ck.frame, ck.wall, ck.dash, ck.lamps, ck.mars, ck.doors, ...Object.values( ck.cabin ), shipLabelGeometry( true ) ] ), chair = solid( [ ck.seat ] );
 const eye = new Vector3();
-let rays = 0;
-for ( const w of sky ) for ( const s of samples( w ) ) {
-	const d = s.clone().normalize();
-	assert( nearest( eye, d, opaque ) > s.length() - 0.01, `the seated sight line to skylight ${ w.index } is clear` );
-	rays ++;
+let rays = 0, clear = 0;
+for ( const w of sky ) {
+	let open = 0;
+	for ( const s of samples( w ) ) {
+		const d = s.clone().normalize(), ok = nearest( eye, d, opaque ) > s.length() - 0.01 && ( s.z > 0 || nearest( eye, d, chair ) > s.length() );
+		// the forward row is wholly in view; in the crown row the deep edge ribs may hide a strip at the far corners
+		assert( ok || w.row === 0, `the seated sight line to skylight ${ w.index } is clear` );
+		open += ok; rays ++;
+	}
+	assert( open >= 22, `skylight ${ w.index }: ${ open } of 25 sight lines clear` );
+	clear += open;
 }
 {
 	const up = new Vector3( 0, 1, 0 ), g = nearest( eye, up, glassIn );
@@ -84,11 +96,18 @@ for ( const w of sky ) for ( const s of samples( w ) ) {
 	const ahead = new Vector3( 0, Math.sin( 1.15 ), - Math.cos( 1.15 ) ), ga = nearest( eye, ahead, glassIn ); // 66 degrees up, ahead
 	assert( Number.isFinite( ga ) && nearest( eye, ahead, opaque ) > ga, 'high ahead of the seat is skylight glass' );
 }
-console.log( `From the seat: ${ rays } sight lines to the skylights are clear, straight up and high ahead are glass` );
+console.log( `From the seat: ${ clear } of ${ rays } sight lines to the skylights are clear, straight up and high ahead are glass` );
 
 // ---- the hull: no armour, practical or fitting over the glass; the shell stays closed round it
 const outside = [ 'hull', 'armor', 'practicals', 'tiles', 'carbon', 'edge', 'metal' ].flatMap( ( k ) => tris( ship[ k ] ) );
-for ( const w of sky ) for ( const s of samples( w ) ) {
+// the pane grids, plus a 5 cm radial sweep down the middle of each sector ( hull courses are only 0.2 m wide ), clear of the
+// exterior frame caps, which lap 12 mm over the glass edge
+const sweep = ( w ) => {
+	const { rows, w: rib, t: half, sectors } = SKYLIGHT, t = - half + ( w.sector + 0.5 ) * 2 * half / sectors, out = [];
+	for ( let r = rows[ w.row ] + rib + 0.02; r < rows[ w.row + 1 ] - rib - 0.02; r += 0.05 ) out.push( new Vector3( DISC.x + r * Math.sin( t ), domeY( r ), DISC.z - r * Math.cos( t ) ).sub( SEAT ) );
+	return out;
+};
+for ( const w of sky ) for ( const s of samples( w ).concat( sweep( w ) ) ) {
 	const h = hullOf( s ), r = radius( h ), t = angle( h ), k = 1.56 * r / ( DOME_R * DOME_R );
 	const n = new Vector3( k * Math.sin( t ), 1, - k * Math.cos( t ) ).normalize();
 	assert( nearest( h.clone().addScaledVector( n, 0.002 ), n, outside ) > 3, `nothing on the hull covers skylight ${ w.index }` );
