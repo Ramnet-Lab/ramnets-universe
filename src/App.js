@@ -2254,6 +2254,7 @@ export class App {
 		f.show = show; f.dt = dt; f.camera = this.camera; f.width = window.innerWidth; f.height = window.innerHeight;
 		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.center = this.world.center; f.rings = this._rings;
 		f.selected = this.selected;
+		f.target = this._courseIdx; // the course's orbit keeps its full line ( HoloHud's enclosing-orbit fade skips it )
 		const navHover = this.mode === 'cockpit' && this.cockpit ? this.cockpit.navHover() : null;
 		f.hover = navHover ? navHover.index : this.hoverId; // a NAV marker hovered lights its planet's ring too
 		f.tagged.clear();
