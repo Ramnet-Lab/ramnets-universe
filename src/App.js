@@ -2129,7 +2129,9 @@ export class App {
 		const mount = ( deck ) => {
 
 			this.science = deck;
-			for ( const k of c.mountScience( deck ) ) this.post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
+			// ScienceDeck projects its own holograms ( drawn by the hologram overlay ); the standby's screens are opaque ( drawn crisp after the upscale )
+			if ( deck.mountOn ) deck.mountOn( this );
+			else for ( const k of c.mountScience( deck ) ) this.post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
 			deck.setActive( c.scienceNear );
 
 		};
@@ -2140,13 +2142,17 @@ export class App {
 	}
 
 	// per cockpit frame: the deck comes up on the first approach and runs while someone is at or near the station
-	_scienceFrame() {
+	_scienceFrame( dt = 1 / 60 ) {
 
 		const c = this.cockpit;
 		const near = c.scienceNear;
-		if ( near && ! c.science ) this._ensureScience();
+		// the deck comes up on the first approach, or a few seconds into the cockpit ( idle: its holograms then show their first
+		// picture across the bridge, as the holo browser's standby card does, and sleep until someone comes near )
+		this._sciIdle = c.active ? ( this._sciIdle || 0 ) + dt : 0;
+		if ( ( near || this._sciIdle > 4 ) && ! c.science ) this._ensureScience();
 		if ( this.science && near !== this._sciActive ) this.science.setActive( near );
 		this._sciActive = near;
+		if ( this.science && near && this.science.frame ) this.science.frame( dt );
 		if ( this.ui ) this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' );
 
 	}
@@ -2249,7 +2255,7 @@ export class App {
 				}
 
 				this._cockpitFeed( dt );
-				this._scienceFrame();
+				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				this._holoTableFrame( dt );

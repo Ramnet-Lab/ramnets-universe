@@ -168,9 +168,9 @@ export class Cockpit {
 	}
 
 	// The science station's screens ( src/science/ScienceDeck.js, or a stand-in ): each of deck.screens' spectrum, eoir, radio
-	// and target becomes the cockpit screen 'sci_' + name on its quad ( layout SCIENCE_STATION ). Returns the keys added ( the App
-	// registers them for the crisp overlay ). Once only.
-	mountScience( deck ) {
+	// target and pad becomes the cockpit screen 'sci_' + name on its quad ( layout SCIENCE_STATION ), with the material matFn gives
+	// ( ScienceDeck's holograms ) or an opaque screen's. Returns the keys added. Once only.
+	mountScience( deck, matFn = null ) {
 
 		if ( this.science ) return [];
 		this.science = deck;
@@ -181,7 +181,7 @@ export class Cockpit {
 			if ( ! s || ! s.canvas ) continue;
 			const k = 'sci_' + n;
 			this.screens[ k ] = s;
-			this._addScreen( k );
+			this._addScreen( k, matFn );
 			s.dirty = true;
 			added.push( k );
 
@@ -627,7 +627,7 @@ export class Cockpit {
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
-			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
+			if ( k.startsWith( 'sci_' ) && ! sciOn && this.last[ k ] >= 0 ) continue; // the station's holograms keep their last picture ( after a first ) until someone is near
 			if ( k.startsWith( 'web_' ) && ! webOn && this.last[ k ] >= 0 ) continue; // the holo browser's too ( after its standby picture )
 			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );

@@ -6,10 +6,15 @@ import { Screen, C, text, font, fit } from '../cockpit/screens/theme.js';
 
 export { C, text, font, fit };
 
+// the holo browser's glass ( BrowserScreen ): every fill is light with an alpha, as the pane is a hologram ( additive, the canvas'
+// alpha its strength ): a faint cyan field, brighter boxes and rules, the text near white
 export const SC = {
 	...C,
-	panel: '#041824', grid: '#0d2c3d', gridHi: '#164257', trace: '#7fe3ff', ref: '#f0a432', line: '#ff7a6b', emit: '#8dffb0',
-	good: '#4fc46a', warn: '#f0a432', bad: '#ff5d5d', exotic: '#d79bff', beam: '#ffe27a',
+	bg: 'rgba(14,58,84,0.42)', text: '#c4efff', dim: '#7fb8d2', bright: '#eefbff', amber: '#ffc46b',
+	selBg: 'rgba(40,130,175,0.62)', btnBg: 'rgba(40,120,160,0.30)', btnHover: 'rgba(60,160,210,0.45)', btnBorder: 'rgba(110,205,245,0.6)', primaryBorder: 'rgba(255,190,90,0.75)',
+	rule: 'rgba(110,210,255,0.38)', ruleHi: 'rgba(140,225,255,0.7)', edge: 'rgba(120,220,255,0.55)',
+	panel: 'rgba(20,70,100,0.5)', grid: 'rgba(90,180,230,0.16)', gridHi: 'rgba(110,205,245,0.3)', trace: '#8fecff', ref: '#ffc46b', line: '#ff8a7b', emit: '#9dffbe',
+	good: '#6fe08a', warn: '#ffc46b', bad: '#ff7070', exotic: '#e0aaff', beam: '#ffe27a',
 };
 
 export class SciScreen extends Screen {
@@ -58,11 +63,11 @@ export class SciScreen extends Screen {
 
 			if ( b.hidden ) continue;
 			const hov = this.hoverBtn === b.id, on = !! b.on;
-			ctx.fillStyle = on ? SC.selBg : hov ? SC.btnHover : SC.btnBg;
-			ctx.fillRect( b.x, b.y, b.w, b.h );
-			ctx.strokeStyle = on ? SC.amber : b.primary ? SC.primaryBorder : hov ? SC.dim : SC.btnBorder;
-			ctx.lineWidth = 1;
-			ctx.strokeRect( b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1 );
+			ctx.fillStyle = b.disabled ? 'rgba(40,120,160,0.12)' : on ? SC.selBg : hov ? SC.btnHover : SC.btnBg;
+			rr( ctx, b.x, b.y, b.w, b.h, 4 ); ctx.fill();
+			ctx.strokeStyle = on ? SC.amber : b.disabled ? 'rgba(110,205,245,0.25)' : b.primary ? SC.primaryBorder : hov ? SC.ruleHi : SC.btnBorder;
+			ctx.lineWidth = on ? 1.5 : 1;
+			rr( ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 4 ); ctx.stroke();
 			const size = b.size || Math.min( 11, Math.floor( b.h * 0.55 ) );
 			ctx.font = font( size, 500 );
 			text( ctx, fit( ctx, b.label, b.w - 6 ), b.x + b.w / 2, b.y + b.h / 2 + size * 0.36, { size, color: b.disabled ? SC.dim : on ? SC.amber : hov ? SC.bright : SC.text, align: 'center', weight: 500 } );
@@ -125,11 +130,21 @@ export class SciScreen extends Screen {
 
 	}
 
-	// the screen's header bar: instrument name left, the target right
-	header( ctx, name, sub ) {
+	// the pane's field: the faint glass over the whole canvas and a bright margin line, as the holo browser's pane
+	field( ctx ) {
 
 		ctx.fillStyle = SC.bg;
 		ctx.fillRect( 0, 0, this.width, this.height );
+		ctx.strokeStyle = SC.edge;
+		ctx.lineWidth = 1.5;
+		ctx.strokeRect( 1.5, 1.5, this.width - 3, this.height - 3 );
+
+	}
+
+	// the screen's header bar: instrument name left, the target right
+	header( ctx, name, sub ) {
+
+		this.field( ctx );
 		text( ctx, name, 10, 17, { size: 12, color: SC.amber, ls: 2, weight: 600 } );
 		if ( sub ) {
 
@@ -163,3 +178,11 @@ export const PALETTES = {
 
 // the radio maps' palette ( deep blue to white-hot )
 export const RADIO = ramp( [ [ 2, 6, 20 ], [ 10, 30, 80 ], [ 20, 90, 150 ], [ 40, 170, 190 ], [ 180, 230, 160 ], [ 255, 230, 110 ], [ 255, 140, 60 ], [ 255, 245, 240 ] ] );
+
+function rr( ctx, x, y, w, h, r ) {
+
+	ctx.beginPath();
+	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
+	ctx.closePath();
+
+}
