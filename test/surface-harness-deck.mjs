@@ -78,8 +78,8 @@ const params = new UniformBlock( 'DeckHarness', { time: [ 'f32', 0 ], mode: [ 'f
 const P = params.values;
 
 const v3 = ( a ) => `vec3f( ${ f( a[ 0 ] ) }, ${ f( a[ 1 ] ) }, ${ f( a[ 2 ] ) } )`;
-const HARNESS = /* wgsl */`
-${ deck.wgsl }
+const harness = ( surf ) => /* wgsl */`
+${ surf }
 const VIEW_EYE = array<vec3f, 6>( ${ VIEWS.map( ( v ) => v3( v.eye ) ).join( ', ' ) } );
 const VIEW_AT = array<vec3f, 6>( ${ VIEWS.map( ( v ) => v3( v.at ) ).join( ', ' ) } );
 const VIEW_FOV = array<f32, 6>( ${ VIEWS.map( ( v ) => f( Math.tan( v.fov * Math.PI / 360 ) ) ).join( ', ' ) } );
@@ -165,11 +165,26 @@ fn shade( px: vec2f ) -> vec4f {
 }
 fn fragment( in: FSIn ) -> vec4f { return shade( in.pos.xy + vec2f( h.jitter ) ); }
 `;
+const HARNESS = harness( deck.wgsl );
+// the cost reference: a flat surface that still reads one map
+const FLAT = /* wgsl */`fn surf_deck( c: SurfCtx ) -> Surf { var s = sxSurf(); s.albedo = vec3f( 0.1 + 0.01 * sxTexUV( t_deck_plate, c.uv, c, 0.5 ).x ); return s; }`;
 const bindings = { h: { uniform: params } };
 for ( const k in maps ) bindings[ k ] = { texture: maps[ k ] };
 const screen = new FullscreenPass( { label: 'deck harness', colorFormats: [ GPU.format ], modules: [ surfaceCoreModule ], bindings, code: HARNESS } );
 const off = new Texture( { label: 'deck harness off', width: W, height: H, format: 'rgba8unorm', usage: [ 'render', 'copySrc', 'sample' ] } );
 const offPass = new FullscreenPass( { label: 'deck harness off', colorFormats: [ 'rgba8unorm' ], modules: [ surfaceCoreModule ], bindings, code: HARNESS } );
+const flatPass = new FullscreenPass( { label: 'deck harness flat', colorFormats: [ 'rgba8unorm' ], modules: [ surfaceCoreModule ], bindings, code: harness( FLAT ) } );
+// GPU time of N full-screen draws ( 1440 x 900, every pixel a floor sample except the horizon bands )
+async function timeIt( pass, n = 120 ) {
+
+	for ( let i = 0; i < 10; i ++ ) pass.render( { colorViews: [ off ], clear: [ 0, 0, 0, 1 ] } );
+	GPU.submit(); await GPU.queue.onSubmittedWorkDone();
+	const t = performance.now();
+	for ( let i = 0; i < n; i ++ ) { pass.render( { colorViews: [ off ], clear: [ 0, 0, 0, 1 ] } ); if ( i % 10 === 9 ) GPU.submit(); }
+	GPU.submit(); await GPU.queue.onSubmittedWorkDone();
+	return ( performance.now() - t ) / n;
+
+}
 
 const fixed = Q.has( 't' ) ? Number( Q.get( 't' ) ) : null;
 function frame( now ) {
@@ -246,6 +261,11 @@ try {
 	const cor = region( 10, 10, 470, 440 );
 	check( 'far deck is filtered ( jitter changes little )', far.mean < 4 && far.bad < 0.004, `mean ${ far.mean.toFixed( 2 ) }/255, ${ ( far.bad * 100 ).toFixed( 2 ) }% jumps` );
 	check( 'standing corridor is filtered', cor.mean < 5 && cor.bad < 0.006, `mean ${ cor.mean.toFixed( 2 ) }/255, ${ ( cor.bad * 100 ).toFixed( 2 ) }% jumps` );
+
+	// cost: surf_deck against a flat surface, per full-screen floor ( the app shades only the floor's share of a frame )
+	const a = await timeIt( offPass ), b = await timeIt( flatPass ), a2 = await timeIt( offPass ), b2 = await timeIt( flatPass );
+	const cost = Math.min( a, a2 ) - Math.min( b, b2 );
+	check( 'surf_deck cost per full-screen floor', cost < 1.5, `${ cost.toFixed( 3 ) } ms at 1440x900 ( deck ${ Math.min( a, a2 ).toFixed( 3 ) } ms, flat ${ Math.min( b, b2 ).toFixed( 3 ) } ms )` );
 
 } catch ( e ) {
 

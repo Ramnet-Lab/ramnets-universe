@@ -116,7 +116,8 @@ ${ slope( 'deck_plateH', 1024 ) }
 const GRIME = /* wgsl */`
 ${ NOISE }
 fn bake_deck_grime( uv: vec2f, m: f32 ) -> vec4f {
-	let dirt = sat( deck_fbm( uv, 4, 31u ) * 1.3 + 0.15 * deck_fbm( uv, 32, 32u ) + 0.5 );
+	// soft fields, never clipped: wear and dirt fade in and out without island edges
+	let dirt = sat( deck_fbm( uv, 4, 31u ) * 0.8 + 0.12 * deck_fbm( uv, 32, 32u ) + 0.5 );
 	let tone = sat( deck_fbm( uv + 0.31, 2, 33u ) * 0.9 + 0.5 );
 	let smear = sat( deck_fbm( uv, 8, 34u ) * 1.4 + 0.5 );
 	// scuffs: rubber heel marks, short and elongated along +v ( 2 cm across, 15 cm along ), sparse
@@ -291,10 +292,10 @@ fn deck_screw( s: vec2f, seed: f32, fp: f32 ) -> deck_Fx {
 	hgrad += - dir * 0.9 * ring * select( 0.4, 1.0, st > 0.5 );
 	f.h = hgrad * detail;
 	// head finish: zinc-plated steel, the edge of the recess bright, the slot packed with dirt
-	f.alb = 0.30 + 0.06 * k;
-	f.metal = 0.9 * head;
-	f.rough = 0.32 + 0.12 * k;
-	f.dark = max( rec * 0.85, ring * 0.75 * select( 1.0, 0.6, st > 0.5 ) );
+	f.alb = 0.34 + 0.06 * k;
+	f.metal = 0.6 * head;
+	f.rough = 0.4 + 0.12 * k;
+	f.dark = max( rec * 0.7, ring * 0.5 * select( 1.0, 0.6, st > 0.5 ) );
 	f.ao = 1.0 - 0.7 * rec - 0.45 * ring;
 	return f;
 }
@@ -355,13 +356,15 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	var grad = deck_slope( tPlate ) ; // micro: pits and orange peel
 	let pit = tPlate.w; let scratch = tPlate.z;
 	var ao = 1.0;
-	let panelTone = 0.94 + 0.12 * deck_hash( pid + 5.3 );
+	let panelTone = 0.88 + 0.24 * deck_hash( pid + 5.3 );
+	let panelRough = deck_hash( pid + 8.1 ) - 0.5;
 	if ( bridgeLike ) {
 		// graphite coated plate ( linear 0.11 ), hard polished clear coat, scuffs haze it
 		alb = vec3f( 0.105, 0.11, 0.118 ) * panelTone * ( 0.92 + 0.16 * tone );
-		rough = 0.16 + 0.06 * tGrime.z + 0.30 * scuff + 0.16 * scratch * ( 0.3 + 0.7 * walk ) + 0.10 * walk;
+		rough = 0.13 + 0.05 * tGrime.z + 0.06 * panelRough + 0.24 * scuff + 0.14 * scratch * ( 0.3 + 0.7 * walk ) + 0.06 * walk;
 		alb *= 1.0 + 0.35 * scuff * walk;
-		grad *= 0.6;
+		// a hard clear coat levels most of the micro relief: pits stay, the orange peel is faint
+		grad *= 0.3;
 		// access hatches: brushed satin
 		if ( access ) { alb *= vec3f( 1.25, 1.24, 1.2 ); rough += 0.12; }
 	} else if ( eng ) {
@@ -371,37 +374,41 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 		grad = grad * 1.3 + deck_slope( tTread ) * lugK;
 		let flat = 1.0 - smoothstep( 0.05, 0.5, lug );
 		alb = vec3f( 0.36, 0.36, 0.35 ) * panelTone * ( 0.85 + 0.2 * tone );
-		alb *= 1.0 - flat * ( 0.45 + 0.35 * dirt );
+		alb *= 1.0 - flat * ( 0.3 + 0.12 * dirt );
 		alb = mix( alb, vec3f( 0.55, 0.55, 0.54 ), smoothstep( 0.7, 1.0, lug ) * ( 0.3 + 0.5 * walk ) );
-		metal = mix( 0.6, 1.0, 1.0 - flat * 0.8 );
-		rough = mix( 0.62 + 0.15 * dirt, 0.34 - 0.08 * walk, smoothstep( 0.4, 1.0, lug ) );
+		metal = 0.85 + 0.15 * ( 1.0 - flat );
+		rough = mix( 0.55 + 0.08 * dirt, 0.34 - 0.08 * walk, smoothstep( 0.4, 1.0, lug ) );
 		ao *= 1.0 - flat * 0.25 * lugK;
 	} else {
 		// painted plate ( grey-green, linear 0.17 ), satin; along the walk line the paint is rubbed through to steel
-		alb = vec3f( 0.16, 0.172, 0.17 ) * panelTone * ( 0.9 + 0.2 * tone );
-		rough = 0.42 + 0.12 * tGrime.z + 0.12 * scuff;
-		// rubbed-through patches break up along their edge ( the scratch map frays them ) and stay dull, not mirror
-		let wearField = walk * ( 0.45 + 0.7 * tGrime.z ) + 0.3 * scuff + 0.25 * ( scratch - 0.3 ) + 0.15 * ( dirt - 0.5 );
-		let worn = smoothstep( 0.78, 0.95, wearField ) * select( 0.6, 1.0, corridor );
-		alb = mix( alb, vec3f( 0.30, 0.30, 0.29 ), worn * 0.7 );
-		metal = worn * 0.6;
-		rough = mix( rough, 0.5, worn );
+		alb = vec3f( 0.2, 0.212, 0.208 ) * panelTone * ( 0.9 + 0.2 * tone );
+		rough = 0.42 + 0.12 * tGrime.z + 0.08 * panelRough + 0.12 * scuff;
+		// traffic polishes the paint along the walk line and leaves rubber heel marks; scratches there go through to steel
+		rough = mix( rough, 0.3, walk * 0.5 * ( 0.5 + 0.5 * tGrime.z ) );
+		alb *= 1.0 - 0.35 * scuff * walk;
+		alb = mix( alb, vec3f( 0.32, 0.32, 0.31 ), sat( scratch * 1.6 - 0.5 ) * ( 0.04 + 0.35 * walk ) );
 		grad *= 1.2;
 		if ( access ) { alb *= vec3f( 0.82, 0.86, 0.9 ); }
-		// anti-slip strips: two black grit tapes 75 mm wide, 0.25 m either side of the corridor's walk line, cut at every seam
+		// anti-slip strips: two dark grit tapes 50 mm wide, 0.25 m either side of the corridor's walk line, cut at every seam
 		if ( corridor ) {
-			let ds = abs( abs( h.x ) - 0.25 ) - 0.0375;
+			let ds = abs( abs( h.x ) - 0.25 ) - 0.025;
 			let aaS = fp * 0.75 + 0.0002;
 			let endCut = P.hs.y - abs( P.l.y ) - 0.04;
 			let strip = ( 1.0 - smoothstep( - aaS, aaS, ds ) ) * smoothstep( - aaS, aaS, endCut );
-			let gk = 1.0 - smoothstep( 0.0004, 0.002, fp );
+			let gk = 1.0 - smoothstep( 0.0008, 0.003, fp );
 			let gritH = tGrit.z;
 			let tapeWear = smoothstep( 0.55, 0.9, tGrime.z * 0.7 + scuff * 0.6 );
-			let tape = mix( vec3f( 0.03, 0.03, 0.032 ) * ( 0.85 + 0.3 * gritH ), vec3f( 0.05, 0.05, 0.05 ), tapeWear );
+			// dark grey binder with pale mineral grains; worn tape loses grit and goes smooth and greyer
+			let grain = smoothstep( 0.55, 0.95, gritH ) * gk;
+			let tape = mix( vec3f( 0.085, 0.085, 0.088 ) * ( 0.8 + 0.4 * gritH ) + vec3f( 0.08 ) * grain, vec3f( 0.12, 0.12, 0.118 ), tapeWear * 0.6 );
 			alb = mix( alb, tape, strip );
-			rough = mix( rough, 0.88 - 0.25 * tapeWear, strip );
+			rough = mix( rough, 0.85 - 0.2 * tapeWear, strip );
+			// the tape stands 0.6 mm proud: its cut edge catches the light
+			let sideX = sign( h.x ) * sign( abs( h.x ) - 0.25 );
+			let edgeBand = ( 1.0 - smoothstep( 0.0, 0.0008 + aaS, abs( ds ) ) ) * smoothstep( - aaS, aaS, endCut ) * gk;
 			metal = mix( metal, 0.0, strip );
 			grad = mix( grad, deck_slope( tGrit ) * gk * ( 1.0 - 0.6 * tapeWear ), strip );
+			grad.x -= sideX * 0.6 * edgeBand;
 			// the tape's lifted edge collects dirt
 			let tapeEdge = exp( - abs( ds ) / max( 0.0015, fp ) ) * smoothstep( - aaS, aaS, endCut );
 			ao *= 1.0 - 0.25 * tapeEdge;
@@ -413,7 +420,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	alb *= 1.0 - 0.45 * pit * pitAmt;
 	ao *= 1.0 - 0.35 * pit * pitAmt;
 	// scratches: brighter and smoother on the coat, bright steel on the paint
-	alb += vec3f( 0.05 ) * scratch * select( 0.6, 1.0, bridgeLike ) * ( 0.3 + 0.7 * walk );
+	alb += vec3f( 0.05 ) * scratch * select( 0.25, 1.0, bridgeLike ) * ( 0.3 + 0.7 * walk );
 
 	// ---- the seam: 3 mm gap, 2 mm chamfer each side
 	let ex = P.hs.x - abs( P.l.x );
@@ -459,7 +466,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	ao *= mix( 1.0, fx.ao, 1.0 - far );
 
 	// ---- dirt toward the walls and into the corners; the seam gap itself
-	alb *= 1.0 - wall * ( 0.25 + 0.35 * dirt ) - corner * 0.25;
+	alb *= 1.0 - wall * ( 0.18 + 0.12 * dirt ) - corner * 0.18;
 	rough = mix( rough, 0.75, sat( wall * ( 0.4 + 0.6 * dirt ) + corner * 0.4 ) * select( 0.7, 0.5, eng ) );
 	ao *= 1.0 - 0.35 * corner - 0.15 * wall;
 	alb = mix( alb, vec3f( 0.008, 0.008, 0.009 ), gapW );
@@ -469,7 +476,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 
 	// micro normal fades out as its features drop under the pixel; the lost slope turns into roughness
 	let microK = 1.0 - smoothstep( 0.0004, 0.003, fp );
-	rough = clamp( rough + 0.08 * ( 1.0 - microK ) * select( 0.4, 1.0, eng ), 0.08, 1.0 );
+	rough = clamp( rough + 0.08 * ( 1.0 - microK ) * select( select( 0.4, 1.0, eng ), 0.1, bridgeLike ), 0.08, 1.0 );
 	grad = grad * mix( 0.35, 1.0, microK );
 	o.albedo = max( alb, vec3f( 0.0 ) );
 	o.rough = rough;
