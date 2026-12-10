@@ -75,7 +75,7 @@ async function run() {
 	// registration, not capture first )
 	const key = ( k, code, down = true, o = {} ) => W.document.body.dispatchEvent( new W.KeyboardEvent( down ? 'keydown' : 'keyup', { key: k, code, bubbles: true, cancelable: true, ...o } ) );
 	await wait( 800 );
-	check( 'app: the desk, chair, beam and hologram meshes are on the bridge; the two canvases are cockpit screens', hb.meshes.length >= 3 && c.meshes.web_pane && c.meshes.web_keys && c.tex.web_pane && app.post.holo.meshes.includes( c.meshes.web_pane ) && app.post.holo.meshes.includes( hb.beam ), `${ hb.meshes.length } meshes, ${ hb.triangles } triangles` );
+	check( 'app: the desk, chair, beam and hologram meshes are on the bridge; the two canvases are cockpit screens', hb.meshes.length >= 3 && c.meshes.web_pane && c.meshes.web_keys && c.tex.web_pane && app.post.holo.meshes.includes( c.meshes.web_pane ) && hb.holo.length === 3 && hb.holo.every( ( m ) => app.post.holo.meshes.includes( m ) ), `${ hb.meshes.length } meshes, ${ hb.triangles } triangles` );
 	check( 'app: nothing is fetched before anyone comes near the desk', ! pane.started && urls.length === 0 && hb.gh.calls === 0, urls.join( ' ' ) );
 
 	// F away from the desk sits at the helm
@@ -151,10 +151,10 @@ async function run() {
 	// a tap on a desk key types it ( the keyboard's own hit )
 	{
 
-		const kb = hb.keys, kq = kb.keys.find( ( k ) => k.code === 'KeyG' );
+		const kb = hb.keys, kq = kb.items.find( ( k ) => k.id === 'KeyG' );
 		pane.focusAddress();
 		const r = kb.hit( ( kq.x + kq.w / 2 ) / kb.width, ( kq.y + kq.h / 2 ) / kb.height );
-		check( 'app: a tap on the desk\'s G key types g', r && r.web && pane.addr.text === 'g' && kb.lit.has( 'KeyG' ), JSON.stringify( pane.addr ) );
+		check( 'app: a tap on the desk\'s G key types g', r && r.holo && pane.addr.text === 'g' && kb.lit.has( 'KeyG' ), JSON.stringify( pane.addr ) );
 		pane.addr.focus = false;
 
 	}
@@ -169,13 +169,13 @@ async function run() {
 		return [ W.innerWidth / 2 + d.x / - d.z * f, W.innerHeight / 2 - d.y / - d.z * f ];
 
 	};
-	const click = ( k, u, v ) => { const [ x, y ] = at( k, u, v ), w = W.innerWidth, h = W.innerHeight; c.pointerMove( x, y, w, h ); c.pointerDown( x, y, w, h ); const r = c.pointerUp( x, y, w, h ); if ( r.browser ) hb.act( r.browser ); return r; };
+	const click = ( k, u, v ) => { const [ x, y ] = at( k, u, v ), w = W.innerWidth, h = W.innerHeight; c.pointerMove( x, y, w, h ); c.pointerDown( x, y, w, h ); return c.pointerUp( x, y, w, h ); };
 	await wait( 600 );
 	{
 
 		// Open on github.com: the button at the toolbar's right end
 		const r = click( 'web_pane', ( 1536 - 150 ) / B.canvas.pane[ 0 ], 75 / B.canvas.pane[ 1 ] );
-		check( 'app: Open on github.com opens the real page in a new tab ( no opener )', r.browser && opened.length === 1 && opened[ 0 ][ 0 ] === 'https://github.com/Ramnet-Lab/ramnets-universe' && /noopener/.test( opened[ 0 ][ 2 ] ), JSON.stringify( opened ) + ' ' + JSON.stringify( r ) );
+		check( 'app: Open on github.com opens the real page in a new tab ( no opener )', r.holo && opened.length === 1 && opened[ 0 ][ 0 ] === 'https://github.com/Ramnet-Lab/ramnets-universe' && /noopener/.test( opened[ 0 ][ 2 ] ), JSON.stringify( opened ) + ' ' + JSON.stringify( r ) );
 		check( 'app: a click on the pane neither zooms nor flies', c.zoomName !== 'web_pane' && r.action === null, `${ c.zoomName }` );
 
 	}
@@ -186,7 +186,7 @@ async function run() {
 		const h = hits[ 0 ], TOP = 46 + 58;
 		const r = click( 'web_pane', ( h.x + 40 ) / B.canvas.pane[ 0 ], ( TOP + h.y + h.h / 2 - pane.tab.scroll ) / B.canvas.pane[ 1 ] );
 		await until( () => pane.tab.page && pane.tab.page.route.kind === 'tree', 8000 );
-		check( 'app: a click on a folder opens it in the hologram', pane.tab.page.route.kind === 'tree' && r.browser, pane.tab.page && pane.tab.page.title );
+		check( 'app: a click on a folder opens it in the hologram', pane.tab.page.route.kind === 'tree' && r.holo, pane.tab.page && pane.tab.page.title );
 		pane.back();
 		await until( () => pane.tab.page && pane.tab.page.route.kind === 'repo', 8000 );
 		check( 'app: Back returns to the repository', pane.route.kind === 'repo' );
