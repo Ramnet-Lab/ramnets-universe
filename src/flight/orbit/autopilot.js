@@ -20,6 +20,7 @@ const CAPTURE_DONE = 0.003; // c: the capture burn stops below this relative spe
 const APPROACH_SPEED = 0.008; // c: the closing speed of the final approach, at most
 const APPROACH_DEAD = 0.002; // c: a smaller velocity error is not corrected during the approach
 const HOLD = 0.25; // capture radii from the aim point: the approach is over
+const STILL_SPEED = 0.1; // c: the closing speed into a target that holds still ( a wormhole: the dive into its throat is the arrival )
 
 export class Autopilot {
 
@@ -112,6 +113,8 @@ export class Autopilot {
 
 			case 'plan': {
 
+				// a target that holds still ( a wormhole ) and is already near: no transfer, the approach flies straight into it
+				if ( this.target.still && ! this._asked && relativeTo( f.s, this.target, ctx.timeM, ctx.spin ).dist < 6 * captureRadius( this.target ) ) { this.phase = 'approach'; break; }
 				this.text = `Autopilot: plotting a transfer to ${ name }`;
 				if ( ! this._asked ) this._ask( 'transfer', { state: snap( f.s ), target: this.target, timeM0: ctx.timeM, spin: ctx.spin }, ( p ) => {
 
@@ -194,7 +197,7 @@ export class Autopilot {
 				if ( this.phase === 'approach' ) {
 
 					// close on the aim point at a speed that falls with the distance
-					const close = Math.min( APPROACH_SPEED, d / 150 );
+					const close = this.target.still ? Math.min( STILL_SPEED, d / 30 ) : Math.min( APPROACH_SPEED, d / 150 );
 					const n = norm( to );
 					need = [ 0, 1, 2 ].map( ( i ) => need[ i ] + close * n[ i ] );
 					if ( d < HOLD * capR && relAim < CAPTURE_DONE ) { this.phase = 'done'; this.text = `Autopilot: in ${ name }'s orbit, trailing it by ${ rel.dist.toFixed( 1 ) } M`; this.arrived = true; break; }

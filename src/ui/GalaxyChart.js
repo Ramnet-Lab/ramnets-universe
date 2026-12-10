@@ -6,6 +6,9 @@ import { blackbodyRGB } from '../render/Blackbody.js';
 const fmt = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
 
 // The galaxy overlay: every account as a point ( its centre: a star or a black hole, see _index ), home account and its wormholes drawn bright.
+// Two tabs on the find panel: Accounts ( the search ) and Gravitational anomalies ( the current system's wormholes and the galaxy's
+// black holes, from the app's anomalies API: setAnomalies( { list, jump, target, canJump } ), see App.anomaliesList ). An anomaly's
+// Jump goes there at once ( the wormhole transit ), its Target ( a wormhole here ) selects it and lays in the course.
 export class GalaxyChart {
 
 	constructor( { el, galaxy, callbacks = {} } ) {
@@ -27,6 +30,10 @@ export class GalaxyChart {
 		this.h = 0;
 		this.screen = null;
 		this._fontsReady = false;
+		this.tab = 'accounts';
+		this.anom = null; // the app's anomalies API
+		this.anomSort = 'size';
+		this.anomList = [];
 
 		this._index();
 
@@ -37,7 +44,7 @@ export class GalaxyChart {
  <div class="reads"><div class="r"><span class="lbl">Systems</span><span class="val" data-systems>${ fmt( galaxy.total || galaxy.accounts.size ) }</span></div><div class="r"><span class="lbl">Wormholes from home</span><span class="val" data-worms>${ fmt( this.wormholes.size ) }</span></div></div>
  <div class="tools"><button type="button" class="hidebtn" data-close><span class="txt">Close chart</span><kbd>G</kbd></button></div>
 </div>
-<div class="panel find"><label class="search">${ icon( 'search' ) }<input type="text" data-q placeholder="Find an account" aria-label="Find an account" autocomplete="off" spellcheck="false"></label><div class="res" data-res></div></div>
+<div class="panel find"><div class="tabs" role="tablist"><button type="button" role="tab" data-tab="accounts" aria-selected="true" class="on">Accounts</button><button type="button" role="tab" data-tab="anomalies" aria-selected="false">Gravitational anomalies</button></div><label class="search">${ icon( 'search' ) }<input type="text" data-q placeholder="Find an account" aria-label="Find an account" autocomplete="off" spellcheck="false"></label><div class="res" data-res></div><div class="anom" data-anom hidden><div class="anom-head"><span data-anom-n></span><button type="button" data-sort aria-label="Sort">Size ▾</button></div><div class="anom-list" data-anom-list></div></div></div>
 <aside class="panel card" hidden data-card></aside>
 <div class="loading" role="status" aria-live="polite" hidden data-loading></div>
 <div class="legend"><span><i style="width:7px;height:7px;background:#f2f1ee;border-radius:50%"></i>Home</span><span><i style="width:22px;height:1px;background:rgba(242,241,238,.5)"></i>Wormhole</span><span><i style="width:4px;height:4px;background:rgba(242,241,238,.5);border-radius:50%"></i>Uncharted system</span><span><i style="width:5px;height:5px;background:rgba(255,205,150,.85);border-radius:50%"></i>Star</span><span><i style="width:5px;height:5px;background:#050505;border:1px solid rgba(255,190,120,.8);border-radius:50%"></i>Black hole</span></div>`;
@@ -49,6 +56,22 @@ export class GalaxyChart {
 		this.$loading = el.querySelector( '[data-loading]' );
 		this.$systems = el.querySelector( '[data-systems]' );
 		this.$worms = el.querySelector( '[data-worms]' );
+		this.$anom = el.querySelector( '[data-anom]' );
+		this.$anomList = el.querySelector( '[data-anom-list]' );
+		this.$anomN = el.querySelector( '[data-anom-n]' );
+		this.$sort = el.querySelector( '[data-sort]' );
+		el.querySelectorAll( '[data-tab]' ).forEach( ( b ) => b.addEventListener( 'click', () => this.setTab( b.dataset.tab ) ) );
+		this.$sort.addEventListener( 'click', () => { this.anomSort = this.anomSort === 'size' ? 'name' : 'size'; this._renderAnomalies(); } );
+		this.$anomList.addEventListener( 'click', ( e ) => {
+
+			const row = e.target.closest( '[data-l]' );
+			if ( ! row ) return;
+			const login = row.dataset.l;
+			if ( e.target.closest( '[data-jump]' ) ) { this.jump( login ); return; }
+			if ( e.target.closest( '[data-target]' ) ) { this.target( login ); return; }
+			this.select( login );
+
+		} );
 
 		el.querySelector( '[data-close]' ).addEventListener( 'click', () => this.cb.onClose && this.cb.onClose() );
 		this.$q.addEventListener( 'input', () => this._search() );
@@ -61,7 +84,7 @@ export class GalaxyChart {
 
 			} else if ( e.key === 'Enter' ) {
 
-				if ( this.results[ this.resIndex ] ) this.select( this.results[ this.resIndex ].login );
+				if ( this.tab === 'anomalies' ) { if ( this.anomList[ 0 ] ) this.select( this.anomList[ 0 ].login ); } else if ( this.results[ this.resIndex ] ) this.select( this.results[ this.resIndex ].login );
 
 			} else if ( e.key === 'Escape' ) {
 
@@ -172,7 +195,7 @@ export class GalaxyChart {
 		if ( this.$worms ) this.$worms.textContent = fmt( this.wormholes.size );
 		this.$loading.hidden = true;
 		this.$q.disabled = false;
-		if ( this.$q.value.trim() ) this._search();
+		if ( this.$q.value.trim() || this.tab === 'anomalies' ) this._search();
 		if ( this.selected ) this.select( this.selected );
 		this.redraw();
 
@@ -206,7 +229,7 @@ export class GalaxyChart {
 	setActive( v ) {
 
 		this.active = v;
-		if ( v ) { this._size(); this.redraw(); this._needFull(); }
+		if ( v ) { this._size(); this.redraw(); this._needFull(); if ( this.tab === 'anomalies' ) this._renderAnomalies(); }
 
 	}
 
@@ -221,8 +244,79 @@ export class GalaxyChart {
 
 	}
 
+	// 'accounts' ( the search ) or 'anomalies' ( wormholes and black holes ): the text field searches the tab's list
+	setTab( id ) {
+
+		if ( id !== 'accounts' && id !== 'anomalies' ) return;
+		this.tab = id;
+		this.el.querySelectorAll( '[data-tab]' ).forEach( ( b ) => { const on = b.dataset.tab === id; b.classList.toggle( 'on', on ); b.setAttribute( 'aria-selected', on ? 'true' : 'false' ); } );
+		const an = id === 'anomalies';
+		this.$q.placeholder = an ? 'Filter wormholes and black holes' : 'Find an account';
+		this.$q.setAttribute( 'aria-label', this.$q.placeholder );
+		this.$res.hidden = an;
+		this.$anom.hidden = ! an;
+		if ( an ) { this._needFull(); this._renderAnomalies(); } else this._search();
+		this.redraw();
+
+	}
+
+	setAnomalies( api ) {
+
+		this.anom = api || null;
+		if ( this.tab === 'anomalies' ) this._renderAnomalies();
+
+	}
+
+	// the list from the app ( fresh each time: the system and the distances change ), filtered by the text and sorted
+	_renderAnomalies() {
+
+		if ( ! this.$anomList ) return;
+		const all = this.anom ? this.anom.list() : [];
+		const needle = this.$q.value.trim().toLowerCase();
+		const pass = ( a ) => ! needle || a.login.toLowerCase().includes( needle ) || ( a.centre || '' ).toLowerCase().includes( needle );
+		const by = this.anomSort === 'name' ? ( a, b ) => a.login.localeCompare( b.login ) : ( a, b ) => b.size - a.size || a.login.localeCompare( b.login );
+		const worms = all.filter( ( a ) => a.kind === 'wormhole' && pass( a ) );
+		if ( this.anomSort === 'name' ) worms.sort( by ); // by size they stay nearest first
+		const holes = all.filter( ( a ) => a.kind === 'hole' && pass( a ) ).sort( by );
+		this.anomList = worms.concat( holes );
+		this.$sort.textContent = this.anomSort === 'size' ? 'Size ▾' : 'Name ▴';
+		this.$anomN.textContent = `${ worms.length } wormhole${ worms.length === 1 ? '' : 's' } · ${ fmt( holes.length ) } black hole${ holes.length === 1 ? '' : 's' }`;
+		const dist = ( d ) => ! Number.isFinite( d ) ? '' : d < 1000 ? `${ d.toFixed( 0 ) } M` : d < 1e6 ? `${ ( d / 1000 ).toFixed( d < 1e4 ? 1 : 0 ) }k M` : `${ ( d / 1e6 ).toFixed( 1 ) }M M`;
+		const row = ( a ) => {
+
+			const can = this.anom && this.anom.canJump ? this.anom.canJump( a.login ) : true;
+			const why = a.here ? 'You are in this system' : can ? `Jump to ${ a.login } now` : 'Not during the opening or a jump';
+			const meta = a.kind === 'wormhole' ? `<span class="an-m">${ dist( a.distanceM ) }</span>` : `<span class="an-bar" title="Size ${ Math.round( a.size * 100 ) } %"><i style="width:${ Math.max( 4, Math.round( a.size * 100 ) ) }%"></i></span>`;
+			return `<div class="an-row${ a.login === this.selected ? ' sel' : '' }${ a.home ? ' home' : '' }" data-l="${ esc( a.login ) }" data-k="${ a.kind }"><i class="an-ic ${ a.kind }"></i><span class="an-n" title="${ esc( a.centre || '' ) }">${ esc( a.login ) }${ a.home ? '<small>home</small>' : '' }</span>${ meta }${ a.kind === 'wormhole' ? '<button type="button" data-target title="Select it and lay in a course">Target</button>' : '' }<button type="button" class="jump" data-jump${ can && ! a.here ? '' : ' disabled' } title="${ esc( why ) }">${ a.here ? 'Here' : 'Jump' }</button></div>`;
+
+		};
+		this.$anomList.innerHTML = `<div class="an-g">Wormholes from this system</div>${ worms.length ? worms.map( row ).join( '' ) : '<div class="none">None here.</div>' }<div class="an-g">Black holes</div>${ holes.length ? holes.map( row ).join( '' ) : '<div class="none">No black hole matches.</div>' }`;
+
+	}
+
+	// an anomaly's Jump: the chart closes and the jump starts ( nothing when it cannot start now )
+	jump( login ) {
+
+		const a = this.anom;
+		if ( ! a || ( a.canJump && ! a.canJump( login ) ) ) return false;
+		if ( this.cb.onClose ) this.cb.onClose();
+		return a.jump( login );
+
+	}
+
+	// a wormhole's Target: the chart closes, the wormhole is selected and the course laid in
+	target( name ) {
+
+		const a = this.anom;
+		if ( ! a ) return false;
+		if ( this.cb.onClose ) this.cb.onClose();
+		return a.target( name );
+
+	}
+
 	_search() {
 
+		if ( this.tab === 'anomalies' ) { this._renderAnomalies(); return; }
 		const q = this.$q.value;
 		if ( q.trim() ) this._needFull(); // an account search covers every account
 		if ( ! q.trim() ) this.results = [];
@@ -271,6 +365,7 @@ export class GalaxyChart {
 </div>
 <div class="acts"><button type="button" class="btn pri" data-travel>${ icon( 'nav' ) }Travel through the wormhole</button></div>`;
 		this.$card.hidden = false;
+		if ( this.tab === 'anomalies' ) this.$anomList.querySelectorAll( '.an-row' ).forEach( ( r ) => r.classList.toggle( 'sel', r.dataset.l === login ) );
 		this.redraw();
 
 	}
@@ -332,6 +427,7 @@ export class GalaxyChart {
 			if ( x < - r || y < - r || x > w + r || y > h + r ) continue;
 			c.globalAlpha = hl.a;
 			c.beginPath(); c.arc( x, y, r, 0, 7 ); c.fill(); c.stroke();
+			if ( this.tab === 'anomalies' ) { c.globalAlpha = 0.5; c.beginPath(); c.arc( x, y, r + 4, 0, 7 ); c.stroke(); } // the tab rings every hole
 
 		}
 

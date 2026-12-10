@@ -105,7 +105,7 @@ async function run() {
 		await wait( 700 );
 		const worldNames = sc.worlds.worlds.map( ( w ) => w.name ).sort().join( ',' );
 		check( 'travel: the cockpit Worlds screen lists the new system', worldNames === names( app ), worldNames.slice( 0, 70 ) );
-		const navNames = sc.nav.bodies.map( ( b ) => b.name ).sort().join( ',' );
+		const navNames = sc.nav.bodies.filter( ( b ) => ! b.worm ).map( ( b ) => b.name ).sort().join( ',' );
 		check( 'travel: the Nav screen plots the new bodies', navNames === names( app ), navNames.slice( 0, 70 ) );
 		check( 'travel: Mars says Arrived and the feed holds one jumped line', sc.mars.lines.some( ( l ) => l.text === `Arrived at ${ dest }.` ) && sc.mars.lines.filter( ( l ) => l.text === `jumped to ${ dest }` ).length === 1, sc.mars.lines.slice( - 3 ).map( ( l ) => l.text ).join( ' | ' ) );
 		check( 'travel: the explore list shows the new bodies and the card links go to that account', ui.repos.map( ( r ) => r.name ).sort().join( ',' ) === names( app ) && ui.repos.every( ( r ) => r.url.startsWith( 'https://github.com/' ) ), ui.repos.slice( 0, 2 ).map( ( r ) => r.url ).join( ' ' ) );
