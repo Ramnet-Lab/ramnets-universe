@@ -56,10 +56,12 @@ const FRAME_FIELDS = {
 	// 1 when the frame renders with reversed depth (always, except shadow maps)
 	reversedDepth: [ 'f32', 1 ],
 	pad0: [ 'f32', 0 ],
+	// ramnet: floating origin
 	// the render origin (see setRenderOrigin): every world position on the GPU is relative to it, so the absolute
 	// world position of a point is origin + p. Zero unless an app opts in.
 	origin: [ 'vec3f', new Vector3() ],
 	pad1: [ 'f32', 0 ],
+	// ramnet: end floating origin
 	// free slots for experiments / debug views
 	debug: [ 'vec4f', new Vector4() ],
 };
@@ -112,6 +114,7 @@ export const G = {
 export const GRAVITY = 9.81;
 
 const _m = new Matrix4();
+// ramnet: floating origin
 const _origin = new Vector3();
 
 // Floating origin. The GPU has no f64: a world position of size r is stored in steps of about r / 8e6, and a
@@ -138,10 +141,12 @@ export function getRenderOrigin() {
 // relative to prevOrigin ( the render origin of the frame they come from; default: the current one ) and are
 // re-expressed relative to the current origin.
 export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 0, prevViewProj = null, prevCameraPos = null, prevOrigin = null, block = FrameUniforms } = {} ) {
+// ramnet: end floating origin
 
 	const F = block.fields;
 	camera.updateMatrixWorld();
 	if ( camera.matrixWorldInverse ) camera.matrixWorldInverse.copy( camera.matrixWorld ).invert();
+	// ramnet: floating origin
 	const O = _origin;
 	// the camera relative to the origin, in f64: its inverse is the view matrix of origin-relative positions
 	const invView = camera.matrixWorld.clone();
@@ -150,6 +155,7 @@ export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 
 	const view = invView.clone().invert();
 	const proj = camera.projectionMatrix;
 	F.view.value = view;
+	// ramnet: end floating origin
 	F.proj.value = proj.clone();
 	const vp = new Matrix4().multiplyMatrices( proj, view );
 	F.viewProjNoJitter.value = vp.clone();
@@ -158,14 +164,18 @@ export function setFrameCamera( camera, width, height, { jitterX = 0, jitterY = 
 	_m.makeTranslation( jx, jy, 0 );
 	const vpj = new Matrix4().multiplyMatrices( _m, vp );
 	F.viewProj.value = vpj;
+	// ramnet: floating origin
 	F.invView.value = invView;
+	// ramnet: end floating origin
 	F.invProj.value = proj.clone().invert();
 	F.invViewProj.value = vpj.clone().invert();
+	// ramnet: floating origin
 	// x relative to prevOrigin = x relative to the origin + ( origin - prevOrigin )
 	const dx = prevOrigin ? O.x - prevOrigin.x : 0, dy = prevOrigin ? O.y - prevOrigin.y : 0, dz = prevOrigin ? O.z - prevOrigin.z : 0;
 	F.prevViewProjNoJitter.value = prevViewProj ? prevViewProj.clone().multiply( _m.makeTranslation( dx, dy, dz ) ) : vp.clone();
 	F.cameraPos.value = new Vector3().setFromMatrixPosition( invView );
 	F.prevCameraPos.value = prevCameraPos ? prevCameraPos.clone().sub( new Vector3( dx, dy, dz ) ) : F.cameraPos.value.clone();
+	// ramnet: end floating origin
 	F.near.value = camera.near;
 	F.far.value = camera.far;
 	F.resolution.value = new Vector2( width, height );
