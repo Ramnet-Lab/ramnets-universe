@@ -490,6 +490,9 @@ export function checkConfig( st, config ) {
 		if ( c.some( ( v ) => Math.abs( lat( v ) ) > S.bay ) ) bad.push( `${ p.id }: outside the bay ( +-${ S.bay } m )` );
 		if ( c.some( ( v ) => v.y < top + 0.08 ) ) bad.push( `${ p.id }: lower edge ${ ( Math.min( ...c.map( ( v ) => v.y ) ) - top ).toFixed( 3 ) } m over the desk ( >= 0.08 )` );
 		if ( c.some( ( v ) => fwd( v ) > back - 0.05 ) ) bad.push( `${ p.id }: past the desk's back` );
+		// seen from the seat, the lower edge stays clear above the rail's lit lens line ( a degree ), so the line never cuts the pane
+		const lens = deskPoint( st, 0, deskDepth( s ) - RAIL.back - RAIL.depth + 0.02, topAt( s ) + 0.043 ), el = ( v ) => Math.atan2( v.y - pose.eye.y, Math.max( 1e-6, fwd( v ) ) ) / DEG;
+		if ( Math.abs( q.right.dot( pose.right ) ) > 0.7 && Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ) < el( lens ) + 1 ) bad.push( `${ p.id }: lower edge ( ${ Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ).toFixed( 1 ) } deg ) not clear of the projector's lens line ( ${ el( lens ).toFixed( 1 ) } deg )` );
 		const az = c.map( ( v ) => Math.atan2( lat( v ), fwd( v ) ) / DEG );
 		spans.push( [ p.id, Math.min( ...az ), Math.max( ...az ) ] );
 

@@ -219,7 +219,7 @@ async function run() {
 	{
 
 		const s = c.screens[ commsPane ], hitFn = s.hit.bind( s ), got = [];
-		s.hit = ( u, v, o ) => { got.push( [ u, v ] ); return hitFn( u, v, o ); };
+		s.hit = ( u, v ) => { got.push( [ u, v ] ); return null; }; // the framework's part: the click reaches the pane at its uv; an empty answer zooms
 		const v = c.quads[ commsPane ].center.clone().sub( c.eye ).applyQuaternion( c.headQuat.clone().invert() ), f = W.innerHeight / 2 / c.th;
 		const x = W.innerWidth / 2 + v.x / - v.z * f, y = W.innerHeight / 2 - v.y / - v.z * f, w = W.innerWidth, h = W.innerHeight;
 		c.pointerMove( x, y, w, h );
