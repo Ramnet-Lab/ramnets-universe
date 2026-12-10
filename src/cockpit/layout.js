@@ -131,8 +131,8 @@ export function screenQuads() {
 // amber lamp clusters on the helm's facets, in a screen's own frame: x, y metres from its centre along its right and up axes
 // ( the first lamp's centre ), cols x rows at pitch metres
 export const LAMPS = [
-	{ on: 'worlds', x: 0.215, y: 0.045, cols: 3, rows: 4, pitch: 0.022, seed: 1 },
-	{ on: 'worlds', x: - 0.259, y: 0.045, cols: 3, rows: 4, pitch: 0.022, seed: 2 },
+	{ on: 'nav', x: 0.255, y: 0.033, cols: 1, rows: 4, pitch: 0.022, seed: 1 },
+	{ on: 'nav', x: - 0.255, y: 0.033, cols: 1, rows: 4, pitch: 0.022, seed: 2 },
 	{ on: 'worlds', x: - 0.12, y: - 0.112, cols: 9, rows: 1, pitch: 0.03, seed: 3 },
 	{ on: 'flight', x: - 0.12, y: - 0.147, cols: 9, rows: 1, pitch: 0.03, seed: 4 },
 	{ on: 'galaxy', x: - 0.12, y: - 0.147, cols: 9, rows: 1, pitch: 0.03, seed: 5 },
