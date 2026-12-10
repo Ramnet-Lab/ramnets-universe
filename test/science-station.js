@@ -189,6 +189,19 @@ async function run() {
 
 	}
 
+	// the dish model points along the deck's beam ( deck.telescope: ship frame, az + to starboard, el up )
+	{
+
+		const had = Object.getOwnPropertyDescriptor( c.science, 'telescope' );
+		Object.defineProperty( c.science, 'telescope', { configurable: true, get: () => ( { az: 0.6, el: 0.4 } ) } );
+		await wait( 3000 );
+		const b = new c.dish.up.constructor( 0, 1, 0 ).applyQuaternion( c.dish.quaternion );
+		const want = [ Math.cos( 0.4 ) * Math.sin( 0.6 ), Math.sin( 0.4 ), - Math.cos( 0.4 ) * Math.cos( 0.6 ) ];
+		if ( had ) Object.defineProperty( c.science, 'telescope', had ); else delete c.science.telescope;
+		check( 'app: the dish model points along the deck\'s telescope beam', Math.hypot( b.x - want[ 0 ], b.y - want[ 1 ], b.z - want[ 2 ] ) < 0.03, f3( b ) );
+
+	}
+
 	// F stands up behind the chair, on open floor
 	app.setWalking( true );
 	check( 'app: F stands up behind the station\'s chair on open floor, the note goes', c.walking && c._floorAt( c.feet.x, c.feet.z ) && c.feet.distanceTo( stand ) < 0.1 && ui.dataset.sci === 'off', `${ f3( c.feet ) } note ${ ui.dataset.sci }` );
