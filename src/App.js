@@ -117,7 +117,8 @@ const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forec
 const NAV_SIT_S = 0.8; // s: the glide back to the seat when the holo card's autopilot button seats a walking pilot
 const HOLO_KEY = 'ru.holo'; // the holographic HUD ( key O ), on unless switched off
 const readHolo = () => { try { return localStorage.getItem( HOLO_KEY ) !== '0'; } catch { return true; } };
-const CENTRE_RATE = 4.5; // 1/s: how fast a pick turns the view onto the planet
+const CENTRE_RATE = 1.6; // 1/s: how fast a pick eases the view onto the planet
+const CENTRE_MAX = 14 * Math.PI / 180; // rad/s: the most a pick turns the craft or view, so a big turn is a slow, deliberate swing
 const CENTRE_CANCEL_PX = 3; // look input past this ( px of drag ) hands the view back to the visitor
 const _qa = new Quaternion(), _qb = new Quaternion();
 const readLabels = () => { try { return localStorage.getItem( LABELS_KEY ) === '1'; } catch { return false; } };
@@ -1192,7 +1193,7 @@ export class App {
 		const C = this._centre;
 		const b = C && this.world.bodies[ C.index ];
 		if ( ! b || this._travel || this._prologue ) { this._centre = null; return; }
-		const k = 1 - Math.exp( - Math.min( dt, 0.1 ) * CENTRE_RATE );
+		let k = 1 - Math.exp( - Math.min( dt, 0.1 ) * CENTRE_RATE );
 		// the chase view: the craft's nose onto the planet ( the camera behind it would put the craft over it ); else the view's axis
 		const chase = shipMode && this.mode === 'chase';
 		const eye = chase ? this.ship.position : this.camera.position;
@@ -1212,6 +1213,9 @@ export class App {
 		}
 		const fwd = _tmp2.set( 0, 0, - 1 ).applyQuaternion( chase ? this.ship.quaternion : this.camera.quaternion );
 		C.aligned = fwd.dot( d ) > Math.cos( 1.5 * Math.PI / 180 );
+		// cap the turn rate: the eased share of the remaining angle, never more than CENTRE_MAX this frame
+		const left = Math.acos( MathUtils.clamp( fwd.dot( d ), - 1, 1 ) );
+		if ( left * k > CENTRE_MAX * Math.min( dt, 0.1 ) ) k = CENTRE_MAX * Math.min( dt, 0.1 ) / left;
 		if ( ! shipMode ) {
 
 			const yaw = Math.atan2( - d.x, - d.z ), pitch = Math.asin( MathUtils.clamp( d.y, - 1, 1 ) );
