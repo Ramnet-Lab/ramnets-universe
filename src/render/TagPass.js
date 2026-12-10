@@ -152,35 +152,47 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 `,
 		} );
 
+		// one workgroup per body, its 256 threads share the ( 2 R + 1 )^2 window: a lone thread per body walking all 6561 pixels
+		// kept the GPU idle for ~1.8 ms. The winner is the same as the scan's: the nearest pixel, the first in row order on a tie
+		// ( the key packs the squared distance above the row-order index, and atomicMin takes the smallest ).
 		this.snapKernel = new ComputeKernel( {
-			label: 'tag snap', bindings, workgroupSize: [ 64, 1, 1 ],
+			label: 'tag snap', bindings, workgroupSize: [ 256, 1, 1 ],
 			code: head + /* wgsl */`
+const SNAP_W: u32 = ${ 2 * SNAP_RANGE + 1 }u;
+var<workgroup> snapBest: atomic<u32>;
 @compute @workgroup_size( WG_X, WG_Y, WG_Z )
-fn main( @builtin( global_invocation_id ) gid: vec3u ) {
-	let i = gid.x;
+fn main( @builtin( workgroup_id ) wg: vec3u, @builtin( local_invocation_index ) li: u32 ) {
+	let i = wg.x;
 	let n = u32( tagParams[ MAXB ].x );
 	if ( i >= n ) { return; }
 	let t = tagParams[ i ].zw; // target, internal pixels; negative: none
 	if ( t.x < 0.0 ) { return; }
+	if ( li == 0u ) { atomicStore( &snapBest, 0xffffffffu ); }
+	workgroupBarrier();
 	let dims = vec2i( textureDimensions( tagHit ) );
 	let c = vec2i( floor( t ) );
 	var best = 0xffffffffu;
-	var bp = vec2i( 0 );
-	for ( var dy = -${ SNAP_RANGE }; dy <= ${ SNAP_RANGE }; dy ++ ) {
-		for ( var dx = -${ SNAP_RANGE }; dx <= ${ SNAP_RANGE }; dx ++ ) {
-			let d2 = u32( dx * dx + dy * dy );
-			if ( d2 > ${ SNAP_RANGE * SNAP_RANGE }u || d2 >= best ) { continue; }
-			let p = c + vec2i( dx, dy );
-			if ( p.x < 0 || p.y < 0 || p.x >= dims.x || p.y >= dims.y ) { continue; }
-			if ( visibleId( p ) == i ) { best = d2; bp = p; }
-		}
+	for ( var k = li; k < SNAP_W * SNAP_W; k += WG_X ) {
+		let dx = i32( k % SNAP_W ) - ${ SNAP_RANGE };
+		let dy = i32( k / SNAP_W ) - ${ SNAP_RANGE };
+		let d2 = u32( dx * dx + dy * dy );
+		if ( d2 > ${ SNAP_RANGE * SNAP_RANGE }u ) { continue; }
+		let key = d2 * SNAP_W * SNAP_W + k;
+		if ( key >= best ) { continue; }
+		let p = c + vec2i( dx, dy );
+		if ( p.x < 0 || p.y < 0 || p.x >= dims.x || p.y >= dims.y ) { continue; }
+		if ( visibleId( p ) == i ) { best = key; }
 	}
-	if ( best != 0xffffffffu ) {
+	if ( best != 0xffffffffu ) { atomicMin( &snapBest, best ); }
+	workgroupBarrier();
+	let w = atomicLoad( &snapBest );
+	if ( li == 0u && w != 0xffffffffu ) {
+		let k = w % ( SNAP_W * SNAP_W );
 		let s = SNAP0 + i * 4u;
-		atomicStore( &tagOut[ s ], u32( bp.x ) );
-		atomicStore( &tagOut[ s + 1u ], u32( bp.y ) );
+		atomicStore( &tagOut[ s ], u32( c.x + i32( k % SNAP_W ) - ${ SNAP_RANGE } ) );
+		atomicStore( &tagOut[ s + 1u ], u32( c.y + i32( k / SNAP_W ) - ${ SNAP_RANGE } ) );
 		atomicStore( &tagOut[ s + 2u ], 1u );
-		atomicStore( &tagOut[ s + 3u ], best );
+		atomicStore( &tagOut[ s + 3u ], w / ( SNAP_W * SNAP_W ) );
 	}
 }
 `,
@@ -238,7 +250,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		this.params.write( p );
 		this.initKernel.dispatch( 1 );
 		this.statsKernel.dispatch( this.statsKernel.groups( this.source.width, this.source.height ) );
-		this.snapKernel.dispatch( 1 );
+		this.snapKernel.dispatch( this._n );
 		if ( this.readback.request( this.buffer ) ) this._pending.set( GPU.frame, [ this.source.width, this.source.height ] );
 
 	}
