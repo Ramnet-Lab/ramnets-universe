@@ -161,7 +161,9 @@ async function run() {
 	await until( () => c.crew.deck && c.crew.holo.length, 20000 );
 	const surf = ( k ) => { const st = c.crew.deck.stations[ k ]; return st.config.panes.map( ( p ) => 'crew_' + k + '_' + p.id ).concat( st.config.pad && st.screens.pad ? [ 'crew_' + k + '_pad' ] : [] ); };
 	const all = S.list.flatMap( ( st ) => surf( st.key ) );
-	check( 'app: standing up mounts every station\'s panes and pad as holograms, drawn by the hologram overlay', all.length >= 5 && all.every( ( k ) => c.meshes[ k ] && c.tex[ k ] && c.meshes[ k ].material.blending === 'additive' ) && app.post.holo.meshes.length === holo0 + all.length, `${ all.length } surfaces, overlay ${ holo0 } -> ${ app.post.holo.meshes.length }` );
+	const panes = all.filter( ( k ) => ! k.endsWith( '_pad' ) );
+	check( 'app: standing up mounts every station\'s panes and pad as holograms, drawn by the hologram overlay, each pane with its beam', all.length >= 5 && all.every( ( k ) => c.meshes[ k ] && c.tex[ k ] && c.meshes[ k ].material.blending === 'additive' ) && app.post.holo.meshes.length === holo0 + all.length + panes.length, `${ all.length } surfaces, overlay ${ holo0 } -> ${ app.post.holo.meshes.length }` );
+	check( 'app: each pane has a scrim behind it in the cabin ( the holo kit\'s ), so the bulkhead does not read through', panes.every( ( k ) => app.ship.parts[ k + '_scrim' ] && app.ship.parts[ k + '_beam' ] ), panes.filter( ( k ) => ! app.ship.parts[ k + '_scrim' ] ).join( ',' ) || 'all' );
 	await until( () => all.every( ( k ) => c.last[ k ] >= 0 ), 5000 );
 	check( 'app: each pane paints a first picture, near or not', all.every( ( k ) => c.last[ k ] >= 0 ), all.map( ( k ) => c.last[ k ] ).join( ',' ) );
 	const commsPane = surf( 'comms' )[ 0 ];

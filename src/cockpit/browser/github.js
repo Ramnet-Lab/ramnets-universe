@@ -146,7 +146,9 @@ export class GitHubClient {
 			try {
 
 				this.calls ++;
-				res = await this.fetch( url, api ? { headers: { Accept: 'application/vnd.github+json' } } : {} );
+				// a request that hangs ( no network ) fails after 15 s, so a page never sits loading for good
+				const ac = typeof AbortController !== 'undefined' ? new AbortController() : null, to = ac && setTimeout( () => ac.abort(), 15000 );
+				try { res = await this.fetch( url, { ...( api ? { headers: { Accept: 'application/vnd.github+json' } } : {} ), ...( ac ? { signal: ac.signal } : {} ) } ); } finally { if ( to ) clearTimeout( to ); }
 
 			} catch {
 
