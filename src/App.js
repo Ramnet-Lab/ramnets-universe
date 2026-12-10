@@ -846,7 +846,9 @@ export class App {
 		const ht = this.holoTable, c = this.cockpit;
 		if ( ! ht ) return;
 		if ( c.walking && this.input.locked ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
-		if ( c.walking && ht.distance( c ) < 2 ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		const near = c.walking && ht.distance( c ) < 2;
+		if ( near ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		ht.keyGrab = near && this.input.down( 'KeyZ' ); // Z held: the pointer's movement moves the hologram
 		const en = this._holoEngage;
 		if ( en ) {
 
@@ -862,6 +864,17 @@ export class App {
 		}
 
 		ht.update( this, dt, c );
+
+	}
+
+	// walking under pointer lock: while a grab holds the hologram ( the mouse held on it, GRAB held, or G ), the mouse's movement
+	// moves the hologram instead of turning the head. Returns the look that is left for the head
+	_holoTableLook( l ) {
+
+		const ht = this.holoTable, c = this.cockpit, inp = this.input;
+		if ( ! ht || ! c || ! inp.locked ) return l;
+		const mods = { shift: inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), alt: inp.down( 'AltLeft' ) || inp.down( 'AltRight' ) };
+		return ht.lookGrab( c, l.x, l.y, mods, window.innerHeight ) ? { x: 0, y: 0 } : l;
 
 	}
 
@@ -907,10 +920,10 @@ export class App {
 		canvas.addEventListener( 'pointerdown', ( e ) => {
 
 			const c = on( e );
-			if ( ! c || e.button !== 0 || c.zoomName ) return;
-			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) return; // the cockpit's handler takes the mouse back first
+			if ( ! c || ( e.button !== 0 && e.button !== 2 ) || c.zoomName ) return;
+			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' && e.button === 0 ) return; // the cockpit's handler takes the mouse back first
 			const [ x, y ] = this._pointerAt( c, e );
-			if ( ! this.holoTable.pointerDown( c, x, y, W(), H(), ! this.input.locked ) ) return;
+			if ( ! this.holoTable.pointerDown( c, x, y, W(), H(), ! this.input.locked, e.button ) ) return;
 			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
 			stop( e );
 
@@ -921,11 +934,11 @@ export class App {
 			if ( ! c || c.down || c.zoomName ) return;
 			const [ x, y ] = this._pointerAt( c, e );
 			const ht = this.holoTable;
-			if ( ! ht.pointerMove( c, x, y, W(), H() ) ) return;
+			if ( ! ht.pointerMove( c, x, y, W(), H(), { shift: e.shiftKey, alt: e.altKey } ) ) return;
 			c.pointerLeave();
 			this._hoverXY = null; this._ckScreen = true;
-			const hit = ht.down ? null : ht.pick( c, x, y, W(), H() );
-			canvas.style.cursor = ht.down ? ( ht.down.free && ht.down.moved >= 3 && ht.down.hit.kind === 'table' ? 'grabbing' : 'default' ) : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
+			const hit = ht.down || ht.keyGrab ? null : ht.pick( c, x, y, W(), H() );
+			canvas.style.cursor = ht.holding() ? 'grabbing' : ht.down ? 'default' : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
 			stop( e );
 
 		} );
@@ -2146,7 +2159,7 @@ export class App {
 				if ( this.input.hit( 'KeyF' ) ) this.setWalking( ! this.cockpit.walking );
 				if ( this.cockpit.walking ) {
 
-					const inp = this.input, l = inp.consumeLook();
+					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
 					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
 						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
 

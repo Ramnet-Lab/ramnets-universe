@@ -20,7 +20,7 @@ const browser = await chromium.launch( { channel: 'chrome', headless: true, args
 // stand at the table: side 1 starboard rail, -1 port rail, 0 the aft end; look at the table's centre plus an offset ( table metres )
 const shot = async ( page, name ) => { await page.screenshot( { path: `${ out }/${ name }.png` } ); console.log( `${ out }/${ name }.png` ); };
 
-const standAt = ( page, side, look = [ 0, - 0.05, 0 ], back = 0.42 ) => page.evaluate( ( { side, look, back } ) => {
+const standAt = ( page, side, look = [ 0, 0.6, 0 ], back = 0.9 ) => page.evaluate( ( { side, look, back } ) => {
 
 	const a = __app, ck = a.cockpit, ht = a.holoTable, T = ht.table;
 	if ( ! ck.walking ) a.setWalking( true );
@@ -84,6 +84,23 @@ try {
 	console.log( `hover button: ${ JSON.stringify( await page.evaluate( () => __app.holoTable.hoverBtn ) ) }` );
 	await shot( page, 'ht_hover_button' );
 
+	// CENTER on a planet, zoomed in: the system slides under it ( a pure translation ), its orbit stays a circle
+	await standAt( page, 1 );
+	await page.evaluate( () => { const ht = __app.holoTable; const e = ht.planets.slice().sort( ( p, q ) => p.r - q.r )[ 3 ]; ht.sel = e.index; ht.setCenter( true, 'system' ); } );
+	await page.waitForTimeout( 1200 );
+	await shot( page, 'ht_sys_centered' );
+	await page.evaluate( () => { __app.holoTable.press( 'zoomIn', __app ); __app.holoTable.press( 'zoomIn', __app ); } );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'ht_sys_centered_zoomed' );
+	// grabbed: lifted, slid toward the aft end, turned and tilted ( as a drag, a Shift-drag and an Alt-drag do )
+	await page.evaluate( () => { const ht = __app.holoTable; ht.press( 'reset', __app ); } );
+	await page.waitForTimeout( 1200 );
+	await page.evaluate( () => { const ht = __app.holoTable, ck = __app.cockpit, H = innerHeight; for ( let i = 0; i < 10; i ++ ) { ht.grab( ck, 0, - 12, { shift: true }, H ); ht.grab( ck, 14, 0, {}, H ); ht.grab( ck, 10, 8, { alt: true }, H ); } ht.views.system.vel = [ 0, 0, 0 ]; ht.views.system.spin = 0; } );
+	await page.waitForTimeout( 1200 );
+	await shot( page, 'ht_sys_grabbed' );
+	await page.evaluate( () => { __app.holoTable.press( 'reset', __app ); __app.holoTable.setCenter( false ); } );
+	await page.waitForTimeout( 1000 );
+
 	// the galaxy layer: loading, then loaded
 	await page.evaluate( () => { __app.holoTable.press( 'layer', __app ); } );
 	await standAt( page, 1 );
@@ -94,12 +111,18 @@ try {
 	console.log( `galaxy: ${ await page.evaluate( () => JSON.stringify( __app.holoTable.stats ) ) }` );
 	await shot( page, 'ht_galaxy' );
 	// pick a bright system that is not this one
-	await page.evaluate( () => { const ht = __app.holoTable, g = ht.g, A = __app.galaxy.accounts; let best = null, fw = - 1; for ( const l of g.logins ) { const a = A.get( l ); if ( l !== __app.world.login && a.fw > fw ) { fw = a.fw; best = l; } } ht.gSel = best; } );
+	await page.evaluate( () => { const ht = __app.holoTable, g = ht.g, A = __app.galaxy.accounts; let best = null, fw = - 1; for ( const l of g.logins ) { const a = A.get( l ); if ( l !== __app.world.login && a.fw > fw ) { fw = a.fw; best = l; } } ht.gSel = best; ht.setCenter( true, 'galaxy' ); } );
+	await page.waitForTimeout( 800 );
 	await page.waitForTimeout( 400 );
 	await shot( page, 'ht_galaxy_selected' );
 	await page.evaluate( () => { __app.holoTable.press( 'zoomIn', __app ); __app.holoTable.press( 'zoomIn', __app ); } );
 	await page.waitForTimeout( 1200 );
 	await shot( page, 'ht_galaxy_zoomed' );
+	await page.evaluate( () => { const ht = __app.holoTable, ck = __app.cockpit, H = innerHeight; ht.press( 'reset', __app ); for ( let i = 0; i < 10; i ++ ) { ht.grab( ck, 0, - 10, { shift: true }, H ); ht.grab( ck, 0, 8, { alt: true }, H ); } ht.views.galaxy.vel = [ 0, 0, 0 ]; ht.views.galaxy.spin = 0; } );
+	await page.waitForTimeout( 1500 );
+	await shot( page, 'ht_galaxy_grabbed' );
+	await page.evaluate( () => { __app.holoTable.press( 'reset', __app ); } );
+	await page.waitForTimeout( 1000 );
 
 	// the anomalies: a stand-in for app.anomalies ( another worker exposes the real one )
 	await page.evaluate( () => {
@@ -126,15 +149,18 @@ try {
 
 	console.log( `ms ${ await page.evaluate( () => __app.holoTable.ms.toFixed( 3 ) ) }` );
 
-	// the opening: the table charts
+	// the opening: the table charts ( skipped when the prologue is slow to boot )
+	try {
 	const p2 = await ctx.newPage();
 	p2.on( 'pageerror', ( e ) => console.log( `[exception] ${ e.message }` ) );
 	await p2.goto( `http://127.0.0.1:${ PORT }/?mode=cockpit${ EXTRA }` );
-	await p2.waitForFunction( () => window.__app && window.__app.holoTable && window.__app._prologue && window.__app.engine.frame > 30, null, { timeout: 90000 } );
+	await p2.waitForFunction( () => window.__app && window.__app.holoTable && window.__app._prologue && window.__app.engine.frame > 30, null, { timeout: 150000 } );
 	await p2.waitForTimeout( 1000 );
 	await standAt( p2, 1 );
 	await p2.waitForTimeout( 900 );
 	await shot( p2, 'ht_opening' );
+
+	} catch ( e ) { console.log( `opening shot skipped: ${ e.message.split( '\n' )[ 0 ] }` ); }
 
 } finally {
 

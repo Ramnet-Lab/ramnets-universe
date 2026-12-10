@@ -6,7 +6,14 @@
 //             FIT, CENTER, turn, reset, target, plot, warp, cancel, the layer toggle, BACK; a button that does not apply is dimmed
 //             and a click on it does nothing
 //   hover     the dot on a planet hovers it and floats its name; a click picks it on the table and centres the view on it
-//   center    the picked planet stays at the table's centre across zoom steps and while it orbits; a drag lets go
+//   center    the picked planet stays at the view's centre across zoom steps and while it orbits; centring is a pure
+//             translation, so another planet's orbit keeps its shape ( aspect and eccentricity within 1% ); CENTER off leaves the
+//             view where it was, RESET brings it back to the star
+//   volume    the content rises through the volume over the table, which tops out 0.3 m under the cabin's ceiling, and spans
+//             most of its height in both layers
+//   grab      a drag pans, Shift or the right button lifts, Alt turns and tilts, the wheel zooms about the pointer; a let-go drag
+//             glides; the view centre can't leave the volume; GRAB lights while held; Z held under the locked pointer moves
+//             the hologram instead of the head; the galaxy's view the same
 //   galaxy    the GALAXY layer loads the whole graph and shows every system; a click picks one; JUMP travels there ( the galaxy
 //             chart's travel ) and the table drills back into the system it arrives at
 //   anomalies the button is dimmed while app.anomalies is missing; with it, the list's JUMP calls app.anomalies.jump
@@ -16,7 +23,7 @@
 //   perf      the hologram's CPU cost per frame
 import { Matrix4 } from '/src/engine/index.js';
 import { HOLO_TABLE } from '/src/cockpit/layout.js';
-import { HOLO_HW, HOLO_HL } from '/src/cockpit/HoloTableMaterial.js';
+import { HOLO_HW, HOLO_HL, HOLO_Y0, HOLO_Y1 } from '/src/cockpit/HoloTableMaterial.js';
 
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -34,10 +41,47 @@ function boot( src ) {
 
 }
 
-function pointer( app, type, x, y, buttons = 0, pointerType = 'touch' ) {
+function pointer( app, type, x, y, buttons = 0, pointerType = 'touch', { button = 0, shiftKey = false, altKey = false } = {} ) {
 
 	const W = app.engine.canvas.ownerDocument.defaultView;
-	app.engine.canvas.dispatchEvent( new W.PointerEvent( type, { clientX: x, clientY: y, button: 0, buttons, pointerType, pointerId: 1, isPrimary: true, bubbles: true } ) );
+	app.engine.canvas.dispatchEvent( new W.PointerEvent( type, { clientX: x, clientY: y, button, buttons, pointerType, pointerId: 1, isPrimary: true, bubbles: true, shiftKey, altKey } ) );
+
+}
+
+// a shape's spread: the eigenvalues of its points' covariance, largest first ( Jacobi )
+function spread( pts ) {
+
+	const n = pts.length, m = [ 0, 0, 0 ];
+	for ( const p of pts ) for ( let i = 0; i < 3; i ++ ) m[ i ] += p[ i ] / n;
+	const A = [ [ 0, 0, 0 ], [ 0, 0, 0 ], [ 0, 0, 0 ] ];
+	for ( const p of pts ) for ( let i = 0; i < 3; i ++ ) for ( let j = 0; j < 3; j ++ ) A[ i ][ j ] += ( p[ i ] - m[ i ] ) * ( p[ j ] - m[ j ] ) / n;
+	for ( let it = 0; it < 50; it ++ ) for ( const [ p, q ] of [ [ 0, 1 ], [ 0, 2 ], [ 1, 2 ] ] ) {
+
+		if ( Math.abs( A[ p ][ q ] ) < 1e-15 ) continue;
+		const th = 0.5 * Math.atan2( 2 * A[ p ][ q ], A[ q ][ q ] - A[ p ][ p ] ), c = Math.cos( th ), s = Math.sin( th );
+		for ( let k = 0; k < 3; k ++ ) { const a = A[ k ][ p ], b = A[ k ][ q ]; A[ k ][ p ] = c * a - s * b; A[ k ][ q ] = s * a + c * b; }
+		for ( let k = 0; k < 3; k ++ ) { const a = A[ p ][ k ], b = A[ q ][ k ]; A[ p ][ k ] = c * a - s * b; A[ q ][ k ] = s * a + c * b; }
+
+	}
+
+	return [ A[ 0 ][ 0 ], A[ 1 ][ 1 ], A[ 2 ][ 2 ] ].sort( ( a, b ) => b - a );
+
+}
+
+// an orbit's shape on the table: its aspect ( minor / major ) and eccentricity, from its ring as the table draws it
+function orbitShape( ht, e ) {
+
+	const pts = [];
+	for ( let i = 0; i < 96; i ++ ) {
+
+		const th = i / 96 * Math.PI * 2, zp = - e.r * Math.sin( th );
+		const h = ht.mapPoint( [ e.r * Math.cos( th ), - Math.sin( e.tilt ) * zp, Math.cos( e.tilt ) * zp ] );
+		pts.push( [ h.x, h.y, h.z ] );
+
+	}
+
+	const [ a, b ] = spread( pts ), aspect = Math.sqrt( b / a );
+	return { aspect, ecc: Math.sqrt( Math.max( 0, 1 - aspect * aspect ) ), size: Math.sqrt( a ) };
 
 }
 
@@ -102,19 +146,34 @@ async function main() {
 	ht.idle = - 1e9;
 	await stand( 1 );
 	const res = {};
-	const k0 = ht.kT;
-	res.zoomIn = await button( 'zoomIn' ); const kIn = ht.kT;
-	res.zoomOut = await button( 'zoomOut' ); const kOut = ht.kT;
-	ht.kT = 1e-4;
-	res.fit = await button( 'fit' ); const kFit = ht.kT;
-	const yw = ht.yawT;
-	res.rotL = await button( 'rotL' ); const yL = ht.yawT;
-	res.rotR = await button( 'rotR' ); res.rotR2 = await button( 'rotR' ); const yR = ht.yawT;
-	res.reset = await button( 'reset' ); const yReset = ht.yawT;
+	const VS = ht.views.system;
+	const z0 = VS.zT;
+	res.zoomIn = await button( 'zoomIn' ); const zIn = VS.zT;
+	res.zoomOut = await button( 'zoomOut' ); const zOut = VS.zT;
+	VS.zT = 6; ht.kT = 1e-4;
+	res.fit = await button( 'fit' ); const zFit = VS.zT, kFit = ht.kT;
+	const yw = VS.yawT;
+	res.rotL = await button( 'rotL' ); const yL = VS.yawT;
+	res.rotR = await button( 'rotR' ); res.rotR2 = await button( 'rotR' ); const yR = VS.yawT;
+	res.reset = await button( 'reset' ); const yReset = VS.yawT;
 	const ok = ( r ) => r.hit && r.fired;
-	check( 'buttons: ZOOM + / - zoom the map one step each', ok( res.zoomIn ) && ok( res.zoomOut ) && kIn > k0 * 1.5 && kOut < kIn / 1.5, `${ JSON.stringify( [ res.zoomIn, res.zoomOut ] ) } k ${ k0.toExponential( 2 ) } -> ${ kIn.toExponential( 2 ) } -> ${ kOut.toExponential( 2 ) }` );
-	check( 'buttons: FIT frames the system again', ok( res.fit ) && kFit > 2e-4, `${ JSON.stringify( res.fit ) } k ${ kFit.toExponential( 2 ) }` );
-	check( 'buttons: ROT L / R turn the map, RESET squares it', ok( res.rotL ) && ok( res.rotR ) && ok( res.reset ) && yL < yw - 0.4 && yR > yL + 0.8 && Math.abs( yReset / ( Math.PI * 2 ) - Math.round( yReset / ( Math.PI * 2 ) ) ) < 1e-9, `yaw ${ yw.toFixed( 2 ) } L ${ yL.toFixed( 2 ) } R ${ yR.toFixed( 2 ) } reset ${ yReset.toFixed( 2 ) }` );
+	check( 'buttons: ZOOM + / - zoom the view one step each', ok( res.zoomIn ) && ok( res.zoomOut ) && zIn > z0 * 1.5 && zOut < zIn / 1.5, `${ JSON.stringify( [ res.zoomIn, res.zoomOut ] ) } zoom ${ z0.toFixed( 2 ) } -> ${ zIn.toFixed( 2 ) } -> ${ zOut.toFixed( 2 ) }` );
+	check( 'buttons: FIT frames the system again', ok( res.fit ) && kFit > 2e-4 && Math.abs( zFit - 1 ) < 1e-9, `${ JSON.stringify( res.fit ) } k ${ kFit.toExponential( 2 ) } zoom ${ zFit }` );
+	check( 'buttons: ROT L / R turn the view, RESET squares it', ok( res.rotL ) && ok( res.rotR ) && ok( res.reset ) && yL < yw - 0.4 && yR > yL + 0.8 && Math.abs( yReset / ( Math.PI * 2 ) - Math.round( yReset / ( Math.PI * 2 ) ) ) < 1e-9, `yaw ${ yw.toFixed( 2 ) } L ${ yL.toFixed( 2 ) } R ${ yR.toFixed( 2 ) } reset ${ yReset.toFixed( 2 ) }` );
+	// GRAB: a hold, lit while held
+	{
+
+		const p = ht.buttonShip( 'grab', 1 );
+		await aimAt( p );
+		const hit = ht.pick( ck, ...centre(), w(), h() );
+		pointer( app, 'pointerdown', ...centre(), 1 );
+		await frames( W, 3 );
+		const lit = ht.btn.get( 'grab' ).lit && ht.holding();
+		pointer( app, 'pointerup', ...centre(), 0 );
+		await frames( W, 3 );
+		check( 'buttons: GRAB lights while held and lets go on release', hit && hit.id === 'grab' && lit && ! ht.btn.get( 'grab' ).lit && ht.fired.at( - 1 ) === 'grab', `hit ${ hit && hit.id }, lit while held ${ lit }, after ${ ht.btn.get( 'grab' ).lit }` );
+
+	}
 
 	// nothing picked: the planet actions are dimmed and a click on one does nothing
 	app.selectByName( null ); ht.sel = - 1;
@@ -122,24 +181,87 @@ async function main() {
 	const dimT = ht.btn.get( 'target' ), dimRes = await button( 'target' );
 	check( 'buttons: with no planet picked TARGET is dimmed and a click on it does nothing', dimT && ! dimT.on && dimRes.hit && ! dimRes.fired, `on ${ dimT && dimT.on }, ${ JSON.stringify( dimRes ) }` );
 
-	// ---- hover and pick a planet: the one in the middle orbit, framed
-	ht.press( 'fit', app );
-	ht.k = ht.kT;
+	// ---- the volume: the content rises through the space over the table
+	ht.press( 'reset', app );
+	ht.k = ht.kT; VS.z = VS.zT;
 	await stand( 1 );
-	await frames( W, 4 );
-	const byR = ht.planets.slice().sort( ( p, q ) => p.r - q.r );
-	const pe = byR[ Math.floor( byR.length / 2 ) ];
+	await frames( W, 60 );
+	const vSpan = () => { let lo = Infinity, hi = - Infinity; for ( const e of ht.planets ) { for ( let i = 0; i < 48; i ++ ) { const th = i / 48 * Math.PI * 2, zp = - e.r * Math.sin( th ); const q = ht.mapPoint( [ e.r * Math.cos( th ), - Math.sin( e.tilt ) * zp, Math.cos( e.tilt ) * zp ] ); if ( ! ht.inside( q ) ) continue; lo = Math.min( lo, q.y ); hi = Math.max( hi, q.y ); } } return ( hi - lo ) / ( HOLO_Y1 - HOLO_Y0 ); };
+	const sysSpan = vSpan();
+	check( 'volume: it rises to 0.3 m under the cabin\'s ceiling over the table', Math.abs( T.ceil - 0.3 - T.volTop ) < 0.02 && T.volTop > 1.6, `volume ${ T.volBot } .. ${ T.volTop } m over the surface, ceiling ${ T.ceil } m` );
+	check( 'volume: the system\'s orbits span most of the volume\'s height', sysSpan > 0.6, `${ ( sysSpan * 100 ).toFixed( 0 ) }% of ${ ( HOLO_Y1 - HOLO_Y0 ).toFixed( 2 ) } m` );
+
+	// ---- hover at any orbital phase: at five phases of every orbit, the dot on each body inside the volume hovers it ( or,
+	// where two overlap from the eye, one of them ), whatever its place: near the edge, behind a label, over the rails
+	{
+
+		const eye = () => ( () => { const ey = ck.feet.clone(); ey.y += ck._walk.eye; return ey; } )(), ship = ( e ) => ht.toShip( ht.mapPoint( e.p ) );
+		const phases = ht.planets.map( ( e ) => app.world.bodies[ e.index ].params.orbitPhase );
+		let tried = 0, wrong = [], skipped = 0;
+		for ( let f = 0; f < 5; f ++ ) {
+
+			ht.planets.forEach( ( e, i ) => { app.world.bodies[ e.index ].params.orbitPhase = phases[ i ] + f * Math.PI * 2 / 5; } );
+			await frames( W, 2 );
+			for ( const e of ht.planets.slice() ) {
+
+				if ( ! ht.inside( ht.mapPoint( e.p ) ) ) continue;
+				const o = eye(), d = ship( e ).sub( o ).normalize();
+				// a body behind a rail button from here is the button's, not the planet's
+				const hit = ht.pick( ck, ...( await ( async () => { await aimAt( ship( e ) ); return centre(); } )() ), w(), h() );
+				if ( hit && hit.kind === 'button' ) { skipped ++; continue; }
+				// the bodies as close to the ray as this one ( an overlap from the eye ): any of them may hover
+				const near = ht.planets.filter( ( q ) => ht.inside( ht.mapPoint( q.p ) ) && ship( q ).sub( o ).normalize().angleTo( d ) < 0.012 ).map( ( q ) => q.index );
+				pointer( app, 'pointermove', ...centre(), 0, 'mouse' );
+				await frames( W, 1 );
+				tried ++;
+				if ( ! near.includes( ht.hover ) ) wrong.push( `${ e.name }@${ f }: hover ${ ht.hover }` );
+
+			}
+
+		}
+
+		ht.planets.forEach( ( e, i ) => { app.world.bodies[ e.index ].params.orbitPhase = phases[ i ]; } );
+		await frames( W, 2 );
+		check( 'hover: at five phases of every orbit, the dot on any body in the volume hovers it', tried > ht.planets.length && wrong.length === 0, `${ tried } tried, ${ skipped } behind buttons, wrong: ${ wrong.slice( 0, 6 ).join( ', ' ) || 'none' }` );
+
+	}
+
+	// the wormholes orbit like planets ( anomalies ): the table lists them with the planets, on their orbits, in amber
+	{
+
+		const W8 = app.world.bodies.map( ( b, i ) => [ b, i ] ).filter( ( [ b ] ) => b.kind === 'wormhole' && ! b.prologue && ! b.fixed && b.params.orbitRadius > 0 );
+		const listed = W8.filter( ( [ , i ] ) => ht.planets.some( ( e ) => e.index === i && e.worm ) );
+		check( 'wormholes: each orbiting wormhole is drawn and picked like a planet', listed.length === W8.length, `${ listed.length } of ${ W8.length } listed` );
+
+	}
+
+	// ---- hover and pick a planet, chosen from the live layout: inside the volume, not behind a button, clear of the others
+	// from the eye, nearest the middle orbit
+	const byR = ht.planets.filter( ( e ) => ! e.worm ).sort( ( p, q ) => p.r - q.r );
+	const clear = ( e ) => {
+
+		const o = ( () => { const ey = ck.feet.clone(); ey.y += ck._walk.eye; return ey; } )(), d = ht.toShip( ht.mapPoint( e.p ) ).sub( o ).normalize();
+		return ht.inside( ht.mapPoint( e.p ) ) && ht.planets.every( ( q ) => q === e || ht.toShip( ht.mapPoint( q.p ) ).sub( o ).normalize().angleTo( d ) > 0.06 );
+
+	};
+	const mid = Math.floor( byR.length / 2 );
+	const pe = byR.map( ( e, i ) => [ e, Math.abs( i - mid ) ] ).filter( ( [ e ] ) => clear( e ) ).sort( ( a, b ) => a[ 1 ] - b[ 1 ] ).map( ( [ e ] ) => e )[ 0 ] || byR[ mid ];
+	const ref = byR.find( ( q ) => q !== pe && q.tilt !== 0 ) || byR.find( ( q ) => q !== pe );
 	await aimAt( ht.toShip( ht.mapPoint( pe.p ) ) );
 	pointer( app, 'pointermove', ...centre(), 0, 'mouse' );
 	await frames( W, 3 );
 	check( 'hover: the dot on a planet hovers it and floats its name', ht.hover === pe.index && ht.stats.labels.includes( pe.name ), `hover ${ ht.hover } want ${ pe.index } ( ${ pe.name } ), labels ${ ht.stats.labels.join( ' / ' ) }` );
+	const shape0 = orbitShape( ht, ref ), own0 = orbitShape( ht, pe );
 	await click( ht.toShip( ht.mapPoint( pe.p ) ) );
 	check( 'hover: a click on the planet picks it on the table and turns CENTER on', ht.sel === pe.index && ht.lock.system && ht.btn.get( 'center' ).lit, `sel ${ ht.sel } want ${ pe.index }, lock ${ ht.lock.system }` );
 
-	// ---- center: the planet stays at the table's centre while it orbits and across zoom steps
+	// ---- center: a pure translation; the planet stays at the view's centre while it orbits and across zoom steps
 	await until( () => ht._cU >= 1, 3000 );
 	await frames( W, 2 );
-	const off = () => { const e = ht.planets.find( ( q ) => q.index === pe.index ); const m = ht.mapPoint( e.p ); return Math.hypot( m.x, m.y, m.z ); };
+	const shape1 = orbitShape( ht, ref ), own1 = orbitShape( ht, pe );
+	const same = ( a, b ) => Math.abs( a.aspect - b.aspect ) / a.aspect < 0.01 && Math.abs( a.ecc - b.ecc ) < 0.01 && Math.abs( a.size - b.size ) / a.size < 0.01;
+	check( 'center: centring keeps the orbits\' shapes ( aspect, eccentricity, size within 1% )', same( shape0, shape1 ) && same( own0, own1 ), `${ ref.name }: aspect ${ shape0.aspect.toFixed( 4 ) } -> ${ shape1.aspect.toFixed( 4 ) }, ecc ${ shape0.ecc.toFixed( 4 ) } -> ${ shape1.ecc.toFixed( 4 ) }; ${ pe.name }: aspect ${ own0.aspect.toFixed( 4 ) } -> ${ own1.aspect.toFixed( 4 ) }` );
+	const off = () => { const e = ht.planets.find( ( q ) => q.index === pe.index ); const m = ht.mapPoint( e.p ), o = VS.off; return Math.hypot( m.x - o[ 0 ], m.y - o[ 1 ], m.z - o[ 2 ] ); };
 	let worst = 0;
 	const p0 = pe.p.slice();
 	const tw = app.timeWarp;
@@ -149,23 +271,97 @@ async function main() {
 	if ( tw ) tw.set( 1 );
 	await stand( 1 );
 	for ( const id of [ 'zoomIn', 'zoomIn', 'zoomOut', 'zoomOut', 'zoomOut', 'fit' ] ) { await button( id ); for ( let i = 0; i < 4; i ++ ) { await frames( W, 3 ); worst = Math.max( worst, off() ); } }
+	await aimAt( C );
 	for ( let i = 0; i < 3; i ++ ) { wheel( app, ...centre(), - 400 ); await frames( W, 4 ); worst = Math.max( worst, off() ); }
-	check( 'center: the picked planet stays at the table\'s centre while it orbits and across ZOOM, FIT and the wheel', worst < 0.005 && moved > 0, `worst ${ ( worst * 1000 ).toFixed( 2 ) } mm off centre, the planet moved ${ moved.toFixed( 2 ) } M` );
+	check( 'center: the picked planet stays at the view\'s centre while it orbits and across ZOOM, FIT and the wheel', worst < 0.005 && moved > 0, `worst ${ ( worst * 1000 ).toFixed( 2 ) } mm off centre, the planet moved ${ moved.toFixed( 2 ) } M` );
+	// zoomed right in on it, its neighbourhood is drawn to a straight scale: the orbit through it is still a circle
+	VS.zT = 40;
+	await frames( W, 60 );
+	const lam = ht.P.system.lam, own2 = orbitShape( ht, pe );
+	check( 'center: zoomed in on the target the log map blends to a straight scale, shapes kept', lam > 0.9 && Math.abs( own2.aspect - own1.aspect ) / own1.aspect < 0.01 && worst < 0.005 && off() < 0.005, `blend ${ lam.toFixed( 2 ) }, aspect ${ own1.aspect.toFixed( 4 ) } -> ${ own2.aspect.toFixed( 4 ) }, off ${ ( off() * 1000 ).toFixed( 2 ) } mm` );
+	await stand( 1 );
+	res.fit2 = await button( 'fit' );
+	await frames( W, 30 );
 	res.center = await button( 'center' );
+	const scLet = ht.sc.slice();
+	if ( tw ) tw.set( 1000 );
 	await frames( W, 40 );
+	if ( tw ) tw.set( 1 );
 	const offOff = off();
-	check( 'center: CENTER lets go and the map eases back onto the star', ok( res.center ) && ! ht.lock.system && Math.hypot( ...ht.sc ) < 1e-6 && offOff > 0.01, `${ JSON.stringify( res.center ) } lock ${ ht.lock.system }, centre ${ ht.sc.map( ( x ) => x.toFixed( 2 ) ) }` );
+	check( 'center: CENTER lets go and the view stays where it was', ok( res.center ) && ! ht.lock.system && Math.hypot( ht.sc[ 0 ] - scLet[ 0 ], ht.sc[ 1 ] - scLet[ 1 ], ht.sc[ 2 ] - scLet[ 2 ] ) < 1e-9 && Math.hypot( ...scLet ) > 1 && offOff > 0.001, `${ JSON.stringify( res.center ) } lock ${ ht.lock.system }, centre held at ${ ht.sc.map( ( x ) => x.toFixed( 1 ) ) }, the planet ${ ( offOff * 1000 ).toFixed( 0 ) } mm off it` );
+	res.reset2 = await button( 'reset' );
+	await frames( W, 60 );
+	check( 'center: RESET brings the view back onto the star', ok( res.reset2 ) && Math.hypot( ...ht.sc ) < 1e-6 && Math.abs( VS.off[ 1 ] - ( HOLO_Y0 + HOLO_Y1 ) / 2 ) < 0.01, `centre ${ ht.sc.map( ( x ) => x.toFixed( 2 ) ) }, view centre ${ VS.off.map( ( x ) => x.toFixed( 2 ) ) }` );
 	res.center2 = await button( 'center' );
 	const relock = ht.lock.system;
-	// a drag with the free pointer turns the map and lets go of the lock
+
+	// ---- grab: with the free pointer, a drag pans, Shift lifts, the right button lifts, Alt turns and tilts, the wheel zooms
 	W.document.exitPointerLock();
 	await until( () => ! app.input.locked, 3000 );
 	await aimAt( C );
-	const y0 = ht.yaw, cx = centre();
-	pointer( app, 'pointerdown', cx[ 0 ], cx[ 1 ], 1 );
-	for ( let i = 1; i <= 6; i ++ ) { pointer( app, 'pointermove', cx[ 0 ] + i * 12, cx[ 1 ], 1 ); await wait( 10 ); }
-	pointer( app, 'pointerup', cx[ 0 ] + 72, cx[ 1 ], 0 );
-	check( 'center: CENTER locks again; a drag on the table turns the map and lets go', relock && Math.abs( ht.yaw - y0 ) > 0.3 && ! ht.lock.system && ! ck.down, `relock ${ relock }, yaw ${ y0.toFixed( 2 ) } -> ${ ht.yaw.toFixed( 2 ) }, lock ${ ht.lock.system }` );
+	const cx = centre();
+	const drag = async ( dx, dy, opt = {}, steps = 6 ) => {
+
+		pointer( app, 'pointerdown', cx[ 0 ], cx[ 1 ], opt.button === 2 ? 2 : 1, 'touch', opt );
+		for ( let i = 1; i <= steps; i ++ ) { pointer( app, 'pointermove', cx[ 0 ] + dx * i / steps, cx[ 1 ] + dy * i / steps, 1, 'touch', opt ); await wait( 16 ); }
+		pointer( app, 'pointerup', cx[ 0 ] + dx, cx[ 1 ] + dy, 0, 'touch', opt );
+
+	};
+	const o0 = VS.offT.slice();
+	await drag( 90, 0 );
+	const o1 = VS.offT.slice();
+	await frames( W, 4 );
+	const o1b = VS.offT.slice();
+	check( 'grab: a drag pans the content in the table\'s plane and lets go of CENTER', relock && ! ht.lock.system && Math.hypot( o1[ 0 ] - o0[ 0 ], o1[ 2 ] - o0[ 2 ] ) > 0.05 && Math.abs( o1[ 1 ] - o0[ 1 ] ) < 1e-9 && ! ck.down, `relock ${ relock }, view centre ${ o0.map( ( x ) => x.toFixed( 2 ) ) } -> ${ o1.map( ( x ) => x.toFixed( 2 ) ) }, lock ${ ht.lock.system }` );
+	check( 'grab: a let-go drag glides on', Math.hypot( o1b[ 0 ] - o1[ 0 ], o1b[ 2 ] - o1[ 2 ] ) > 0.002, `${ ( Math.hypot( o1b[ 0 ] - o1[ 0 ], o1b[ 2 ] - o1[ 2 ] ) * 1000 ).toFixed( 1 ) } mm after release` );
+	await frames( W, 60 );
+	const y1 = VS.offT[ 1 ];
+	await drag( 0, - 60, { shiftKey: true } );
+	const y2 = VS.offT[ 1 ];
+	await frames( W, 60 );
+	const y2b = VS.offT[ 1 ];
+	await drag( 0, 60, { button: 2 } );
+	const y3 = VS.offT[ 1 ];
+	check( 'grab: Shift-drag lifts the content, a right-drag lowers it', y2 > y1 + 0.05 && y3 < y2b - 0.05, `height ${ y1.toFixed( 2 ) } -> ${ y2.toFixed( 2 ) } ( glides to ${ y2b.toFixed( 2 ) } ) -> ${ y3.toFixed( 2 ) }` );
+	await frames( W, 30 );
+	const ya = VS.yaw, ta = VS.tiltT;
+	await drag( 80, 40, { altKey: true } );
+	check( 'grab: Alt-drag turns the content and tilts it', Math.abs( VS.yaw - ya ) > 0.3 && Math.abs( VS.tiltT - ta ) > 0.1, `yaw ${ ya.toFixed( 2 ) } -> ${ VS.yaw.toFixed( 2 ) }, tilt ${ ta.toFixed( 2 ) } -> ${ VS.tiltT.toFixed( 2 ) }` );
+	await frames( W, 30 );
+	await drag( 4000, 0 ); await frames( W, 30 ); await drag( 0, - 4000, { shiftKey: true } ); await frames( W, 60 );
+	const inVol = ( o ) => Math.abs( o[ 0 ] ) <= HOLO_HW + 1e-9 && Math.abs( o[ 2 ] ) <= HOLO_HL + 1e-9 && o[ 1 ] <= HOLO_Y1 && o[ 1 ] >= HOLO_Y0;
+	check( 'grab: the content can\'t be pushed out of the volume', inVol( VS.off ) && inVol( VS.offT ) && VS.off[ 1 ] > HOLO_Y1 - 0.1, `view centre ${ VS.off.map( ( x ) => x.toFixed( 2 ) ) }` );
+	// the wheel zooms about the pointer: the point under it stays put
+	ht.press( 'reset', app );
+	await frames( W, 60 );
+	const aim = [ cx[ 0 ] + w() * 0.12, cx[ 1 ] ];
+	const q0 = ht._rayNearCentre( ck, ...aim, w(), h() ), oz0 = VS.off.slice(), zw = VS.z;
+	wheel( app, ...aim, - 300 );
+	await frames( W, 60 );
+	// the view centre moved so that the point under the pointer stayed put: off' = q + ( off - q ) * zoom' / zoom
+	const f = VS.z / zw, exp = [ 0, 1, 2 ].map( ( i ) => q0.getComponent( i ) + ( oz0[ i ] - q0.getComponent( i ) ) * f );
+	const err = Math.hypot( ...exp.map( ( x, i ) => x - VS.off[ i ] ) );
+	check( 'grab: the wheel zooms about the pointer', f > 1.3 && err < 0.01 && Math.abs( VS.off[ 0 ] ) + Math.abs( VS.off[ 2 ] ) > 0.01, `zoom x${ f.toFixed( 2 ) }, view centre ${ VS.off.map( ( x ) => x.toFixed( 3 ) ) } want ${ exp.map( ( x ) => x.toFixed( 3 ) ) }` );
+	// Z held under the locked pointer: the mouse moves the hologram, not the head
+	{
+
+		ht.press( 'reset', app );
+		await frames( W, 40 );
+		const inp = app.input, was = inp.locked;
+		inp.locked = true; inp.keys.add( 'KeyZ' );
+		await frames( W, 2 );
+		const oa = VS.offT.slice(), yawH = ck.walkYaw;
+		inp.look.x += 120;
+		await frames( W, 3 );
+		const ob = VS.offT.slice(), lit = ht.btn.get( 'grab' ).lit;
+		inp.keys.delete( 'KeyZ' ); inp.locked = was;
+		check( 'grab: Z held with the centre dot moves the hologram, not the head', Math.hypot( ob[ 0 ] - oa[ 0 ], ob[ 2 ] - oa[ 2 ] ) > 0.05 && Math.abs( ck.walkYaw - yawH ) < 1e-6 && lit, `view centre moved ${ ( Math.hypot( ob[ 0 ] - oa[ 0 ], ob[ 2 ] - oa[ 2 ] ) * 1000 ).toFixed( 0 ) } mm, head yaw ${ yawH.toFixed( 3 ) } -> ${ ck.walkYaw.toFixed( 3 ) }, GRAB lit ${ lit }` );
+		await frames( W, 30 );
+
+	}
+
+	ht.press( 'reset', app );
+	await frames( W, 30 );
 
 	// ---- the planet's actions
 	await stand( 1 );
@@ -206,16 +402,52 @@ async function main() {
 	let dest = null, fw = - 1;
 	for ( const l of g.logins ) { const a = A.get( l ); if ( l !== app.world.login && a.fw > fw && ! g.holes.includes( g.at.get( l ) ) ) { fw = a.fw; dest = l; } }
 	const di = g.at.get( dest );
-	ht.gc = ht.gcT = [ g.P[ di * 3 ], g.P[ di * 3 + 1 ], g.P[ di * 3 + 2 ] ]; ht.gs = ht.gsT = T.w / 2 * 40;
+	const VG = ht.views.galaxy;
+	ht.press( 'reset', app );
+	await stand( 1 );
+	await frames( W, 60 );
+	// the cloud fills the volume; centring on a system is a pure translation ( the cloud's spread is the same )
+	const cloud = () => { const pts = []; let lo = Infinity, hi = - Infinity; for ( let i = 0; i < g.n; i += 7 ) { const q = ht.galPoint( i ); pts.push( [ q.x, q.y, q.z ] ); if ( ht.inside( q ) ) { lo = Math.min( lo, q.y ); hi = Math.max( hi, q.y ); } } return { sp: spread( pts ), span: ( hi - lo ) / ( HOLO_Y1 - HOLO_Y0 ) }; };
+	const c0 = cloud();
+	check( 'galaxy: the cloud spans most of the volume\'s height', c0.span > 0.6, `${ ( c0.span * 100 ).toFixed( 0 ) }% of ${ ( HOLO_Y1 - HOLO_Y0 ).toFixed( 2 ) } m` );
+	ht.gSel = dest; ht.setCenter( true, 'galaxy' );
+	await frames( W, 90 );
+	const c1 = cloud(), gOff0 = ht.galPoint( di ).distanceTo( new V( ...VG.off ) );
+	check( 'galaxy: CENTER on a system is a pure translation: the cloud keeps its shape, the system comes to the view centre', c0.sp.every( ( x, i ) => Math.abs( x - c1.sp[ i ] ) / c0.sp[ 0 ] < 0.01 ) && gOff0 < 0.005, `spread ${ c0.sp.map( ( x ) => x.toFixed( 4 ) ) } -> ${ c1.sp.map( ( x ) => x.toFixed( 4 ) ) }, ${ ( gOff0 * 1000 ).toFixed( 2 ) } mm off centre` );
+	// zoomed in on it, the dot on it picks it
+	ht.setCenter( false, 'galaxy' ); ht.gSel = null;
+	ht.gc = ht.gcT = [ g.P[ di * 3 ], g.P[ di * 3 + 1 ], g.P[ di * 3 + 2 ] ]; VG.z = VG.zT = 40;
 	await frames( W, 3 );
 	await stand( 1 );
 	await click( ht.toShip( ht.galPoint( di ) ) );
 	check( 'galaxy: a click on a system picks it and centres on it', ht.gSel === dest && ht.lock.galaxy, `picked ${ ht.gSel } want ${ dest }, lock ${ ht.lock.galaxy }` );
-	const gs0 = ht.gsT;
+	const gz0 = VG.zT;
 	await button( 'zoomOut' ); await button( 'zoomOut' );
 	await frames( W, 40 );
-	const gOff = ht.galPoint( di ).length();
-	check( 'galaxy: zooming keeps the picked system at the centre', ht.gsT < gs0 && gOff < 0.005, `scale ${ gs0.toFixed( 1 ) } -> ${ ht.gsT.toFixed( 1 ) }, ${ ( gOff * 1000 ).toFixed( 2 ) } mm off centre` );
+	const gOff = ht.galPoint( di ).distanceTo( new V( ...VG.off ) );
+	check( 'galaxy: zooming keeps the picked system at the view centre', VG.zT < gz0 && gOff < 0.005, `zoom ${ gz0.toFixed( 1 ) } -> ${ VG.zT.toFixed( 1 ) }, ${ ( gOff * 1000 ).toFixed( 2 ) } mm off centre` );
+	// the same grab: a drag pans the galaxy, Shift lifts it, and it stays in the volume
+	{
+
+		W.document.exitPointerLock();
+		await until( () => ! app.input.locked, 3000 );
+		await aimAt( C );
+		const cx = centre(), go = VG.offT.slice();
+		const gdrag = async ( dx, dy, opt = {} ) => { pointer( app, 'pointerdown', cx[ 0 ], cx[ 1 ], 1, 'touch', opt ); for ( let i = 1; i <= 6; i ++ ) { pointer( app, 'pointermove', cx[ 0 ] + dx * i / 6, cx[ 1 ] + dy * i / 6, 1, 'touch', opt ); await wait( 16 ); } pointer( app, 'pointerup', cx[ 0 ] + dx, cx[ 1 ] + dy, 0, 'touch', opt ); };
+		await gdrag( 90, 0 );
+		const g1 = VG.offT.slice();
+		await frames( W, 40 );
+		await gdrag( 0, - 60, { shiftKey: true } );
+		const g2 = VG.offT.slice();
+		await frames( W, 40 );
+		await gdrag( - 5000, 0 ); await frames( W, 60 );
+		const inV = Math.abs( VG.off[ 0 ] ) <= HOLO_HW + 1e-9 && Math.abs( VG.off[ 2 ] ) <= HOLO_HL + 1e-9;
+		check( 'galaxy: the same grab pans and lifts the galaxy and keeps it in the volume', Math.hypot( g1[ 0 ] - go[ 0 ], g1[ 2 ] - go[ 2 ] ) > 0.05 && g2[ 1 ] > g1[ 1 ] + 0.05 && ! ht.lock.galaxy && inV, `view centre ${ go.map( ( x ) => x.toFixed( 2 ) ) } -> ${ g1.map( ( x ) => x.toFixed( 2 ) ) } -> ${ g2.map( ( x ) => x.toFixed( 2 ) ) } -> ${ VG.off.map( ( x ) => x.toFixed( 2 ) ) }` );
+		ht.press( 'reset', app );
+		await frames( W, 30 );
+
+	}
+
 	// BACK and the layer toggle return to the system
 	res.back = await button( 'back' );
 	check( 'galaxy: BACK returns to the system layer', ok( res.back ) && ht.layer === 'system', `${ JSON.stringify( res.back ) } layer ${ ht.layer }` );
@@ -273,7 +505,7 @@ async function main() {
 
 		app.flight.setPose( { world: [ 0, 0, r ], observer: 'static' } );
 		app.ship.quaternion.set( 0, 0, 0, 1 );
-		ht.yaw = ht.yawT = 0.5; ht.idle = - 1e9;
+		ht.views.system.yaw = ht.views.system.yawT = 0.5; ht.idle = - 1e9;
 		await frames( W, 30 );
 		const part = app.ship.parts.holo_table_live, o = part.__draw ? part.__draw.slot * 64 : - 1;
 		const m = o >= 0 ? Array.from( app.engine.meshRenderer.drawData.slice( o, o + 16 ) ) : null;
