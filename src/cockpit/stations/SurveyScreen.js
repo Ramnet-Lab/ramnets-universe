@@ -1,11 +1,80 @@
-// SURVEY: the system the ship is in, as its sensors see it. Every world ( a repository: planet, or fork ) and wormhole in range,
-// nearest first, with its range from the craft and how far it has been surveyed ( the graph's facts only, queued, or a full scan from
-// GitHub: languages, manifest, releases through src/science/RepoData.js ). Pick one to select it and scan it; PLOT lays in a course to
-// it; SCAN SYSTEM queues the unscanned worlds. On the right, the gravitational anomalies ( app.anomalies.list(): this system's
-// wormholes, then the galaxy's black holes ): pick one to target it ( a wormhole's course, or a galaxy course to a hole's system ).
+// SURVEY: the system the ship is in, as its sensors see it, at the starboard bulkhead station. The crew desk framework
+// ( src/cockpit/Stations.js ) reads config to place the projector, the three holo panes and the scan pad on the glass desk top, and
+// mounts SurveyStation's screens as 'crew_survey_<id>':
+//   scan       centre: a tilted 3D plot of the system ( star or hole, worlds and throats on stems over the orbital plane, range rings,
+//              the craft, a sensor sweep ) beside the contact list ( filters, pages, scan state per contact )
+//   target     right wing: the selected contact in full ( range, bearing, repository facts, languages, libraries, releases, scan stages )
+//   anomalies  left wing: this system's wormholes, then the galaxy's black holes, with a cursor and TARGET
+//   pad        on the desk: the scan control pad ( contact step and filters, SCAN and SYSTEM SWEEP, PLOT / CLEAR, range zoom, anomaly
+//              cursor ); the real keyboard does the same while seated ( survey/model.js KEYMAP )
+// State and actions live in survey/model.js, shared by all four; GitHub detail comes through src/science/RepoData.js ( unauthenticated,
+// one request at a time, cached ). SurveyScreen below is the single 720 x 400 screen the older desk mounts, on the same model.
 
 import { CrewScreen, K, H, text, font, fit, num } from './ui.js';
-import { repoInfo, requestDetail, rateLimited } from '../../science/RepoData.js';
+import { rateLimited } from '../../science/RepoData.js';
+import { SurveyModel } from './survey/model.js';
+import { ScanPane, TargetPane, AnomalyPane } from './survey/panes.js';
+import { ScanPad } from './survey/pad.js';
+
+// degrees and metres about the seated eye and the operator's facing ( yaw + right ): the centre pane fills the view from the chair
+// like the holo browser's ( 40 degree half angle ), the wings a head turn either side, clear of it. pad: flat on the glass desk top, reach its centre's distance ahead of the eye
+export const config = {
+	panes: [
+		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.55, yaw: 0, elev: - 3, dist: 0.95, tilt: 0 },
+		{ id: 'target', canvas: [ 768, 864 ], w: 0.62, yaw: 64, elev: - 6, dist: 0.85, tilt: 0 },
+		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.62, yaw: - 64, elev: - 6, dist: 0.85, tilt: 0 },
+	],
+	pad: { canvas: [ 1120, 400 ], w: 0.66, reach: 0.7, x: 0, yaw: 0 },
+};
+
+export class SurveyStation {
+
+	constructor( deck, res ) {
+
+		this.deck = deck;
+		const m = this.model = deck && deck.surveyModel ? deck.surveyModel : new SurveyModel( deck );
+		if ( deck ) deck.surveyModel = m;
+		const size = ( id ) => config.panes.find( ( p ) => p.id === id ).canvas;
+		this.screens = { scan: new ScanPane( m, size( 'scan' ), res ), target: new TargetPane( m, size( 'target' ), res ), anomalies: new AnomalyPane( m, size( 'anomalies' ), res ), pad: new ScanPad( m, config.pad.canvas, res ) };
+		this.active = false;
+		this.seated = false;
+		this._acc = 1;
+
+	}
+
+	// on: seated here or near ( the framework says only that ); seated, read from the cockpit in update(), animates the plot's sweep
+	setActive( on, seated = this.seated ) {
+
+		this.active = !! on;
+		this.seated = !! on && !! seated;
+		for ( const s of Object.values( this.screens ) ) s.setActive( this.active, this.seated );
+		if ( on ) this._acc = 1;
+
+	}
+
+	// per cockpit frame while active ( the cockpit runs each screen's own update ): the model refreshes at 4 Hz, the screens mark
+	// themselves dirty when what they show changed
+	update( dt ) {
+
+		if ( ! this.active ) return;
+		const c = this.deck && this.deck.app && this.deck.app.cockpit;
+		const seated = !! ( c && ! c.walking && c.station === 'crew:survey' );
+		if ( seated !== this.seated ) this.setActive( true, seated );
+		this._acc += dt;
+		if ( this._acc >= 0.25 ) { this._acc = 0; try { this.model.refresh(); } catch ( e ) { this.error = e.message; } }
+
+	}
+
+	// a real key while seated here ( the framework lights the pad first ); Esc is the framework's
+	key( e ) {
+
+		const used = this.model.key( e );
+		if ( used ) for ( const s of Object.values( this.screens ) ) s.dirty = true;
+		return used;
+
+	}
+
+}
 
 const ROWS = 12, ROW_H = 24;
 
@@ -14,6 +83,8 @@ export class SurveyScreen extends CrewScreen {
 	constructor( deck ) {
 
 		super( deck, 'SURVEY', 3 );
+		this.model = deck && deck.surveyModel ? deck.surveyModel : new SurveyModel( deck );
+		if ( deck ) deck.surveyModel = this.model;
 		this.page = 0;
 		this.apage = 0;
 		this.btn( 'scan', 300, H - 32, 100, 24, 'SCAN SYSTEM', { size: 9 } );
@@ -23,16 +94,7 @@ export class SurveyScreen extends CrewScreen {
 
 	}
 
-	bodies() {
-
-		const app = this.app, w = app && app.world;
-		if ( ! w || w.isPrologue ) return [];
-		const pos = app.ship && app.ship.position;
-		return w.bodies.filter( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' || b.kind === 'wormhole' ) && ! b.prologue )
-			.map( ( b ) => ( { b, name: app._bodyName( b ), dist: pos ? Math.max( 0, b.position.distanceTo( pos ) - ( b.radius || 0 ) ) : NaN, info: b.repo ? repoInfo( b.repo ) : null } ) )
-			.sort( ( a, b ) => a.dist - b.dist );
-
-	}
+	bodies() { return this.model.refresh().list; }
 
 	body( ctx ) {
 
@@ -105,40 +167,19 @@ export class SurveyScreen extends CrewScreen {
 
 	press( b ) {
 
-		const app = this.app;
 		if ( b.id === 'prev' ) { this.page = Math.max( 0, this.page - 1 ); return { op: 'page' }; }
 		if ( b.id === 'next' ) { this.page ++; return { op: 'page' }; }
-		if ( b.id === 'scan' ) {
-
-			// the nearest unscanned worlds: RepoData keeps five waiting and fetches one at a time
-			const todo = this.bodies().filter( ( e ) => e.b.repo && e.info && ! e.info.fetched ).slice( 0, 5 );
-			for ( const e of todo ) requestDetail( e.b.repo );
-			return { op: 'scan', n: todo.length };
-
-		}
-
-		if ( b.id === 'plot' && app && app.selected >= 0 ) { const n = app._bodyName( app.world.bodies[ app.selected ] ); app.setCourse( n ); return { op: 'course', name: n }; }
+		if ( b.id === 'scan' ) return this.model.sweep();
+		if ( b.id === 'plot' ) return this.model.plot();
 		return null;
 
 	}
 
 	pick( r ) {
 
-		const app = this.app;
-		if ( ! app ) return null;
-		if ( r.id.startsWith( 'b:' ) ) {
-
-			const { b, name } = r.data;
-			if ( app.selectByName ) app.selectByName( name );
-			if ( b.repo ) requestDetail( b.repo );
-			return { op: 'select', name };
-
-		}
-
-		const a = r.data;
-		if ( a.kind === 'wormhole' && app.anomalies ) { app.anomalies.target( a.name ); return { op: 'target', name: a.name }; }
-		if ( a.kind === 'hole' && ! a.here && app.setCourseSystem ) { app.setCourseSystem( a.login ); return { op: 'course-system', login: a.login }; }
-		return null;
+		if ( r.id.startsWith( 'b:' ) ) return this.model.select( r.data );
+		const i = this.model.anoms.findIndex( ( a ) => a.kind === r.data.kind && a.login === r.data.login && a.name === r.data.name );
+		return i >= 0 ? this.model.anomPick( i ) : null;
 
 	}
 
