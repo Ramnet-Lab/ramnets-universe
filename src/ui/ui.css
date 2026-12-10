@@ -170,6 +170,12 @@
 .ru-ui .confirm[hidden] { display: none; }
 .ru-ui .reticle { display: none; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
 .ru-ui[data-walk="on"] .reticle { display: block; }
+.ru-ui .scinote { display: none; position: absolute; left: 50%; top: 22px; transform: translateX(-50%); align-items: center; gap: 14px; padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
+.ru-ui .scinote b { font-weight: 600; color: var(--ink); letter-spacing: .02em; }
+.ru-ui .scinote kbd { font: 400 11px var(--num); color: var(--ink3); margin-right: 4px; }
+.ru-ui[data-sci="on"][data-camera="cockpit"] .scinote { display: inline-flex; }
+.ru-ui[data-sci="on"][data-zoom="on"] .scinote { opacity: .0; }
+@media (max-width: 720px) { .ru-ui .scinote span:not(.k) { display: none; } }
 .ru-ui .confirm h3 { font: 600 18px/24px var(--body); }
 .ru-ui .confirm p { font: 400 14px/20px var(--body); color: var(--ink2); margin-top: 8px; }
 .ru-ui .confirm .acts { display: flex; gap: 10px; margin-top: 20px; }

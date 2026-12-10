@@ -3,15 +3,16 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, ghzRackQuad } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat } from './layout.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import * as SHIP_GEO from '../ship/ShipGeometry.js';
-import { buildMarsSlab, buildMarsCue } from './CockpitBuild.js';
+import { buildMarsSlab, buildMarsCue, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
+const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
@@ -29,6 +30,7 @@ const ZOOM_DIST = 0.3;
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
+const _e2 = new Euler( 0, 0, 0, 'YXZ' );
 
 // walking the cabin ( F ): metres per second, and the mouse's turn under pointer lock
 const WALK_SPEED = 1.4, RUN_SPEED = 2.6, WALK_LOOK = 0.0022, WALK_PITCH = 80 * DEG;
@@ -88,7 +90,13 @@ export class Cockpit {
 		this.screens = createScreens();
 		this.screens.ghz = new GhzRackScreen(); // ghzgod's rack in the aft systems bay: a canvas quad like the screens
 		this.quads = { ...ship.cockpitQuads, ghz: ghzRackQuad( SHIP_GEO.SEAT ) };
+		this.keys = []; // the screens with a texture and a mesh: SCREEN_KEYS, then the science station's once mounted
 		this.active = false;
+		// which seat the pilot sits in while not walking: 'helm' ( flies the ship ) or 'science' ( the station abeam to starboard:
+		// flight controls off there, the autopilot keeps flying, see App )
+		this.station = 'helm';
+		this.science = null; // the ScienceDeck, once mounted ( mountScience )
+		this.sci = scienceSeat(); // the station's seated eye and forward yaw
 
 		// head: yaw / pitch ( radians, relative to the ship ), targets and smoothed values
 		this.yawT = 0; this.pitchT = 0; this.yaw = 0; this.pitch = 0;
@@ -125,26 +133,104 @@ export class Cockpit {
 		this.tex = {};
 		this.meshes = {};
 		this.last = {};
-		for ( const k of SCREEN_KEYS ) {
-
-			const s = this.screens[ k ];
-			const t = this.tex[ k ] = new Texture( {
-				label: 'cockpit ' + k, width: s.canvas.width, height: s.canvas.height, format: 'rgba8unorm-srgb',
-				usage: [ 'sample', 'copyDst', 'copySrc', 'render' ], mips: true, sampler: 'anisoClamp',
-			} );
-			t.getGPU();
-			this.last[ k ] = - 1;
-			const q = this.quads[ k ];
-			const mat = k === 'mars' ? screenMaterial( k, t, { seam: MARS.gap, width: q.w } ) : screenMaterial( k, t );
-			this.meshes[ k ] = ship.addInterior( 'cockpit_screen_' + k, new Mesh( quadGeometry( q, false ), mat ) );
-
-		}
+		for ( const k of SCREEN_KEYS ) this._addScreen( k );
 
 		// MARS lettering: baked once into a small canvas ( Michroma ), amber paint on the second slab
 		this._buildLettering();
 
 		this._buildMarsSlabs();
+		this._buildDish();
 		this._updateHead( 0 );
+
+	}
+
+	// a screen's GPU texture ( created once, refreshed in place ) and its quad mesh
+	_addScreen( k ) {
+
+		const s = this.screens[ k ];
+		const t = this.tex[ k ] = new Texture( {
+			label: 'cockpit ' + k, width: s.canvas.width, height: s.canvas.height, format: 'rgba8unorm-srgb',
+			usage: [ 'sample', 'copyDst', 'copySrc', 'render' ], mips: true, sampler: 'anisoClamp',
+		} );
+		t.getGPU();
+		this.last[ k ] = - 1;
+		const q = this.quads[ k ];
+		const mat = k === 'mars' ? screenMaterial( k, t, { seam: MARS.gap, width: q.w } ) : screenMaterial( k, t );
+		this.meshes[ k ] = this.ship.addInterior( 'cockpit_screen_' + k, new Mesh( quadGeometry( q, false ), mat ) );
+		if ( ! this.keys.includes( k ) ) this.keys.push( k );
+
+	}
+
+	// The science station's screens ( src/science/ScienceDeck.js, or a stand-in ): each of deck.screens' spectrum, eoir, radio
+	// and target becomes the cockpit screen 'sci_' + name on its quad ( layout SCIENCE_STATION ). Returns the keys added ( the App
+	// registers them for the crisp overlay ). Once only.
+	mountScience( deck ) {
+
+		if ( this.science ) return [];
+		this.science = deck;
+		const added = [];
+		for ( const n of SCIENCE_KEYS ) {
+
+			const s = deck.screens && deck.screens[ n ];
+			if ( ! s || ! s.canvas ) continue;
+			const k = 'sci_' + n;
+			this.screens[ k ] = s;
+			this._addScreen( k );
+			s.dirty = true;
+			added.push( k );
+
+		}
+
+		return added;
+
+	}
+
+	// the science station's screens run: seated there, or on foot within SCI_NEAR of it
+	get scienceNear() {
+
+		if ( ! this.active ) return false;
+		if ( this.station === 'science' && ! this.walking ) return true;
+		return this.walking && Math.hypot( this.feet.x - SCIENCE_STATION.base.x, this.feet.z - SCIENCE_STATION.base.z ) < SCI_NEAR;
+
+	}
+
+	// on foot within SCIENCE_STATION.sitR of the station's swivel: F sits there rather than at the helm
+	get atScienceSeat() {
+
+		return this.walking && Math.hypot( this.feet.x - SCIENCE_STATION.base.x, this.feet.z - SCIENCE_STATION.base.z ) < SCIENCE_STATION.sitR;
+
+	}
+
+	// the radio telescope's alignment model: the dish swings in its yoke to the telescope's pointing ( deck.telescope { az, el }
+	// radians, when the deck gives one ), else a slow survey scan; a lit lamp on the dial follows the azimuth
+	_buildDish() {
+
+		const g = buildScienceDish(), lamps = this.ship.cockpitMaterials.lamps, dashMat = this.ship.parts.cockpit_seat.material; // the chair's: lit as the cabin is
+		this.dishPivot = scienceDishPivot();
+		this.dish = this.ship.addInterior( 'science_dish', new Mesh( g.dish, dashMat ) );
+		this.dishLit = this.ship.addInterior( 'science_dish_lit', new Mesh( g.lit, lamps ) );
+		this.dish.position.copy( this.dishPivot );
+		this.dishLit.position.copy( this.dishPivot );
+		this.dishAz = 0; this.dishEl = 0.6;
+		this._dishFrame( 0 );
+
+	}
+
+	_dishFrame( dt ) {
+
+		if ( ! this.dish ) return;
+		const t = this.science && this.science.telescope;
+		let az, el;
+		if ( t && Number.isFinite( t.az ) && Number.isFinite( t.el ) ) { az = t.az; el = t.el; } else { az = 0.9 * Math.sin( this.time * 0.11 ) + 0.4 * Math.sin( this.time * 0.037 ); el = 0.55 + 0.25 * Math.sin( this.time * 0.07 ); }
+		el = Math.min( Math.PI / 2 - 0.05, Math.max( 0.05, el ) );
+		const k = dt > 0 ? 1 - Math.exp( - dt * 2.5 ) : 1;
+		let d = az - this.dishAz; d = Math.atan2( Math.sin( d ), Math.cos( d ) );
+		this.dishAz += d * k; this.dishEl += ( el - this.dishEl ) * k;
+		// azimuth about the vertical from the station's forward ( + to the right ), elevation tips the boresight ( +y ) from the zenith
+		// down toward the forward horizon ( -z )
+		const yaw = - SCIENCE_STATION.yaw - this.dishAz;
+		this.dish.quaternion.setFromEuler( _e.set( 0, yaw, 0 ) ).multiply( _q.setFromEuler( _e2.set( - ( Math.PI / 2 - this.dishEl ), 0, 0 ) ) );
+		this.dishLit.quaternion.setFromEuler( _e.set( 0, yaw + Math.PI, 0 ) );
 
 	}
 
@@ -244,11 +330,12 @@ export class Cockpit {
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
 			this._hover( null, 0, 0 );
 			this.walking = false; // leaving the cockpit view puts the pilot back in the seat
+			this.station = 'helm';
 			this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0;
 
 		} else {
 
-			for ( const k of SCREEN_KEYS ) { this.screens[ k ].dirty = true; this.last[ k ] = - 1; }
+			for ( const k of this.keys ) { this.screens[ k ].dirty = true; this.last[ k ] = - 1; }
 			this._letterPending = true;
 
 		}
@@ -333,10 +420,11 @@ export class Cockpit {
 		const k = dt > 0 ? 1 - Math.exp( - dt * 12 ) : 1;
 		this.yaw += ( this.yawT - this.yaw ) * k;
 		this.pitch += ( this.pitchT - this.pitch ) * k;
-		this.seatQuat.setFromEuler( _e.set( this.pitch + cockpitView( this.aspect ).pitch, this.yaw, 0 ) );
+		const sci = this.station === 'science';
+		this.seatQuat.setFromEuler( _e.set( this.pitch + cockpitView( this.aspect ).pitch + ( sci ? SCIENCE_STATION.pitch : 0 ), this.yaw + ( sci ? this.sci.yaw : 0 ), 0 ) );
 		const z = ease( this.zoomK );
 		this.headQuat.copy( this.seatQuat );
-		this.eye.copy( COCKPIT_EYE );
+		this.eye.copy( sci ? this.sci.eye : COCKPIT_EYE );
 		// fov eased in log space, so the screen grows at a steady rate
 		const ts = this._seatTh();
 		this.th = this.zoomName !== null && z > 0 ? ts * Math.pow( this.zoomTh / ts, z ) : ts;
@@ -353,19 +441,34 @@ export class Cockpit {
 
 	}
 
-	// stand up from the seat and walk the cabin, or sit back down facing forward
-	setWalking( on ) {
+	// stand up from the seat and walk the cabin, or sit back down facing the seat's own forward. station: the seat to sit in, 'helm',
+	// 'science', or 'auto' ( the science station when standing beside it, else the helm )
+	setWalking( on, station = 'auto' ) {
 
 		on = !! on && this.active;
 		if ( on === this.walking ) return;
+		const from = this.station;
+		if ( ! on ) this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : 'helm' ) : station === 'science' ? 'science' : 'helm';
 		this.walking = on;
 		this.down = null;
 		this.zoomName = null; this.zoomDir = 0; this.zoomK = 0;
 		if ( on ) {
 
 			const w = this._walk = walkSpec();
-			this.feet.set( w.seat[ 0 ], w.seat[ 1 ], w.seat[ 2 ] );
-			this.walkYaw = this.yaw;
+			if ( from === 'science' ) {
+
+				// up out of the science chair: a step behind it, facing the desk
+				const p = scienceFrame().at( 0, 0, 0.95 );
+				this.feet.set( p.x, w.seat[ 1 ], p.z );
+				this.walkYaw = this.sci.yaw + this.yaw;
+
+			} else {
+
+				this.feet.set( w.seat[ 0 ], w.seat[ 1 ], w.seat[ 2 ] );
+				this.walkYaw = this.yaw;
+
+			}
+
 			this.walkPitch = 0;
 			this.screens.ghz.wake(); // the first stand-up reads ghzgod's page for his rack
 
@@ -441,6 +544,7 @@ export class Cockpit {
 
 		this._updateHead( dt );
 		this._marsIdle( dt );
+		this._dishFrame( dt );
 		this._ghzFrame();
 		if ( this.cueLit ) {
 
@@ -451,9 +555,11 @@ export class Cockpit {
 		}
 
 		const t0 = performance.now();
-		for ( const k of SCREEN_KEYS ) {
+		const sciOn = this.scienceNear;
+		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
+			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
@@ -634,7 +740,7 @@ export class Cockpit {
 
 		this._ray( x, y, w, h );
 		let best = null, bt = 1e9;
-		for ( const k of SCREEN_KEYS ) {
+		for ( const k of this.keys ) {
 
 			const q = this.quads[ k ];
 			const dn = _dir.dot( q.normal );
@@ -719,8 +825,10 @@ export class Cockpit {
 			if ( ! this.zoomName && ! this.walking && d.moved >= 3 ) {
 
 				// grab the view: dragging right turns the head left, like a panorama
-				this.yawT = Math.min( YAW_LIM, Math.max( - YAW_LIM, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
-				this.pitchT = Math.min( PITCH_MAX, Math.max( PITCH_MIN, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
+				const sci = this.station === 'science', S = SCIENCE_STATION;
+				const yl = sci ? S.yawLim : YAW_LIM, p0 = sci ? S.pitchMin : PITCH_MIN, p1 = sci ? S.pitchMax : PITCH_MAX;
+				this.yawT = Math.min( yl, Math.max( - yl, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
+				this.pitchT = Math.min( p1, Math.max( p0, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
 
 			}
 
@@ -772,6 +880,8 @@ export class Cockpit {
 			if ( action ) {
 
 				if ( action.zoom && ! zoomed ) this.zoomTo( hit.name );
+				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
+				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
 				return { action, consumed: true };
 
 			}
@@ -791,6 +901,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
+		if ( hit && hit.name.startsWith( 'sci_' ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;

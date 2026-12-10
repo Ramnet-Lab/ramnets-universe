@@ -5,7 +5,7 @@ import { Vector3, Ray } from '../src/engine/index.js';
 import { Cockpit } from '../src/cockpit/Cockpit.js';
 import { buildShipGeometry, cockpitWindows, CABIN_WALK, SEAT, EXIT_Z, HULL, DISC, RING_P, NOZZLES } from '../src/ship/ShipGeometry.js';
 import { shipLabelGeometry } from '../src/ship/ShipLabels.js';
-import { CANVAS, screenQuads, MARS, HOLO_TABLE } from '../src/cockpit/layout.js';
+import { CANVAS, screenQuads, scienceQuads, scienceSeat, SCIENCE_STATION, MARS, HOLO_TABLE } from '../src/cockpit/layout.js';
 
 const ship = buildShipGeometry(), ck = ship.cockpit;
 const triangles = g => ( g.index?.count || g.attributes.position.count ) / 3;
@@ -30,7 +30,8 @@ console.log('Circular bridge footprint, tangent engines and aft envelope pass');
 
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
-assert( extN < 20000 && intN < 23000, 'geometry stays inside the review budget' );
+assert( extN < 20000 && intN < 24500, // interior: 23000 before the science station ( ~2.4k triangles )
+	'geometry stays inside the review budget' );
 console.log( `Static geometry: exterior ${ extN } triangles / ${ exterior.length } draws; interior ${ intN } triangles / ${ interior.length } draws` );
 
 const windows = cockpitWindows();
@@ -166,16 +167,17 @@ console.log( 'Walking: front promenade, aft cabin, furniture, walls, cartography
 
 // Every screen keeps its physical size and canvas contract. Trace opaque geometry from the eye
 // through the whole lens-zoom move, including points near the screen corners, not only its centre.
-const original = screenQuads();
+const original = { ...screenQuads(), ...scienceQuads() }; // the science station's from its own seat
+const sciEye = scienceSeat().eye, sizeOf = ( k ) => k.startsWith( 'sci_' ) ? SCIENCE_STATION.canvas[ k.slice( 4 ) ] : CANVAS[ k ];
 const opaque = Object.entries( ck ).filter( ( [ k, g ] ) => g?.attributes && k !== 'glass' ).map( ( [ k, g ] ) => [ k, g ] )
 	.concat( Object.entries( ck.cabin ).map( ( [ k, g ] ) => [ 'cabin_' + k, g ] ) );
 const ray = new Ray(), hit = new Vector3(), a = new Vector3(), b = new Vector3(), c = new Vector3();
 for ( const [ k, q ] of Object.entries( ck.quads ) ) {
 	assert.equal( q.w, original[ k ].w ); assert.equal( q.h, original[ k ].h );
-	assert( Math.abs( q.w / q.h - CANVAS[ k ][ 0 ] / CANVAS[ k ][ 1 ] ) < 1e-8 );
-	const zoom = q.center.clone().addScaledVector( q.normal, 0.3 );
+	assert( Math.abs( q.w / q.h - sizeOf( k )[ 0 ] / sizeOf( k )[ 1 ] ) < 1e-8 );
+	const eye = k.startsWith( 'sci_' ) ? sciEye : new Vector3(), zoom = q.center.clone().addScaledVector( q.normal, 0.3 );
 	for ( const t of [ 0, 0.25, 0.5, 0.75, 1 ] ) {
-		ray.origin.copy( zoom ).multiplyScalar( t );
+		ray.origin.lerpVectors( eye, zoom, t );
 		for ( const [ x, y ] of [ [ 0, 0 ], [ -0.42, -0.42 ], [ 0.42, -0.42 ], [ 0.42, 0.42 ], [ -0.42, 0.42 ] ] ) {
 			const target = q.center.clone().addScaledVector( q.right, q.w * x ).addScaledVector( q.up, q.h * y );
 			const distance = target.distanceTo( ray.origin );
@@ -190,7 +192,7 @@ for ( const [ k, q ] of Object.entries( ck.quads ) ) {
 		}
 	}
 }
-console.log( 'All six screen dimensions and unobstructed seat/zoom sightlines pass' );
+console.log( 'All screen dimensions ( the science station\'s from its seat ) and unobstructed seat/zoom sightlines pass' );
 
 // A walking observer sees the top of each console wing. Regress the old eye-facing
 // normal heuristic, which culled these surfaces and exposed the instrument backs.
