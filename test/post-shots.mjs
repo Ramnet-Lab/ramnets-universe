@@ -1,6 +1,6 @@
 // Post-processing review shots and GPU timings: node test/post-shots.mjs [outDir] [view ...]
 //   views: seated, bridge ( standing at the front of the bridge ), aft ( the aft deck ), chase ( outside, near the hole ),
-//   system ( outside, in a star system ). Each view is shot with the ambient occlusion on and off ( post.aoEnabled ), and the
+//   system ( outside, in a star system ). Each view is shot with the ambient occlusion on and off ( post.aoEnabled ) and as before this work, and the
 //   post passes are timed with GPU timestamps ( median ms over 40 frames, per pass ). PHONE=1: a 390x844 touch view at dpr 3
 //   ( AO off by default there, so the on shot forces it ). QS adds query parameters ( default &scale=0.7 ).
 import { createServer } from 'vite';
@@ -24,8 +24,9 @@ await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 
 // GPU cost of the post stages: each stage recorded K times into one submit, timed to onSubmittedWorkDone, minus an empty
-// submit ( GPU timestamps on a GPU shared with other work measured the time slices, not the passes ). ms per run, median of 5.
-const profile = async ( page, K = 16 ) => page.evaluate( async ( K ) => {
+// submit ( GPU timestamps on a GPU shared with other work measured the time slices, not the passes ). ms per run, the fastest of 9
+// ( the machine runs other GPU work: the minimum is the least disturbed ).
+const profile = async ( page, K = 24 ) => page.evaluate( async ( K ) => {
 
 	const { GPU } = await import( '/src/engine/gpu/GPU.js' );
 	const { Texture } = await import( '/src/engine/gpu/Texture.js' );
@@ -38,7 +39,8 @@ const profile = async ( page, K = 16 ) => page.evaluate( async ( K ) => {
 		empty: () => {},
 		final: () => post._finalPass.render( { colorViews: [ view ], clear: CLR } ),
 		screens: () => post.screens.render( view, W, H ),
-		taau: () => post.taau._resolve[ 0 ].render( { colorViews: [ post.taau.history[ 0 ].textures[ 0 ] ], clear: CLR } ),
+		taau: () => post.taau._resolve[ 0 ].render( { colorViews: post.taau.history[ 1 ].textures, clear: CLR } ),
+		aa: () => post.aa.render( post.aaMode === 'taa' ? 'smaa' : post.aaMode, post.taau.history[ 1 ].textures[ 0 ] ),
 	};
 	if ( post._aoBuilt ) stages.ao = () => {
 
@@ -65,9 +67,8 @@ const profile = async ( page, K = 16 ) => page.evaluate( async ( K ) => {
 	for ( const [ name, fn ] of Object.entries( stages ) ) {
 
 		const t = [];
-		for ( let i = 0; i < 5; i ++ ) t.push( await once( fn ) );
-		t.sort( ( a, b ) => a - b );
-		r[ name ] = t[ 2 ];
+		for ( let i = 0; i < 9; i ++ ) t.push( await once( fn ) );
+		r[ name ] = Math.min( ...t ); // the least contended run
 
 	}
 
@@ -105,7 +106,7 @@ const VIEWS = {
 	seated: { mode: 'cockpit' },
 	bridge: { mode: 'cockpit', setup: async ( page ) => {
 
-		await page.evaluate( () => { const c = __app.cockpit; c.setWalking( true ); c.feet.set( ...c._walk.seat ); c.feet.x += 0.9; c.feet.z += 0.5; c.walkYaw = 0.35; c.walkPitch = - 0.25; } );
+		await page.evaluate( () => { const c = __app.cockpit; c.setWalking( true ); c.feet.set( ...c._walk.seat ); c.feet.x += 0.75; c.feet.z += 0.15; c.walkYaw = 0.2; c.walkPitch = - 0.12; } );
 
 	} },
 	aft: { mode: 'cockpit', setup: async ( page ) => {
@@ -156,20 +157,21 @@ try {
 			await page.evaluate( () => { __app.post.params.aoView.value = 0; } );
 
 		}
-		for ( const ao of [ true, false ] ) {
+		// after ( AO on, crisp screens ), no AO, and before ( neither: the chain as it was, but for the 2x screen canvases )
+		for ( const [ tag, ao, crisp ] of [ [ 'aoon', true, true ], [ 'aooff', false, true ], [ 'before', false, false ] ] ) {
 
-			await page.evaluate( ( on ) => { __app.post.aoEnabled = on; }, ao );
+			await page.evaluate( ( [ on, c ] ) => { __app.post.aoEnabled = on; __app.post.screens.enabled = c; }, [ ao, crisp ] );
 			await page.waitForTimeout( 1500 );
 			const file = `${ out }/post_${ PHONE ? 'phone_' : '' }${ name }_ao${ ao ? 'on' : 'off' }.png`;
 			await page.screenshot( { path: file } );
 			const t = await profile( page );
 			const q = await page.evaluate( () => ( { scale: __app.renderScale, dpr: __app.engine.renderScale, gpuMs: +( __app.gpuMs ?? 0 ).toFixed( 2 ) } ) );
-			rows.push( { view: name, ao, ...q, ...Object.fromEntries( Object.entries( t ).map( ( [ k, x ] ) => [ k === 'drawn' ? k : k + 'Ms', x ] ) ) } );
-			console.log( `${ name } ao ${ ao }: ${ file } ${ JSON.stringify( t ) }` );
+			rows.push( { view: name, tag, aa: await page.evaluate( () => __app.post.aaMode ), ...q, ...Object.fromEntries( Object.entries( t ).map( ( [ k, x ] ) => [ k === 'drawn' ? k : k + 'Ms', x ] ) ) } );
+			console.log( `${ name } ${ tag }: ${ file } ${ JSON.stringify( t ) }` );
 
 		}
 
-		await page.evaluate( ( on ) => { __app.post.aoEnabled = on; }, defaultAO );
+		await page.evaluate( ( on ) => { __app.post.aoEnabled = on; __app.post.screens.enabled = true; }, defaultAO );
 		await ctx.close();
 
 	}

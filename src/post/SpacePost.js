@@ -14,6 +14,7 @@ import { TemporalUpscale } from './TemporalUpscale.js';
 import { MotionBlur } from './MotionBlur.js';
 import { ScreenOverlay } from './ScreenOverlay.js';
 import { GTAO } from './GTAO.js';
+import { AntiAlias } from './AntiAlias.js';
 import { MARS } from '../cockpit/layout.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
@@ -214,6 +215,12 @@ export class SpacePost {
 		// the disk gas keeps evolving with no motion vector: 'still pixels keep their history' froze patches of it ( ladders, hard
 		// edged tiles ), so it is off
 		this.taau.settings.staticKeep.value = 0;
+		// anti-aliasing: 'taa' ( the temporal upscale, default ) or a spatial mode, 'smaa' / 'fxaa' / 'none' ( Tidewater's AntiAlias:
+		// no jitter, no history, the internal image filtered and scaled to the output ). Touch devices take SMAA: at their low frame
+		// rates and 2x upscale the temporal upscale never converges and shows blocks; ?aa= picks one
+		const qaa = typeof location !== 'undefined' ? new URLSearchParams( location.search ).get( 'aa' ) : null;
+		this.aaMode = [ 'taa', 'smaa', 'fxaa', 'none' ].includes( qaa ) ? qaa : coarse ? 'smaa' : 'taa';
+		this.aa = new AntiAlias( { src: () => ( this._aoOn ? this.beauty.texture : this.color ), exposure: this.exposure } );
 		// the resolved image without the HUD ( App composites the HUD into taau.texture / output ): the motion blur and the sharpen
 		// read it, so the ink is never blurred, then the HUD's own contribution is added back crisp
 		const resolvedGet = Object.getOwnPropertyDescriptor( Object.getPrototypeOf( this.taau ), 'texture' ).get;
@@ -646,7 +653,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		setRenderOrigin( _origin.setFromMatrixPosition( cam.matrixWorld ) );
 		this.motionBlur.updateCamera( cam ); // the unjittered camera: the jitter never blurs
 		this.taau.advance();
-		const [ jx, jy ] = this.taau.jitter();
+		const [ jx, jy ] = this.aaMode === 'taa' ? this.taau.jitter() : [ 0, 0 ];
 		// three's setViewOffset( w, h, jx, jy, w, h ) moves the view window by +jx px right / +jy px down,
 		// i.e. a clip-space translation of ( -2 jx / w, +2 jy / h )
 		setFrameCamera( cam, this._inW, this._inH, {
@@ -680,7 +687,18 @@ fn fragment( in: FSIn ) -> vec4f {
 
 		}
 
-		this.taau.render();
+		if ( this.aaMode === 'taa' ) this.taau.render();
+		else {
+
+			// the spatial modes write the upscale's next history target, so everything downstream ( the HUD composite, the motion
+			// blur, bloom, the final pass ) reads it unchanged; the upscale starts afresh when it comes back
+			const t = this.taau, dst = 1 - t._cur;
+			this.aa.render( this.aaMode, t.history[ dst ].textures[ 0 ] );
+			t._cur = dst;
+			t._needsRestart = true;
+
+		}
+
 		// the shutter is a time, the velocity target is motion per frame: scale by shutter / frame time ( the smoothed dt, capped )
 		this.motionBlur.shutter.value = MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
 		this.motionBlur.compute( this._outW, this._outH );
@@ -705,6 +723,7 @@ fn fragment( in: FSIn ) -> vec4f {
 
 		const list = this._aoBuilt ? [ [ 'AO depth', this._aoDepthPass ], [ 'GTAO', this.gtao._pass ], [ 'AO blur x', this._aoBlurXPass ], [ 'AO blur y', this._aoBlurYPass ], [ 'AO composite', this._beautyPass ] ] : [];
 		list.push( [ 'TAAU', this.taau._resolve[ 0 ] ], [ 'TAAU ', this.taau._resolve[ 1 ] ] );
+		if ( this.aa._passes ) for ( const k in this.aa._passes ) list.push( [ 'AA ' + k, this.aa._passes[ k ] ] );
 		this._bloomPasses.forEach( ( [ p ], i ) => list.push( [ 'bloom ' + i, p ] ) );
 		list.push( [ 'motion blur tiles', this.motionBlur.tileKernel ], [ 'motion blur neighbours', this.motionBlur.neighborKernel ] );
 		list.push( [ 'final', this._finalPass ], [ 'crisp screens', this.screens ], [ 'auto exposure', this.meterKernel ] );
