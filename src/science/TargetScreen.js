@@ -95,8 +95,7 @@ export class TargetScreen extends SciScreen {
 
 	paint( ctx ) {
 
-		ctx.fillStyle = SC.bg;
-		ctx.fillRect( 0, 0, W, H );
+		this.field( ctx );
 		const t = this.sky.target;
 		this._navState();
 		if ( ! t ) { text( ctx, 'NO TARGET', 10, 40, { size: 14, color: SC.dim } ); this.drawButtons( ctx ); return; }

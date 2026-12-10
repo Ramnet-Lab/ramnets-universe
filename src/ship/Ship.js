@@ -187,9 +187,9 @@ export class Ship {
 
 	}
 
-	updateDoors(dt, feet) {
+	updateDoors(dt, feet, other = null) {
 		if (!this.doors) return;
-		this.doors.update(dt,feet);
+		this.doors.update(dt,feet,other);
 		this.doorMaterial.set('doorOpenA',this.doors.open.slice(0,4));
 		this.doorMaterial.set('doorOpenB',[this.doors.open[4],0,0,0]);
 	}

@@ -13,12 +13,17 @@ export class ShipDoors {
   const x=feet.x+this.seat.x-door.x,z=feet.z+this.seat.z-door.z;
   return door.axis==='z'?[x,z]:[z,x];
  }
- update(dt,feet) {
+ near(door,p) {
+  if(!p)return false;
+  const [across,depth]=this.local(door,p);
+  return Math.abs(across)<door.width/2+0.7 && Math.abs(depth)<2.4;
+ }
+ // feet: the walker's feet, other: a second presence ( Mars on the move ), either may be null
+ update(dt,feet,other=null) {
   dt=Math.min(Math.max(dt,0),0.1);
   DOORS.forEach((door,i)=>{
-   const [across,depth]=feet?this.local(door,feet):[Infinity,Infinity];
    // The presence zone covers the threshold and both approaches; doors never close on a person.
-   const present=Math.abs(across)<door.width/2+0.7 && Math.abs(depth)<2.4;
+   const present=this.near(door,feet)||this.near(door,other);
    if(present)this.hold[i]=1.2;else this.hold[i]=Math.max(0,this.hold[i]-dt);
    const target=this.hold[i]>0?1:0, speed=target?1.8:0.65;
    this.open[i]+=Math.sign(target-this.open[i])*Math.min(Math.abs(target-this.open[i]),dt*speed);

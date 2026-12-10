@@ -1,4 +1,4 @@
-import { Mesh, Vector3, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
+import { Mesh, Vector3, Vector4, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
@@ -11,6 +11,7 @@ import { sampleScreen } from './CabinLights.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import * as SHIP_GEO from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildMarsCue, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
+import { MarsBody } from '../mars/MarsBody.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
@@ -167,9 +168,9 @@ export class Cockpit {
 	}
 
 	// The science station's screens ( src/science/ScienceDeck.js, or a stand-in ): each of deck.screens' spectrum, eoir, radio
-	// and target becomes the cockpit screen 'sci_' + name on its quad ( layout SCIENCE_STATION ). Returns the keys added ( the App
-	// registers them for the crisp overlay ). Once only.
-	mountScience( deck ) {
+	// target and pad becomes the cockpit screen 'sci_' + name on its quad ( layout SCIENCE_STATION ), with the material matFn gives
+	// ( ScienceDeck's holograms ) or an opaque screen's. Returns the keys added. Once only.
+	mountScience( deck, matFn = null ) {
 
 		if ( this.science ) return [];
 		this.science = deck;
@@ -180,7 +181,7 @@ export class Cockpit {
 			if ( ! s || ! s.canvas ) continue;
 			const k = 'sci_' + n;
 			this.screens[ k ] = s;
-			this._addScreen( k );
+			this._addScreen( k, matFn );
 			s.dirty = true;
 			added.push( k );
 
@@ -319,6 +320,31 @@ export class Cockpit {
 		this.cueRest = ship.addInterior( 'cockpit_mars_cue_rest', new Mesh( buildMarsCue( 0.2 ), lamps ) );
 		this.cueLit = ship.addInterior( 'cockpit_mars_cue_lit', new Mesh( buildMarsCue( 1 ), lamps ) );
 		this.idle = { next: 6 + Math.random() * 4, t: - 1, sign: 1, a: 0, b: 3 }; // seconds to the next shift, progress of the current one
+		// on his feet ( src/mars/MarsBody.js ): every part above was built in the docked pose and is carried from there each frame.
+		// The screen's quad ( shared with the ship's cockpitQuads ) follows him ( picking, zoom, its light ); a copy keeps the docked pose.
+		this.mars = new MarsBody( { walk: walkSpec(), seat: SHIP_GEO.SEAT, layout: MARS, doors: ship.doors } );
+		const q = this.quads.mars;
+		this.marsQuad0 = { ...q, center: q.center.clone(), right: q.right.clone(), up: q.up.clone(), normal: q.normal.clone() };
+		this._marsInner = [ this.meshes.mars, this.letterMesh, this.cueRest, this.cueLit ];
+
+	}
+
+	// Mars' walk: he holds still while his screen is read; the doors see him like the walker ( Cockpit.update )
+	_marsFrame( dt ) {
+
+		const m = this.mars;
+		if ( ! m ) return;
+		m.hold = this.zoomName === 'mars';
+		m.update( dt, this.walking ? this.feet : null );
+		m.applyTo( this.slabs, this._marsInner, this.quads.mars, this.marsQuad0 );
+		// the metal's window lookups follow him ( marsMaterial )
+		const mat = this.slabs[ 0 ]?.material, b = this._marsBodyU ??= new Vector4();
+		if ( mat?.uniformBlock && mat.uniforms.marsBody ) {
+
+			const g = m.gait.hip, x = m.docked ? MARS.base.x : g.x, z = m.docked ? MARS.base.z : g.z, y = m.docked ? 0 : m.yaw - m.dockYaw;
+			if ( b.x !== x || b.y !== z || b.z !== y ) { b.set( x, z, y, 0 ); mat.set( 'marsBody', b ); }
+
+		}
 
 	}
 
@@ -326,7 +352,7 @@ export class Cockpit {
 	_marsIdle( dt ) {
 
 		const m = this.idle;
-		if ( ! m || ! this.slabs.length ) return;
+		if ( ! m || ! this.slabs.length || this.mars.moving ) return;
 		if ( m.t < 0 ) {
 
 			m.next -= dt;
@@ -340,9 +366,10 @@ export class Cockpit {
 		const k = Math.min( 1, m.t );
 		const w = Math.sin( k * Math.PI ); // 0 -> 1 -> 0
 		const e = w * w * ( 3 - 2 * w );
-		this.slabs[ m.a ].position.y = m.sign * 0.004 * e;
-		this.slabs[ m.b ].position.y = - m.sign * 0.0025 * e;
-		if ( k >= 1 ) { m.t = - 1; m.next = 8 + Math.random() * 4; this.slabs[ m.a ].position.y = 0; this.slabs[ m.b ].position.y = 0; }
+		const y = this.mars.idleY; // MarsBody applies it along the slabs while he stands
+		y[ m.a ] = m.sign * 0.004 * e;
+		y[ m.b ] = - m.sign * 0.0025 * e;
+		if ( k >= 1 ) { m.t = - 1; m.next = 8 + Math.random() * 4; y[ m.a ] = 0; y[ m.b ] = 0; }
 
 	}
 
@@ -388,7 +415,7 @@ export class Cockpit {
 		const c = MARS.base.clone().addScaledVector( MARS.right, slabX ).addScaledVector( MARS.normal, MARS.d / 2 + 0.0008 );
 		c.y = MARS.base.y + MARS.h * ( 1 - 0.78 );
 		const q = { center: c, right: MARS.right, up: new Vector3( 0, 1, 0 ), normal: MARS.normal, w: 0.056, h: 0.448 };
-		this.ship.addInterior( 'cockpit_lettering', new Mesh( quadGeometry( q, true ), letterMaterial( t ) ) );
+		this.letterMesh = this.ship.addInterior( 'cockpit_lettering', new Mesh( quadGeometry( q, true ), letterMaterial( t ) ) );
 
 	}
 
@@ -617,6 +644,7 @@ export class Cockpit {
 			if ( ! inside ) return null;
 		}
 		if (this.ship?.doors?.blocks(x,z,w.radius)) return null;
+		if ( this.mars?.blocksWalker( x, z, w.radius ?? 0.23 ) ) return null; // Mars on his feet
 		for ( const b of w.obstacles || [] ) if ( x > b.min[ 0 ] && x < b.max[ 0 ] && z > b.min[ 2 ] && z < b.max[ 2 ] ) return null;
 		for ( const a of this._walk.areas ) if ( x >= a.min[ 0 ] && x <= a.max[ 0 ] && z >= a.min[ 2 ] && z <= a.max[ 2 ] ) return a;
 		return null;
@@ -626,7 +654,7 @@ export class Cockpit {
 	update( dt ) {
 
 		if ( ! this.active ) return;
-		this.ship.updateDoors?.(dt,this.walking?this.feet:null);
+		this.ship.updateDoors?.(dt,this.walking?this.feet:null,this.mars?.presence);
 		this.time += dt;
 		if ( this.camera.aspect ) this.aspect = this.camera.aspect;
 
@@ -648,6 +676,7 @@ export class Cockpit {
 
 		this._updateHead( dt );
 		this._marsIdle( dt );
+		this._marsFrame( dt );
 		this._dishFrame( dt );
 		this._ghzFrame();
 		if ( this.cueLit ) {
@@ -665,7 +694,7 @@ export class Cockpit {
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
-			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
+			if ( k.startsWith( 'sci_' ) && ! sciOn && this.last[ k ] >= 0 ) continue; // the station's holograms keep their last picture ( after a first ) until someone is near
 			const hg = this.holoGroups.length ? this._holoGroup( k ) : null;
 			if ( hg && ! hg.on && this.last[ k ] >= 0 ) continue; // the holo kit's stations' too ( after a first picture )
 			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
@@ -885,19 +914,20 @@ export class Cockpit {
 
 		}
 
-		// Mars' body: the front plane of the four slabs
+		// Mars' body: the front plane of the four slabs, wherever he stands ( the screen's quad follows him )
 		{
 
-			const dn = _dir.dot( MARS.normal );
+			const q = this.quads.mars, q0 = this.marsQuad0 || q;
+			const dn = _dir.dot( q.normal );
 			if ( dn < - 1e-4 ) {
 
-				_v.copy( MARS.base ).addScaledVector( MARS.normal, MARS.d / 2 );
-				const t = _v.sub( _o ).dot( MARS.normal ) / dn;
+				const t = _v.copy( q.center ).sub( _o ).dot( q.normal ) / dn;
 				if ( t > 0 && t < bt ) {
 
-					_v.copy( _o ).addScaledVector( _dir, t ).sub( MARS.base );
-					const lx = _v.dot( MARS.right ), ly = _v.y;
-					if ( Math.abs( lx ) <= MARS.pitch * 2 && ly >= 0 && ly <= MARS.h ) best = { name: 'mars', u: - 1, v: - 1, t, body: true };
+					// the body's extent round the screen's centre, measured in the docked pose
+					_v.copy( _o ).addScaledVector( _dir, t ).sub( q.center );
+					const lx = _v.dot( q.right ), ly = _v.dot( q.up ), y0 = MARS.base.y - q0.center.y;
+					if ( Math.abs( lx ) <= MARS.pitch * 2 && ly >= y0 && ly <= y0 + MARS.h ) best = { name: 'mars', u: - 1, v: - 1, t, body: true };
 
 				}
 
