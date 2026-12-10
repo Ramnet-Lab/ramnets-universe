@@ -20,9 +20,9 @@ import { ScanPad } from './survey/pad.js';
 // like the holo browser's ( 40 degree half angle ), the wings a head turn either side, clear of it. pad: flat on the glass desk top, reach its centre's distance ahead of the eye
 export const config = {
 	panes: [
-		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.6, yaw: 0, elev: - 8, dist: 0.95, tilt: 0 },
-		{ id: 'target', canvas: [ 768, 864 ], w: 0.64, yaw: 62, elev: - 6, dist: 0.85, tilt: 0 },
-		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.64, yaw: - 62, elev: - 6, dist: 0.85, tilt: 0 },
+		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.55, yaw: 0, elev: - 3, dist: 0.95, tilt: 0 },
+		{ id: 'target', canvas: [ 768, 864 ], w: 0.62, yaw: 64, elev: - 6, dist: 0.85, tilt: 0 },
+		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.62, yaw: - 64, elev: - 6, dist: 0.85, tilt: 0 },
 	],
 	pad: { canvas: [ 1120, 400 ], w: 0.66, reach: 0.7, x: 0, yaw: 0 },
 };
