@@ -22,29 +22,31 @@
 // 1.2 mm on a 5 mm staggered grid, quilting diamonds 180 mm, welt cord 13 mm, panels 0.6 m.
 
 
-// The upholstered boxes of the lounge and the aft bench, hull metres ( ShipGeometry buildInteriorGeometry, upholstery
-// Mesher: bevelBox( centre, half, r ), its chamfer clamped to 0.4 x the smallest half extent ). Knowing them puts the
-// piping, the top stitching and the crown exactly on the real faces.
-const CUSHIONS = [];
-for ( let i = 0; i < 5; i ++ ) {
+import { SEATING_CUSHIONS, seatingBevel } from './seating.js';
 
-	CUSHIONS.push( [ - 3.75, - 0.29, 8.05 + i * 0.94, 0.45, 0.10, 0.43, 0.06 ] );
-	CUSHIONS.push( [ - 4.18, 0.12, 8.05 + i * 0.94, 0.10, 0.40, 0.43, 0.07 ] );
-
-}
-for ( const sx of [ - 1, 1 ] ) CUSHIONS.push( [ sx * 3.4, - 0.36, 22.3, 0.49, 0.08, 0.68, 0.06 ] );
+// The upholstered boxes of the lounge and the aft benches, hull metres, with their recline ( interior/seating.js, shared with
+// ShipGeometry's upholstery ). Knowing them puts the piping, the top stitching and the crown exactly on the real, tilted faces.
+const CUSHIONS = SEATING_CUSHIONS;
 const g4 = ( x ) => x.toFixed( 4 );
 const CUSHION_WGSL = /* wgsl */`
 const SOFT_NC: i32 = ${ CUSHIONS.length };
-const SOFT_CC = array<vec4f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec4f( ${ g4( b[ 0 ] ) }, ${ g4( b[ 1 ] ) }, ${ g4( b[ 2 ] ) }, ${ g4( Math.min( b[ 6 ], 0.4 * Math.min( b[ 3 ], b[ 4 ], b[ 5 ] ) ) ) } )` ).join( ', ' ) } );
-const SOFT_CH = array<vec3f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec3f( ${ g4( b[ 3 ] ) }, ${ g4( b[ 4 ] ) }, ${ g4( b[ 5 ] ) } )` ).join( ', ' ) } );
+const SOFT_CC = array<vec4f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec4f( ${ g4( b.c[ 0 ] ) }, ${ g4( b.c[ 1 ] ) }, ${ g4( b.c[ 2 ] ) }, ${ g4( seatingBevel( b ) ) } )` ).join( ', ' ) } );
+const SOFT_CH = array<vec3f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec3f( ${ g4( b.h[ 0 ] ) }, ${ g4( b.h[ 1 ] ) }, ${ g4( b.h[ 2 ] ) } )` ).join( ', ' ) } );
+const SOFT_CT = array<vec2f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec2f( ${ g4( b.a ) }, ${ g4( b.psi ) } )` ).join( ', ' ) } );
+// a seat part's recline ( SurfCtx.tilt: angle, axis yaw ): turn v by s x the angle about k = ( cos psi, 0, -sin psi )
+fn soft_turn( v: vec3f, t: vec2f, s: f32 ) -> vec3f {
+	let k = vec3f( cos( t.y ), 0.0, - sin( t.y ) );
+	let a = s * t.x;
+	return v * cos( a ) + cross( k, v ) * sin( a ) + k * dot( k, v ) * ( 1.0 - cos( a ) );
+}
 struct soft_Cu { q: vec3f, h: vec3f, r: f32, found: f32 }
-// the cushion box the hull point lies on ( within 1 cm ), its local position and size
-fn soft_cushion( p: vec3f ) -> soft_Cu {
+// the cushion box the hull point lies on ( within 1 cm ) among those of the point's own recline, its local position and size
+fn soft_cushion( p: vec3f, t: vec2f ) -> soft_Cu {
 	var o: soft_Cu;
 	var best = 0.01;
 	for ( var i = 0; i < SOFT_NC; i ++ ) {
-		let q = p - SOFT_CC[ i ].xyz;
+		if ( abs( SOFT_CT[ i ].x - t.x ) > 0.002 || abs( SOFT_CT[ i ].y - t.y ) > 0.002 ) { continue; }
+		let q = soft_turn( p - SOFT_CC[ i ].xyz, t, -1.0 );
 		let d = abs( q ) - SOFT_CH[ i ];
 		let sd = length( max( d, vec3f( 0.0 ) ) ) + min( max( d.x, max( d.y, d.z ) ), 0.0 );
 		if ( abs( sd ) < best ) { best = abs( sd ); o.q = q; o.h = SOFT_CH[ i ]; o.r = SOFT_CC[ i ].w; o.found = 1.0; }
@@ -184,6 +186,10 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 	let v = c.variant;
 	let fp = c.footprint;
 	var slope = vec2f( 0.0 );
+	// a reclined part's normal and position in its own upright frame ( zero tilt: unchanged ), so the axis-aligned edge,
+	// stitch and perforation logic below reads the tilted faces as flat faces
+	let ln = soft_turn( c.n, c.tilt, -1.0 );
+	let lp = soft_turn( c.p, c.tilt, -1.0 );
 	if ( v > 7.5 ) {
 		// ---- quilted insulation: woven cloth over diamond-quilted panels
 		let Q = sxTexUV( t_soft_quilt, c.uv + 0.3, c, 0.6 );
@@ -248,7 +254,7 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 	} else if ( v > 5.5 ) {
 		// ---- bead-blasted satin aluminium: fine isotropic satin, a faint machining direction, rubbed bright edges
 		let L = sxTex( t_soft_leather, c, 0.05 );
-		let e = soft_edge( c.n );
+		let e = soft_edge( ln );
 		let rub = smoothstep( 0.05, 0.25, e.x );
 		slope = soft_slope( L ) * 0.12 * ( 1.0 - rub );
 		s.albedo = vec3f( 0.58, 0.59, 0.6 ) * ( 0.94 + 0.1 * L.a );
@@ -258,7 +264,7 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 	} else if ( v > 4.5 ) {
 		// ---- moulded soft-touch composite shell: stipple grain ( the leather pebbles shrunk to 0.5 mm ), edges hand polished
 		let L = sxTex( t_soft_leather, c, 0.075 );
-		let e = soft_edge( c.n );
+		let e = soft_edge( ln );
 		let rub = smoothstep( 0.06, 0.26, e.x ) * smoothstep( -0.2, 0.4, mx_noise_float3( c.p * 9.0 ) );
 		slope = soft_slope( L ) * 0.32 * ( 1.0 - 0.6 * rub );
 		s.albedo = vec3f( 0.11, 0.115, 0.12 ) * ( 0.9 + 0.2 * L.a ) * ( 1.0 + 0.25 * rub );
@@ -269,15 +275,15 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let chair = step( 3.5, v );
 		let L = sxTex( t_soft_leather, c, 0.24 );
 		let grainVis = 1.0 - smoothstep( 0.003, 0.012, fp );
-		let e = soft_edge( c.n );
+		let e = soft_edge( ln );
 		let flat = 1.0 - smoothstep( 0.008, 0.03, e.x );
 		// bevel: piping cord at the middle, a row of top stitching 20 degrees in from each face
 		let pipe = smoothstep( 0.2, 0.26, e.x );
-		let along = soft_axisCoord( c.p, e.y );
+		let along = soft_axisCoord( lp, e.y );
 		let dash = soft_line( abs( fract( along / 0.0042 ) - 0.5 ) * 0.0042, 0.0015, fp );
 		let stitch = soft_line( abs( e.x - 0.062 ), 0.0045, fp * 14.0 ) * dash * soft_fade( 0.0009, fp );
 		// the seating faces sag and crease where people sit and lean ( 2 .. 3 cm wrinkles ), the lounge more than the chair
-		let sitFace = smoothstep( 0.7, 0.9, c.n.y ) + smoothstep( 0.7, 0.9, abs( c.n.z ) ) * 0.6;
+		let sitFace = smoothstep( 0.7, 0.9, ln.y ) + smoothstep( 0.7, 0.9, abs( ln.z ) ) * 0.6;
 		let wq = c.hull * vec3f( 26.0, 40.0, 26.0 );
 		let w0 = mx_noise_float3( wq );
 		let wr = vec2f( mx_noise_float3( wq + vec3f( 0.25, 0.0, 0.0 ) ) - w0, mx_noise_float3( wq + vec3f( 0.0, 0.0, 0.25 ) ) - w0 ) * 4.0;
@@ -285,10 +291,10 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		slope = soft_slope( L ) * grainVis * ( 1.0 - 0.55 * wear ) * ( 1.0 - 0.5 * pipe ) + wr * sitFace * flat * mix( 0.035, 0.018, chair );
 		// lounge cushions and the aft bench: a 7 mm welt hugging every crease, a gutter, a top-stitch row 14 mm in, a domed crown
 		var welt = 0.0; var row2 = 0.0; var gutter = 0.0;
-		let cu = soft_cushion( c.hull );
+		let cu = soft_cushion( c.hull, c.tilt );
 		if ( chair < 0.5 && cu.found > 0.5 && flat > 0.5 ) {
 			var ax = array<vec3f, 3>( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ) );
-			let an = abs( c.n );
+			let an = abs( ln );
 			let k = select( select( 2, 1, an.y >= an.z ), 0, an.x >= max( an.y, an.z ) );
 			let iu = ( k + 1 ) % 3; let iv = ( k + 2 ) % 3;
 			let q = cu.q;
@@ -312,13 +318,17 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 			G += ( ax[ iu ] * ( -2.0 * su / H[ iu ] ) * ( 1.0 - sv * sv ) + ax[ iv ] * ( -2.0 * sv / H[ iv ] ) * ( 1.0 - su * su ) ) * A;
 			// puckering just inside the seams
 			G += ( ax[ iu ] * wr.x + ax[ iv ] * wr.y ) * 0.03 * ( 1.0 - smoothstep( 0.0, 0.05, dE ) );
+			G = soft_turn( G, c.tilt, 1.0 ); // back from the cushion's frame
 			slope += vec2f( dot( G, c.t ), dot( G, c.b ) );
 		}
 		// perforated inserts on the flat faces of the chair pads ( not the bolsters of the pilot chair ): 1.2 mm on a 5 mm staggered grid
 		let pilotBolster = step( 0.29, abs( c.p.x ) ) * step( abs( c.p.z ), 1.0 ) * step( abs( c.p.x ), 0.6 );
 		let insert = chair * flat * ( 1.0 - pilotBolster );
 		let pitch = 0.005;
-		let g = c.uv / pitch;
+		// the grid lies on the part's own face ( its upright frame ), not the cabin's projection of it
+		let la = abs( ln );
+		let luv = select( select( lp.xy, lp.zy, la.x >= la.z ), lp.xz, la.y >= la.x && la.y >= la.z );
+		let g = luv / pitch;
 		let row = floor( g.y );
 		let hc = vec2f( fract( g.x + 0.5 * ( row - 2.0 * floor( row * 0.5 ) ) ) - 0.5, fract( g.y ) - 0.5 ) * pitch;
 		let hole0 = soft_line( length( hc ), 0.0006, fp );
