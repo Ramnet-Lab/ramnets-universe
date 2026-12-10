@@ -1,4 +1,5 @@
 import { GPU } from './gpu/GPU.js';
+import { Profiler } from './gpu/Profiler.js';
 import { PerspectiveCamera } from './scene/Camera.js';
 import { Scene } from './scene/Scene.js';
 import { Timer } from './math/Timer.js';
@@ -26,6 +27,7 @@ export class Engine {
 		this.canvas = canvas;
 		this.domElement = canvas;
 		await GPU.init( { canvas } );
+		Profiler.init(); // ?perf=1 only: per-pass GPU timestamps
 		this.meshRenderer = new MeshRenderer();
 		this.meshRenderer.syncPipelines = false; // compile in the background (App.precompile waits for them)
 		this.camera = new PerspectiveCamera( 62, window.innerWidth / window.innerHeight, 0.06, 60000 );
