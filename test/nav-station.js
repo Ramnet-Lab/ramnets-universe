@@ -109,7 +109,7 @@ function actions() {
 	for ( const l of [ 'old-1', 'old-2', 'Ramnet-Lab' ] ) logVisit( l, { kind: 'star', worlds: 3 } );
 	for ( let i = 0; i < 14; i ++ ) logVisit( 'sys-' + i, { kind: i % 3 ? 'star' : 'hole', worlds: i } );
 	logVisit( 'here-sys', { kind: 'star', worlds: 4 } );
-	const app = fakeApp(), st = new NavigationStation( { app }, 1 ), pad = st.screens.pad, key = ( id ) => pad.keys.find( ( k ) => k.id === id );
+	const app = fakeApp(), st = new NavigationStation( { app }, 1 ), pad = st.screens.pad, key = ( id ) => pad.keys.find( ( k ) => k.act === id );
 	const last = () => app.calls[ app.calls.length - 1 ];
 	const press = ( id ) => { app.calls.length = 0; return at( pad, key( id ) ); };
 
@@ -178,7 +178,7 @@ function actions() {
 
 		st.cursor = 3; app.course = null; app.courseSystem = 'far-sys'; app.courseRoute = [ 'here-sys', 'hop-1', 'far-sys' ]; app.calls.length = 0; pad.lit.clear();
 		const ok = st.key( { code, key: '' } );
-		const k = pad.keys.find( ( q ) => q.id === id );
+		const k = pad.keys.find( ( q ) => q.act === id );
 		real[ code ] = ok && pad.lit.has( k.id );
 
 	}
@@ -263,9 +263,10 @@ function paints() {
 	const empty = new NavigationStation( { app: fakeApp() }, 1 );
 	for ( const k in empty.screens ) empty.screens[ k ].draw();
 	check( 'paint: an empty log', ! empty.error, empty.error );
-	// a hologram is see-through where nothing is drawn: the corners of every canvas stay clear
-	const clearCorner = Object.values( empty.screens ).every( ( s ) => s.ctx.getImageData( 0, 0, 1, 1 ).data[ 3 ] === 0 || s === empty.screens.pad );
-	check( 'paint: the panes leave their rounded corners see-through', clearCorner );
+	// the panes wear the holo kit's field ( the browser pane's tint ), translucent, never opaque
+	const a = empty.screens.route.ctx.getImageData( 400, 400, 1, 1 ).data[ 3 ];
+	check( 'paint: the panes lay the kit\'s translucent field', a > 40 && a < 200, a );
+	check( 'pad: a holo kit KeyPad ( lights by key code )', typeof empty.screens.pad.light === 'function' && empty.screens.pad.byId.has( 'KeyJ' ) );
 
 }
 

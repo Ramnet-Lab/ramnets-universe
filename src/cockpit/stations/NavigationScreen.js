@@ -16,6 +16,7 @@
 // lettering, never an opaque background. A pane repaints at a few hertz only while the station is active, and at once on input.
 
 import { Screen, font as mono, fit } from '../screens/theme.js';
+import { KeyPad, K, SANS, rr, paneField, paneFrame } from '../holo/index.js';
 import { missionLog } from './data.js';
 
 // degrees and metres about the seated eye and the operator's facing ( yaw + toward the operator's right; at nav the left is the aisle )
@@ -31,13 +32,8 @@ export const config = {
 
 const PANE = Object.fromEntries( config.panes.map( ( p ) => [ p.id, p ] ) );
 
-// the hologram palette ( the holo browser's ): glowing lines and lettering over faint tinted fields
-export const HK = {
-	field: 'rgba(14,58,84,0.40)', chrome: 'rgba(24,86,120,0.60)', box: 'rgba(40,120,160,0.28)', boxHi: 'rgba(60,160,210,0.45)',
-	sel: 'rgba(70,170,220,0.38)', rule: 'rgba(110,210,255,0.30)', ruleHi: 'rgba(140,225,255,0.65)', grid: 'rgba(90,180,230,0.12)',
-	text: '#d4f2ff', bright: '#f2fcff', dim: '#7fb2c9', accent: '#8ff0ff', amber: '#ffc163', green: '#66e39a', red: '#ff8686', violet: '#c9a2ff',
-};
-const SANS = ( size, w = 400 ) => `${ w } ${ size }px Barlow, "Helvetica Neue", Arial, sans-serif`;
+// the hologram palette: the holo kit's ( the browser pane's ), plus a selection fill and the chart's faint grid
+export const HK = { ...K, violet: K.purple, sel: 'rgba(70,170,220,0.38)', grid: 'rgba(90,180,230,0.12)' };
 
 export const num = ( n ) => n == null || ! Number.isFinite( n ) ? '--' : Math.abs( n ) >= 1e4 ? ( n / 1e3 ).toFixed( Math.abs( n ) >= 1e5 ? 0 : 1 ) + 'k' : String( Math.round( n ) );
 export const ago = ( t, now = Date.now() ) => {
@@ -58,14 +54,6 @@ export const KEYMAP = {
 };
 
 // ---------------------------------------------------------------------------------------------------- drawing helpers
-
-function rr( ctx, x, y, w, h, r ) {
-
-	ctx.beginPath();
-	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
-	ctx.closePath();
-
-}
 
 function txt( ctx, s, x, y, { size = 20, color = HK.text, weight = 400, align = 'left', mono: m = false, ls = 0, base = 'alphabetic', max = 0 } = {} ) {
 
@@ -163,29 +151,18 @@ class HoloPane extends Screen {
 
 		this.hits.length = 0;
 		try { this.body( ctx ); } catch ( e ) { this.station.error = e.message; }
+		paneFrame( ctx, this.width, this.height );
 		if ( this.station.error ) txt( ctx, 'fault: ' + this.station.error, this.width - 20, this.height - 12, { size: 14, color: HK.red, align: 'right', mono: true, max: this.width - 40 } );
 
 	}
 
-	// the pane's field and frame: a faint tinted sheet, a bright rim, corner ticks, a header strip with the title
+	// the pane's field ( the kit's ) and its header strip with the title; the kit's frame goes on after the body
 	sheet( ctx, title, sub, chip ) {
 
 		const W = this.width, H = this.height;
-		ctx.fillStyle = HK.field;
-		rr( ctx, 4, 4, W - 8, H - 8, 18 ); ctx.fill();
-		ctx.strokeStyle = HK.ruleHi; ctx.lineWidth = 2.5; ctx.stroke();
-		// corner brackets
-		ctx.strokeStyle = HK.accent; ctx.lineWidth = 4;
-		for ( const [ x, y, dx, dy ] of [ [ 14, 14, 1, 1 ], [ W - 14, 14, - 1, 1 ], [ 14, H - 14, 1, - 1 ], [ W - 14, H - 14, - 1, - 1 ] ] ) {
-
-			ctx.beginPath(); ctx.moveTo( x, y + dy * 34 ); ctx.lineTo( x, y ); ctx.lineTo( x + dx * 34, y ); ctx.stroke();
-
-		}
-
-		ctx.fillStyle = HK.chrome;
-		rr( ctx, 4, 4, W - 8, 66, 18 ); ctx.fill();
-		ctx.fillRect( 4, 40, W - 8, 30 );
-		ctx.fillStyle = HK.ruleHi; ctx.fillRect( 4, 70, W - 8, 2 );
+		paneField( ctx, W, H );
+		ctx.fillStyle = HK.chrome; ctx.fillRect( 0, 0, W, 70 );
+		ctx.fillStyle = HK.ruleHi; ctx.fillRect( 0, 70, W, 2 );
 		txt( ctx, title, 34, 48, { size: 26, color: HK.accent, weight: 600, ls: 4, mono: true } );
 		ctx.font = mono( 26, 600 );
 		const tw = ctx.measureText( title ).width + 4 * title.length + 30;
@@ -209,8 +186,8 @@ class HoloPane extends Screen {
 	// a section label: small caps with a rule running to the right
 	label( ctx, s, x, y, w, right ) {
 
-		txt( ctx, s, x, y, { size: 15, color: HK.dim, weight: 600, mono: true, ls: 3 } );
-		ctx.font = mono( 15, 600 );
+		txt( ctx, s, x, y, { size: 17, color: HK.dim, weight: 600, mono: true, ls: 3 } );
+		ctx.font = mono( 17, 600 );
 		const lw = ctx.measureText( s ).width + 3 * s.length + 14;
 		let rw = 0;
 		if ( right ) { ctx.font = SANS( 18 ); rw = ctx.measureText( right ).width + 16; txt( ctx, right, x + w, y, { size: 18, color: HK.text, align: 'right' } ); }
@@ -245,7 +222,7 @@ class RoutePane extends HoloPane {
 		const LX = 40, LW = 470;
 		this.label( ctx, 'IN-SYSTEM COURSE', LX, 112, LW );
 		txt( ctx, m.course || 'none laid in', LX, 160, { size: 38, weight: 600, color: m.course ? HK.bright : HK.dim, max: LW } );
-		txt( ctx, m.course ? m.courseKind : 'pick a target with ◀ ▶, LAY IN with space', LX, 192, { size: 19, color: HK.dim, max: LW } );
+		txt( ctx, m.course ? m.courseKind : 'pick a target with ◀ ▶, LAY IN with space', LX, 192, { size: 21, color: HK.dim, max: LW } );
 
 		// the bearing rose: the ship's nose up, the course's bearing as a needle
 		const cx = LX + 150, cy = 350, R = 118;
@@ -285,7 +262,7 @@ class RoutePane extends HoloPane {
 		const RX = cx + R + 50;
 		const read = ( lab, val, y, col = HK.bright ) => {
 
-			txt( ctx, lab, RX, y, { size: 14, color: HK.dim, weight: 600, mono: true, ls: 2 } );
+			txt( ctx, lab, RX, y, { size: 16, color: HK.dim, weight: 600, mono: true, ls: 2 } );
 			txt( ctx, val, RX, y + 34, { size: 30, color: col, weight: 600, mono: true, max: W * 0.33 - RX } );
 
 		};
@@ -323,7 +300,7 @@ class RoutePane extends HoloPane {
 		this.button( ctx, 'home', 40, fy, 150, 50, 'HOME', { disabled: ! m.canHome } );
 		this.button( ctx, 'jump', 206, fy, 170, 50, 'JUMP', { disabled: ! m.canJump, primary: m.canJump } );
 		this.button( ctx, 'clear', 392, fy, 150, 50, 'CLEAR', { disabled: ! m.canClear } );
-		txt( ctx, 'H home · J jump · ⌫ clear · ↑↓ log · ⏎ plot · ◀▶ target · space lay in', W - 40, fy + 31, { size: 17, color: HK.dim, align: 'right', mono: true, max: W - 620 } );
+		txt( ctx, 'H home · J jump · ⌫ clear · ↑↓ log · ⏎ plot · ◀▶ target · space lay in', W - 40, fy + 31, { size: 19, color: HK.dim, align: 'right', mono: true, max: W - 620 } );
 
 	}
 
@@ -406,9 +383,9 @@ class RoutePane extends HoloPane {
 			const tx = x + i * ( tw + 16 );
 			ctx.fillStyle = HK.box; rr( ctx, tx, ty, tw, th, 12 ); ctx.fill();
 			ctx.strokeStyle = HK.rule; ctx.lineWidth = 1.5; ctx.stroke();
-			txt( ctx, lab, tx + 20, ty + 30, { size: 14, color: HK.dim, weight: 600, mono: true, ls: 2 } );
+			txt( ctx, lab, tx + 20, ty + 30, { size: 16, color: HK.dim, weight: 600, mono: true, ls: 2 } );
 			txt( ctx, val, tx + 20, ty + 72, { size: 30, color: col, weight: 600, max: tw - 40 } );
-			if ( sub ) txt( ctx, sub, tx + 20, ty + 100, { size: 17, color: HK.dim, max: tw - 40 } );
+			if ( sub ) txt( ctx, sub, tx + 20, ty + 100, { size: 19, color: HK.dim, max: tw - 40 } );
 
 		};
 		tile( 0, 'DESTINATION', m.dest || '--', m.dest ? HK.green : HK.dim, m.dest ? ( m.direct ? 'one direct jump' : 'by wormhole' ) : 'none plotted' );
@@ -444,7 +421,7 @@ class LogPane extends HoloPane {
 			if ( e.kind === 'hole' ) { ctx.strokeStyle = HK.amber; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc( X + 24, y + RH / 2, 8, 0, Math.PI * 2 ); ctx.stroke(); }
 			else glow( ctx, X + 24, y + RH / 2, 6, here ? RGBA.amber : RGBA.cyan, 0.8 );
 			txt( ctx, e.login, X + 46, y + 30, { size: 24, weight: 600, color: here ? HK.amber : dest ? HK.green : HK.bright, max: RW - 200 } );
-			txt( ctx, `${ e.kind === 'hole' ? 'black hole' : e.kind === 'star' ? 'star' : 'system' } · ${ num( e.worlds ) } worlds · ${ num( e.visits ) } visit${ e.visits === 1 ? '' : 's' }`, X + 46, y + 54, { size: 17, color: HK.dim, max: RW - 200 } );
+			txt( ctx, `${ e.kind === 'hole' ? 'black hole' : e.kind === 'star' ? 'star' : 'system' } · ${ num( e.worlds ) } worlds · ${ num( e.visits ) } visit${ e.visits === 1 ? '' : 's' }`, X + 46, y + 55, { size: 19, color: HK.dim, max: RW - 200 } );
 			txt( ctx, here ? 'HERE' : dest ? 'COURSE' : ago( e.at ), X + RW - 14, y + 40, { size: here || dest ? 15 : 18, color: here ? HK.amber : dest ? HK.green : HK.text, align: 'right', mono: here || dest, weight: here || dest ? 600 : 400, ls: here || dest ? 2 : 0 } );
 
 		} );
@@ -468,119 +445,86 @@ class LogPane extends HoloPane {
 
 // ---------------------------------------------------------------------------------------------------- the pad on the desk
 
-// the pad's keys: id, label, the real key it answers to ( lit by it ), x, y, w, h ( canvas px ), shape
+// the pad's keys ( holo kit KeyPad items ): id is the real key's code, so a key pressed while seated lights its pad key; act the
+// station's action; sub the real key's legend; big / round / ring the key's shape
 const PAD_KEYS = [
-	{ id: 'jump', label: 'JUMP', sub: 'J', code: 'KeyJ', x: 40, y: 92, w: 300, h: 150, big: true },
-	{ id: 'home', label: 'HOME', sub: 'H', code: 'KeyH', x: 40, y: 260, w: 142, h: 110 },
-	{ id: 'clear', label: 'CLEAR', sub: '⌫', code: 'Backspace', x: 198, y: 260, w: 142, h: 110 },
-	{ id: 'up', label: '▲', code: 'ArrowUp', x: 482, y: 70, w: 110, h: 92, round: true },
-	{ id: 'left', label: '◀', code: 'ArrowLeft', x: 368, y: 176, w: 110, h: 92, round: true },
-	{ id: 'plot', label: 'PLOT', sub: '⏎', code: 'Enter', x: 488, y: 172, w: 98, h: 100, ring: true },
-	{ id: 'right', label: '▶', code: 'ArrowRight', x: 596, y: 176, w: 110, h: 92, round: true },
-	{ id: 'down', label: '▼', code: 'ArrowDown', x: 482, y: 282, w: 110, h: 92, round: true },
-	{ id: 'layin', label: 'LAY IN', sub: 'space', code: 'Space', x: 750, y: 92, w: 330, h: 120 },
-	{ id: 'pgup', label: 'PAGE ◀', sub: '[', code: 'BracketLeft', x: 750, y: 230, w: 157, h: 140 },
-	{ id: 'pgdn', label: 'PAGE ▶', sub: ']', code: 'BracketRight', x: 923, y: 230, w: 157, h: 140 },
+	{ id: 'KeyJ', act: 'jump', label: 'JUMP', sub: 'J', x: 40, y: 92, w: 300, h: 150, big: true },
+	{ id: 'KeyH', act: 'home', label: 'HOME', sub: 'H', x: 40, y: 260, w: 142, h: 110 },
+	{ id: 'Backspace', act: 'clear', label: 'CLEAR', sub: '⌫', x: 198, y: 260, w: 142, h: 110 },
+	{ id: 'ArrowUp', act: 'up', label: '▲', x: 482, y: 70, w: 110, h: 92, round: true },
+	{ id: 'ArrowLeft', act: 'left', label: '◀', x: 368, y: 176, w: 110, h: 92, round: true },
+	{ id: 'Enter', act: 'plot', label: 'PLOT', sub: '⏎', x: 488, y: 172, w: 98, h: 100, ring: true },
+	{ id: 'ArrowRight', act: 'right', label: '▶', x: 596, y: 176, w: 110, h: 92, round: true },
+	{ id: 'ArrowDown', act: 'down', label: '▼', x: 482, y: 282, w: 110, h: 92, round: true },
+	{ id: 'Space', act: 'layin', label: 'LAY IN', sub: 'space', x: 750, y: 92, w: 330, h: 120 },
+	{ id: 'BracketLeft', act: 'pgup', label: 'PAGE ◀', sub: '[', x: 750, y: 230, w: 157, h: 140 },
+	{ id: 'BracketRight', act: 'pgdn', label: 'PAGE ▶', sub: ']', x: 923, y: 230, w: 157, h: 140 },
 ];
-export const PAD_IDS = PAD_KEYS.map( ( k ) => k.id );
+export const PAD_IDS = PAD_KEYS.map( ( k ) => k.act );
+// real keys that light another key's legend
+const ALIAS = { Delete: 'Backspace', NumpadEnter: 'Enter', PageUp: 'BracketLeft', PageDown: 'BracketRight' };
 
-class PadScreen extends Screen {
+// the navigator's pad: a holo kit KeyPad with the nav layout, its keys dimmed when they would do nothing and JUMP pulsing green when
+// the hop can be taken
+class NavPad extends KeyPad {
 
 	constructor( station, res ) {
 
-		super( ...config.pad.canvas, res );
+		super( { width: config.pad.canvas[ 0 ], height: config.pad.canvas[ 1 ], items: PAD_KEYS.map( ( k ) => ( { type: 'key', ...k } ) ), res, legend: 'NAV' } );
 		this.station = station;
-		this.keys = PAD_KEYS;
-		this.lit = new Map(); // id -> seconds of glow left
-		this.hoverId = null;
+		this.keys = this.items;
 
 	}
 
-	// a key pressed on the real keyboard lights its pad key ( the framework calls this with e.code first )
-	light( code ) {
+	light( code ) { super.light( ALIAS[ code ] || code ); }
 
-		const k = this.keys.find( ( q ) => q.code === code || ( code === 'Delete' && q.id === 'clear' ) || ( code === 'PageUp' && q.id === 'pgup' ) || ( code === 'PageDown' && q.id === 'pgdn' ) || ( code === 'NumpadEnter' && q.id === 'plot' ) );
-		if ( ! k ) return;
-		this.lit.set( k.id, 0.35 );
-		this.dirty = true;
-
-	}
-
-	update( dt ) {
-
-		if ( ! this.lit.size ) return;
-		for ( const [ c, v ] of this.lit ) { const n = v - dt; if ( n <= 0 ) this.lit.delete( c ); else this.lit.set( c, n ); }
-		this.dirty = true;
-
-	}
-
-	_keyAt( u, v ) {
-
-		const x = u * this.width, y = v * this.height;
-		for ( const k of this.keys ) if ( x >= k.x - 4 && x <= k.x + k.w + 4 && y >= k.y - 4 && y <= k.y + k.h + 4 ) return k;
-		return null;
-
-	}
-
-	hover( u, v ) {
-
-		const k = u >= 0 && v >= 0 && u <= 1 && v <= 1 ? this._keyAt( u, v ) : null;
-		const id = k ? k.id : null;
-		if ( id !== this.hoverId ) { this.hoverId = id; this.dirty = true; }
-
-	}
-
-	// a tap: always answers ( a tap on the desk never zooms the view onto it )
+	// a tap: the station's action ( always an answer, so a tap on the desk never zooms )
 	hit( u, v ) {
 
-		const k = this._keyAt( u, v );
-		if ( ! k ) return { nav: true };
-		this.lit.set( k.id, 0.35 );
-		this.dirty = true;
-		return this.station.act( k.id ) || { nav: true, op: 'none', key: k.id };
+		const it = this._at( u, v );
+		if ( ! it ) return { holo: true, nav: true };
+		this.light( it.id );
+		return { holo: true, nav: true, id: it.id, ...( this.station.act( it.act ) || { op: 'none' } ) };
 
 	}
 
-	wheel() {}
 	key( e ) { return this.station.key( e ); }
 
 	paint( ctx ) {
 
-		try { this.body( ctx ); } catch ( e ) { this.station.error = e.message; }
+		try { this._en = this.station.enabled(); super.paint( ctx ); this.decor( ctx ); } catch ( e ) { this.station.error = e.message; }
 
 	}
 
-	body( ctx ) {
+	// the title strip of light and the readout of what PLOT and LAY IN would do, the cursor cross's ring
+	decor( ctx ) {
 
-		const W = this.width, H = this.height, en = this.station.enabled();
-		// the projection's field: a faint panel with a bright margin, a title strip of light
-		ctx.fillStyle = 'rgba(20,80,110,0.16)'; ctx.fillRect( 0, 0, W, H );
-		ctx.strokeStyle = 'rgba(120,220,255,0.45)'; ctx.lineWidth = 2; ctx.strokeRect( 10, 8, W - 20, H - 16 );
+		const W = this.W;
 		txt( ctx, 'NAV  CONTROL', 40, 54, { size: 20, color: 'rgba(150,220,245,0.85)', weight: 600, mono: true, ls: 4 } );
 		txt( ctx, this.station.padLine(), W - 40, 54, { size: 18, color: '#bdeeff', align: 'right', mono: true, max: W - 360 } );
 		ctx.fillStyle = 'rgba(120,220,255,0.3)'; ctx.fillRect( 30, 68, W - 60, 1.5 );
-		// the cursor cross's ring
 		ctx.strokeStyle = 'rgba(110,205,245,0.35)'; ctx.lineWidth = 2;
 		ctx.beginPath(); ctx.arc( 537, 222, 168, 0, Math.PI * 2 ); ctx.stroke();
-		for ( const k of this.keys ) {
 
-			const g = ( this.lit.get( k.id ) || 0 ) / 0.35, hov = this.hoverId === k.id, on = en[ k.id ] !== false;
-			const ready = k.id === 'jump' && on;
-			const pulse = ready ? 0.5 + 0.5 * Math.sin( this.station.t * 4 ) : 0;
-			const base = ready ? [ 70, 200, 130 ] : [ 40, 140, 190 ];
-			ctx.fillStyle = `rgba(${ base[ 0 ] + 180 * g },${ base[ 1 ] + 50 * g },${ base[ 2 ] + 65 * g },${ ( on ? 0.12 : 0.05 ) + 0.55 * g + ( hov && on ? 0.12 : 0 ) + 0.12 * pulse })`;
-			if ( k.ring ) { ctx.beginPath(); ctx.arc( k.x + k.w / 2, k.y + k.h / 2, k.w / 2, 0, Math.PI * 2 ); }
-			else rr( ctx, k.x, k.y, k.w, k.h, k.round ? 26 : 14 );
-			ctx.fill();
-			ctx.strokeStyle = g > 0 ? 'rgba(200,250,255,0.95)' : ! on ? 'rgba(110,205,245,0.22)' : ready ? `rgba(120,240,170,${ 0.7 + 0.3 * pulse })` : hov ? 'rgba(160,235,255,0.85)' : 'rgba(110,205,245,0.55)';
-			ctx.lineWidth = k.big ? 3 : 2;
-			ctx.stroke();
-			const col = g > 0 ? '#ffffff' : ! on ? 'rgba(130,190,215,0.45)' : ready ? '#bff5d2' : '#bdeeff';
-			const arrow = /^[▲▼◀▶]$/.test( k.label );
-			txt( ctx, k.label, k.x + k.w / 2, k.y + k.h / 2 + ( k.sub ? - 8 : 2 ), { size: k.big ? 44 : arrow ? 34 : k.label.length > 5 ? 24 : 28, color: col, weight: 600, align: 'center', base: 'middle', mono: true, ls: k.big ? 6 : 1 } );
-			if ( k.sub ) txt( ctx, k.sub, k.x + k.w / 2, k.y + k.h / 2 + ( k.big ? 40 : 28 ), { size: 15, color: on ? 'rgba(160,220,240,0.75)' : 'rgba(130,190,215,0.35)', align: 'center', base: 'middle', mono: true } );
+	}
 
-		}
+	paintItem( ctx, k ) {
+
+		const g = ( this.lit.get( k.id ) || 0 ) / 0.35, hov = this.hoverId === k.id, on = ( this._en || {} )[ k.act ] !== false;
+		const ready = k.act === 'jump' && on;
+		const pulse = ready ? 0.5 + 0.5 * Math.sin( this.station.t * 4 ) : 0;
+		const base = ready ? [ 70, 200, 130 ] : [ 40, 140, 190 ];
+		ctx.fillStyle = `rgba(${ base[ 0 ] + 180 * g },${ base[ 1 ] + 50 * g },${ base[ 2 ] + 65 * g },${ ( on ? 0.12 : 0.05 ) + 0.55 * g + ( hov && on ? 0.12 : 0 ) + 0.12 * pulse })`;
+		if ( k.ring ) { ctx.beginPath(); ctx.arc( k.x + k.w / 2, k.y + k.h / 2, k.w / 2, 0, Math.PI * 2 ); }
+		else rr( ctx, k.x, k.y, k.w, k.h, k.round ? 26 : 14 );
+		ctx.fill();
+		ctx.strokeStyle = g > 0 ? 'rgba(200,250,255,0.95)' : ! on ? 'rgba(110,205,245,0.22)' : ready ? `rgba(120,240,170,${ 0.7 + 0.3 * pulse })` : hov ? 'rgba(160,235,255,0.85)' : 'rgba(110,205,245,0.55)';
+		ctx.lineWidth = k.big ? 3 : 2;
+		ctx.stroke();
+		const col = g > 0 ? '#ffffff' : ! on ? 'rgba(130,190,215,0.45)' : ready ? '#bff5d2' : '#bdeeff';
+		const arrow = /^[▲▼◀▶]$/.test( k.label );
+		txt( ctx, k.label, k.x + k.w / 2, k.y + k.h / 2 + ( k.sub ? - 8 : 2 ), { size: k.big ? 44 : arrow ? 34 : k.label.length > 5 ? 24 : 28, color: col, weight: 600, align: 'center', base: 'middle', mono: true, ls: k.big ? 6 : 1 } );
+		if ( k.sub ) txt( ctx, k.sub, k.x + k.w / 2, k.y + k.h / 2 + ( k.big ? 40 : 28 ), { size: 15, color: on ? 'rgba(160,220,240,0.75)' : 'rgba(130,190,215,0.35)', align: 'center', base: 'middle', mono: true } );
 
 	}
 
@@ -603,7 +547,7 @@ export class NavigationStation {
 		this._targetFor = null;
 		this.error = null;
 		const pr = ( id ) => new ( id === 'route' ? RoutePane : LogPane )( this, id, ...PANE[ id ].canvas, res );
-		this.screens = { route: pr( 'route' ), log: pr( 'log' ), pad: new PadScreen( this, res ) };
+		this.screens = { route: pr( 'route' ), log: pr( 'log' ), pad: new NavPad( this, res ) };
 
 	}
 
