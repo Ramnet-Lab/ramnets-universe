@@ -678,12 +678,13 @@ fn fragment( in: FSIn ) -> vec4f {
 
 	// trace the frame ( App, after beginFrame ): at the internal size into the scene targets, or decoupled at the trace size and then
 	// brought up to the internal size
-	renderTrace( trace ) {
+	// covered: the cabin's opaque surfaces are already in the scene targets ( ShipRenderer.renderOpaque ), only at the internal size
+	renderTrace( trace, { covered = false } = {} ) {
 
 		if ( ! this.decoupled ) {
 
 			trace.color = this.color; trace.velocity = this.velocity; trace.depth = this.depth;
-			trace.render( this._inW, this._inH );
+			trace.render( this._inW, this._inH, { covered } );
 			return;
 
 		}

@@ -61,7 +61,7 @@ export const Profiler = {
 		const bf = GPU.beginFrame;
 		GPU.beginFrame = function () { const e = bf.call( this ); P._arm(); return e; };
 
-		window.__gpuPerf = { reset: () => this.reset(), report: () => this.report() };
+		window.__gpuPerf = { reset: () => this.reset(), report: () => this.report(), frames: () => this._perFrame.map( ( f ) => ( { tag: f.tag, total: f.total, passes: Object.fromEntries( f.sum ) } ) ) };
 		Object.defineProperty( window, '__perfGpu', { configurable: true, get: () => {
 
 			const o = {};
@@ -78,6 +78,7 @@ export const Profiler = {
 		if ( this._armed ) return;
 		this._armed = true;
 		let buf = null, labels = null;
+		const tag = window.__perfTag; // a caller's label for this frame ( A / B runs that alternate per frame ), kept with it
 		GPU.onSubmit( ( enc ) => {
 
 			this._armed = false;
@@ -117,7 +118,7 @@ export const Profiler = {
 				this._free.push( b );
 				for ( const [ k, v ] of sum ) { let w = this._win.get( k ); if ( ! w ) this._win.set( k, w = [] ); w.push( v ); }
 				this._total.push( total );
-				this._perFrame.push( { total, sum } );
+				this._perFrame.push( { total, sum, tag } );
 				if ( this._perFrame.length > 4000 ) this._perFrame.shift();
 				this._frames ++;
 

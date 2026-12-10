@@ -305,6 +305,14 @@ var<workgroup> acc: array<array<vec3f, 9>, 128>;
 
 	}
 
+	// whether update( dt, force ) this frame makes a new probe the lit one ( the materials then read it from this frame on )
+	swapsThisFrame( force = false ) {
+
+		if ( ! this.enabled || _active !== this ) return false;
+		return force || ! this.primed || this.step === this.steps.length - 1;
+
+	}
+
 	// Call once a frame, after Trace.render ( the capture reuses this frame's camera, tetrad and bodies ). force: the view jumped
 	// ( a wormhole, a new system, a large move, a fast clock ): refresh all at once, so no stale sky shows.
 	update( dt, force = false ) {
