@@ -129,7 +129,8 @@ export class UI {
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
-			callbacks: { onTravel: ( l ) => { this._toggleGalaxy( false ); if ( this.cb.onTravel ) this.cb.onTravel( l ); }, onClose: () => this._toggleGalaxy( false ) },
+			callbacks: { onTravel: ( l ) => { this._toggleGalaxy( false ); if ( this.cb.onTravel ) this.cb.onTravel( l ); }, onClose: () => this._toggleGalaxy( false ),
+				onCourse: ( l ) => this.cb.onCourse && this.cb.onCourse( l ), onCourseJump: ( l ) => { if ( ! this.cb.onCourseJump ) return false; this._toggleGalaxy( false ); return this.cb.onCourseJump( l ); }, state: () => this.cb.galaxyState ? this.cb.galaxyState() : null },
 		} );
 
 		// theme: the stored choice, else dark

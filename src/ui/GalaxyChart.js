@@ -2,6 +2,7 @@ import { icon, esc } from './icons.js';
 import { knownSystems } from '../data/galaxy.js';
 import { centerOf, STAR_T } from '../data/seed.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
+import { linksOf, routeTo } from '../data/route.js';
 
 const fmt = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
 
@@ -9,6 +10,9 @@ const fmt = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
 // Two tabs on the find panel: Accounts ( the search ) and Gravitational anomalies ( the current system's wormholes and the galaxy's
 // black holes, from the app's anomalies API: setAnomalies( { list, jump, target, canJump } ), see App.anomaliesList ). An anomaly's
 // Jump goes there at once ( the wormhole transit ), its Target ( a wormhole here ) selects it and lays in the course.
+// Any system picked shows its own wormholes beside the current system's, and the wormhole route from here to it ( data/route.js );
+// its card's Set course lays that route in as the app's galaxy course ( callbacks.onCourse ) and Jump flies it ( onCourseJump ).
+// callbacks.state() gives the app's side: { here, course, route, direct, loading, canJump }
 export class GalaxyChart {
 
 	constructor( { el, galaxy, callbacks = {} } ) {
@@ -47,7 +51,7 @@ export class GalaxyChart {
 <div class="panel find"><div class="tabs" role="tablist"><button type="button" role="tab" data-tab="accounts" aria-selected="true" class="on">Accounts</button><button type="button" role="tab" data-tab="anomalies" aria-selected="false">Gravitational anomalies</button></div><label class="search">${ icon( 'search' ) }<input type="text" data-q placeholder="Find an account" aria-label="Find an account" autocomplete="off" spellcheck="false"></label><div class="res" data-res></div><div class="anom" data-anom hidden><div class="anom-head"><span data-anom-n></span><button type="button" data-sort aria-label="Sort">Size ▾</button></div><div class="anom-list" data-anom-list></div></div></div>
 <aside class="panel card" hidden data-card></aside>
 <div class="loading" role="status" aria-live="polite" hidden data-loading></div>
-<div class="legend"><span><i style="width:7px;height:7px;background:#f2f1ee;border-radius:50%"></i>Home</span><span><i style="width:22px;height:1px;background:rgba(242,241,238,.5)"></i>Wormhole</span><span><i style="width:4px;height:4px;background:rgba(242,241,238,.5);border-radius:50%"></i>Uncharted system</span><span><i style="width:5px;height:5px;background:rgba(255,205,150,.85);border-radius:50%"></i>Star</span><span><i style="width:5px;height:5px;background:#050505;border:1px solid rgba(255,190,120,.8);border-radius:50%"></i>Black hole</span></div>`;
+<div class="legend"><span><i style="width:7px;height:7px;background:#f2f1ee;border-radius:50%"></i>You are here</span><span><i style="width:22px;height:1px;background:rgba(242,241,238,.5)"></i>Wormhole</span><span><i style="width:22px;height:0;border-top:1px dashed rgba(150,214,255,.8)"></i>Picked system's wormholes</span><span><i style="width:22px;height:2px;background:#ffb24a"></i>Route</span><span><i style="width:4px;height:4px;background:rgba(242,241,238,.5);border-radius:50%"></i>Uncharted system</span><span><i style="width:5px;height:5px;background:rgba(255,205,150,.85);border-radius:50%"></i>Star</span><span><i style="width:5px;height:5px;background:#050505;border:1px solid rgba(255,190,120,.8);border-radius:50%"></i>Black hole</span></div>`;
 		this.canvas = el.querySelector( '[data-c]' );
 		this.ctx = this.canvas.getContext( '2d' );
 		this.$q = el.querySelector( '[data-q]' );
@@ -95,7 +99,16 @@ export class GalaxyChart {
 
 		} );
 		this.$res.addEventListener( 'click', ( e ) => { const b = e.target.closest( '[data-l]' ); if ( b ) this.select( b.dataset.l ); } );
-		this.$card.addEventListener( 'click', ( e ) => { if ( e.target.closest( '[data-travel]' ) && this.selected && this.cb.onTravel ) this.cb.onTravel( this.selected ); } );
+		this.$card.addEventListener( 'click', ( e ) => {
+
+			const l = this.selected;
+			if ( ! l ) return;
+			if ( e.target.closest( '[data-course]' ) && this.cb.onCourse ) { this.cb.onCourse( l ); this.select( l ); }
+			else if ( e.target.closest( '[data-uncourse]' ) && this.cb.onCourse ) { this.cb.onCourse( null ); this.select( l ); }
+			else if ( e.target.closest( '[data-cjump]' ) && this.cb.onCourseJump ) this.cb.onCourseJump( l );
+			else if ( e.target.closest( '[data-travel]' ) && this.cb.onTravel ) this.cb.onTravel( l );
+
+		} );
 
 		// drag rotates, wheel zooms, a click without movement picks a point
 		let drag = null;
@@ -229,7 +242,14 @@ export class GalaxyChart {
 	setActive( v ) {
 
 		this.active = v;
-		if ( v ) { this._size(); this.redraw(); this._needFull(); if ( this.tab === 'anomalies' ) this._renderAnomalies(); }
+		if ( v ) {
+
+			this._size(); this._needFull();
+			const st = this._state();
+			if ( st.course && ! this.selected ) this.select( st.course ); else if ( this.selected ) this.select( this.selected ); else this.redraw();
+			if ( this.tab === 'anomalies' ) this._renderAnomalies();
+
+		}
 
 	}
 
@@ -344,26 +364,56 @@ export class GalaxyChart {
 
 	}
 
+	// the app's side ( callbacks.state ): the current system ( home until the app says ) and the galaxy course
+	_state() {
+
+		const st = this.cb.state ? this.cb.state() : null;
+		return st || { here: this.galaxy.root, course: null, route: null, direct: false, loading: false, canJump: false };
+
+	}
+
+	// what the chart draws and the card says of the selection: its wormholes, the route from here ( the course's own when it is
+	// the course ), and whether the links are still charting ( the slice is in, the full graph is not )
+	_selInfo() {
+
+		const st = this._state(), here = st.here || this.galaxy.root, l = this.selected;
+		if ( ! l ) return null;
+		const links = linksOf( this.galaxy, l );
+		const route = l === st.course && st.route ? ( st.direct ? null : st.route ) : routeTo( this.galaxy, here, l );
+		return { st, here, links, route, charting: ! this.galaxy.full };
+
+	}
+
 	select( login ) {
 
 		const a = login ? this.galaxy.accounts.get( login ) : null;
 		this.selected = a ? login : null;
 		if ( ! a ) { this.$card.hidden = true; this.redraw(); return; }
-		const tag = login === this.galaxy.root ? 'Home system' : this.wormholes.has( login ) ? 'Wormhole from home, 1 jump' : 'Uncharted system';
+		const S = this._sel = this._selInfo();
+		const { st, here, links, route, charting } = S;
+		const hops = route ? route.length - 1 : 0;
+		const isHere = login === here, isCourse = login === st.course;
+		const tag = isHere ? ( login === this.galaxy.root ? 'Your system · home' : 'Your system' ) : route ? ( hops === 1 ? 'Wormhole from here · 1 jump' : `${ hops } jumps through wormholes` ) : charting ? 'Charting the route' : 'No wormhole route · direct jump';
 		const planets = ( a.top || [] ).length + ( a.own || [] ).length;
 		const ce = centerOf( a.login, a, null );
 		const centre = ce.kind === 'hole' ? 'Black hole' : `${ ce.temp < 4000 ? 'Red' : ce.temp < 5500 ? 'Orange' : ce.temp < 7500 ? 'Yellow-white' : 'Blue-white' } star`;
+		const path = route && hops > 0 ? `<div class="route"><div class="lbl">Route</div><ol>${ route.map( ( r, i ) => `<li class="${ i === 0 ? 'from' : i === hops ? 'to' : '' }">${ esc( r ) }</li>` ).join( '' ) }</ol></div>` : '';
+		const linksTxt = links.length ? fmt( links.length ) : charting ? 'charting' : 'none';
+		const canJump = isCourse ? st.canJump : ! isHere;
+		const acts = isHere ? '' : isCourse
+			? `<button type="button" class="btn pri" data-cjump${ canJump ? '' : ' disabled' }>${ icon( 'nav' ) }${ st.direct ? 'Jump there' : hops > 1 ? `Jump · ${ hops } hops` : 'Jump' }</button><button type="button" class="btn" data-uncourse>Clear course</button>`
+			: `<button type="button" class="btn pri" data-course>${ icon( 'nav' ) }Set course</button><button type="button" class="btn" data-travel title="Straight through a throat to ${ esc( login ) }, no route">Jump now</button>`;
 		this.$card.innerHTML = `
-<h2>${ esc( a.login ) }</h2><div class="lang">${ tag }</div>
+<h2>${ esc( a.login ) }</h2><div class="lang">${ tag }${ isCourse ? '<span class="crs">Course set</span>' : '' }</div>
 <div class="grid">
  <div><div class="lbl">Followers</div><div class="val">${ fmt( a.fw ) }</div></div>
  <div><div class="lbl">Planets</div><div class="val">${ fmt( planets ) }</div></div>
- <div><div class="lbl">Follows</div><div class="val">${ fmt( a.fg ?? ( a.follows || [] ).length ) }</div></div>
+ <div><div class="lbl">Wormholes</div><div class="val${ charting && ! links.length ? ' ld' : '' }">${ linksTxt }</div></div>
  <div><div class="lbl">Public repos</div><div class="val">${ fmt( a.rp ) }</div></div>
  <div><div class="lbl">Centre</div><div class="val">${ centre }</div></div>
  <div><div class="lbl">Deployed</div><div class="val">${ ce.dp == null ? 'unknown' : fmt( ce.dp ) }</div></div>
-</div>
-<div class="acts"><button type="button" class="btn pri" data-travel>${ icon( 'nav' ) }Travel through the wormhole</button></div>`;
+</div>${ path }${ charting && ! isHere ? '<div class="charting"><i></i>Charting the full galaxy for every link</div>' : '' }
+${ acts ? `<div class="acts">${ acts }</div>` : '' }`;
 		this.$card.hidden = false;
 		if ( this.tab === 'anomalies' ) this.$anomList.querySelectorAll( '.an-row' ).forEach( ( r ) => r.classList.toggle( 'sel', r.dataset.l === login ) );
 		this.redraw();
@@ -433,37 +483,93 @@ export class GalaxyChart {
 
 		c.globalAlpha = 1;
 		const idx = ( l ) => this.at.has( l ) ? this.at.get( l ) : -1;
-		if ( this.root ) {
+		const st = this._state(), here = st.here || ( this.root && this.root.login );
+		const font = ( w, px ) => { c.font = `${ w } ${ px }px 'Barlow', sans-serif`; };
+		const label = ( t, x, y, col, px = 13 ) => { if ( ! this._fontsReady ) return; font( 600, px ); c.fillStyle = 'rgba(6,7,8,.75)'; c.fillText( t, x + 1, y + 1 ); c.fillStyle = col; c.fillText( t, x, y ); };
+		// a system's wormholes as lines from its point ( the current system's always, the selection's too )
+		const fan = ( from, links, style, dash ) => {
 
-			const hi = idx( this.root.login );
-			if ( hi >= 0 ) {
+			const f = idx( from );
+			if ( f < 0 ) return;
+			c.strokeStyle = style; c.setLineDash( dash || [] );
+			c.beginPath();
+			for ( const l of links ) { const j = idx( l ); if ( j < 0 ) continue; c.moveTo( sp[ f * 2 ], sp[ f * 2 + 1 ] ); c.lineTo( sp[ j * 2 ], sp[ j * 2 + 1 ] ); }
+			c.stroke(); c.setLineDash( [] );
 
-				const hx = sp[ hi * 2 ], hy = sp[ hi * 2 + 1 ];
-				c.strokeStyle = 'rgba(242,241,238,.32)'; c.lineWidth = 0.8;
-				for ( const l of this.wormholes ) {
+		};
+		const hk = here + ':' + this.pts.length;
+		if ( this._hereKey !== hk ) { this._hereKey = hk; this._hereLinks = linksOf( this.galaxy, here ); }
+		c.lineWidth = 0.8;
+		fan( here, this._hereLinks, 'rgba(242,241,238,.34)' );
+		const SI = this.selected ? ( this._sel && this._sel.here === here ? this._sel : ( this._sel = this._selInfo() ) ) : null;
+		if ( SI && this.selected !== here ) {
 
-					const j = idx( l );
-					if ( j < 0 ) continue;
-					c.beginPath(); c.moveTo( hx, hy ); c.lineTo( sp[ j * 2 ], sp[ j * 2 + 1 ] ); c.stroke();
-
-				}
-
-				c.fillStyle = '#f2f1ee'; c.beginPath(); c.arc( hx, hy, 3.5, 0, 7 ); c.fill();
-				if ( this._fontsReady ) { c.font = "600 13px 'Barlow', sans-serif"; c.fillText( this.root.login, hx + 10, hy + 4 ); }
-
-			}
+			c.lineWidth = 1;
+			fan( this.selected, SI.links, 'rgba(150,214,255,.55)', [ 4, 3 ] );
+			c.fillStyle = 'rgba(150,214,255,.9)';
+			for ( const l of SI.links ) { const j = idx( l ); if ( j < 0 ) continue; c.beginPath(); c.arc( sp[ j * 2 ], sp[ j * 2 + 1 ], 1.8, 0, 7 ); c.fill(); }
 
 		}
 
-		if ( this.selected && this.selected !== ( this.root && this.root.login ) ) {
+		// the route: the course's, else the selection's, an amber path with a bead on every throat
+		const route = st.course && st.route && ! st.direct && ( ! this.selected || this.selected === st.course ) ? st.route : SI && SI.route;
+		if ( route && route.length > 1 ) {
+
+			const pts = route.map( idx ).filter( ( k ) => k >= 0 );
+			c.lineJoin = 'round';
+			for ( const [ w, a ] of [ [ 6, 0.14 ], [ 2, 0.95 ] ] ) {
+
+				c.strokeStyle = `rgba(255,178,74,${ a })`; c.lineWidth = w;
+				c.beginPath(); pts.forEach( ( k, n ) => n ? c.lineTo( sp[ k * 2 ], sp[ k * 2 + 1 ] ) : c.moveTo( sp[ k * 2 ], sp[ k * 2 + 1 ] ) ); c.stroke();
+
+			}
+
+			pts.forEach( ( k, n ) => {
+
+				if ( n === 0 || n === pts.length - 1 ) return;
+				const x = sp[ k * 2 ], y = sp[ k * 2 + 1 ];
+				c.fillStyle = '#0a0b0c'; c.strokeStyle = '#ffb24a'; c.lineWidth = 1.4;
+				c.beginPath(); c.arc( x, y, 4, 0, 7 ); c.fill(); c.stroke();
+				label( route[ n ], x + 9, y - 9, 'rgba(255,205,150,.95)', 11 );
+
+			} );
+
+		}
+
+		// home ( when the craft is elsewhere ), the current system, the course's destination and the selection
+		if ( this.root && this.root.login !== here ) {
+
+			const k = idx( this.root.login );
+			if ( k >= 0 ) { c.fillStyle = 'rgba(242,241,238,.6)'; c.beginPath(); c.arc( sp[ k * 2 ], sp[ k * 2 + 1 ], 2.5, 0, 7 ); c.fill(); label( this.root.login + ' · home', sp[ k * 2 ] + 8, sp[ k * 2 + 1 ] + 4, 'rgba(242,241,238,.6)', 11 ); }
+
+		}
+
+		const hi = idx( here );
+		if ( hi >= 0 ) {
+
+			const hx = sp[ hi * 2 ], hy = sp[ hi * 2 + 1 ];
+			c.fillStyle = '#f2f1ee'; c.beginPath(); c.arc( hx, hy, 3.5, 0, 7 ); c.fill();
+			c.strokeStyle = 'rgba(242,241,238,.35)'; c.lineWidth = 1; c.beginPath(); c.arc( hx, hy, 7, 0, 7 ); c.stroke();
+			label( here, hx + 10, hy + 4, '#f2f1ee' );
+
+		}
+
+		if ( st.course && st.course !== this.selected ) {
+
+			const k = idx( st.course );
+			if ( k >= 0 ) { const x = sp[ k * 2 ], y = sp[ k * 2 + 1 ]; c.strokeStyle = '#ffb24a'; c.lineWidth = 1.4; c.beginPath(); c.arc( x, y, 8, 0, 7 ); c.stroke(); label( st.course, x + 13, y + 4, '#ffcf8f' ); }
+
+		}
+
+		if ( this.selected && this.selected !== here ) {
 
 			const k = idx( this.selected );
 			if ( k >= 0 ) {
 
-				const x = sp[ k * 2 ], y = sp[ k * 2 + 1 ];
-				c.strokeStyle = '#f2f1ee'; c.lineWidth = 1; c.beginPath(); c.arc( x, y, 10, 0, 7 ); c.stroke();
-				c.fillStyle = '#f2f1ee';
-				if ( this._fontsReady ) { c.font = "600 13px 'Barlow', sans-serif"; c.fillText( this.selected, x + 16, y + 4 ); }
+				const x = sp[ k * 2 ], y = sp[ k * 2 + 1 ], crs = this.selected === st.course;
+				c.strokeStyle = crs ? '#ffb24a' : '#f2f1ee'; c.lineWidth = 1.2; c.beginPath(); c.arc( x, y, 10, 0, 7 ); c.stroke();
+				c.globalAlpha = 0.35; c.beginPath(); c.arc( x, y, 15, 0, 7 ); c.stroke(); c.globalAlpha = 1;
+				label( this.selected, x + 18, y + 4, crs ? '#ffcf8f' : '#f2f1ee' );
 
 			}
 

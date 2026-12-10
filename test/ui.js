@@ -173,7 +173,7 @@ async function runChecks() {
 	check( 'galaxy: G opens, search lists logins with followers', ui.mode === 'galaxy' && first?.textContent.startsWith( 'karpathy' ), first?.textContent );
 	first.click();
 	const gc = $( '.chart [data-card]' );
-	check( 'galaxy: card shows the wormhole and travel button', ! gc.hidden && gc.textContent.includes( 'Wormhole from home, 1 jump' ) && gc.textContent.includes( 'Travel through the wormhole' ), gc.textContent.replace( /\s+/g, ' ' ).slice( 0, 120 ) );
+	check( 'galaxy: card shows the wormhole, Set course and Jump now', ! gc.hidden && gc.textContent.includes( 'Wormhole from here · 1 jump' ) && gc.textContent.includes( 'Set course' ) && gc.textContent.includes( 'Jump now' ), gc.textContent.replace( /\s+/g, ' ' ).slice( 0, 120 ) );
 	const cv = $( '.chart canvas' );
 	check( 'galaxy: canvas drawn at device resolution', cv.width === Math.round( cv.clientWidth * devicePixelRatio ) && cv.width > 0, `${ cv.width }x${ cv.height }` );
 	key( 'Escape' );

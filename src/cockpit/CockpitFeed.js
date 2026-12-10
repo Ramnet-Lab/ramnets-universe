@@ -79,7 +79,7 @@ export class CockpitFeed {
 
 			this.slowT = 0;
 			this._worlds( sc.worlds, sc.nav );
-			this._galaxy( sc.galaxy );
+			this._galaxy( sc.galaxy, sc.nav );
 
 		}
 
@@ -242,7 +242,7 @@ export class CockpitFeed {
 
 	}
 
-	_galaxy( screen ) {
+	_galaxy( screen, nav ) {
 
 		const app = this.app, g = app.galaxy;
 		if ( ! g ) return;
@@ -261,7 +261,19 @@ export class CockpitFeed {
 		let wh = 0;
 		const bodies = app.world.bodies;
 		for ( let i = 0; i < bodies.length; i ++ ) if ( bodies[ i ].kind === 'wormhole' && ! bodies[ i ].prologue ) wh ++;
-		screen.setGalaxy( { systems: g.total || ( accounts ? accounts.size : 0 ), followed: this.followed, system: app.world.login || '', wormholes: wh, loading: g.full === false || !! g.charting } );
+		// the galaxy course ( App.setCourseSystem ): here and on the NAV screen's course line
+		let course = null;
+		if ( app.courseSystem ) {
+
+			const dest = app.courseSystem, route = app.courseRoute;
+			const sys = g.system ? g.system( dest ) : null;
+			const links = sys && sys.wormholes ? new Set( sys.wormholes.filter( ( l ) => l !== dest ) ).size : NaN;
+			course = { dest, route, transit: !! app._travel, direct: !! app.courseDirect, loading: !! app.courseLoading, canJump: app.canJump ? app.canJump( app.courseDirect ? dest : route[ 1 ] ) : false, links: ! g.full && ! links ? NaN : Math.min( 8, links ) };
+
+		}
+
+		screen.setGalaxy( { systems: g.total || ( accounts ? accounts.size : 0 ), followed: this.followed, system: app.world.login || '', wormholes: wh, loading: g.full === false || !! g.charting, course } );
+		if ( nav && nav.setGalaxyCourse ) nav.setGalaxyCourse( course ? course.dest : null, course ? ( course.direct ? 0 : course.route.length - 1 ) : 0 );
 
 	}
 
