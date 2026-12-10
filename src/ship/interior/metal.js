@@ -411,7 +411,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	let ds = min( abs( L.d.x ), abs( L.d.y ) );
 	let edge = exp( - ds / 0.010 ) + 0.7 * H0.near;
 	// shapes from the micro noise ( 2 to 30 mm ), how many from the room, the macro wear field and the nearness of an edge
-	let field = sat( ( mn.a - 0.5 ) * 3.0 + 0.5 );
+	let field = 0.5 + ( mn.a - 0.5 ) * 2.0; // not clamped: a saturated field would beat every threshold
 	let thr = 0.985 - roomWear * ( 0.015 + 0.5 * edge ) * ( 0.4 + 1.2 * ma.a ) - 0.02 * ph.w;
 	let fpChip = sat( fp / 0.002 ); // soften the chip edge as the pixel grows
 	let chip = smoothstep( thr, thr + 0.02 + 0.05 * fpChip, field ) * select( 1.0, 0.0, bareBase );
@@ -431,7 +431,10 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 		rough = 0.46 + 0.06 * ph.z;
 		// rivets wear through their paint on the dome
 		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 );
-		alb = mix( alb, vec3f( 0.42, 0.43, 0.42 ), primer * 0.7 );
+		// the broken paint edge: a thin dark lip where the coat lifts, then the grey primer inside it
+		let lip = ( smoothstep( thr - 0.012, thr, field ) - chip ) * ( 1.0 - fpChip );
+		alb = mix( alb, vec3f( 0.36, 0.37, 0.36 ), primer * 0.6 );
+		alb *= 1.0 - 0.35 * lip;
 		rough = mix( rough, 0.6, primer );
 		let bare = max( chip, domeWear );
 		// under the paint: an aluminium skin, scuffed dull
