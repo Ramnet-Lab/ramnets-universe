@@ -278,7 +278,7 @@ export class Cockpit {
 		const q = this.quads[ name ];
 		const th = this._seatTh(); // framed as at the seat's fov, then the same view from ZOOM_DIST through a narrower one
 		let d = Math.max( q.h / FILL / ( 2 * th ), q.w / 0.92 / ( 2 * th * this.aspect ) );
-		const cw = this.screens[ name ].canvas.width;
+		const cw = this.screens[ name ].width; // layout px ( the canvas has screen.res backing px each )
 		const f = this.viewH / 2 / th; // css px per metre at 1 m
 		const dRead = q.w * f / ( cw * READ_SCALE ), dTall = q.h / 0.96 / ( 2 * th );
 		if ( dRead < d ) d = Math.max( dRead, dTall );
@@ -644,7 +644,7 @@ export class Cockpit {
 			if ( Math.abs( lx ) > q.w / 2 || Math.abs( ly ) > q.h / 2 ) continue;
 			bt = t;
 			// px: the screen's canvas px per css px here ( a css px spans t * 2 th / h metres across the ray, stretched by the slant )
-			const px = this.screens[ k ].canvas.width / q.w * t * 2 * this.th / h / Math.max( 0.3, - dn );
+			const px = this.screens[ k ].width / q.w * t * 2 * this.th / h / Math.max( 0.3, - dn );
 			best = { name: k, u: lx / q.w + 0.5, v: 0.5 - ly / q.h, t, body: false, px };
 
 		}

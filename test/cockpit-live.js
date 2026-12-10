@@ -534,7 +534,7 @@ async function phone() {
 	const q = ck.quads.worlds;
 	const dist = ck.eye.clone().sub( q.center ).dot( q.normal );
 	const th = Math.tan( app.camera.fov * Math.PI / 360 );
-	const scale = q.w / dist * ( W.innerHeight / 2 / th ) / ck.screens.worlds.canvas.width; // css px per canvas px
+	const scale = q.w / dist * ( W.innerHeight / 2 / th ) / ck.screens.worlds.width; // css px per canvas ( layout ) px
 	check( 'phone: the zoomed worlds screen prints at a readable scale', ck.zoomName === 'worlds' && scale >= 0.6, `${ scale.toFixed( 2 ) } css px per canvas px ( 13.8 px text -> ${ ( 13.8 * scale ).toFixed( 1 ) } css px )` );
 	const p0 = ck.zoomPan;
 	pointer( app, 'pointerdown', 300, 420, 1, 'touch' );
