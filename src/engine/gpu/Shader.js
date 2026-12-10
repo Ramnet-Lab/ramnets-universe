@@ -35,6 +35,7 @@ export const SAMPLERS = [
 	[ 'smpAnisoRepeat', 'anisoRepeat', 'filtering' ],
 	[ 'smpAnisoClamp', 'anisoClamp', 'filtering' ],
 	[ 'smpAniso4Repeat', 'aniso4Repeat', 'filtering' ],
+	[ 'sAniso', 'aniso16Repeat', 'filtering' ], // the ship interior's surface maps ( src/ship/interior/surface.js )
 	[ 'smpNearestClamp', 'nearestClamp', 'non-filtering' ],
 	[ 'smpNearestRepeat', 'nearestRepeat', 'non-filtering' ],
 	[ 'smpShadow', 'shadow', 'comparison' ],
