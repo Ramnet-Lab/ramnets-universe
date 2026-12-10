@@ -148,12 +148,15 @@ export const LAMPS = [
 	{ x: 1006, y: 541, cols: 4, rows: 1, seed: 5, pitchPx: 30 },
 ];
 
-// The cartography table: a faceted pedestal on the centre line just aft of the pilot chair, with a hologram of the current
-// system above its emitter lens ( src/cockpit/HoloTable.js ). base is the floor point under its axis ( eye space, like MARS );
-// top the height of its rim above the floor, rim its radius. The hologram's map plane floats holoY above the rim, its radius
-// is holoR and it spans holoDown below and holoUp above that plane. It sits behind the seat, outside every seated sightline.
+// The cartography table: a pool-table sized slab on the centre line aft of the pilot chair, its long side fore and aft, with
+// a hologram of the current system ( or the galaxy ) over its whole playing surface ( src/cockpit/HoloTable.js ). base is the
+// floor point under its centre ( eye space, like MARS ); top the height of the playing surface above the floor; w and l the
+// playing surface across ( x ) and along ( z ); rail the width of the lit rails round it, standing railH proud of the surface.
+// The hologram's map plane floats holoY above the surface and spans holoDown below and holoUp above it; FIT puts the
+// farthest thing fitR from the centre. Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
+// derived from these numbers, so moving the table means editing only this.
 export const HOLO_TABLE = {
-	base: new Vector3( 0, - 1.66, 2.35 ), // hull ( 0, -0.95, -1.05 ): 1 m of floor between the chair's back and the rim
-	top: 0.92, rim: 0.6, lens: 0.44,
-	holoY: 0.36, holoR: 0.5, holoDown: 0.3, holoUp: 0.36,
+	base: new Vector3( 0, - 1.66, 3.25 ), // hull ( 0, -0.95, -0.15 ): 0.6 m of clear floor between the chair and the table's end
+	top: 0.88, w: 1.4, l: 2.5, rail: 0.14, railH: 0.035,
+	holoY: 0.2, holoDown: 0.17, holoUp: 0.36, fitR: 0.58,
 };
