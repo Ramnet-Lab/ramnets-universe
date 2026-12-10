@@ -38,7 +38,7 @@ try {
 	let page = await open( phone, '?ui=1' );
 	let cdp = await phone.newCDPSession( page );
 	let S = ( fn, arg ) => page.evaluate( fn, arg );
-	check( 'phone: input.touch at boot, quality starts at the coarse rung', await S( () => __app.input.touch === true && __app.quality.rung > 0 ), JSON.stringify( await S( () => __app.quality ) ) );
+	check( 'phone: input.touch at boot, full resolution from the start ( scale 1, rung 0 )', await S( () => __app.input.touch === true && __app.quality.rung === 0 && __app.quality.scale === 1 ), JSON.stringify( await S( () => __app.quality ) ) );
 	check( 'phone: canvas touch-action none', await S( () => __app.engine.canvas.style.touchAction === 'none' ), 'ok' );
 
 	// explore: one-finger drag
@@ -180,7 +180,7 @@ try {
 	page = await open( hi, '' );
 	const res = await page.evaluate( async () => {
 
-		const app = __app, L = app._ladder, px = ( r ) => r.dpr * r.dpr * ( 11 * ( r.trace ?? r.scale ) ** 2 + 4.5 * r.scale ** 2 ) / 15.5; // App's rungPixels
+		const app = __app, L = app._ladder, px = ( r ) => ( 11 * r.rest / 600 + 5.8 ) / 16.8; // App's rungPixels
 		const real = performance.now.bind( performance );
 		let t = real() + 1e6;
 		performance.now = () => t;
@@ -190,7 +190,7 @@ try {
 		app.adaptive = true;
 		app._judgeAt = 0;
 		const reset = ( rung ) => { app._applyRung( rung ); app._lastScaleChange = - 1e9; app._winStart = 0; app._winMeds.length = 0; app._overRun = 0; app._underSince = 0; app._lastMoveT = - 1e9; };
-		const out = { ladder: L.map( ( r ) => `${ r.dpr }x${ r.scale }${ r.trace !== undefined ? '/' + r.trace : '' }${ r.cut ? 'c' : '' }` ).join( ' ' ) };
+		const out = { ladder: L.map( ( r ) => `${ r.dpr }x${ r.scale }/${ r.rest }` ).join( ' ' ) };
 		// down: 80 ms
 		reset( 0 );
 		const start = app._rung, startPx = px( L[ start ] );
@@ -233,11 +233,11 @@ try {
 	} );
 	console.log( `ladder: ${ res.ladder }` );
 	const d = res.down;
-	check( 'controller: 80 ms jumps within 3 windows to a rung whose pixels fit', d.reached > 0 && d.windows <= 3 && ( d.endPx <= d.want || d.reached === d.last ), `rung ${ d.start } -> ${ d.reached }/${ d.last } in ${ d.windows } window(s); pixels ${ d.startPx.toFixed( 2 ) } -> ${ d.endPx.toFixed( 2 ) } (want <= ${ d.want.toFixed( 2 ) }); dpr ${ d.dpr }, scale ${ d.scale }, steps ${ d.steps }/${ d.steps2 }` );
+	check( 'controller: 80 ms jumps within 3 windows to a rung that should fit, still at full resolution', d.reached > 0 && d.windows <= 3 && d.dpr === 2 && d.scale === 1 && ( d.endPx <= d.want || d.reached === d.last ), `rung ${ d.start } -> ${ d.reached }/${ d.last } in ${ d.windows } window(s); pixels ${ d.startPx.toFixed( 2 ) } -> ${ d.endPx.toFixed( 2 ) } (want <= ${ d.want.toFixed( 2 ) }); dpr ${ d.dpr }, scale ${ d.scale }, steps ${ d.steps }/${ d.steps2 }` );
 	check( 'controller: 1.2 x target takes 3 windows for one rung', res.mild.rung === 1 && res.mild.windows === 3, JSON.stringify( res.mild ) );
 	check( 'controller: 5 ms jumps back up, 3 s apart at least, to the top within 35 s, and restores the step budget', res.up.jumped && res.up.minGap >= 3 && res.up.topAt <= 35 && res.up.final === 0 && res.up.restSteps === 600 && res.up.movSteps === 300, JSON.stringify( res.up ) );
 	check( 'controller: 9 ms ( under 0.6 x target ) steps one rung up', res.mildUp === 2, String( res.mildUp ) );
-	check( 'controller: a desktop keeps the display dpr on every rung; the trace gives way before the cabin', res.ladder.split( ' ' ).every( ( r ) => r.startsWith( '2x' ) ) && /^2x1\/1 2x1\/0\.9/.test( res.ladder ), res.ladder );
+	check( 'controller: every rung is full resolution ( display dpr, scale 1 ); only the step budget gives way', res.ladder.split( ' ' ).every( ( r ) => r.startsWith( '2x1/' ) ) && /^2x1\/600 /.test( res.ladder ), res.ladder );
 	await page.close();
 
 	// ?scale pins exactly as before
