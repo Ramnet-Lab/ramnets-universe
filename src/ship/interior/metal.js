@@ -503,14 +503,17 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 
 	// heights: centre and two forward differences one footprint apart ( the step doubles as the filter )
 	let e = max( fp, 0.0002 );
-	let H0 = metal_height( luv, hf, variant, room, fp );
-	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, room, fp );
-	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, room, fp );
+	// facing walls share a room and a plane coordinate: a small per-face shift of the room id gives each its own hatches,
+	// grilles and fastener hashes ( it moves the column seams by under 10 mm )
+	let roomH = room + 0.01 * ( select( 0.0, 1.0, c.n.x < 0.0 ) + select( 0.0, 2.0, c.n.z < 0.0 ) );
+	let H0 = metal_height( luv, hf, variant, roomH, fp );
+	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, roomH, fp );
+	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, roomH, fp );
 	var gx = ( Hx.h - H0.h ) / e;
 	var gy = ( Hy.h - H0.h ) / e;
 
-	let L = metal_layout( luv, hf, variant, room );
-	let pid = L.id + vec2f( room * 7.0, f32( variant ) * 13.0 );
+	let L = metal_layout( luv, hf, variant, roomH );
+	let pid = L.id + vec2f( roomH * 7.0, f32( variant ) * 13.0 );
 	let ph = vec4f( hash21( pid ), hash21( pid + 0.37 ), hash21( pid + 0.71 ), hash21( pid + 0.13 ) );
 	// each panel reads the micro tiles at its own offset
 	let mo = ph.xy * ${ METAL_MICRO_M.toFixed( 3 ) };
