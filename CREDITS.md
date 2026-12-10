@@ -28,3 +28,7 @@ Changes: converted to 160 kbps MP3 and tags reduced to title and artist; no edit
 - SmolLM2-360M-Instruct (Hugging Face TB), Apache License 2.0: https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct (its ONNX q4 weights, run with WebGPU, or on the CPU where WebGPU is missing)
 - Whisper base.en (OpenAI), MIT License: https://huggingface.co/openai/whisper-base.en (ONNX q8 weights from onnx-community/whisper-base.en, speech to text for push-to-talk)
 - Transformers.js (@huggingface/transformers), Apache License 2.0: https://github.com/huggingface/transformers.js
+
+## Holo browser sound (only on browsers without WebCodecs' AudioDecoder, loaded when needed)
+- opus-decoder by Ethan Halsall, MIT License: https://github.com/eshaz/wasm-audio-decoders/tree/main/src/opus-decoder
+- libopus (Xiph.Org Foundation and contributors), BSD 3-Clause License: https://opus-codec.org/license/ (built to WebAssembly inside opus-decoder)

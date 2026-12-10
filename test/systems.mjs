@@ -15,6 +15,7 @@ import { indexGraph, indexSlice, loadUncharted, registerSystem } from '../src/da
 import { ARCHETYPES, fnv1a } from '../src/data/seed.js';
 import { BODY_KIND, MAX_BODIES } from '../src/render/bodies.wgsl.js';
 import { buildGalaxyHome } from '../tools/galaxy-home.mjs';
+import { GH_RELAY } from '../src/data/gh.js';
 
 const root = join( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const readJson = async ( p ) => JSON.parse( await readFile( p, 'utf8' ) );
@@ -250,10 +251,10 @@ report( 'home sky is the booted one', starfield.cur === 7 );
 		],
 		'/users/api-person/following': [ ...inGraph, 'not-in-graph-anyone' ].map( ( login ) => ( { login } ) )
 	};
-	globalThis.fetch = async ( url ) => {
+	globalThis.fetch = async ( url ) => { // GitHub reads go through the lab's relay ( src/data/gh.js )
 
-		const path = new URL( url ).pathname;
-		const body = api[ path ];
+		const u = String( url );
+		const body = u.startsWith( GH_RELAY ) ? api[ '/' + u.slice( GH_RELAY.length ).split( '?' )[ 0 ] ] : undefined;
 		return { ok: !! body, status: body ? 200 : 404, headers: { get: () => null }, json: async () => body };
 
 	};
