@@ -216,12 +216,12 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let oa = fract( a + 0.5 ) - 0.5; let ob = fract( b + 0.5 ) - 0.5;
 		let off = vec2f( oa + ob, oa - ob ) * 0.09; // metres from the crossing
 		slope += off * ( 2.0 * 0.002 / ( 0.0055 * 0.0055 ) ) * tuft;
-		// pillows: sin sin over the diamond lattice, 7.5 mm high, eased to flat at the border stitching
+		// pillows: sin sin over the diamond lattice, 10 mm high, eased to flat at the border stitching
 		{
 			let fa = fract( a ); let fb = fract( b );
 			let sa = sin( 3.14159265 * fa ); let sb = sin( 3.14159265 * fb );
 			let inner = smoothstep( 0.024, 0.13, dE );
-			let amp = 0.0075 * puff * inner * ( 1.0 - smoothstep( 0.02, 0.08, fp ) );
+			let amp = 0.010 * puff * inner * ( 1.0 - smoothstep( 0.02, 0.08, fp ) );
 			let dS = 3.14159265 / 0.18;
 			let dpa = dS * cos( 3.14159265 * fa ) * sb;
 			let dpb = dS * sa * cos( 3.14159265 * fb );
@@ -230,9 +230,10 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 			pillowCav = mix( 0.75, 1.0, smoothstep( 0.0, 0.35, sa * sb ) * inner + ( 1.0 - inner ) * 0.8 );
 		}
 		let tone = mix( 0.96, 1.04, ph ) * ( 1.0 + 0.24 * ( F.a - 0.5 ) * weaveVis ) * ( 1.0 + 0.05 * mx_noise_float3( c.hull * vec3f( 0.35, 0.8, 0.35 ) ) );
-		var alb = vec3f( 0.31, 0.315, 0.315 ) * tone;
+		// warm graphite wool: the quilt is the crew lounge's upholstery now, a deep ground for the cognac seating
+		var alb = vec3f( 0.135, 0.125, 0.115 ) * tone;
 		alb = mix( alb, alb * vec3f( 1.04, 1.03, 0.98 ), ph * 0.4 );
-		alb = mix( alb, vec3f( 0.42, 0.41, 0.39 ), st * 0.75 );
+		alb = mix( alb, vec3f( 0.3, 0.26, 0.2 ), st * 0.75 );
 		// grime: dust settles on the lowest 0.35 m and in the seams; hands smudge 0.9 .. 1.4 m above the deck
 		let above = c.p.y + 1.66;
 		let dirty = select( 1.0, 2.0, c.room == 6.0 ) * select( 1.0, 0.5, c.room == 0.0 );
@@ -242,7 +243,7 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		alb *= 1.0 - dirty * ( 0.14 * low + 0.1 * hand + 0.1 * ( 1.0 - Q.b ) );
 		alb = mix( alb, alb * vec3f( 1.05, 1.0, 0.9 ), dirty * low * 0.5 );
 		s.albedo = alb;
-		s.rough = clamp( 0.86 + 0.08 * ( 1.0 - cav ) - 0.05 * st - 0.06 * hand * dirty, 0.6, 1.0 );
+		s.rough = clamp( 0.8 + 0.12 * ( 1.0 - cav ) - 0.08 * st - 0.06 * hand * dirty, 0.6, 1.0 );
 		s.ao = mix( 0.6, 1.0, cav ) * ( 1.0 - 0.2 * tuft );
 	} else if ( v > 5.5 ) {
 		// ---- bead-blasted satin aluminium: fine isotropic satin, a faint machining direction, rubbed bright edges
@@ -324,12 +325,12 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let cover = 3.14159 * 0.0006 * 0.0006 / ( pitch * pitch );
 		let hole = mix( cover, hole0, soft_fade( 0.0012, fp ) ) * insert;
 		slope += hc / pitch * 0.6 * hole0 * insert * soft_fade( 0.0012, fp );
-		let lounge = vec3f( 0.27, 0.16, 0.1 );
+		let lounge = vec3f( 0.225, 0.152, 0.112 ); // deep cognac, chroma held down to sit with the cool grey ship
 		let dark = vec3f( 0.15, 0.15, 0.158 );
 		let cushion = 0.5 + 0.5 * mx_noise_float3( c.hull * 1.3 + 11.0 );
 		var alb = mix( lounge * mix( 0.93, 1.07, cushion ), dark, chair ) * ( 0.82 + 0.36 * L.a );
 		// burnished wear: lighter, less saturated, smoother; the piping a shade darker and glossier
-		alb = mix( alb, alb * vec3f( 1.35, 1.28, 1.2 ), wear * mix( 0.6, 0.35, chair ) );
+		alb = mix( alb, alb * vec3f( 1.3, 1.27, 1.24 ), wear * mix( 0.6, 0.35, chair ) );
 		alb *= 1.0 - 0.08 * pipe;
 		alb = mix( alb, mix( vec3f( 0.46, 0.36, 0.25 ), vec3f( 0.24, 0.24, 0.25 ), chair ), stitch * 0.6 );
 		alb = mix( alb, vec3f( 0.44, 0.34, 0.23 ), row2 * 0.55 );
