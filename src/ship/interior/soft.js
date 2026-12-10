@@ -19,9 +19,40 @@
 // so they stay crisp at 0.3 m and fade to their mean tone at distance.
 //
 // Real scale: pebble grain 1.6 mm, creases 7 mm, thread pitch 0.5 mm, stitches 4.5 mm long and 1 mm wide, perforations
-// 1.2 mm on a 5 mm staggered grid, quilting diamonds 135 mm, welt cord 13 mm, panels 0.6 m.
+// 1.2 mm on a 5 mm staggered grid, quilting diamonds 180 mm, welt cord 13 mm, panels 0.6 m.
 
 const RES = 1024;
+
+// The upholstered boxes of the lounge and the aft bench, hull metres ( ShipGeometry buildInteriorGeometry, upholstery
+// Mesher: bevelBox( centre, half, r ), its chamfer clamped to 0.4 x the smallest half extent ). Knowing them puts the
+// piping, the top stitching and the crown exactly on the real faces.
+const CUSHIONS = [];
+for ( let i = 0; i < 5; i ++ ) {
+
+	CUSHIONS.push( [ - 3.75, - 0.29, 8.05 + i * 0.94, 0.45, 0.10, 0.43, 0.06 ] );
+	CUSHIONS.push( [ - 4.18, 0.12, 8.05 + i * 0.94, 0.10, 0.40, 0.43, 0.07 ] );
+
+}
+for ( const sx of [ - 1, 1 ] ) CUSHIONS.push( [ sx * 3.4, - 0.36, 22.3, 0.49, 0.08, 0.68, 0.06 ] );
+const g4 = ( x ) => x.toFixed( 4 );
+const CUSHION_WGSL = /* wgsl */`
+const SOFT_NC: i32 = ${ CUSHIONS.length };
+const SOFT_CC = array<vec4f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec4f( ${ g4( b[ 0 ] ) }, ${ g4( b[ 1 ] ) }, ${ g4( b[ 2 ] ) }, ${ g4( Math.min( b[ 6 ], 0.4 * Math.min( b[ 3 ], b[ 4 ], b[ 5 ] ) ) ) } )` ).join( ', ' ) } );
+const SOFT_CH = array<vec3f, ${ CUSHIONS.length }>( ${ CUSHIONS.map( ( b ) => `vec3f( ${ g4( b[ 3 ] ) }, ${ g4( b[ 4 ] ) }, ${ g4( b[ 5 ] ) } )` ).join( ', ' ) } );
+struct soft_Cu { q: vec3f, h: vec3f, r: f32, found: f32 }
+// the cushion box the hull point lies on ( within 1 cm ), its local position and size
+fn soft_cushion( p: vec3f ) -> soft_Cu {
+	var o: soft_Cu;
+	var best = 0.01;
+	for ( var i = 0; i < SOFT_NC; i ++ ) {
+		let q = p - SOFT_CC[ i ].xyz;
+		let d = abs( q ) - SOFT_CH[ i ];
+		let sd = length( max( d, vec3f( 0.0 ) ) ) + min( max( d.x, max( d.y, d.z ) ), 0.0 );
+		if ( abs( sd ) < best ) { best = abs( sd ); o.q = q; o.h = SOFT_CH[ i ]; o.r = SOFT_CC[ i ].w; o.found = 1.0; }
+	}
+	return o;
+}
+`;
 
 // periodic value noise and periodic Worley cells on an integer lattice of `per` cells across the 0..1 tile
 const HELPERS = /* wgsl */`
@@ -101,13 +132,13 @@ fn soft_quiltH( uv: vec2f ) -> soft_H {
 	let P = fract( uv ) * 0.6;
 	let dE = min( min( P.x, 0.6 - P.x ), min( P.y, 0.6 - P.y ) );
 	let Q = P - 0.03;
-	let s = 0.135;
+	let s = 0.18;
 	let a = ( Q.x + Q.y ) / s; let b = ( Q.x - Q.y ) / s;
-	let pil = pow( sat( sin( 3.14159265 * fract( a ) ) * sin( 3.14159265 * fract( b ) ) ), 0.62 );
+	let pil = pow( sat( sin( 3.14159265 * fract( a ) ) * sin( 3.14159265 * fract( b ) ) ), 0.8 );
 	let inner = smoothstep( 0.024, 0.13, dE );
 	let ripple = soft_pfbm( uv, 6, 81u );
 	let cord = sqrt( max( 0.0, 0.0065 * 0.0065 - ( dE - 0.0095 ) * ( dE - 0.0095 ) ) );
-	var h = 0.0025 + 0.0115 * pil * inner * ( 1.0 + 0.12 * ripple );
+	var h = 0.0025 + 0.0075 * pil * inner * ( 1.0 + 0.12 * ripple );
 	h = max( h, 0.0035 + cord );
 	h = mix( -0.006, h, smoothstep( 0.0015, 0.0032, dE ) );
 	o.h = h;
@@ -131,7 +162,7 @@ const maps = [
 	{ label: 'quilt', width: RES, height: RES, metres: 0.6, wgsl: HELPERS + `fn bake_soft_quilt( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_quiltH', '0.5' ) }}` },
 ];
 
-const wgsl = /* wgsl */`
+const wgsl = CUSHION_WGSL + /* wgsl */`
 // stored slope back to metres per metre
 fn soft_slope( t: vec4f ) -> vec2f { return ( t.xy - 0.5 ) * 2.0; }
 // a 0..1 line of half width w at distance d, box filtered over the footprint, and the fraction of the pixel it would
@@ -171,8 +202,8 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let P = fract( c.uv / 0.6 ) * 0.6;
 		let dE = min( min( P.x, 0.6 - P.x ), min( P.y, 0.6 - P.y ) );
 		let q = P - 0.03;
-		let a = ( q.x + q.y ) / 0.135; let b = ( q.x - q.y ) / 0.135;
-		let k = 0.135 * 0.70710678;
+		let a = ( q.x + q.y ) / 0.18; let b = ( q.x - q.y ) / 0.18;
+		let k = 0.18 * 0.70710678;
 		let da = ( 0.5 - abs( fract( a ) - 0.5 ) ) * k;
 		let db = ( 0.5 - abs( fract( b ) - 0.5 ) ) * k;
 		let insideQ = step( 0.03, dE );
@@ -186,9 +217,9 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		// tufts where the quilting lines cross: a small pulled dimple with a 6 mm radius
 		let tuft = exp( - ( da * da + db * db ) / ( 0.0055 * 0.0055 ) ) * insideQ;
 		let oa = fract( a + 0.5 ) - 0.5; let ob = fract( b + 0.5 ) - 0.5;
-		let off = vec2f( oa + ob, oa - ob ) * 0.0675; // metres from the crossing
-		slope += off * ( 2.0 * 0.003 / ( 0.0055 * 0.0055 ) ) * tuft;
-		let tone = mix( 0.94, 1.06, ph ) * ( 0.86 + 0.28 * F.a );
+		let off = vec2f( oa + ob, oa - ob ) * 0.09; // metres from the crossing
+		slope += off * ( 2.0 * 0.002 / ( 0.0055 * 0.0055 ) ) * tuft;
+		let tone = mix( 0.96, 1.04, ph ) * ( 0.88 + 0.24 * F.a ) * ( 1.0 + 0.05 * mx_noise_float3( c.hull * vec3f( 0.35, 0.8, 0.35 ) ) );
 		var alb = vec3f( 0.31, 0.315, 0.315 ) * tone;
 		alb = mix( alb, alb * vec3f( 1.04, 1.03, 0.98 ), ph * 0.4 );
 		alb = mix( alb, vec3f( 0.42, 0.41, 0.39 ), st * 0.75 );
@@ -198,11 +229,11 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let low = ( 1.0 - smoothstep( 0.02, 0.35, above ) ) * ( 0.6 + 0.4 * mx_noise_float3( c.hull * 6.0 ) );
 		let hand = smoothstep( 0.85, 1.0, above ) * ( 1.0 - smoothstep( 1.3, 1.45, above ) ) * smoothstep( 0.15, 0.55, mx_noise_float3( c.hull * vec3f( 3.0, 1.5, 3.0 ) + 7.0 ) );
 		let cav = Q.b * mix( 1.0, F.b, 0.35 );
-		alb *= 1.0 - dirty * ( 0.14 * low + 0.1 * hand + 0.18 * ( 1.0 - Q.b ) );
+		alb *= 1.0 - dirty * ( 0.14 * low + 0.1 * hand + 0.1 * ( 1.0 - Q.b ) );
 		alb = mix( alb, alb * vec3f( 1.05, 1.0, 0.9 ), dirty * low * 0.5 );
 		s.albedo = alb;
 		s.rough = clamp( 0.86 + 0.08 * ( 1.0 - cav ) - 0.05 * st - 0.06 * hand * dirty, 0.6, 1.0 );
-		s.ao = mix( 0.35, 1.0, cav ) * ( 1.0 - 0.35 * tuft );
+		s.ao = mix( 0.5, 1.0, cav ) * ( 1.0 - 0.3 * tuft );
 	} else if ( v > 5.5 ) {
 		// ---- bead-blasted satin aluminium: fine isotropic satin, a faint machining direction, rubbed bright edges
 		let L = sxTex( t_soft_leather, c, 0.05 );
@@ -240,6 +271,37 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let wr = vec2f( mx_noise_float3( wq + vec3f( 0.25, 0.0, 0.0 ) ) - w0, mx_noise_float3( wq + vec3f( 0.0, 0.0, 0.25 ) ) - w0 ) * 4.0;
 		let wear = sat( ( 0.45 * pipe + 0.35 * sitFace * flat ) * ( 0.55 + 0.9 * ( mx_noise_float3( c.hull * 11.0 + 3.0 ) * 0.5 + 0.5 ) ) ) * mix( 1.0, 0.55, chair );
 		slope = soft_slope( L ) * ( 1.0 - 0.55 * wear ) * ( 1.0 - 0.5 * pipe ) + wr * sitFace * flat * mix( 0.035, 0.018, chair );
+		// lounge cushions and the aft bench: a 7 mm welt hugging every crease, a gutter, a top-stitch row 14 mm in, a domed crown
+		var welt = 0.0; var row2 = 0.0; var gutter = 0.0;
+		let cu = soft_cushion( c.hull );
+		if ( chair < 0.5 && cu.found > 0.5 && flat > 0.5 ) {
+			var ax = array<vec3f, 3>( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ) );
+			let an = abs( c.n );
+			let k = select( select( 2, 1, an.y >= an.z ), 0, an.x >= max( an.y, an.z ) );
+			let iu = ( k + 1 ) % 3; let iv = ( k + 2 ) % 3;
+			let q = cu.q;
+			let H = cu.h - vec3f( cu.r );
+			let du = H[ iu ] - abs( q[ iu ] ); let dv = H[ iv ] - abs( q[ iv ] );
+			let useU = du < dv;
+			let dE = max( min( du, dv ), 0.0 );
+			let outDir = select( ax[ iv ] * sign( q[ iv ] ), ax[ iu ] * sign( q[ iu ] ), useU );
+			let alongC = select( q[ iu ], q[ iv ], useU );
+			let vis = soft_fade( 0.004, fp );
+			// the welt: a round cord, its slope pointing out of the crease on the crease side
+			let x = dE - 0.0035;
+			welt = soft_line( x, 0.0035, fp ) * vis;
+			var G = outDir * clamp( x / 0.0035, -1.0, 1.0 ) * 1.1 * welt;
+			gutter = soft_line( dE - 0.0075, 0.0011, fp ) * vis;
+			let dashC = soft_line( abs( fract( alongC / 0.0045 ) - 0.5 ) * 0.0045, 0.0016, fp );
+			row2 = soft_line( dE - 0.014, 0.0005, fp ) * dashC * soft_fade( 0.0009, fp );
+			// crown: 1.5 % of the smaller span, softer toward the welt
+			let A = 0.015 * min( H[ iu ], H[ iv ] );
+			let su = q[ iu ] / H[ iu ]; let sv = q[ iv ] / H[ iv ];
+			G += ( ax[ iu ] * ( -2.0 * su / H[ iu ] ) * ( 1.0 - sv * sv ) + ax[ iv ] * ( -2.0 * sv / H[ iv ] ) * ( 1.0 - su * su ) ) * A;
+			// puckering just inside the seams
+			G += ( ax[ iu ] * wr.x + ax[ iv ] * wr.y ) * 0.03 * ( 1.0 - smoothstep( 0.0, 0.05, dE ) );
+			slope += vec2f( dot( G, c.t ), dot( G, c.b ) );
+		}
 		// perforated inserts on the flat faces of the chair pads ( not the bolsters of the pilot chair ): 1.2 mm on a 5 mm staggered grid
 		let pilotBolster = step( 0.29, abs( c.p.x ) ) * step( abs( c.p.z ), 1.0 ) * step( abs( c.p.x ), 0.6 );
 		let insert = chair * flat * ( 1.0 - pilotBolster );
@@ -251,18 +313,20 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let cover = 3.14159 * 0.0006 * 0.0006 / ( pitch * pitch );
 		let hole = mix( cover, hole0, soft_fade( 0.0012, fp ) ) * insert;
 		slope += hc / pitch * 0.6 * hole0 * insert * soft_fade( 0.0012, fp );
-		let lounge = vec3f( 0.34, 0.185, 0.1 );
+		let lounge = vec3f( 0.27, 0.16, 0.1 );
 		let dark = vec3f( 0.15, 0.15, 0.158 );
 		let cushion = 0.5 + 0.5 * mx_noise_float3( c.hull * 1.3 + 11.0 );
 		var alb = mix( lounge * mix( 0.93, 1.07, cushion ), dark, chair ) * ( 0.82 + 0.36 * L.a );
 		// burnished wear: lighter, less saturated, smoother; the piping a shade darker and glossier
 		alb = mix( alb, alb * vec3f( 1.35, 1.28, 1.2 ), wear * mix( 0.6, 0.35, chair ) );
-		alb *= 1.0 - 0.18 * pipe;
+		alb *= 1.0 - 0.08 * pipe;
 		alb = mix( alb, mix( vec3f( 0.46, 0.36, 0.25 ), vec3f( 0.24, 0.24, 0.25 ), chair ), stitch * 0.6 );
+		alb = mix( alb, vec3f( 0.44, 0.34, 0.23 ), row2 * 0.55 );
+		alb *= ( 1.0 - 0.1 * welt ) * ( 1.0 - 0.45 * gutter );
 		alb *= 1.0 - 0.92 * hole;
 		s.albedo = alb;
-		s.rough = clamp( mix( 0.5, 0.56, chair ) + 0.12 * ( 1.0 - L.b ) - 0.16 * wear - 0.08 * pipe + 0.2 * stitch + 0.3 * hole, 0.25, 0.95 );
-		s.ao = mix( 0.55, 1.0, L.b ) * ( 1.0 - 0.6 * hole ) * ( 1.0 - 0.15 * stitch );
+		s.rough = clamp( mix( 0.5, 0.56, chair ) + 0.12 * ( 1.0 - L.b ) - 0.16 * wear - 0.08 * pipe + 0.2 * max( stitch, row2 ) - 0.1 * welt + 0.3 * hole, 0.25, 0.95 );
+		s.ao = mix( 0.55, 1.0, L.b ) * ( 1.0 - 0.6 * hole ) * ( 1.0 - 0.15 * max( stitch, row2 ) ) * ( 1.0 - 0.5 * gutter );
 	}
 	// footprint: once the micro relief is sub-pixel, its slopes average out in the mips; let them fade so nothing shimmers
 	s.nT = normalize( vec3f( - slope, 1.0 ) );

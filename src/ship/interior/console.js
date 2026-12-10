@@ -155,7 +155,8 @@ fn surf_console( c: SurfCtx ) -> Surf {
 	var slope = vec2f( 0.0 );
 	// where hands rest and reach: the top faces of the helm, the front lip; skin oils polish and smudge them
 	let top = smoothstep( 0.35, 0.8, c.n.y );
-	let smudge = smoothstep( 0.1, 0.6, mx_noise_float3( c.hull * vec3f( 9.0, 4.0, 9.0 ) ) ) * smoothstep( -0.3, 0.5, mx_noise_float3( c.hull * 31.0 + 5.0 ) );
+	// fingertip-sized marks ( ~1.5 cm ) clustered in a few reach zones
+	let smudge = smoothstep( 0.25, 0.6, mx_noise_float3( c.hull * vec3f( 5.0, 3.0, 5.0 ) ) ) * smoothstep( 0.2, 0.55, mx_noise_float3( c.hull * 70.0 + 5.0 ) );
 	if ( v < 0.5 ) {
 		// soft-touch body
 		let S = sxTex( t_console_stipple, c, 0.04 );
@@ -163,13 +164,13 @@ fn surf_console( c: SurfCtx ) -> Surf {
 		let edgeRub = smoothstep( 15.0, 60.0, c.curv ) * smoothstep( -0.2, 0.4, mx_noise_float3( c.hull * 24.0 ) );
 		let polish = max( top * smudge, edgeRub );
 		slope = console_slope( S, 1.0 ) * ( 1.0 - 0.5 * polish ) + console_slope( P, 4.0 ) * 0.5;
-		s.albedo = vec3f( 0.058, 0.06, 0.065 ) * ( 0.88 + 0.24 * S.a ) * ( 1.0 + 0.12 * polish );
-		s.rough = clamp( 0.74 + 0.08 * ( 1.0 - S.b ) - 0.26 * polish, 0.35, 0.92 );
+		s.albedo = vec3f( 0.058, 0.06, 0.065 ) * ( 0.88 + 0.24 * S.a ) * ( 1.0 + 0.05 * polish );
+		s.rough = clamp( 0.74 + 0.08 * ( 1.0 - S.b ) - 0.14 * polish, 0.45, 0.92 );
 		s.ao = mix( 0.8, 1.0, S.b );
 	} else if ( v < 1.5 ) {
 		// satin dark anodised trim, brushed along u
 		let B = sxTex( t_console_brushed, c, 0.2 );
-		let chip = smoothstep( 0.45, 0.62, mx_noise_float3( c.hull * 140.0 ) * 0.5 + 0.5 * smoothstep( 15.0, 60.0, c.curv ) ) * smoothstep( 0.0, 0.5, mx_noise_float3( c.hull * 13.0 + 2.0 ) + 0.3 );
+		let chip = smoothstep( 0.6, 0.75, mx_noise_float3( c.hull * 140.0 ) * 0.5 + 0.5 ) * smoothstep( 20.0, 80.0, c.curv ) * smoothstep( 0.0, 0.4, mx_noise_float3( c.hull * 13.0 + 2.0 ) );
 		slope = console_slope( B, 2.0 );
 		let anod = vec3f( 0.13, 0.133, 0.142 ) * ( 0.85 + 0.3 * B.a );
 		s.albedo = mix( anod, vec3f( 0.62, 0.62, 0.63 ), chip );
