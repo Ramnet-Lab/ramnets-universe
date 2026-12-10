@@ -303,6 +303,17 @@ async function run() {
 
 	}
 
+	// Esc stands up from a crew desk even where F types into the station's search ( comms )
+	{
+
+		const before = c.walking;
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyF', key: 'f', bubbles: true } ) );
+		const fTyped = ! c.walking;
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'Escape', key: 'Escape', bubbles: true } ) );
+		check( 'app: seated at comms, Esc stands up ( F types into its search )', ! before && fTyped && c.walking, `before ${ before } fTyped ${ fTyped } after ${ c.walking }` );
+
+	}
+
 	app.setWalking( true );
 	const inBox = CABIN_WALK.obstacles.some( ( o ) => c.feet.x > o.min[ 0 ] && c.feet.x < o.max[ 0 ] && c.feet.z > o.min[ 2 ] && c.feet.z < o.max[ 2 ] );
 	check( 'app: F stands up behind the stool on open floor', c.walking && c._floorAt( c.feet.x, c.feet.z ) && ! inBox && Math.hypot( c.feet.x - pose.base.x, c.feet.z - pose.base.z ) < 1.0, f3( c.feet ) );

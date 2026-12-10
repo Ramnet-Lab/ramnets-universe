@@ -664,7 +664,10 @@ export class CrewStations {
 		const ev = { key: e.key, code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, repeat: e.repeat };
 		let used = false;
 		try { used = !! ( st.key && st.key( ev ) ); } catch ( err ) { console.error( 'crew station key:', err ); }
-		if ( used ) { e.preventDefault(); e.stopImmediatePropagation(); }
+		if ( used ) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+		// Esc the station did not take: a zoomed screen backs out ( the app's own handler ), else stand up. F types at the stations
+		// with a search box, so Esc is the one key that always gets the player up
+		if ( e.code === 'Escape' && this.app && this.cockpit.zoomName === null ) { e.preventDefault(); e.stopImmediatePropagation(); this.app.setWalking( true ); }
 
 	}
 
