@@ -11,7 +11,7 @@ import { ShaderModule } from '../src/engine/gpu/Shader.js';
 import { Texture } from '../src/engine/gpu/Texture.js';
 import { FullscreenPass } from '../src/engine/render/FullscreenPass.js';
 import { readTexture } from '../src/engine/gpu/Readback.js';
-import { surfaceCoreModule, surfKindModule, surfTextures, surfModule, surfaceReport, bakeKind, KINDS } from '../src/ship/interior/surface.js';
+import { surfaceCoreModule, surfKindModule, surfTextures, surfModule, surfaceReport, bakeKind, bakeSurfaces, KINDS } from '../src/ship/interior/surface.js';
 
 const checks = []; window.__checks = checks;
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -198,8 +198,9 @@ try {
 
 	}
 
-	const r = surfaceReport();
-	check( 'texture memory inside 96 MiB', r.bytes <= 96 * 1048576, `${ r.mib } MiB with mips over ${ r.maps.length } maps ( includes the bake test's second copies: ${ ( r.bytes / 2 / 1048576 ).toFixed( 2 ) } MiB in the app )` );
+	const r = bakeSurfaces(); // what the app holds ( the bake tests' harness copies are not counted )
+	const per = KINDS.map( ( k ) => `${ k } ${ ( r.maps.filter( ( m ) => m.kind === k ).reduce( ( t, m ) => t + m.bytes, 0 ) / 1048576 ).toFixed( 2 ) }` ).join( ', ' );
+	check( 'texture memory inside 96 MiB ( desktop, full maps )', r.desktopMib <= 96, `${ r.desktopMib } MiB with mips over ${ r.maps.length } maps ( ${ per } MiB ); phones bake half size: ${ r.phoneMib } MiB` );
 	check( 'no uncaptured WebGPU errors', ! errors.length, errors.slice( 0, 3 ).join( '; ' ) || 'none' );
 	window.__result = { checks };
 

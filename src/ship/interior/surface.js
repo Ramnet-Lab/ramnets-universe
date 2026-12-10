@@ -43,7 +43,8 @@ import { SEAT } from '../ShipGeometry.js';
 //   path ( PATH_GAIN ) so the cabin keeps its exposure.
 //
 // ---- routing ( which mesh and variant reaches which kind )
-//   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7
+//   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7; and the
+//                                                 'wall' mesh ( cabinMaterial 'quilt' ) outside the crew lounge and the aft bench band
 //                1 ceiling plate                  'frame' mesh, n.y < -0.7
 //                2 structural frame or rib        'frame' mesh, vertex colour r = 2 ( the corridor's wall ribs )
 //                3 door or hatch                  the sliding door leaves ( cabinMaterial 'door' )
@@ -51,7 +52,8 @@ import { SEAT } from '../ShipGeometry.js';
 //                1 cockpit floor                  dashMaterial vertex colour r = 3
 //   soft         0 lounge cushions, aft bench     cockpit_seat mesh ( cabinMaterial 'seat' ), colour r passed through:
 //                4 chair pad, 5 chair shell, 6 chair metal
-//                8 quilted insulation wall         cabin 'wall' mesh ( cabinMaterial 'quilt' )
+//                8 quilted insulation wall         'wall' mesh in the crew lounge ( room 2 ) and the padded band behind the aft
+//                                                 benches ( hull |x| > 4.3, z 21.55 .. 23.05, y -0.5 .. 0.42 )
 //   console      dashMaterial vertex colour r: 0 body, 1 trim, 2 knob, 4 seat, 5 panel, 6 metal ( 3 goes to deck 1 )
 //                10 reserved ( Mars panel; marsMaterial is not routed yet )
 //   Everything else ( screens, lamps, glass, labels, Mars ) keeps its own material.
@@ -126,7 +128,7 @@ fn sxCtx( p: vec3f, n: vec3f, variant: f32 ) -> SurfCtx {
 	c.footprint = max( length( px ), length( py ) );
 	c.variant = variant;
 	c.hull = p + SX_SEAT;
-	c.room = sxRoom( c.hull );
+	c.room = sxRoom( c.hull + n * 0.1 ); // a hand's breadth off the face: a wall belongs to the room it faces
 	c.curv = length( fwidth( n ) ) / max( c.footprint, 1e-5 );
 	return c;
 }
@@ -311,7 +313,7 @@ let bakeStats = { bytes: 0, ms: 0, maps: [] };
 // phones ( coarse pointer ) bake every map at half size ( a quarter of the memory ); ?surfFull=1 overrides
 const HALF = typeof window !== 'undefined' && !! window.matchMedia?.( '(pointer: coarse)' ).matches && ! params.has( 'surfFull' );
 
-function bakeMap( kind, map, half = HALF ) {
+function bakeMap( kind, map, half = HALF, track = true ) {
 
 	const width = half ? Math.max( 64, map.width >> 1 ) : map.width, height = half ? Math.max( 64, map.height >> 1 ) : map.height;
 	const srgb = map.label.startsWith( 'alb' );
@@ -328,6 +330,7 @@ function bakeMap( kind, map, half = HALF ) {
 	generateMipmaps( tex, enc );
 	GPU.queue.submit( [ enc.finish() ] );
 	const bytes = Math.round( width * height * 4 * 4 / 3 );
+	if ( ! track ) return tex; // harness copies are not the app's memory
 	bakeStats.bytes += bytes;
 	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );
 	return tex;
@@ -370,11 +373,11 @@ export function bakeSurfaces() {
 
 }
 
-// for harnesses: bake every map of a module object now ( returns { key: Texture } )
+// for harnesses: bake every map of a module object now ( returns { key: Texture } ), outside the app's memory report
 export function bakeKind( mod ) {
 
 	const out = {};
-	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false );
+	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false, false );
 	return out;
 
 }
@@ -387,6 +390,8 @@ export function surfaceReport() {
 		maps: bakeStats.maps.slice(),
 		bytes: bakeStats.bytes,
 		mib: + ( bakeStats.bytes / 1048576 ).toFixed( 2 ),
+		phoneMib: + ( KINDS.flatMap( ( k ) => surfModule( k )?.maps || [] ).reduce( ( t, m ) => t + Math.max( 64, m.width >> 1 ) * Math.max( 64, m.height >> 1 ) * 16 / 3, 0 ) / 1048576 ).toFixed( 2 ),
+		desktopMib: + ( KINDS.flatMap( ( k ) => surfModule( k )?.maps || [] ).reduce( ( t, m ) => t + m.width * m.height * 16 / 3, 0 ) / 1048576 ).toFixed( 2 ),
 		bakeRecordMs: + bakeStats.ms.toFixed( 2 ),
 		debug: dbgParam,
 	};
