@@ -11,6 +11,7 @@
 //   main thread carries canvas 2D raster, image copies and WebGPU command execution ),
 //   REPORT='js expression' is evaluated after the window and printed as JSON,
 //   ALLOC=1 samples allocations over the window ( CDP HeapProfiler, includes garbage ) and prints the top allocating functions,
+//   SHOTS=dir saves a screenshot of each view after its window ( dir/<view>.png ), for before / after comparisons,
 //   PROFILE=1 also records a CDP CPU profile per view and prints the top self-time functions.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
@@ -211,6 +212,7 @@ try {
 			top = [ ...self ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).slice( 0, 25 ).map( ( [ k, ms ] ) => ( { fn: k, msPerFrame: + ( ms / Math.max( 1, r.T.frames ) ).toFixed( 3 ) } ) );
 
 		}
+		if ( process.env.SHOTS ) await page.screenshot( { path: `${ process.env.SHOTS }/${ name }.png` } );
 		if ( v.key ) await page.keyboard.up( v.key );
 		const T = r.T, n = Math.max( 1, T.frames ), secs = MEASURE / 1000;
 		const sys = Object.entries( T.sys ).filter( ( [ , a ] ) => a.n ).map( ( [ k, a ] ) => [ k, + ( a.ms / n ).toFixed( 3 ) ] ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] );
