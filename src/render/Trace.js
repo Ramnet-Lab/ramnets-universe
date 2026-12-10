@@ -135,6 +135,16 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let size = textureDimensions( trColor );
 	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
 	let px = vec2i( gid.xy );
+	// COVER{ the cabin's opaque surfaces, drawn before the trace in the cockpit view ( ShipRenderer.renderOpaque ), hide every
+	// pixel with scene depth: nothing traced there is seen, so it is not traced. Only its depth ( none ) and hit ( none ) are written,
+	// for the depth copy and the tags; the cursor's pixel is traced for picking ( its colour is not written ).
+	let covered = traceParams.covered != 0u && textureLoad( trCover, px, 0 ) > 0.0;
+	if ( covered && any( px != traceParams.cursor ) ) {
+		textureStore( trDepth, px, vec4f( 0.0 ) );
+		textureStore( trHit, px, vec4u( NO_BODY, 0u, 0u, 0u ) );
+		return;
+	}
+	// }COVER
 	let uv = ( vec2f( gid.xy ) + 0.5 ) / vec2f( size );
 	let nView = viewRay( uv );
 	let C = frame.origin + frame.cameraPos;
@@ -296,9 +306,13 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	}
 
 	if ( all( px == traceParams.cursor ) ) { trPick[ 0 ] = pickId; }
-	textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	if ( ! covered ) {
+		textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	}
 	textureStore( trDepth, px, vec4f( depth, 0.0, 0.0, 0.0 ) );
-	textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
+	if ( ! covered ) {
+		textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
+	}
 	textureStore( trHit, px, vec4u( pickId, 0u, 0u, 0u ) );
 }
 `;
@@ -335,6 +349,7 @@ export class Trace {
 			bodyRMin: [ 'f32', 0 ],
 			bodyRMax: [ 'f32', 0 ],
 			cursor: [ 'vec2i', [ - 1, - 1 ] ], // internal-resolution pixel whose body id is written to pickBuffer
+			covered: [ 'u32', 0 ], // 1: skip the pixels trCover ( the scene depth, cabin drawn first ) has depth at ( see render() )
 			rEscape: [ 'f32', 400 ],
 			farStep: [ 'f32', 1.2 ], // extra step growth far from the hole ( 1 + farStep at r > 30 )
 			starMode: [ 'u32', 0 ], // 1: the system's centre is a star ( World._setCenter ): starKernel traces it
@@ -572,6 +587,16 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	let size = textureDimensions( trColor );
 	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
 	let px = vec2i( gid.xy );
+	// COVER{ the cabin's opaque surfaces, drawn before the trace in the cockpit view ( ShipRenderer.renderOpaque ), hide every
+	// pixel with scene depth: nothing traced there is seen, so it is not traced. Only its depth ( none ) and hit ( none ) are written,
+	// for the depth copy and the tags; the cursor's pixel is traced for picking ( its colour is not written ).
+	let covered = traceParams.covered != 0u && textureLoad( trCover, px, 0 ) > 0.0;
+	if ( covered && any( px != traceParams.cursor ) ) {
+		textureStore( trDepth, px, vec4f( 0.0 ) );
+		textureStore( trHit, px, vec4u( NO_BODY, 0u, 0u, 0u ) );
+		return;
+	}
+	// }COVER
 	let uv = ( vec2f( gid.xy ) + 0.5 ) / vec2f( size );
 	let nView = viewRay( uv );
 	let C = frame.origin + frame.cameraPos; // absolute world position ( frame positions are relative to frame.origin )
@@ -773,9 +798,13 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 	}
 
 	if ( all( px == traceParams.cursor ) ) { trPick[ 0 ] = pickId; }
-	textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	if ( ! covered ) {
+		textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	}
 	textureStore( trDepth, px, vec4f( depth, 0.0, 0.0, 0.0 ) );
-	textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
+	if ( ! covered ) {
+		textureStore( trVelocity, px, vec4f( vel, 0.0, 0.0 ) );
+	}
 	textureStore( trHit, px, vec4u( pickId, 0u, 0u, 0u ) );
 }
 `;
@@ -791,6 +820,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 				trHit: { storageTexture: () => this.hitTexture },
 				trVelocity: { storageTexture: () => this.velocity },
 				trPick: { storage: this.pickBuffer, access: 'read_write' },
+				trCover: { texture: () => this.depth },
 			},
 			workgroupSize: [ 8, 8, 1 ],
 			code: shared + main,
@@ -802,11 +832,11 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		// a star system: straight rays ( a star's lensing is far below a pixel ), no disk, the star as an emissive sphere
 		this.starKernel = new ComputeKernel( kernelOpts( 'trace star', starMain ) );
 
-		this.depthCopy = new FullscreenPass( {
-			label: 'trace depth copy',
+		const depthCopy = ( label, depthCompare ) => new FullscreenPass( {
+			label,
 			colorFormats: [],
 			depthFormat: 'depth32float',
-			depthCompare: 'always',
+			depthCompare,
 			depthWrite: true,
 			bindings: { trDepthSrc: { texture: () => this.depthStore } },
 			code: /* wgsl */`
@@ -818,6 +848,9 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 }
 `,
 		} );
+		this.depthCopy = depthCopy( 'trace depth copy', 'always' );
+		// the cabin drawn first ( render's covered ): its depth stays where it has any, the sky's depth ( 0 ) is under everything
+		this.depthCopyUnder = depthCopy( 'trace depth copy under cabin', 'greater-equal' );
 
 	}
 
@@ -966,7 +999,7 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 
 			const cut = main.indexOf( '\tvar depth = 0.0;' );
 			if ( cut < 0 ) throw new Error( 'Trace.capture: main changed shape' );
-			const code = main.slice( 0, cut )
+			const code = main.slice( 0, cut ).replace( /\t\/\/ COVER\{[\s\S]*?\/\/ \}COVER\n/, '' )
 				.replace( 'let size = textureDimensions( trColor );', 'let size = vec2u( envCapture.size, envCapture.size );\n\tlet envFace = envCapture.face + gid.z;' )
 				.replace( /viewRay\( /g, 'envRay( envFace, ' )
 				.replace( /trSky\( dir, gCam, 0\.0 \)/g, 'trSky( dir, gCam, envCapture.skyLod )' )
@@ -989,7 +1022,8 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 
 	// record the trace for an internal resolution of width x height (the color / velocity / depth
 	// textures already have that size: SpacePost.beginFrame sized them)
-	render( width, height ) {
+	// covered: the scene depth target already holds the cabin's opaque surfaces ( cleared to 0 elsewhere ): their pixels are not traced
+	render( width, height, { covered = false } = {} ) {
 
 		this.depthStore.resize( width, height );
 		this.hitTexture.resize( width, height );
@@ -1018,9 +1052,10 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 			P.set( 'maxSteps', this._stepsOwned );
 
 		}
+		P.set( 'covered', covered ? 1 : 0 );
 		const kernel = F.starMode.value ? this.starKernel : this.kernel;
 		kernel.dispatch( kernel.groups( width, height ) );
-		this.depthCopy.render( { colorViews: [], depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ) } );
+		( covered ? this.depthCopyUnder : this.depthCopy ).render( { colorViews: [], depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ) } );
 		if ( this._pickWaiting.length && ! this._pickInflight.length && this.pickReadback.request( this.pickBuffer ) ) {
 
 			this._pickInflight = this._pickWaiting;

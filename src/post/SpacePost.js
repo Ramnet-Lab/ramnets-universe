@@ -374,18 +374,41 @@ fn fragment( in: FSIn ) -> vec4f {
 	// one so single bright glints can't flicker), then 3x3 tent upsamples accumulating each level.
 	_buildBloom() {
 
-		const mk = ( name ) => new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: name } );
+		const mk = ( name ) => new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: name, usage: [ 'sample', 'render', 'copySrc', 'copyDst', 'storage' ] } );
 		this.bloomScales = [ 0.5, 0.25, 0.125, 0.0625, 0.03125 ];
 		this.bloomDown = this.bloomScales.map( ( s, i ) => mk( 'bloomDown' + ( i + 1 ) ) );
 		this.bloomUp = this.bloomScales.slice( 0, 4 ).map( ( s, i ) => mk( 'bloomUp' + ( i + 1 ) ) );
+
+		// Each level is a compute dispatch writing the whole target, not a render pass: a render pass has a fixed cost however
+		// small its target, which grows when the GPU is shared, and these levels are tiny. Same arithmetic as a fullscreen
+		// fragment at the texel centre, uv = ( texel + 0.5 ) / size: the output is bit-identical.
+		const asKernel = ( label, dst, bindings, code ) => {
+
+			const k = new ComputeKernel( {
+				label, modules: [ commonModule ], workgroupSize: [ 8, 8, 1 ],
+				bindings: { ...bindings, bOut: { storageTexture: () => dst.texture } },
+				code: code + /* wgsl */`
+struct FSIn { pos: vec4f, uv: vec2f };
+@compute @workgroup_size( WG_X, WG_Y, 1 )
+fn main( @builtin( global_invocation_id ) gid: vec3u ) {
+	let size = textureDimensions( bOut );
+	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
+	let pos = vec2f( gid.xy ) + 0.5;
+	textureStore( bOut, vec2i( gid.xy ), fragment( FSIn( vec4f( pos, 0.0, 1.0 ), pos / vec2f( size ) ) ) );
+}
+`,
+			} );
+			k.render = () => k.dispatch( k.groups( dst.width, dst.height ) );
+			return k;
+
+		};
 
 		const TAPS = /* wgsl */`
 fn bTap( uv: vec2f, texel: vec2f, x: f32, y: f32 ) -> vec3f { return textureSampleLevel( bSrc, smpLinearClamp, uv + texel * vec2f( x, y ), 0.0 ).rgb; }
 fn karis( c: vec3f ) -> vec3f { return c / ( luminance( c ) + 1.0 ); }
 `;
-		const down = ( src, first ) => new FullscreenPass( {
-			label: 'bloom down', colorFormats: [ 'rgba16float' ], bindings: first ? { bSrc: { texture: src }, bHolo: { texture: () => this.holo.texture }, bExp: { storage: this.exposure, access: 'read' } } : { bSrc: { texture: src } },
-			code: ( first ? TAPS.replace( '.rgb; }', '.rgb + textureSampleLevel( bHolo, smpLinearClamp, uv + texel * vec2f( x, y ), 0.0 ).rgb; }' ) : TAPS ) + ( first ? /* wgsl */`
+		const down = ( src, first, dst ) => asKernel( 'bloom down', dst, first ? { bSrc: { texture: src }, bHolo: { texture: () => this.holo.texture }, bExp: { storage: this.exposure, access: 'read' } } : { bSrc: { texture: src } },
+			( first ? TAPS.replace( '.rgb; }', '.rgb + textureSampleLevel( bHolo, smpLinearClamp, uv + texel * vec2f( x, y ), 0.0 ).rgb; }' ) : TAPS ) + ( first ? /* wgsl */`
 // soft threshold in exposed units: a low, wide knee, so the dim body of the disk feeds the wider bloom levels a little and the
 // hot streaks still dominate ( a hard cut at a quarter of white washed the disk haze to white, no knee left the disk flat )
 fn bTapT( uv: vec2f, texel: vec2f, x: f32, y: f32 ) -> vec3f {
@@ -410,12 +433,10 @@ ${ first ? /* wgsl */`
 	let s = e * 0.125 + ( a + c + g + i ) * 0.03125 + ( b + d + f + h ) * 0.0625 + ( j + k + l + m ) * 0.125;
 	return vec4f( s, 1.0 );` }
 }
-`,
-		} );
+` );
 
-		const up = ( small, base ) => new FullscreenPass( {
-			label: 'bloom up', colorFormats: [ 'rgba16float' ], bindings: { bSrc: { texture: small }, bBase: { texture: base } },
-			code: TAPS + /* wgsl */`
+		const up = ( small, base, dst ) => asKernel( 'bloom up', dst, { bSrc: { texture: small }, bBase: { texture: base } },
+			TAPS + /* wgsl */`
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	let texel = 1.0 / vec2f( textureDimensions( bSrc ) );
@@ -424,20 +445,19 @@ fn fragment( in: FSIn ) -> vec4f {
 		+ ( bTap( uv, texel, -1.0, -1.0 ) + bTap( uv, texel, 1.0, -1.0 ) + bTap( uv, texel, -1.0, 1.0 ) + bTap( uv, texel, 1.0, 1.0 ) ) ) / 16.0;
 	return vec4f( textureSampleLevel( bBase, smpLinearClamp, uv, 0.0 ).rgb + s, 1.0 );
 }
-`,
-		} );
+` );
 
 		const D = this.bloomDown, U = this.bloomUp;
 		this._bloomPasses = [
-			[ down( () => this.taau.texture, true ), D[ 0 ] ],
-			[ down( () => D[ 0 ].texture, false ), D[ 1 ] ],
-			[ down( () => D[ 1 ].texture, false ), D[ 2 ] ],
-			[ down( () => D[ 2 ].texture, false ), D[ 3 ] ],
-			[ down( () => D[ 3 ].texture, false ), D[ 4 ] ],
-			[ up( () => D[ 4 ].texture, () => D[ 3 ].texture ), U[ 3 ] ],
-			[ up( () => U[ 3 ].texture, () => D[ 2 ].texture ), U[ 2 ] ],
-			[ up( () => U[ 2 ].texture, () => D[ 1 ].texture ), U[ 1 ] ],
-			[ up( () => U[ 1 ].texture, () => D[ 0 ].texture ), U[ 0 ] ],
+			[ down( () => this.taau.texture, true, D[ 0 ] ), D[ 0 ] ],
+			[ down( () => D[ 0 ].texture, false, D[ 1 ] ), D[ 1 ] ],
+			[ down( () => D[ 1 ].texture, false, D[ 2 ] ), D[ 2 ] ],
+			[ down( () => D[ 2 ].texture, false, D[ 3 ] ), D[ 3 ] ],
+			[ down( () => D[ 3 ].texture, false, D[ 4 ] ), D[ 4 ] ],
+			[ up( () => D[ 4 ].texture, () => D[ 3 ].texture, U[ 3 ] ), U[ 3 ] ],
+			[ up( () => U[ 3 ].texture, () => D[ 2 ].texture, U[ 2 ] ), U[ 2 ] ],
+			[ up( () => U[ 2 ].texture, () => D[ 1 ].texture, U[ 1 ] ), U[ 1 ] ],
+			[ up( () => U[ 1 ].texture, () => D[ 0 ].texture, U[ 0 ] ), U[ 0 ] ],
 		];
 		this.bloomTex = U[ 0 ];
 		this.half = D[ 0 ];
@@ -445,8 +465,8 @@ fn fragment( in: FSIn ) -> vec4f {
 		// full -> 1/4 -> 1/16
 		this.meterA = mk( 'meterDown1' );
 		this.meterRT = mk( 'meterDown2' );
-		this._bloomPasses.unshift( [ down( () => this.meterA.texture, false ), this.meterRT ] );
-		this._bloomPasses.unshift( [ down( () => this.taau.texture, false ), this.meterA ] );
+		this._bloomPasses.unshift( [ down( () => this.meterA.texture, false, this.meterRT ), this.meterRT ] );
+		this._bloomPasses.unshift( [ down( () => this.taau.texture, false, this.meterA ), this.meterA ] );
 
 	}
 
@@ -678,12 +698,13 @@ fn fragment( in: FSIn ) -> vec4f {
 
 	// trace the frame ( App, after beginFrame ): at the internal size into the scene targets, or decoupled at the trace size and then
 	// brought up to the internal size
-	renderTrace( trace ) {
+	// covered: the cabin's opaque surfaces are already in the scene targets ( ShipRenderer.renderOpaque ), only at the internal size
+	renderTrace( trace, { covered = false } = {} ) {
 
 		if ( ! this.decoupled ) {
 
 			trace.color = this.color; trace.velocity = this.velocity; trace.depth = this.depth;
-			trace.render( this._inW, this._inH );
+			trace.render( this._inW, this._inH, { covered } );
 			return;
 
 		}
@@ -807,7 +828,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		this.motionBlur.shutter.value = this.cabinView ? 0 : MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
 		this.motionBlur.compute( this._outW, this._outH );
 		this.holo.render( this._outW, this._outH );
-		for ( const [ pass, rt ] of this._bloomPasses ) pass.render( { colorViews: [ rt.texture ], clear: CLR } );
+		for ( const [ pass ] of this._bloomPasses ) pass.render();
 		const out = this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView();
 		this._finalPass.render( { colorViews: [ out ], clear: CLR } );
 		this.screens.render( out, this._outW, this._outH );

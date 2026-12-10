@@ -2038,6 +2038,17 @@ export class App {
 		const p = this.envProbe;
 		if ( ! p ) return;
 		if ( ! shipMode ) { this._probeAt = null; return; }
+		const { force, x, y, z, key } = this._probeForce();
+		this._probeAt = [ x, y, z ];
+		this._probeKey = key;
+		p.interval = warp > 4 ? this._probeBase * 0.25 : this._probeBase;
+		p.update( dt, force );
+
+	}
+
+	// whether the environment probe must refresh at once this frame ( the view jumped ), and the camera it is judged from
+	_probeForce() {
+
 		const c = FrameUniforms.fields.cameraPos.value, o = FrameUniforms.fields.origin.value;
 		const x = c.x + o.x, y = c.y + o.y, z = c.z + o.z;
 		const F = this.trace.params.fields, key = F.starMode.value + '|' + F.bodyCount.value + '|' + ( this.world.isPrologue ? 1 : 0 );
@@ -2048,10 +2059,7 @@ export class App {
 			if ( Math.hypot( x - a[ 0 ], y - a[ 1 ], z - a[ 2 ] ) > 0.2 * r ) force = true;
 
 		}
-		this._probeAt = [ x, y, z ];
-		this._probeKey = key;
-		p.interval = warp > 4 ? this._probeBase * 0.25 : this._probeBase;
-		p.update( dt, force );
+		return { force, x, y, z, key };
 
 	}
 
@@ -2329,7 +2337,11 @@ export class App {
 		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
 		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
 		this.world.update( dt, this.timeM );
-		this.post.renderTrace( this.trace ); // at the trace size ( decoupled: below the internal size, then brought up to it )
+		// in the cockpit the cabin's opaque surfaces go first and the tracer skips the pixels they cover ( ShipRenderer.renderOpaque )
+		// ( not on a frame where the probe the cabin's materials reflect swaps in a new picture: they would show the old one )
+		const covered = this.post.cabinView && ! this.post.decoupled && ! ( this.envProbe && this.envProbe.swapsThisFrame( this._probeForce().force ) ) &&
+			this.shipRenderer.renderOpaque( this.camera, s.x, s.y );
+		this.post.renderTrace( this.trace, { covered } ); // at the trace size ( decoupled: below the internal size, then brought up to it )
 		this._envProbeFrame( dt, shipMode, warpNow );
 		this.shipRenderer.render( this.camera, s.x, s.y );
 		// after the craft is drawn: hit pixels under it ( nearer scene depth than the tracer's ) do not count for a body

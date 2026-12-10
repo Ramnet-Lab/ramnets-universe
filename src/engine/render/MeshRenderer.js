@@ -537,9 +537,10 @@ export class MeshRenderer {
 		const rp = enc.beginRenderPass( desc );
 		if ( pass.viewport ) rp.setViewport( ...pass.viewport );
 		rp.setBindGroup( 0, group0ForBlock( pass.frameBlock, 'render' ).getBindGroup() );
-		this.drawItems( rp, lists.opaque, pass );
+		// only: 'opaque' or 'transparent' draws one of the two lists ( a pass split around other work ), else both
+		if ( pass.only !== 'transparent' ) this.drawItems( rp, lists.opaque, pass );
 		if ( pass.betweenLists ) pass.betweenLists( rp );
-		this.drawItems( rp, lists.transparent, pass );
+		if ( pass.only !== 'opaque' ) this.drawItems( rp, lists.transparent, pass );
 		if ( pass.after ) pass.after( rp );
 		rp.end();
 

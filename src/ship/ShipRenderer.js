@@ -54,7 +54,7 @@ export function applyDiskLight( position, out = {} ) {
 }
 
 // Draws the craft into the tracer's own HDR colour, velocity and depth targets, after the trace and the
-// depth copy. The three targets of the mesh renderer's main pass are the engine's [ colour, velocity,
+// depth copy ( in the cockpit view the opaque surfaces come first, see renderOpaque ). The three targets of the mesh renderer's main pass are the engine's [ colour, velocity,
 // water mask ]; the mask is a throwaway rgba8 target (blend alpha 0 leaves it untouched). The depth
 // attachment is loaded, never cleared: the traced scene's depth (0 = sky) is in it, reversed-Z with
 // 'greater-equal', so the craft occludes exactly what is behind it and always wins over the sky.
@@ -82,9 +82,8 @@ export class ShipRenderer {
 		// cockpit's millimetre detail stays put at r ~ 1500 too. This pass draws with the app camera and the main frame uniforms.
 	}
 
-	render( camera, width, height ) {
+	_begin( camera, width, height ) {
 
-		if ( ! this.enabled ) return;
 		const { mr, scene, ship } = this;
 		ship.ensureExterior();
 		this.mask.resize( width, height );
@@ -94,12 +93,40 @@ export class ShipRenderer {
 		ShadowUniforms.fields.enabled.value = 1; // the engine switches shadows off for a sun below the horizon; here "down" is meaningless
 		this.shadows.render( scene, mr, idx );
 
-		const common = {
+	}
+
+	_common( camera ) {
+
+		return {
 			camera, kind: 'main', colorViews: [ this.color.view(), this.velocity.view(), this.mask.view() ], colorFormats: FORMATS,
 			depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ), depthFormat: 'depth32float',
 			clearColors: [ null, null, null ], clearDepth: null,
 		};
-		mr.render( scene, { ...common, label: 'ship opaque', layerMask: 1 << LAYERS.OPAQUE } );
+
+	}
+
+	// The cockpit view, before the trace: the opaque surfaces into a cleared depth, so the tracer skips every pixel they cover
+	// ( Trace.render's covered ). Nothing traced can be nearer than the cabin around the eye, so the picture is the same as
+	// drawing them over the traced scene. render() then draws only the rest. Returns false when disabled.
+	renderOpaque( camera, width, height ) {
+
+		if ( ! this.enabled ) return false;
+		this._begin( camera, width, height );
+		this.mr.render( this.scene, { ...this._common( camera ), clearDepth: 0, label: 'ship opaque', layerMask: 1 << LAYERS.OPAQUE, only: 'opaque' } );
+		this._opaqueDone = true;
+		return true;
+
+	}
+
+	render( camera, width, height ) {
+
+		if ( ! this.enabled ) return;
+		const { mr, scene } = this;
+		const first = this._opaqueDone;
+		this._opaqueDone = false;
+		if ( ! first ) this._begin( camera, width, height );
+		const common = this._common( camera );
+		mr.render( scene, { ...common, label: first ? 'ship transparent' : 'ship opaque', layerMask: 1 << LAYERS.OPAQUE, only: first ? 'transparent' : undefined } );
 		mr.render( scene, { ...common, label: 'ship plumes', late: true, layerMask: 1 << LAYERS.TRANSPARENT } );
 
 	}
