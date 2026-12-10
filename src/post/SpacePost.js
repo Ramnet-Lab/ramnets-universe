@@ -15,6 +15,7 @@ import { MotionBlur } from './MotionBlur.js';
 import { ScreenOverlay } from './ScreenOverlay.js';
 import { GTAO } from './GTAO.js';
 import { AntiAlias } from './AntiAlias.js';
+import { HoloOverlay } from './HoloOverlay.js';
 import { MARS } from '../cockpit/layout.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
@@ -123,6 +124,8 @@ fn filmicTone( c: vec3f, exposure: f32 ) -> vec3f {
 }
 
 // the HUD's own contribution at this pixel ( the resolved image with the HUD minus the one without )
+// the chart table's hologram, drawn at output resolution outside the upscale ( HoloOverlay ), HDR, added before the grade
+fn holoAt( uv: vec2f ) -> vec3f { return textureSampleLevel( postHolo, smpLinearClamp, uv, 0.0 ).rgb; }
 fn postHudDelta( uv: vec2f ) -> vec3f {
 	let ipx = clamp( vec2i( uv * vec2f( textureDimensions( postResolved ) ) ), vec2i( 0 ), vec2i( textureDimensions( postResolved ) ) - 1 );
 	return textureLoad( postResolved, ipx, 0 ).rgb - textureLoad( postPlain, ipx, 0 ).rgb;
@@ -203,6 +206,19 @@ export class SpacePost {
 		this.exposure = new StorageBuffer( { label: 'autoExposure', count: 1, type: 'f32', data: new Float32Array( [ 1 ] ) } );
 
 		// ---- temporal anti-aliasing + upscale. No water: a constant zero mask
+		this.holo = new HoloOverlay( this ); // the chart table's hologram at output resolution
+		// decoupled resolution: the Kerr tracer ( the costly pass ) may run below the internal size the craft, the cabin and the upscale
+		// work at ( traceScale <= scale, both of the output ). Its picture is then traced into targets of its own and brought up to the
+		// internal size ( colour bilinear, motion and depth nearest ) before the craft is drawn over it, so meshes and lettering keep
+		// the full internal resolution while the adaptive quality trims only the trace. traceScale = scale: one set of targets, as before
+		this.traceScale = 1;
+		this.cabinView = false; // App: the camera is in the cabin ( no motion blur there )
+		this._trW = 0; this._trH = 0;
+		this.traceColor = new Texture( { label: 'trace color ( low )', format: 'rgba16float', usage: [ 'sample', 'storage', 'render' ] } );
+		this.traceVelocity = new Texture( { label: 'trace velocity ( low )', format: 'rgba16float', usage: [ 'sample', 'storage', 'render' ] } );
+		this.traceDepth = new Texture( { label: 'trace depth ( low )', format: 'depth32float', usage: [ 'sample', 'render' ] } );
+		this.tagDepth = new Texture( { label: 'scene depth at trace size ( tags )', format: 'r32float', usage: [ 'sample', 'render' ] } );
+		this._traceUp = null;
 		this.waterMask = new Texture( { label: 'waterMask (zero)', width: 1, height: 1, format: 'r8unorm', data: new Uint8Array( [ 0 ] ), usage: [ 'sample', 'copyDst' ] } );
 		// ambient occlusion ( GTAO, half the internal resolution ): on by default except on touch devices; ?ao=0 / ?ao=1 overrides.
 		// While it runs the upscale reads the AO composite ( beauty ) instead of the scene colour
@@ -368,8 +384,8 @@ fn bTap( uv: vec2f, texel: vec2f, x: f32, y: f32 ) -> vec3f { return textureSamp
 fn karis( c: vec3f ) -> vec3f { return c / ( luminance( c ) + 1.0 ); }
 `;
 		const down = ( src, first ) => new FullscreenPass( {
-			label: 'bloom down', colorFormats: [ 'rgba16float' ], bindings: first ? { bSrc: { texture: src }, bExp: { storage: this.exposure, access: 'read' } } : { bSrc: { texture: src } },
-			code: TAPS + ( first ? /* wgsl */`
+			label: 'bloom down', colorFormats: [ 'rgba16float' ], bindings: first ? { bSrc: { texture: src }, bHolo: { texture: () => this.holo.texture }, bExp: { storage: this.exposure, access: 'read' } } : { bSrc: { texture: src } },
+			code: ( first ? TAPS.replace( '.rgb; }', '.rgb + textureSampleLevel( bHolo, smpLinearClamp, uv + texel * vec2f( x, y ), 0.0 ).rgb; }' ) : TAPS ) + ( first ? /* wgsl */`
 // soft threshold in exposed units: a low, wide knee, so the dim body of the disk feeds the wider bloom levels a little and the
 // hot streaks still dominate ( a hard cut at a quarter of white washed the disk haze to white, no knee left the disk flat )
 fn bTapT( uv: vec2f, texel: vec2f, x: f32, y: f32 ) -> vec3f {
@@ -520,7 +536,15 @@ ${ reduce }
 			postVeilB: { texture: () => this.bloomDown[ 4 ].texture },
 			postBloom: { texture: () => this.bloomTex.texture },
 			postExposure: { storage: this.exposure, access: 'read' },
+			postHolo: { texture: () => this.holo.texture },
 		};
+
+	}
+
+	// the chart table's hologram, drawn at output resolution outside the upscale ( HoloOverlay ); its meshes leave the craft's pass
+	addHoloTable( holoTable, shipRenderer ) {
+
+		this.holo.set( { meshes: Object.values( holoTable.meshes ), scene: shipRenderer.scene, meshRenderer: shipRenderer.mr, camera: this.camera } );
 
 	}
 
@@ -571,7 +595,7 @@ fn rcas( uvIn: vec2f ) -> vec3f {
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	// motion blur on the resolved image without the HUD, the HUD's own contribution added back crisp
-	return postFinish( mbApply( rcas( uv ), uv ) + postHudDelta( uv ) + bloomAt( uv ) + glareAt( uv ), uv, in.pos.xy );
+	return postFinish( mbApply( rcas( uv ), uv ) + holoAt( uv ) + postHudDelta( uv ) + bloomAt( uv ) + glareAt( uv ), uv, in.pos.xy );
 }
 `,
 		} );
@@ -592,6 +616,10 @@ fn fragment( in: FSIn ) -> vec4f {
 
 		const { width: ow, height: oh } = this._outputSize();
 		const iw = Math.max( 1, Math.round( ow * this.scale ) ), ih = Math.max( 1, Math.round( oh * this.scale ) );
+		const ts = Math.min( this.traceScale, this.scale );
+		const tw = ts < this.scale ? Math.max( 1, Math.round( ow * ts ) ) : iw, th = ts < this.scale ? Math.max( 1, Math.round( oh * ts ) ) : ih;
+		this._trW = tw; this._trH = th; // ( the trace targets are sized in renderTrace )
+
 		if ( ow === this._outW && oh === this._outH && iw === this._inW && ih === this._inH ) return;
 		this._outW = ow; this._outH = oh; this._inW = iw; this._inH = ih;
 		this.color.resize( iw, ih );
@@ -624,6 +652,81 @@ fn fragment( in: FSIn ) -> vec4f {
 	setScale( s ) {
 
 		this.scale = s;
+
+	}
+
+	// the tracer's resolution ( of the output ); above the internal scale it is the internal scale
+	setTraceScale( s ) {
+
+		this.traceScale = s;
+
+	}
+
+	// the tracer runs below the internal size this frame
+	get decoupled() {
+
+		return this._trW !== this._inW || this._trH !== this._inH;
+
+	}
+
+	// the tracer's size this frame ( its pixels: picking, the hit ids )
+	traceSize( target = new Vector2() ) {
+
+		return target.set( this._trW || this._inW, this._trH || this._inH );
+
+	}
+
+	// trace the frame ( App, after beginFrame ): at the internal size into the scene targets, or decoupled at the trace size and then
+	// brought up to the internal size
+	renderTrace( trace ) {
+
+		if ( ! this.decoupled ) {
+
+			trace.color = this.color; trace.velocity = this.velocity; trace.depth = this.depth;
+			trace.render( this._inW, this._inH );
+			return;
+
+		}
+
+		if ( this.traceColor.width !== this._trW ) { this.traceColor.resize( this._trW, this._trH ); this.traceVelocity.resize( this._trW, this._trH ); this.traceDepth.resize( this._trW, this._trH ); this.tagDepth.resize( this._trW, this._trH ); }
+		trace.color = this.traceColor; trace.velocity = this.traceVelocity; trace.depth = this.traceDepth;
+		trace.render( this._trW, this._trH );
+		if ( ! this._traceUp ) this._traceUp = new FullscreenPass( {
+			label: 'trace up', colorFormats: [ 'rgba16float', 'rgba16float' ], depthFormat: 'depth32float', depthCompare: 'always', depthWrite: true,
+			bindings: { tuColor: { texture: () => this.traceColor }, tuVel: { texture: () => this.traceVelocity }, tuDepth: { texture: () => trace.depthStore } },
+			code: /* wgsl */`
+struct TraceUpOut { @location( 0 ) color: vec4f, @location( 1 ) vel: vec4f, @builtin( frag_depth ) depth: f32 };
+@fragment fn fs( in: FSIn ) -> TraceUpOut {
+	let st = vec2i( textureDimensions( tuColor ) );
+	let p = clamp( vec2i( floor( in.uv * vec2f( st ) ) ), vec2i( 0 ), st - 1 );
+	var o: TraceUpOut;
+	o.color = vec4f( textureSampleLevel( tuColor, smpLinearClamp, in.uv, 0.0 ).rgb, 1.0 );
+	o.vel = textureLoad( tuVel, p, 0 );
+	o.depth = textureLoad( tuDepth, p, 0 ).r;
+	return o;
+}
+`,
+		} );
+		this._traceUp.render( { colorViews: [ this.color, this.velocity ], depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ) } );
+
+	}
+
+	// the scene depth ( after the craft ) at the trace size, for the tags' "hidden by the craft" test ( TagPass.setDepth )
+	tagSceneDepth() {
+
+		if ( ! this.decoupled ) return this.depth;
+		if ( ! this._tagDepthPass ) this._tagDepthPass = new FullscreenPass( {
+			label: 'tag depth down', colorFormats: [ 'r32float' ], bindings: { tdScene: { texture: () => this.depth } },
+			code: /* wgsl */`
+fn fragment( in: FSIn ) -> vec4f {
+	let si = vec2i( textureDimensions( tdScene ) );
+	let p = clamp( vec2i( floor( in.uv * vec2f( si ) ) ), vec2i( 0 ), si - 1 );
+	return vec4f( textureLoad( tdScene, p, 0 ), 0.0, 0.0, 1.0 );
+}
+`,
+		} );
+		this._tagDepthPass.render( { colorViews: [ this.tagDepth ], clear: [ 0, 0, 0, 0 ] } );
+		return this.tagDepth;
 
 	}
 
@@ -700,8 +803,10 @@ fn fragment( in: FSIn ) -> vec4f {
 		}
 
 		// the shutter is a time, the velocity target is motion per frame: scale by shutter / frame time ( the smoothed dt, capped )
-		this.motionBlur.shutter.value = MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
+		// none in the cabin ( seated or walking: a head turn smeared the lettering and the cabin edges ); outside it is the film look
+		this.motionBlur.shutter.value = this.cabinView ? 0 : MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
 		this.motionBlur.compute( this._outW, this._outH );
+		this.holo.render( this._outW, this._outH );
 		for ( const [ pass, rt ] of this._bloomPasses ) pass.render( { colorViews: [ rt.texture ], clear: CLR } );
 		const out = this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView();
 		this._finalPass.render( { colorViews: [ out ], clear: CLR } );
@@ -726,7 +831,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		if ( this.aa._passes ) for ( const k in this.aa._passes ) list.push( [ 'AA ' + k, this.aa._passes[ k ] ] );
 		this._bloomPasses.forEach( ( [ p ], i ) => list.push( [ 'bloom ' + i, p ] ) );
 		list.push( [ 'motion blur tiles', this.motionBlur.tileKernel ], [ 'motion blur neighbours', this.motionBlur.neighborKernel ] );
-		list.push( [ 'final', this._finalPass ], [ 'crisp screens', this.screens ], [ 'auto exposure', this.meterKernel ] );
+		list.push( [ 'holo', this.holo ], [ 'final', this._finalPass ], [ 'crisp screens', this.screens ], [ 'auto exposure', this.meterKernel ] );
 		return list;
 
 	}

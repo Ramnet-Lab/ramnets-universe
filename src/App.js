@@ -43,23 +43,39 @@ import { warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
 
 // GPU frame time the adaptive quality aims for (ms). Every step re-creates the internal targets, so it is calm:
 // a 2 s window median over 1.3 x target jumps at once to the rung that should fit ( 2 s apart at most ); between 1 x and 1.3 x it takes
-// 3 consecutive windows to step one rung; up only after 6 s well under target, never while moving, and never twice within 4 s
+// 3 consecutive windows to step one rung. Back up: a window under half the target jumps up to the rung that should fit ( aiming at
+// 0.7 of the target ), else 2.5 s under 0.6 x target steps one rung; 3 s between changes. ( The climb used to wait for a still
+// camera and take 6 s a rung: in orbit the ship never counts as still, so after a load hitch the picture stayed at the floor. )
 const TARGET_MS = 16.5;
 const JUMP_OVER = 1.3, JUMP_AIM = 0.85, JUMP_GAP_MS = 2000, JUDGE_DELAY_MS = 1000;
 const STEPS_REST = 600, STEPS_MOVING = 300, STEPS_CUT_REST = 450, STEPS_CUT_MOVING = 220; // Trace.js defaults and the last rung's budget
 const PLUNGE_R = 3; // M: an explore camera inside this radius ( the photon sphere region ) hands over to the ship's flight model
 const PLUNGE_BETA_MAX = 0.5; // the camera's speed in c at the handoff is capped here
 const SCALE_MIN = 0.5, SCALE_MAX = 1;
-const SCALE_WINDOW_MS = 2000, SCALE_DOWN_WINDOWS = 3, SCALE_UP_MS = 6000, SCALE_GAP_MS = 4000, SCALE_UP_FRAC = 0.6;
+const SCALE_WINDOW_MS = 2000, SCALE_DOWN_WINDOWS = 3, SCALE_UP_MS = 2500, SCALE_GAP_MS = 3000, SCALE_UP_FRAC = 0.6, JUMP_UP_UNDER = 0.5, JUMP_UP_AIM = 0.7;
 const GPU_SAMPLE_EVERY = 4; // frames between GPU time samples
 const GPU_WINDOW = 8; // samples per median ( about 32 frames )
 
 const floor05 = ( v ) => Math.floor( v * 20 + 1e-6 ) / 20;
-// the quality ladder, best first: output dpr D with scale 1 .. 0.5, then dpr 1.5 and dpr 1 ( where D is above them ) from the scale that
-// keeps the internal pixel count continuous, then a last rung at dpr 1, scale 0.5 with the trace's step budget cut. pinned ( ?dpr ): only D.
-export function buildLadder( D, pinned = false ) {
+// the quality ladder, best first. Desktop ( decoupled ): the output stays at the display's dpr D and the cabin, the craft and the
+// lettering at an internal scale of 1 down to 0.6; the Kerr tracer, the costly pass, runs at its own scale ( trace, of the output ) and
+// gives way first, down to 0.3, then the last rungs cut its step budget. The order follows the cost model below ( measured: per output
+// megapixel the trace about 11 ms, the meshes 4.5 ms ). Touch devices ( coupled: trace = scale ): output dpr D with scale 1 .. 0.5,
+// then dpr 1.5 and dpr 1 ( where D is above them ) from the scale that keeps the internal pixel count continuous, then a last rung
+// at dpr 1, scale 0.5 with the trace's step budget cut. pinned ( ?dpr ): only D.
+const DESKTOP_RUNGS = [ [ 1, 1 ], [ 1, 0.9 ], [ 1, 0.8 ], [ 1, 0.7 ], [ 1, 0.6 ], [ 1, 0.5 ], [ 0.9, 0.5 ], [ 0.9, 0.45 ], [ 0.8, 0.45 ], [ 0.8, 0.4 ],
+	[ 0.7, 0.4 ], [ 0.7, 0.35 ], [ 0.6, 0.35 ], [ 0.6, 0.3 ] ];
+export function buildLadder( D, pinned = false, decoupled = false ) {
 
 	const L = [];
+	if ( decoupled ) {
+
+		for ( const [ scale, trace ] of DESKTOP_RUNGS ) L.push( { dpr: D, scale, trace, cut: false } );
+		L.push( { dpr: D, scale: 0.6, trace: 0.3, cut: true }, { dpr: D, scale: 0.5, trace: 0.25, cut: true } );
+		return L;
+
+	}
+
 	for ( let s = 20; s >= 10; s -- ) L.push( { dpr: D, scale: s / 20, cut: false } );
 	let last = D * 0.5;
 	for ( const d of pinned ? [] : [ 1.5, 1 ].filter( ( x ) => D > x ) ) {
@@ -75,7 +91,8 @@ export function buildLadder( D, pinned = false ) {
 
 }
 
-const rungPixels = ( r ) => ( r.dpr * r.scale ) ** 2;
+// relative GPU cost of a rung: trace and mesh pixels weighted by their measured cost per pixel ( test/res-bench.mjs )
+const rungPixels = ( r ) => r.dpr * r.dpr * ( 11 * ( r.trace ?? r.scale ) ** 2 + 4.5 * r.scale ** 2 ) / 15.5;
 const DT_MIN = 1 / 240, DT_MAX = 1 / 20, DT_EMA = 2 / ( 8 + 1 ); // the simulation's smoothed dt: an EMA over about 8 frames
 // simulation time in M per real second
 const TIME_RATE = 10;
@@ -839,7 +856,7 @@ export class App {
 	// built with the cockpit: the table's hologram meshes join the cabin
 	_holoTableInit() {
 
-		if ( ! this.holoTable ) this.holoTable = new HoloTable( this.ship );
+		if ( ! this.holoTable ) { this.holoTable = new HoloTable( this.ship ); this.post.addHoloTable( this.holoTable, this.shipRenderer ); } // drawn crisp at output resolution
 
 	}
 
@@ -1788,7 +1805,7 @@ export class App {
 	// body index under a CSS pixel ( -1: none ): the tracer writes the id of that internal pixel
 	async pickAt( x, y ) {
 
-		const s = this.post.internalSize( new Vector2() );
+		const s = this.post.traceSize( new Vector2() );
 		this.trace.setCursor( x * s.x / window.innerWidth, y * s.y / window.innerHeight );
 		const id = await this.trace.pick();
 		return id === null || id === undefined ? - 1 : id;
@@ -2012,7 +2029,9 @@ export class App {
 
 		const pinned = qs.has( 'dpr' );
 		const D = pinned ? Number( qs.get( 'dpr' ) ) || 1 : Math.min( window.devicePixelRatio || 1, 2 );
-		this._ladder = buildLadder( D, pinned );
+		// decoupled tracer resolution on a desktop ( ?decouple=0 turns it off ): see buildLadder
+		const coarse = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
+		this._ladder = buildLadder( D, pinned, qs.get( 'decouple' ) !== '0' && ! coarse );
 		let rung = 0;
 		// a touch device starts where output dpr x scale is about 1.0: it will not sit at a few fps while the controller finds that out
 		if ( ! qs.has( 'scale' ) && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ) {
@@ -2032,6 +2051,7 @@ export class App {
 		this._rung = i;
 		if ( r.dpr !== this.engine.renderScale ) this.engine.setRenderScale( r.dpr );
 		if ( r.scale !== this.renderScale ) this.setRenderScale( r.scale );
+		this.post.setTraceScale( r.trace ?? 1 );
 		this.trace.maxStepsRest = r.cut ? STEPS_CUT_REST : STEPS_REST;
 		this.trace.maxStepsMoving = r.cut ? STEPS_CUT_MOVING : STEPS_MOVING;
 
@@ -2243,6 +2263,7 @@ export class App {
 		// far out in the opening the disk's 1 / d^2 would leave the hull black: light it as if nearer, from the same direction
 		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
 
+		this.post.cabinView = shipMode && this.ship.view === 'cockpit';
 		this.post.beginFrame();
 		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
 		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
@@ -2252,12 +2273,12 @@ export class App {
 		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
 		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
 		this.world.update( dt, this.timeM );
-		this.trace.render( s.x, s.y );
+		this.post.renderTrace( this.trace ); // at the trace size ( decoupled: below the internal size, then brought up to it )
 		this._envProbeFrame( dt, shipMode, warpNow );
 		this.shipRenderer.render( this.camera, s.x, s.y );
 		// after the craft is drawn: hit pixels under it ( nearer scene depth than the tracer's ) do not count for a body
 		this.tagPass.setSource( this.trace.hitTexture || null );
-		this.tagPass.setDepth( this.trace.depthStore, this.depth );
+		this.tagPass.setDepth( this.trace.depthStore, this.post.tagSceneDepth() );
 		this.tagPass.record( s.x, s.y, this.world.bodies.length );
 		this._hoverStep();
 		this._hudFrame( dt, shipMode, s );
@@ -2977,7 +2998,7 @@ export class App {
 		if ( ! this._winStart ) this._winStart = now;
 		this._winMeds.push( ms );
 		// comfortably under target, and not moving: the only way back up
-		if ( ms < TARGET_MS * SCALE_UP_FRAC && ! this._moving && now - this._lastMoveT > 1000 ) { if ( ! this._underSince ) this._underSince = now; }
+		if ( ms < TARGET_MS * SCALE_UP_FRAC ) { if ( ! this._underSince ) this._underSince = now; }
 		else this._underSince = 0;
 
 		let med = 0;
@@ -3005,6 +3026,14 @@ export class App {
 
 			if ( now - this._lastScaleChange < SCALE_GAP_MS ) return;
 			if ( this._overRun >= SCALE_DOWN_WINDOWS ) next = Math.min( last, cur + 1 );
+			else if ( med > 0 && med < TARGET_MS * JUMP_UP_UNDER && cur > 0 ) {
+
+				// far under: up to the best rung that should still fit
+				const want = rungPixels( L[ cur ] ) * JUMP_UP_AIM * TARGET_MS / med;
+				const i = L.findIndex( ( r, k ) => k < cur && rungPixels( r ) <= want );
+				next = i >= 0 ? i : cur - 1;
+
+			}
 			else if ( this._underSince && now - this._underSince >= SCALE_UP_MS ) next = Math.max( 0, cur - 1 );
 
 		}
