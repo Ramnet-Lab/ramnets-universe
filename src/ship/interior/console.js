@@ -11,6 +11,8 @@
 //   4 seat   dark twill upholstery
 //   5 panel  matte powder-coated inset panels, orange-peel finish
 //   6 metal  worn brushed steel: posts, stems, fittings; scratches and rubbed patches
+// Where core gives a flat face's own coordinates ( c.panel, c.panelU, c.panelV ): stainless button-head screws 30 mm in from
+// each corner ( 12 mm on trim ), one near each end of a narrow strip, an engraved frame and a legend cartouche on faces 0.14 m and up.
 // ( 3, the dash floor, is routed to the deck module. )
 //
 // Maps ( rgba8unorm with mips: brushed 1024^2 5.33 MiB, the rest 512^2 1.33 MiB each, 9.3 MiB ):
@@ -145,6 +147,68 @@ const maps = [
 
 const wgsl = /* wgsl */`
 fn console_slope( t: vec4f, gain: f32 ) -> vec2f { return ( t.xy - 0.5 ) / gain; }
+// antialiased coverage of d < hw, the edge blurred over the pixel footprint
+fn console_cover( d: f32, hw: f32, fp: f32 ) -> f32 { return 1.0 - smoothstep( hw - fp, hw + fp, d ); }
+struct console_P { slope: vec2f, screw: f32, socket: f32, gap: f32, groove: f32, cartouche: f32 }
+// screws at the corners of each flat face and an engraved legend frame, in the face's own metres ( c.panel ).
+// The slopes come back in the panel's u, v frame.
+fn console_panelDetail( c: SurfCtx, v: f32 ) -> console_P {
+	var o: console_P;
+	let fp = max( c.footprint, 1e-5 );
+	let pu = c.panel.xy;
+	let W = c.panel.zw;
+	let trim = step( 0.5, v ) * step( v, 1.5 );
+	// clear of the rounding of a RoundedBox face ( up to 25 mm, included in its w, h )
+	let inset = mix( 0.03, 0.012, trim );
+	let R = mix( 0.0035, 0.0025, trim );
+	let vis = 1.0 - smoothstep( 0.0008, 0.003, fp );
+	// a screw only where the face is big enough to carry four of them
+	// a narrow strip ( the faceted wings ) takes one screw across its width near each end: rows of fasteners along the edges
+	let strip = min( W.x, W.y ) < inset * 4.0 && min( W.x, W.y ) >= 0.03 && max( W.x, W.y ) >= 0.08;
+	if ( min( W.x, W.y ) >= inset * 4.0 || strip ) {
+		var ctr = vec2f( select( inset, W.x - inset, pu.x > W.x * 0.5 ), select( inset, W.y - inset, pu.y > W.y * 0.5 ) );
+		if ( strip ) {
+			let e = 0.018;
+			ctr = select( vec2f( select( e, W.x - e, pu.x > W.x * 0.5 ), W.y * 0.5 ), vec2f( W.x * 0.5, select( e, W.y - e, pu.y > W.y * 0.5 ) ), W.x < W.y );
+		}
+		let rel = pu - ctr;
+		let r = length( rel );
+		// and never on a curved edge ( a trim face may still be rounded there )
+		let flatHere = 1.0 - smoothstep( 15.0, 50.0, c.curv );
+		o.screw = console_cover( r, R, fp ) * flatHere;
+		o.gap = console_cover( abs( r - R - 0.0003 ), 0.00025, fp ) * vis * flatHere;
+		// button head: a low dome
+		let k = 0.0011 / ( R * R );
+		o.slope -= 2.0 * k * rel * o.screw * vis;
+		// hex socket, each screw turned its own way
+		let a = 6.2831853 * hashU( u32( ctr.x * 1000.0 + W.x * 7000.0 ), u32( ctr.y * 1000.0 + W.y * 5000.0 ) );
+		let ca = cos( a ); let sa = sin( a );
+		let hr = abs( vec2f( ca * rel.x - sa * rel.y, sa * rel.x + ca * rel.y ) );
+		let hexD = max( hr.x * 0.8660254 + hr.y * 0.5, hr.y );
+		o.socket = console_cover( hexD, R * 0.38, fp ) * vis * flatHere;
+	}
+	// engraved legend frame inside the screws, and a cartouche for a legend on one long side ( faces 0.1 m and up )
+	if ( min( W.x, W.y ) >= 0.14 ) {
+		let ex = min( pu.x, W.x - pu.x );
+		let ey = min( pu.y, W.y - pu.y );
+		let fi = 0.042;
+		let dE = min( ex, ey );
+		let frame = console_cover( abs( dE - fi ), 0.0003, fp ) * step( fi - 0.002, min( ex, ey ) + 0.002 );
+		// the cartouche: a 60 x 10 mm rounded slot centred on the long side, 8 mm inside the frame
+		let along = select( pu.y - W.y * 0.5, pu.x - W.x * 0.5, W.x >= W.y );
+		let across = select( pu.x, pu.y, W.x >= W.y ) - ( fi + 0.008 + 0.005 );
+		let rr = vec2f( max( abs( along ) - 0.025, 0.0 ), abs( across ) );
+		let cart = console_cover( abs( length( rr ) - 0.005 ), 0.00025, fp );
+		o.groove = max( frame, cart ) * vis;
+		o.cartouche = console_cover( length( rr ), 0.005, fp );
+		// the groove walls: a V of 0.2 mm, slopes across the line ( toward its centre line is down )
+		let gx = select( 0.0, select( 1.0, -1.0, pu.x > W.x * 0.5 ), ex <= ey );
+		let gy = select( select( 1.0, -1.0, pu.y > W.y * 0.5 ), 0.0, ex <= ey );
+		let sd = clamp( ( dE - fi ) / 0.0003, -1.0, 1.0 );
+		o.slope += vec2f( gx, gy ) * sd * 0.6 * frame * vis;
+	}
+	return o;
+}
 
 fn surf_console( c: SurfCtx ) -> Surf {
 	var s: Surf;
@@ -210,6 +274,24 @@ fn surf_console( c: SurfCtx ) -> Surf {
 		s.metal = 1.0;
 		s.rough = clamp( 0.42 - 0.16 * rub + 0.3 * ( B.a - 0.5 ), 0.18, 0.7 );
 		s.ao = B.b;
+	}
+	// faces with panel coordinates ( the dash: body, trim, inset panels ): corner screws, an engraved legend frame
+	if ( c.panel.z > 0.0 && ( v < 1.5 || ( v > 4.5 && v < 5.5 ) ) ) {
+		let P = console_panelDetail( c, v );
+		let U = c.panelU;
+		let Vv = c.panelV;
+		slope += P.slope.x * vec2f( dot( U, c.t ), dot( U, c.b ) ) + P.slope.y * vec2f( dot( Vv, c.t ), dot( Vv, c.b ) );
+		// stainless button heads, a dark hex socket, a shadow gap round the head
+		s.albedo = mix( s.albedo, vec3f( 0.46, 0.46, 0.47 ), P.screw );
+		s.metal = mix( s.metal, 1.0, P.screw );
+		s.rough = mix( s.rough, 0.32 + 0.12 * smudge, P.screw );
+		s.albedo *= 1.0 - 0.85 * P.socket;
+		s.rough = mix( s.rough, 0.6, P.socket );
+		s.ao *= ( 1.0 - 0.7 * P.socket ) * ( 1.0 - 0.6 * P.gap );
+		// engraving: the cut shows the lighter core of the coating, the cartouche is a touch smoother
+		s.albedo = mix( s.albedo, s.albedo * 2.2 + 0.015, P.groove * ( 1.0 - P.screw ) );
+		s.ao *= 1.0 - 0.25 * P.groove;
+		s.rough = clamp( s.rough - 0.06 * P.cartouche, 0.15, 1.0 );
 	}
 	s.nT = normalize( vec3f( - slope, 1.0 ) );
 	return s;
