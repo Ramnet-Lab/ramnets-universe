@@ -16,11 +16,11 @@
 .ru-ui button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: inherit; }
 .ru-ui [hidden] { display: none !important; }
 /* embedded ( ?embed=1 ): the host page shows its own card for the selection */
-.ru-ui[data-embed] [data-card] { display: none !important; }
+.ru-ui[data-embed] [data-card]:not(.chart [data-card]) { display: none !important; }
 /* embedded: the host page has its own Skip; Esc and ramnet:skip still skip */
 .ru-ui[data-embed] .skip { display: none !important; }
 /* the holo HUD on: its card in the view stands in for this one ( the phone's sheet keeps its list ) */
-.ru-ui[data-holo="on"] [data-card] { display: none !important; }
+.ru-ui[data-holo="on"] [data-card]:not(.chart [data-card]) { display: none !important; }
 .ru-ui .ctlbtn.holobtn[aria-pressed="true"] { color: rgb(150, 236, 255); border-color: rgba(120, 232, 255, .45); }
 .ru-ui[data-holo="off"] .hotkeys .l[data-k="holo"] { opacity: .5; }
 .ru-ui svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; flex: none; }
@@ -222,6 +222,20 @@
 .ru-ui .chart .res button.sel span { color: var(--ink2); }
 .ru-ui .chart .res .none { font: 400 13px/30px var(--body); color: var(--ink3); }
 .ru-ui .chart .card { width: 360px; }
+/* the picked system's route from here, its links still charting, and the course badge */
+.ru-ui .chart .card .lang .crs { margin-left: 8px; padding: 1px 7px; border: 1px solid var(--amber); border-radius: 999px; font: 600 11px/16px var(--body); color: var(--amber); letter-spacing: .04em; }
+.ru-ui .chart .card .grid .val.ld { color: var(--ink3); }
+.ru-ui .chart .card .route { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--hair); }
+.ru-ui .chart .card .route .lbl { margin-bottom: 8px; }
+.ru-ui .chart .card .route ol { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font: 600 13px/22px var(--body); color: var(--ink2); }
+.ru-ui .chart .card .route li { display: flex; align-items: center; min-width: 0; }
+.ru-ui .chart .card .route li + li::before { content: ''; width: 18px; height: 1px; margin: 0 6px; background: linear-gradient(90deg, rgba(255,178,74,.25), var(--amber)); }
+.ru-ui .chart .card .route li.from { color: var(--ink); }
+.ru-ui .chart .card .route li.to { color: var(--amber); }
+.ru-ui .chart .card .charting { display: flex; align-items: center; gap: 8px; margin-top: 14px; font: 400 12px/18px var(--body); color: var(--ink3); }
+.ru-ui .chart .card .charting i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ink3); border-top-color: var(--amber); animation: ru-spin 0.9s linear infinite; }
+@keyframes ru-spin { to { transform: rotate(360deg); } }
+.ru-ui .chart .card .btn[disabled] { opacity: .45; cursor: default; }
 /* the find panel's tabs: Accounts | Gravitational anomalies */
 .ru-ui .chart .find .tabs { display: flex; gap: 4px; margin: -4px 0 12px; border-bottom: 1px solid var(--hair); }
 .ru-ui .chart .find .tabs button { flex: 0 0 auto; height: 30px; padding: 0 8px; font: 600 13px/1 var(--body); color: var(--ink3); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }

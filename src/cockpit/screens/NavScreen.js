@@ -305,6 +305,17 @@ export class NavScreen extends Screen {
 
 	}
 
+	// the galaxy course's destination and its jump count ( 0: a direct jump ), after the course on the bottom line
+	setGalaxyCourse( dest, hops ) {
+
+		const v = dest ? dest + ':' + hops : null;
+		if ( v === this.galaxyCourseKey ) return;
+		this.galaxyCourseKey = v;
+		this.galaxyCourse = dest ? { dest, hops } : null;
+		this.dirty = true;
+
+	}
+
 	setBodies( list ) {
 
 		this.bodies = list || [];
@@ -536,7 +547,13 @@ export class NavScreen extends Screen {
 		if ( this.readout ) text( ctx, this.readout, 246, 68, { size: 6, color: C.text, align: 'right' } );
 		ctx.font = font( 6 );
 		if ( O && O.status ) text( ctx, fit( ctx, O.status, 238 - rw ), 8, 68, { size: 6, color: O.statusKind === 'success' ? C.bright : O.statusKind === 'warn' || O.autopilot ? C.amber : C.text } );
-		else if ( this.course ) text( ctx, fit( ctx, 'COURSE ' + this.course.toUpperCase(), 238 - rw ), 8, 68, { size: 6, color: C.amber } );
+		else if ( this.galaxyCourse ) {
+
+			const gc = this.galaxyCourse, j = gc.hops ? `${ gc.hops } JUMP${ gc.hops === 1 ? '' : 'S' }` : 'DIRECT JUMP';
+			const via = this.course && this.course !== gc.dest ? ' VIA ' + this.course.toUpperCase() : '';
+			text( ctx, fit( ctx, `COURSE ${ gc.dest.toUpperCase() }${ via }, ${ j }`, 238 - rw ), 8, 68, { size: 6, color: C.amber } );
+
+		} else if ( this.course ) text( ctx, fit( ctx, 'COURSE ' + this.course.toUpperCase(), 238 - rw ), 8, 68, { size: 6, color: C.amber } );
 		else if ( this.selected ) text( ctx, fit( ctx, 'SELECTED ' + this.selected.toUpperCase(), 238 - rw ), 8, 68, { size: 6, color: C.text } );
 		else text( ctx, 'NO COURSE SET', 8, 68, { size: 6, color: C.dim } );
 

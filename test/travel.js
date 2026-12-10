@@ -129,12 +129,12 @@ async function run() {
 		const j3b = await jump( app, () => key( 'Digit0', '0' ) );
 		check( 'home: key 0 travels home from another system', j3.ok && j3b.ok && app.world.login === 'Ramnet-Lab', `${ app.world.login }` );
 
-		// the chart: pick, then Travel through the wormhole
+		// the chart: pick, then Jump now ( the direct jump )
 		ui.openChart();
 		await wait( 300 );
 		ui.chart.select( dest );
 		const tb = ui.el.querySelector( '[data-travel]' );
-		check( 'chart: the Travel through the wormhole button is there', !! tb && tb.textContent.includes( 'Travel through the wormhole' ), tb && tb.textContent );
+		check( 'chart: the Jump now button is there', !! tb && tb.textContent.includes( 'Jump now' ), tb && tb.textContent );
 		const j4 = await jump( app, () => tb.click() );
 		check( 'chart: the button closes the chart and flies the jump', j4.ok && app.world.login === dest && ui.mode === 'ship' && ! app.clockPaused, `${ app.world.login }, ui ${ ui.mode }, paused ${ app.clockPaused }` );
 		app.goHome();

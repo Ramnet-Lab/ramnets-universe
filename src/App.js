@@ -31,6 +31,7 @@ import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
+import { routeTo } from './data/route.js';
 import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
 import { HoloHud } from './hud/HoloHud.js';
@@ -239,6 +240,11 @@ export class App {
 		this.cockpit = null;
 		this.marsVoice = null;
 		this.course = null; // name of the laid-in course
+		this.courseSystem = null; // the destination system of a galaxy course ( setCourseSystem ), a login
+		this.courseRoute = null; // its wormhole route, [ here, hop, ..., destination ]; [ here, destination ] when courseDirect
+		this.courseDirect = false; // no wormhole route: the course is one direct jump
+		this.courseLoading = false; // the route waits on the full galaxy graph
+		this._courseAuto = false; // Jump chains through every hop of the route
 		this._courseIdx = - 1;
 		this._courseS = { name: '', bearingDeg: 0 };
 		this.revealed = false;
@@ -437,6 +443,7 @@ export class App {
 
 		if ( this._prologue ) this._endPrologue();
 		this._postArrived( aborted );
+		this._courseArrived( aborted );
 		const next = this._travelNext;
 		this._travelNext = null;
 		if ( next ) this._hostTravel( next );
@@ -797,6 +804,8 @@ export class App {
 			case 'marsTalk': if ( this.marsChat ) this.marsChat.open(); break;
 			case 'jump': this.anomalyJump( a.login ); break;
 			case 'target': this.anomalyTarget( a.name ); break;
+			case 'courseJump': this.courseJump(); break;
+			case 'courseClear': this.setCourseSystem( null ); break;
 
 		}
 
@@ -998,6 +1007,9 @@ export class App {
 			onHiddenChange: ( h ) => { this.hud.hidden = h; },
 			onGalaxyOpen: ( open ) => { this.clockPaused = open; },
 			onTravel: ( login ) => this.travel( login ),
+			onCourse: ( login ) => this.setCourseSystem( login ),
+			onCourseJump: ( login ) => { if ( login && login !== this.courseSystem ) this.setCourseSystem( login, true ); return this.courseJump(); },
+			galaxyState: () => this.galaxyState(),
 			onView: ( mode ) => this.setMode( mode ),
 			onHome: () => this.goHome(),
 			onSkip: () => this.skipPrologue(),
@@ -2704,6 +2716,85 @@ export class App {
 		if ( ! this.canJump( login ) ) return false;
 		this._navPending = null;
 		return this.travel( login );
+
+	}
+
+	// a course to another system ( the galaxy chart's Set course, the galaxy screen ): the shortest wormhole route from here
+	// ( data/route.js ), its first throat laid in as this system's course ( selected, the NAV course, the orbit game's target, so the
+	// autopilot can fly into it ). Each arrival lays in the next hop ( _courseArrived ). No wormhole route: the course is one direct
+	// jump ( travel ). null clears it. courseSystem / courseRoute / courseDirect / courseLoading are what the screens and the chart
+	// table read. silent: no word from Mars
+	setCourseSystem( login, silent ) {
+
+		this._courseAuto = false;
+		const had = this.courseSystem, hop = this.courseRoute && this.courseRoute[ 1 ];
+		if ( ! login || login === this.world.login ) {
+
+			this.courseSystem = null; this.courseRoute = null; this.courseDirect = false; this.courseLoading = false;
+			if ( had && this.course && this.course === hop ) this.setCourse( null, true );
+			if ( had && ! silent && this.cockpit ) this.cockpit.screens.mars.say( 'Galaxy course cleared.' );
+			return false;
+
+		}
+
+		const g = this.galaxy, here = this.world.login;
+		const route = routeTo( g, here, login );
+		this.courseSystem = login;
+		this.courseDirect = ! route;
+		this.courseRoute = route || [ here, login ];
+		this.courseLoading = ! route && ! g.full;
+		// the slice knows only the home network's links: a route not found yet is searched again once the whole graph is in
+		if ( this.courseLoading ) g.ensureFull().then( () => { if ( this.courseSystem === login && this.courseLoading ) this.setCourseSystem( login, true ); } ).catch( () => { this.courseLoading = false; } );
+		const next = this.courseRoute[ 1 ];
+		if ( ! this.courseDirect && ! this.world.isPrologue && ! this._travel && this._bodyIndex( next ) >= 0 ) { this.selectByName( next ); this.setCourse( next, true ); }
+		if ( ! silent && this.cockpit && ! this.courseLoading ) {
+
+			const n = this.courseRoute.length - 1;
+			this.cockpit.screens.mars.say( this.courseDirect ? `Course laid in for ${ login }: no wormhole route, one direct jump.` : `Course laid in for ${ login }, ${ n } jump${ n === 1 ? '' : 's' } through ${ next }.` );
+
+		}
+
+		return true;
+
+	}
+
+	// the course's next jump: through the next throat of the route ( or straight there without one ), and on through every hop
+	// after it as each arrival comes in. False when no course is set or a jump cannot start now
+	courseJump() {
+
+		if ( ! this.courseSystem ) return false;
+		const hop = this.courseDirect ? this.courseSystem : this.courseRoute[ 1 ];
+		if ( ! this.canJump( hop ) ) return false;
+		this._courseAuto = true;
+		return this.anomalyJump( hop );
+
+	}
+
+	// a jump ended: at the destination the course is done, elsewhere the route is found again from here and the next hop laid in
+	// ( after a Jump, the next jump starts after a beat )
+	_courseArrived( aborted ) {
+
+		if ( ! this.courseSystem ) return;
+		if ( aborted ) { this._courseAuto = false; return; }
+		const dest = this.courseSystem;
+		if ( this.world.login === dest ) {
+
+			this.setCourseSystem( null, true );
+			if ( this.cockpit ) this.cockpit.screens.mars.say( `Arrived at ${ dest }.` );
+			return;
+
+		}
+
+		const auto = this._courseAuto;
+		this.setCourseSystem( dest, true );
+		if ( auto ) setTimeout( () => { if ( this.courseSystem === dest && ! this._travel ) this.courseJump(); }, 450 );
+
+	}
+
+	// what the galaxy chart shows of the app: the system the craft is in and the galaxy course
+	galaxyState() {
+
+		return { here: this.world.isPrologue ? null : this.world.login, course: this.courseSystem, route: this.courseRoute, direct: this.courseDirect, loading: this.courseLoading, canJump: !! this.courseSystem && this.canJump( this.courseDirect ? this.courseSystem : this.courseRoute[ 1 ] ) };
 
 	}
 
