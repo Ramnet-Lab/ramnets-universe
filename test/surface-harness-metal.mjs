@@ -44,7 +44,7 @@ fn fragment( in: FSIn ) -> vec4f { return bake_${ metal.kind }_${ m.label }( in.
 }
 
 const SCENE = ( surf ) => /* wgsl */`
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f }
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32 }
 struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
 fn sxTexUV( t: texture_2d<f32>, uv: vec2f, c: SurfCtx, metres: f32 ) -> vec4f {
 	return textureSampleGrad( t, smpAnisoRepeat, uv / metres, c.duvdx / metres, c.duvdy / metres );

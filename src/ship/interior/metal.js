@@ -178,6 +178,7 @@ fn bake_metal_panel_macro( uv: vec2f, m: f32 ) -> vec4f {
 // ---- the surface function ( runs in non-uniform control flow: only sxTex / sxTexUV, no derivatives )
 const SURF = /* wgsl */`
 const METAL_FLOOR_Y: f32 = -1.66;
+const METAL_BARE: f32 = 0.35;
 
 struct MetalLay { d: vec2f /* signed distance ( u, v ) to the nearest vertical / horizontal seam, metres */, id: vec2f, band: f32 }
 
@@ -389,18 +390,22 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	let ma = sxTexUV( t_metal_panel_macro, luv, c, ${ METAL_MACRO_M.toFixed( 3 ) } );
 
 	// how hard each room works its metal: the bridge is kept, engineering and aft are worked
-	let roomWear = select( select( select( 0.55, 1.0, room > 5.5 ), 0.75, room > 2.5 && room < 5.5 ), 0.35, room < 0.5 );
-	let roomDirt = roomWear;
+	// bridge 0.3, corridor and crew 0.45, systems and stores 0.55, engineering and aft 0.75
+	let roomWear = select( select( select( 0.45, 0.75, room > 5.5 ), 0.55, room > 2.5 && room < 5.5 ), 0.3, room < 0.5 );
+	let roomDirt = roomWear * select( 1.0, 0.4, variant == 3 ); // doors get wiped
 	let kick = variant == 0 && hf < 0.30;
 	let bareBase = variant >= 2 || kick;
 
 	// paint colour: one blue-grey language aboard, lighter upper bands, a warmer grey in the working rooms
 	var paint = vec3f( 0.30, 0.33, 0.35 );
-	if ( variant == 1 ) { paint = vec3f( 0.36, 0.37, 0.38 ); }
+	if ( variant == 1 ) { paint = vec3f( 0.24, 0.25, 0.26 ); }
 	if ( variant == 0 && L.band >= 2.0 ) { paint = vec3f( 0.34, 0.36, 0.375 ); }
 	paint = mix( paint, vec3f( 0.31, 0.32, 0.31 ), select( 0.0, 0.6, room > 5.5 ) );
 	paint *= 0.94 + 0.12 * ph.z + 0.10 * ( ma.r - 0.5 );
-	let steel = vec3f( 0.56, 0.57, 0.58 ) * ( 0.92 + 0.12 * mm.r );
+	// Bare metal: the cabin path has no ambient specular ( only the lamps' highlights and window / screen reflections ),
+	// so a full metal = 1 reads near black between highlights. Bare surfaces use METAL_BARE: a light albedo carries the
+	// diffuse look of brushed steel under the room's soft light, the metallic share keeps the tinted highlight.
+	let steel = vec3f( 0.50, 0.51, 0.52 ) * ( 0.92 + 0.12 * mm.r );
 
 	// chips: ragged micro shapes gated by the wear field, crowding seams, panel edges and fasteners
 	let ds = min( abs( L.d.x ), abs( L.d.y ) );
@@ -418,7 +423,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	if ( bareBase ) {
 		// brushed steel: streaks along u, a doors-and-frames sheen; kick plates scuffed harder
 		alb = steel;
-		metal = 1.0;
+		metal = METAL_BARE;
 		rough = 0.30 + 0.10 * ( 1.0 - mm.r ) + select( 0.0, 0.08, kick ) + 0.06 * ph.z;
 	} else {
 		alb = paint;
@@ -430,8 +435,8 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 		rough = mix( rough, 0.6, primer );
 		let bare = max( chip, domeWear );
 		// under the paint: an aluminium skin, scuffed dull
-		alb = mix( alb, vec3f( 0.78, 0.79, 0.80 ), bare );
-		metal = mix( metal, 1.0, bare );
+		alb = mix( alb, vec3f( 0.62, 0.63, 0.64 ), bare );
+		metal = mix( metal, METAL_BARE, bare );
 		rough = mix( rough, 0.42, bare );
 	}
 	// screws: stainless on the walls, black oxide overhead, painted-over heads on the bridge
@@ -440,8 +445,8 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	alb = mix( alb, alb * 0.9, painted );
 	rough = mix( rough, rough - 0.06, painted );
 	let scr = H0.bare;
-	alb = mix( alb, vec3f( 0.60, 0.60, 0.61 ), scr );
-	metal = mix( metal, 1.0, scr );
+	alb = mix( alb, vec3f( 0.55, 0.55, 0.56 ), scr );
+	metal = mix( metal, METAL_BARE, scr );
 	rough = mix( rough, 0.34, scr );
 
 	// brushed and micro relief: pits show fully on bare metal, softened under paint
@@ -449,21 +454,21 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	let pitAmt = mix( 0.35, 1.0, metal ) * ( 0.5 + 0.5 * roomWear );
 	gx += pit.x * pitAmt;
 	gy += pit.y * pitAmt;
-	if ( metal > 0.5 ) {
+	if ( metal > 0.2 ) {
 		// brushing roughens across the grain: a faint slope from the streak tone
 		alb *= 0.96 + 0.08 * mm.r;
 	}
 
 	// scratches: bright on bare, lighter paint on paint
 	let scratch = mm.g * ( 0.25 + 0.75 * roomWear ) * select( 0.6, 1.0, bareBase || hf < 1.2 );
-	alb = mix( alb, select( paint * 1.25, steel * 1.15, metal > 0.5 ), scratch * 0.5 );
-	rough = mix( rough, select( 0.32, 0.22, metal > 0.5 ), scratch * 0.6 );
+	alb = mix( alb, select( paint * 1.25, steel * 1.15, metal > 0.2 ), scratch * 0.5 );
+	rough = mix( rough, select( 0.32, 0.22, metal > 0.2 ), scratch * 0.6 );
 
 	// corrosion specks: oxide brown, in the working rooms and low down
 	let low = 1.0 - smoothstep( 0.2, 0.9, hf );
 	// clustered by the grime field, crowding the low band and the panel edges
 	let speckAmt = sat( 0.05 + 0.8 * roomWear * ( 0.3 + low ) * ( 0.3 + ma.g ) ) * ( 0.25 + 0.5 * mn.b + 0.8 * edge );
-	let speck = smoothstep( 0.35, 0.8, mm.a ) * sat( speckAmt ) * select( 1.0, 0.35, metal > 0.5 );
+	let speck = smoothstep( 0.35, 0.8, mm.a ) * sat( speckAmt ) * select( 1.0, 0.35, metal > 0.2 );
 	alb = mix( alb, alb * vec3f( 0.45, 0.33, 0.25 ), speck );
 	rough = mix( rough, 0.8, speck );
 
@@ -473,9 +478,9 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 
 	// grime: blotches, darker toward the floor and in every cavity; drips hang below horizontal seams
 	let below = sat( - L.d.y / 0.05 ) * exp( - max( - L.d.y, 0.0 ) / 0.04 ) * select( 1.0, 0.0, variant == 1 );
-	var grime = ma.g * 0.35 * roomDirt + low * 0.35 * roomDirt + below * 0.25 * ma.b * roomDirt;
+	var grime = ma.g * 0.22 * roomDirt + low * 0.3 * roomDirt + below * 0.25 * ma.b * roomDirt;
 	grime += H0.cav * 0.7 + mn.b * 0.4;
-	grime += exp( - ds / 0.006 ) * 0.35 * roomDirt;
+	grime += exp( - ds / 0.006 ) * 0.3 * roomDirt;
 	grime = sat( grime );
 	alb = mix( alb, alb * vec3f( 0.38, 0.36, 0.33 ), grime );
 	rough = mix( rough, 0.8, grime * 0.6 );
@@ -484,7 +489,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	// hands: prints and smears around hand height ( 0.8 to 1.6 m ), doors near the leading edge everywhere they get pushed
 	let hand = smoothstep( 0.7, 0.95, hf ) * ( 1.0 - smoothstep( 1.45, 1.75, hf ) );
 	let prints = mm.b * hand * select( 0.45, 1.0, variant == 3 ) * ( 0.4 + 0.6 * roomWear );
-	rough = mix( rough, select( rough - 0.14, rough + 0.12, metal > 0.5 ), prints );
+	rough = mix( rough, select( rough - 0.14, rough + 0.12, metal > 0.2 ), prints );
 	alb *= 1.0 - 0.06 * prints;
 
 	// holes are dark
