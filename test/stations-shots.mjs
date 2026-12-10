@@ -60,7 +60,8 @@ try {
 
 			await page.evaluate( ( key ) => { __app.setWalking( false, 'crew:' + key ); }, k );
 			await shot( 'seated_' + k, 2500 );
-			await page.evaluate( ( key ) => __app.cockpit.zoomTo( 'crew_' + key ), k ); await shot( 'zoom_' + k, 2600 );
+			await head( 0, 12 ); await shot( 'seated_' + k + '_up', 900 ); await head( 0, - 25 ); await shot( 'seated_' + k + '_pad', 900 ); await head( 0 );
+			await page.evaluate( ( key ) => __app.cockpit.zoomTo( 'crew_' + key + '_' + __app.cockpit.crew.deck.stations[ key ].config.panes[ 0 ].id ), k ); await shot( 'zoom_' + k, 2600 );
 			await page.evaluate( () => __app.cockpit.zoomTo( null ) ); await page.waitForTimeout( 1400 );
 			await page.evaluate( () => { __app.setWalking( true ); } );
 
@@ -75,7 +76,7 @@ try {
 		await shot( 'phone_pilot' );
 		await page.evaluate( () => { __app.setWalking( true ); __app.setWalking( false, 'crew:comms' ); } );
 		await shot( 'phone_comms', 2500 );
-		await page.evaluate( () => __app.cockpit.zoomTo( 'crew_comms' ) ); await shot( 'phone_comms_zoom', 2600 );
+		await page.evaluate( () => __app.cockpit.zoomTo( 'crew_comms_' + __app.cockpit.crew.deck.stations.comms.config.panes[ 0 ].id ) ); await shot( 'phone_comms_zoom', 2600 );
 
 	} );
 
