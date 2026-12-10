@@ -269,7 +269,7 @@ export class UI {
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
 			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at a crew, science or browser desk when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
-			[ [ 'M' ], 'Talk to Mars (hold: speak)' ],
+			[ [ 'M' ], 'Talk to Mars (hold: speak)' ], [ [ 'P' ], 'Call Mars ( again: follow, Shift: dock )' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],

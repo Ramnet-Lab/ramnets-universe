@@ -88,6 +88,9 @@ export const MARS = {
 	normal: new Vector3(),
 	right: new Vector3(),
 	screenTop: 0.08, screenBottom: 0.08 + 0.369 / 1.33, // fraction of the height, from the top
+	// the dock's two guide posts ( ShipGeometry ): x either side of his centre line, back behind it, r their half thickness. Nothing
+	// spans between them, so he can back out of the dock and walk in again ( src/mars/MarsBody.js ); his slabs span +-0.426 m
+	post: { x: 0.5, back: 0.13, r: 0.035 },
 };
 MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
