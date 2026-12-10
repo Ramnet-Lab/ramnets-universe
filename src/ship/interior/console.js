@@ -157,13 +157,15 @@ fn surf_console( c: SurfCtx ) -> Surf {
 	let top = smoothstep( 0.35, 0.8, c.n.y );
 	// fingertip-sized marks ( ~1.5 cm ) clustered in a few reach zones
 	let smudge = smoothstep( 0.25, 0.6, mx_noise_float3( c.hull * vec3f( 5.0, 3.0, 5.0 ) ) ) * smoothstep( 0.2, 0.55, mx_noise_float3( c.hull * 70.0 + 5.0 ) );
+	// fine relief fades before it can alias: stipple and twill are sub-millimetre
+	let fineVis = 1.0 - smoothstep( 0.0012, 0.005, c.footprint );
 	if ( v < 0.5 ) {
 		// soft-touch body
 		let S = sxTex( t_console_stipple, c, 0.04 );
 		let P = sxTex( t_console_powder, c, 0.12 );
 		let edgeRub = smoothstep( 15.0, 60.0, c.curv ) * smoothstep( -0.2, 0.4, mx_noise_float3( c.hull * 24.0 ) );
 		let polish = max( top * smudge, edgeRub );
-		slope = console_slope( S, 1.0 ) * ( 1.0 - 0.5 * polish ) + console_slope( P, 4.0 ) * 0.5;
+		slope = console_slope( S, 1.0 ) * fineVis * ( 1.0 - 0.5 * polish ) + console_slope( P, 4.0 ) * 0.5;
 		s.albedo = vec3f( 0.058, 0.06, 0.065 ) * ( 0.88 + 0.24 * S.a ) * ( 1.0 + 0.05 * polish );
 		s.rough = clamp( 0.74 + 0.08 * ( 1.0 - S.b ) - 0.14 * polish, 0.45, 0.92 );
 		s.ao = mix( 0.8, 1.0, S.b );
@@ -188,7 +190,7 @@ fn surf_console( c: SurfCtx ) -> Surf {
 	} else if ( v < 4.5 ) {
 		// dark twill upholstery
 		let T = sxTex( t_console_twill, c, 0.03 );
-		slope = console_slope( T, 0.5 ) * 0.6;
+		slope = console_slope( T, 0.5 ) * 0.6 * fineVis;
 		s.albedo = vec3f( 0.16, 0.155, 0.15 ) * ( 0.8 + 0.4 * T.a );
 		s.rough = 0.88 + 0.08 * ( 1.0 - T.b );
 		s.ao = mix( 0.45, 1.0, T.b );
@@ -196,7 +198,7 @@ fn surf_console( c: SurfCtx ) -> Surf {
 		// matte powder-coated inset panels
 		let P = sxTex( t_console_powder, c, 0.12 );
 		let S = sxTex( t_console_stipple, c, 0.08 );
-		slope = console_slope( P, 4.0 ) + console_slope( S, 1.0 ) * 0.15;
+		slope = console_slope( P, 4.0 ) + console_slope( S, 1.0 ) * 0.15 * fineVis;
 		s.albedo = vec3f( 0.045, 0.047, 0.052 ) * ( 0.9 + 0.2 * P.a );
 		s.rough = clamp( 0.8 + 0.06 * ( P.a - 0.5 ) - 0.15 * top * smudge, 0.5, 0.95 );
 		s.ao = P.b;
