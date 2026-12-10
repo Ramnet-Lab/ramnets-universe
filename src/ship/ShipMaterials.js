@@ -298,8 +298,39 @@ export const doorMaterial = () => cabinMaterial('door');
 // kind 'panel' is the frame mesh: floor ( deck ), walls and bulkheads ( metal_panel 0 ), ceiling ( metal_panel 1 );
 // 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the wall mesh ( soft 8 in the crew lounge and behind the aft benches,
 // metal_panel 0 elsewhere ); 'seat' the upholstery ( soft, colour r ).
+// Bridge dressing ( src/ship/BridgeProps.js ): a part turns about a vertical axis through eye-frame ( aSpin.x, aSpin.y ) at
+// aSpin.z rad/s from phase aSpin.w, in the vertex shader, so the orrery, gyro and probe turntable cost no extra draws.
+export const PROP_SPIN_VERT = `
+ if ( v.aSpin.z != 0.0 ) {
+  let sa = frame.time * v.aSpin.z + v.aSpin.w;
+  let cs = cos( sa ); let sn = sin( sa );
+  let d = v.position.xz - v.aSpin.xy;
+  v.position = vec3f( v.aSpin.x + d.x * cs - d.y * sn, v.position.y, v.aSpin.y + d.x * sn + d.y * cs );
+  v.normal = vec3f( v.normal.x * cs - v.normal.z * sn, v.normal.y, v.normal.x * sn + v.normal.z * cs );
+ }
+`;
+// 'props' palette ( vertex colour g, 0 keeps the kind's own albedo ): linear albedo, then metal, roughness, 1 = keep the
+// panel micro-detail ( seams, wear ) or 0 = a plain finish ( leaves, soil, rubber, glass ).
+export const PROP_PALETTE = [
+	[ 0, 0, 0, 0, 0, 1 ],
+	[ 0.62, 0.17, 0.03, 0, 0.5, 1 ], // 1 safety orange
+	[ 0.045, 0.05, 0.055, 0, 0.55, 1 ], // 2 graphite
+	[ 0.07, 0.2, 0.04, 0, 0.7, 0 ], // 3 leaf
+	[ 0.78, 0.55, 0.24, 1, 0.3, 1 ], // 4 brass
+	[ 0.62, 0.64, 0.64, 0, 0.35, 1 ], // 5 white ceramic
+	[ 0.04, 0.09, 0.2, 0, 0.45, 1 ], // 6 survey blue
+	[ 0.012, 0.014, 0.018, 0, 0.4, 0 ], // 7 dark glass, smoked
+	[ 0.58, 0.59, 0.6, 1, 0.32, 1 ], // 8 brushed steel
+	[ 0.06, 0.04, 0.025, 0, 0.95, 0 ], // 9 soil
+	[ 0.66, 0.46, 0.03, 0, 0.5, 1 ], // 10 hazard yellow
+	[ 0.022, 0.022, 0.024, 0, 0.8, 0 ], // 11 rubber, cable
+	[ 0.05, 0.28, 0.3, 0.5, 0.35, 1 ], // 12 teal anodised
+	[ 0.12, 0.3, 0.06, 0, 0.6, 0 ], // 13 young leaf
+];
+
 export function cabinMaterial( kind ) {
 
+	const props = kind === 'props';
 	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door', panel = ! ( quilt || seat || door );
 	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : quilt ? [ 'soft', 'metal_panel' ] : [ 'soft' ];
 	const textures = Object.assign( {}, ...kinds.map( surfTextures ) );
@@ -308,7 +339,18 @@ export function cabinMaterial( kind ) {
 	let isFloor = baseNormal.y > 0.7 && p.y < -1.55;
 	var sf: Surf;
 	var kindId = 0;
-	if ( isFloor ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_metal_panel( c ); }
+	if ( isFloor ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_metal_panel( c ); }${ props ? /* wgsl */`
+	let palId = u32( in.color.g + 0.5 );
+	if ( palId > 0u ) {
+		let pals = array<vec4f, ${ PROP_PALETTE.length }>( ${ PROP_PALETTE.map( ( q ) => `vec4f( ${ q.slice( 0, 3 ).map( fl ).join( ', ' ) }, ${ fl( q[ 3 ] ) } )` ).join( ', ' ) } );
+		let fin = array<vec2f, ${ PROP_PALETTE.length }>( ${ PROP_PALETTE.map( ( q ) => `vec2f( ${ fl( q[ 4 ] ) }, ${ fl( q[ 5 ] ) } )` ).join( ', ' ) } );
+		let pl = pals[ palId ]; let fn2 = fin[ palId ];
+		let detail = clamp( dot( sf.albedo, vec3f( 0.3333 ) ) / 0.33, 0.6, 1.3 );
+		sf.albedo = pl.rgb * mix( 1.0, detail, fn2.y );
+		sf.metal = pl.a;
+		sf.rough = mix( fn2.x, clamp( sf.rough * fn2.x / 0.45, 0.05, 1.0 ), fn2.y * 0.5 );
+		if ( fn2.y < 0.5 ) { sf.nT = vec3f( 0.0, 0.0, 1.0 ); sf.ao = 1.0; }
+	}` : '' }
 	let softGain = 0.0;` : quilt ? /* wgsl */`
 	// the wall mesh: quilted insulation only in the crew lounge and as a padded band behind the aft benches, plated bulkhead
 	// ( metal_panel 0 ) everywhere else
@@ -322,13 +364,14 @@ export function cabinMaterial( kind ) {
 	let kindId = ${ KINDS.indexOf( kinds[ 0 ] ) };
 	let softGain = ${ seat ? '1.0' : '0.0' };`;
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: true,
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : props ? PROP_SPIN_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: true, attributes: props ? { aSpin: 'vec4f' } : {},
 		uniforms: door ? { doorOpenA: [ 'vec4f', [ 0, 0, 0, 0 ] ], doorOpenB: [ 'vec4f', [ 0, 0, 0, 0 ] ] } : {},
 		textures,
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let baseNormal = normalize( in.vs.vLN );
-	let c = sxCtx( p, baseNormal, ${ variant } );
+	${ seat ? 'var' : 'let' } c = sxCtx( p, baseNormal, ${ variant } );
+	${ seat ? 'c.tilt = in.color.gb; // the seat part\'s recline ( interior/seating.js ), undone by the soft surface' : '' }
 	${ pick }
 	let n = sxNormal( c, sf );
 	let metal = sat( sf.metal );
@@ -349,7 +392,7 @@ export function cabinMaterial( kind ) {
 	// Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
 	let ground = step( p.y, -1.62 ) * max( n.y, 0.0 );
 	var contact = 1.0;
-	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.15, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
+	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.4, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
 		let distance = length( max( abs( p.xz - vec2f( ${ fl( x ) }, ${ fl( z - SEAT.z ) } ) ) - vec2f( ${ fl( w ) }, ${ fl( d ) } ), vec2f( 0.0 ) ) );
 		contact *= 1.0 - ground * 0.42 * exp( - distance / 0.18 );
 	}` ).join( '\n\t' ) }

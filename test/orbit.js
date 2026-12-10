@@ -12,8 +12,8 @@
 //              predicted path, a selected planet becomes the target, T starts the transfer and W cancels it, R clears it, the NAV
 //              buttons work, and the game's main-thread cost stays under 1 ms per frame
 //   card       the holo card's nav computer: "Add to nav computer & autopilot" targets the card's planet and starts the real-time
-//              transfer ( the button shows it engaged ), again cancels it, a flight key cancels it; on foot the button seats the pilot
-//              ( a glide to the seat ) and engages, and the centre dot's click under pointer lock works the button; the Warp button is
+//              transfer ( the button shows it engaged ), again cancels it, a flight key cancels it; on foot the button engages with the
+//              pilot left standing, standing up does not cancel it, and the centre dot's click under pointer lock works the button; the Warp button is
 //              there only with the time warp's auto toggle ( app.timeWarp.setAuto or orbit.setAutoWarp ) and turns it on
 import * as K from '../src/physics/kerrCPU.js';
 import { ShipFlight } from '../src/flight/ShipFlight.js';
@@ -22,7 +22,6 @@ import { clone, coastTo, worldPos, frame, burn, dot, len, nodeVector, relativeSp
 import { solveTransfer, correction } from '../src/flight/orbit/transfer.js';
 import { Autopilot } from '../src/flight/orbit/autopilot.js';
 import { warpFor } from '../src/flight/orbit/warp.js';
-import { COCKPIT_EYE } from '../src/ship/ShipGeometry.js';
 import { captureRadius, CAPTURE_SPEED, aimVelocityAt } from '../src/flight/orbit/bodies.js';
 
 const checks = []; window.__checks = checks;
@@ -433,16 +432,19 @@ async function cardCase() {
 	await wait( 400 );
 	check( 'card: a flight key takes the controls back', ! ap.active && ! btn().classList.contains( 'on' ), ap.phase );
 
-	// on foot: the button seats the pilot ( a glide ) and engages
+	// on foot: the button engages and the pilot stays on foot; seated, standing up does not cancel it
 	app.setWalking( true );
 	await wait( 300 );
 	const walked = app.cockpit.walking;
 	btn().click();
-	const gliding = !! app._navSit;
-	const seated = await until( () => ! app.cockpit.walking && ap.active && ap.kind === 'transfer', 5000 );
-	check( 'card: on foot the button seats the pilot with a glide, then engages', walked && gliding && !! seated, `walked ${ walked } glide ${ gliding } walking ${ app.cockpit.walking } ap ${ ap.active }` );
-	await wait( 1000 );
-	check( 'card: the glide ends at the seat', ! app._navSit && app.cockpit.eye.distanceTo( COCKPIT_EYE ) < 1e-6, `${ app.cockpit.eye.distanceTo( COCKPIT_EYE ).toFixed( 4 ) } m from the seat's eye` );
+	const standing = await until( () => app.cockpit.walking && ap.active && ap.kind === 'transfer', 5000 );
+	await wait( 800 );
+	check( 'card: on foot the button engages with the pilot left standing', walked && !! standing && app.cockpit.walking && ap.active, `walked ${ walked } walking ${ app.cockpit.walking } ap ${ ap.active } ${ ap.text }` );
+	app.setWalking( false );
+	await wait( 300 );
+	app.setWalking( true );
+	await wait( 800 );
+	check( 'card: sitting down and standing up again leave the autopilot flying', app.cockpit.walking && ap.active && ap.kind === 'transfer', `walking ${ app.cockpit.walking } ap ${ ap.active } ${ ap.text }` );
 	btn().click();
 	await wait( 300 );
 
@@ -464,8 +466,8 @@ async function cardCase() {
 	const aimed = btn().classList.contains( 'aim' );
 	const cv = app.engine.canvas, ev = ( t ) => cv.dispatchEvent( new W.PointerEvent( t, { clientX: 5, clientY: 5, button: 0, pointerType: 'mouse', isPrimary: true, bubbles: true } ) );
 	ev( 'pointerdown' ); ev( 'pointerup' );
-	const dot = await until( () => ! ck.walking && ap.active && ap.kind === 'transfer', 5000 );
-	check( 'card: on foot the centre dot on the button glows it, and a click there seats and engages', aimed && !! dot, `aim ${ aimed } walking ${ ck.walking } ap ${ ap.active }` );
+	const dot = await until( () => ck.walking && ap.active && ap.kind === 'transfer', 5000 );
+	check( 'card: on foot the centre dot on the button glows it, and a click there engages ( still on foot )', aimed && !! dot, `aim ${ aimed } walking ${ ck.walking } ap ${ ap.active }` );
 	app.input.locked = false;
 	btn().click();
 	await wait( 300 );

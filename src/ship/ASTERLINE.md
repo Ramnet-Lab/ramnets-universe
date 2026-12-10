@@ -4,7 +4,15 @@ Asterline is an original observation ship with a 25.6 m circular saucer, a shall
 
 The 24.9 m circular bridge has twenty-five planar panoramic window facets. The pilot chair and freestanding helm retain all six screen IDs, physical sizes, resolutions and zoom targets. Mars docks beside the starboard helm, 1.7 m from the pilot, below the window sill. The bow promenade remains accessible around either side of the helm.
 
+Ten curved skylight panes continue the five forward window sectors up and over the helm. They follow the dome between a header ring just inside the roof edge (r 10.45 m) and a crown ring forward of the chart table (r 5.0 m), with a middle ring at 8.0 m that carries the helm's overhead lamp. Every skylight seam lies on a windshield mullion line. Inside, the ribs are deep box sections; outside, a low raised frame laps over the glass edge and the 7.7 m and 10.45 m armour courses stop at it.
+
 Behind the bridge, a central corridor connects a port crew lounge, a starboard systems room, an engineering vestibule and an aft common room. All floors are step-free. Five automatic sliding doors open from either approach, hold while a person occupies the threshold and close after departure. Their actual opening fraction controls collision. Every leaf shares one mesh and one material draw; movement happens in local coordinates in the vertex shader.
+
+## Bridge dressing
+
+`src/ship/BridgeProps.js` furnishes the bridge as a working survey deck. Along the port half of the aft bulkhead stand the survey lab's specimen store (nine sealed cells of lit sample canisters over a drawer base), a three-tier hydroponic shelf under grow bars, and three instrument racks with blinking status rows. The starboard half holds the cartography bay: a backlit survey chart drawn as branching star lanes over a map chest, a gyro, a survey probe on a slow turntable and a stack of survey-kit crates beside a tripod sensor. Cable trays run over both bays. In the open floor stand a sample bench with a hood, centrifuge and tube rack (port), a brass orrery (port aft) and a survey telescope raised toward the starboard glass. Low lockers sit under the side sills. Livery covers the ship's name bars, the bay names, the mission patch either side of the aft door, hazard bands and the deck frame number.
+
+Nothing stands within 75 degrees of the bow, over the helm console, in the chart table's reserved rectangle or at the science station. The dressing adds 14.6k triangles in three draws (props, emitters, decals). Props use `cabinMaterial('props')`: the cabin's surface kinds and lights with a per-vertex palette tint. The orrery, gyro and turntable turn in the vertex shader. The furniture's walk boxes join `CABIN_WALK`, and three practical lights (grow bars, specimen store, chart lamp) join `CABIN_PRACTICALS` when the module loads. `node test/bridge-props.mjs` checks the budget and clearances, then reruns `test/ship-bridge.mjs` with the walk boxes in. `test/bridge-props-shots.mjs` captures the review views (`PERF=1` measures the GPU cost with the dressing shown and hidden).
 
 ## Materials
 
@@ -18,6 +26,7 @@ The deck and interior glass reflect the shared sky and six luminous display rect
 
 - Hull geometry stays in local metres. The seat offset converts it into eye-centred ship coordinates. The engine's floating render origin handles GPU model uploads.
 - `shell()` and `cockpitWindows()` share twenty-five planar openings and cached normals. `Cockpit.glassQuad()` continues to intersect the tilted front pane.
+- `cockpitSkylights()` gives the ten skylight outlines as eye-local loops (indices from 100). `Cockpit.windowPolygon()` clips the HUD to the band and the skylights together. `cabinWindow()` adds an analytic dome hit (`cabinSkylight`), so the disk light and sky reflections fall in through the skylights as well.
 - Screen IDs, dimensions, phone framing and 30 cm lens zoom are unchanged. CPU tests trace the full zoom path against opaque furniture.
 - `HOLO_TABLE.base` is at eye-local (0, -1.66, 3.3), leaving a 3.2 × 2.2 m rectangle and 0.6 m surrounding walkways for the separate chart-table upgrade. The existing table and export remain functional.
 - `GHZ_RACK` sits on the forward systems-room cabinet at hull X=3.327, Z=8.0, facing the aisle. Its screen dimensions and interactions are unchanged.
@@ -33,6 +42,7 @@ The deck and interior glass reflect the shared sky and six luminous display rect
 | Tangent engines and aft deck | 19,714 / 13 | 21,614 / 13 |
 | Merged integrations before realism pass | 19,714 / 13 | 21,898 / 13 |
 | Reflections, markings and current integrations | 19,722 / 13 | 21,912 / 13 |
+| Canopy skylights (crown of the dome at half density) | 19,494 / 13 | 24,232 / 13 |
 
 Counts include markings and the combined Mars geometry, which the live cockpit replaces with animated slabs. Materials add no draw calls. The current texture allocation, including mipmaps and the markings atlas, is approximately 58.7 MiB. Live submissions also include screens, the GHZ rack, hologram meshes, shadows and exhaust.
 
@@ -41,7 +51,7 @@ At 1440×900, the final adaptive run measured 16.6–16.7 ms median presentation
 Cockpit submissions were 28 draws and 28,866–29,854 triangles, including the changing hologram. Chase submissions were 29–37 draws and 42,910–61,986 triangles, including shadow cascades and exhaust. All three distances produced matching origin-relative model uploads with zero static matrix drift. The merged baseline under concurrent GPU load measured 16.7–17.4 ms in cockpit and 23.2–34.3 ms in chase; these are not controlled measurements of material cost.
 
 
-Run `node test/ship-bridge.mjs` for geometry, silhouette bounds, window planarity, walking clearance and screen sightlines. `node test/ship-corridors.mjs` traverses every room and returns to the seat, then verifies door collision, both approach directions, hold-open behaviour and delayed closure. `test/ship-metrics.mjs` measures actual renderer submissions, presentation cadence and near/far GPU matrix stability.
+Run `node test/skylights.mjs` for the skylights' dome fit, mullion alignment, shared glass, seated sight lines, clear hull and sealed canopy. Run `node test/ship-bridge.mjs` for geometry, silhouette bounds, window planarity, walking clearance and screen sightlines. `node test/ship-corridors.mjs` traverses every room and returns to the seat, then verifies door collision, both approach directions, hold-open behaviour and delayed closure. `test/ship-metrics.mjs` measures actual renderer submissions, presentation cadence and near/far GPU matrix stability.
 
 Build and integration command:
 

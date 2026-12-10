@@ -24,6 +24,14 @@ import { blackbodyRGB } from '../render/Blackbody.js';
 // The buttons ( _buttons ) work either layer: GALAXY / SYSTEM, ZOOM - / +, FIT, ROT L / R, RESET; in the system TARGET, PLOT,
 // ENGAGE, WARP, CANCEL for the planet picked on the table; in the galaxy JUMP and BACK; ANOMALIES lists app.anomalies when
 // that exists. Buttons that do not apply are dimmed.
+// Inside each long rail, under the hologram, the flight-plan strip ( STRIP ) carries the NAV screen's orbit controls: NODE ( again:
+// the next apsis ), BURN, DEL, the node's delta-v by axis ( - PRO + and so on, the axis button showing its value ), SHIP ( the view
+// rides on the ship and frames its own orbit ) and AUTO WARP, with the autopilot's or the plan's line and the orbit over them. A click
+// on the ship's predicted path places the node there. All of it goes to the one plan, the orbit game ( App._holoTableAct ->
+// OrbitGame.action ), so the NAV screen shows what the table set and the other way round; the autopilot flies it with the pilot
+// anywhere aboard.
+// The ship's own path is mint ( SHIP_C ): a soft glow under a bright core fading along its time, beads at equal times, the apsides
+// named; the planned path dashed white ( amber when the autopilot planned it ).
 //
 // The view ( views.system / views.galaxy, _viewFrame ) fills the volume from the surface to 0.3 m under the cabin's ceiling
 // ( layout.js volBot / volTop, framed by faint corner posts ): the map is placed as map point, minus the view centre, times the
@@ -237,7 +245,7 @@ class LabelAtlas {
 		ctx.textBaseline = 'middle';
 		ctx.fillStyle = '#fff';
 		const seen = new Set();
-		let i = 0;
+		let i = 0, x = 0; // shelves: short strings share a row, left to right
 		for ( const [ text, style ] of list ) {
 
 			const id = text + '|' + style;
@@ -248,9 +256,10 @@ class LabelAtlas {
 			let s = text;
 			while ( ctx.measureText( s ).width > ATLAS_W - 16 && s.length > 4 ) s = s.slice( 0, - 2 ) + '…';
 			const w = Math.ceil( ctx.measureText( s ).width ) + 12;
-			ctx.fillText( s, 6, i * ROW + ROW / 2 + 2 );
-			this.rows.set( id, { u0: 0, u1: w / ATLAS_W, v0: i * ROW / ( ROW * ROWS ), v1: ( i + 1 ) * ROW / ( ROW * ROWS ), aspect: w / ROW } );
-			i ++;
+			if ( x + w > ATLAS_W ) { i ++; x = 0; if ( i >= ROWS ) break; }
+			ctx.fillText( s, x + 6, i * ROW + ROW / 2 + 2 );
+			this.rows.set( id, { u0: x / ATLAS_W, u1: ( x + w ) / ATLAS_W, v0: i * ROW / ( ROW * ROWS ), v1: ( i + 1 ) * ROW / ( ROW * ROWS ), aspect: w / ROW } );
+			x += w + 8; // a gutter, so a mip level does not bleed a neighbour in
 
 		}
 
@@ -297,6 +306,42 @@ function railButtons( side ) {
 }
 
 const PLATES = SIDES.flatMap( railButtons );
+for ( const p of PLATES ) { p.w = BTN.w; p.d = BTN.d; }
+
+// the flight-plan strip: a sloped console along the inside of each long rail, under the hologram, with the NAV screen's controls
+// ( the orbit game's maneuver node, its delta-v by axis, its burn ), the ship's own view ( SHIP ), the auto warp, and two lines of
+// readout over the buttons: the autopilot or the plan's state, and the orbit. Same order and frame as the rail's buttons.
+const STRIP = { tilt: 1.0, inset: 0.125, lift: 0.045, d: 0.072, gap: 0.009, groupGap: 0.04, wide: 0.13, pm: 0.056, axis: 0.17 };
+const STRIP_SLOTS = [ 'sNode', 'sBurn', 'sDel', '|', 'sM0', 'sA0', 'sP0', '|', 'sM1', 'sA1', 'sP1', '|', 'sM2', 'sA2', 'sP2', '|', 'sShip', 'sAuto' ];
+const STRIP_IDS = new Set( STRIP_SLOTS.filter( ( k ) => k !== '|' ) );
+const stripW = ( id ) => /^s[MP]\d$/.test( id ) ? STRIP.pm : /^sA\d$/.test( id ) || id === 'sAuto' ? STRIP.axis : STRIP.wide;
+function stripButtons( side ) {
+
+	const len = STRIP_SLOTS.reduce( ( s, k ) => s + ( k === '|' ? STRIP.groupGap : stripW( k ) + STRIP.gap ), - STRIP.gap );
+	const u = new Vector3( 0, 0, - side );
+	const v = new Vector3( - side * Math.cos( STRIP.tilt ), Math.sin( STRIP.tilt ), 0 );
+	const n = new Vector3().crossVectors( u, v ).normalize();
+	if ( n.y < 0 ) n.negate();
+	const x = side * ( T.w / 2 - STRIP.inset ), y = SURF + STRIP.lift;
+	const out = [];
+	let s = - len / 2;
+	for ( const id of STRIP_SLOTS ) {
+
+		if ( id === '|' ) { s += STRIP.groupGap; continue; }
+		const w = stripW( id );
+		out.push( { id, side, c: new Vector3( x, y, 0 ).addScaledVector( u, s + w / 2 ), u, v, n, w, d: STRIP.d, strip: true } );
+		s += w + STRIP.gap;
+
+	}
+
+	return { plates: out, side, u, v, n, c: new Vector3( x, y, 0 ), len };
+
+}
+
+const STRIPS = SIDES.map( stripButtons );
+const ALL_PLATES = PLATES.concat( ...STRIPS.map( ( q ) => q.plates ) );
+const AXIS_NAMES = [ 'PRO', 'NRM', 'RAD' ];
+const SHIP_C = [ 0.42, 1, 0.66 ]; // the ship's own path and marker: a mint apart from the planets' cyan and the target's amber
 
 export class HoloTable {
 
@@ -335,6 +380,7 @@ export class HoloTable {
 		// view centre sc ( M ) eases from where it was ( _cFrom ) onto the planet as it orbits ( _cU 0 -> 1 ), or onto _cGoal when
 		// unlocked ( where it was let go: it stays put; RESET: the star ). It is a pure translation of the mapped system
 		this.lock = { system: false, galaxy: false };
+		this.lockShip = false; // the system's lock rides on the ship ( SHIP ) rather than the picked planet
 		this.lockAmt = 0; // the system lock, eased: how much the zoomed-in view blends to a straight scale
 		this.sc = [ 0, 0, 0 ]; this._cFrom = [ 0, 0, 0 ]; this._cGoal = [ 0, 0, 0 ]; this._cU = 1;
 		this.P = { system: newPlace(), galaxy: newPlace() }; // the map and the view this frame, per layer ( _apply )
@@ -435,7 +481,7 @@ export class HoloTable {
 	// a button's plate centre in ship space ( side: 1 starboard rail, -1 port rail )
 	buttonShip( id, side = 1 ) {
 
-		const p = PLATES.find( ( b ) => b.side === side && this._slotId( b.id ) === id );
+		const p = ALL_PLATES.find( ( b ) => b.side === side && this._slotId( b.id ) === id );
 		return p ? this.tableToShip( p.c ) : null;
 
 	}
@@ -636,11 +682,39 @@ export class HoloTable {
 
 	}
 
-	// the CENTER lock's target: the picked planet's position this frame ( M ), or null
+	// the CENTER lock's target: the ship ( SHIP ) or the picked planet's position this frame ( M ), or null
 	_centreTarget() {
 
+		if ( this.lockShip ) return this._shipP || null;
 		const e = this.sel >= 0 ? this.planets.find( ( q ) => q.index === this.sel ) : null;
 		return e ? e.p : null;
+
+	}
+
+	// SHIP: the system's view rides on the ship ( a CENTER lock on it ) and frames its own orbit; again: back to the star
+	centreShip( on, view, world ) {
+
+		if ( this.layer !== 'system' ) return;
+		if ( on ) {
+
+			this.lockShip = true;
+			if ( this.lock.system ) { this._cFrom = this.sc.slice(); this._cU = 0; } else this.setCenter( true, 'system' );
+			this._fitShip( view );
+
+		} else { this.lockShip = false; this.resetView( view, world ); }
+
+	}
+
+	// the zoom that frames the ship's predicted orbit round the ship: its farthest point at fitR, once the lock has settled on it
+	_fitShip( view ) {
+
+		const V = this.views.system, P = view && view.path;
+		if ( ! P || ! this._shipP ) { V.zT = 4; return; }
+		const c = this.mapRaw( this._shipP, new Vector3() ), m = new Vector3();
+		let far = 0;
+		for ( let i = 0; i < P.length; i += 9 ) { const q = [ P[ i ], P[ i + 1 ], P[ i + 2 ] ]; if ( Math.hypot( ...q ) > 3e5 ) continue; this.mapRaw( q, m ); far = Math.max( far, m.distanceTo( c ) ); }
+		V.zT = far > 1e-4 ? Math.min( Z_MAX, Math.max( Z_MIN, T.fitR * 0.8 / far ) ) : 4;
+		V.zq = null;
 
 	}
 
@@ -650,6 +724,7 @@ export class HoloTable {
 		if ( layer === 'system' ) {
 
 			const want = !! on;
+			if ( ! want ) this.lockShip = false;
 			if ( want === this.lock.system ) return;
 			this.lock.system = want;
 			this._cFrom = this.sc.slice(); this._cU = want ? 0 : 1; this._cGoal = this.sc.slice();
@@ -767,7 +842,7 @@ export class HoloTable {
 		pl.length = n; wm.length = nw;
 		this.stats.planets = n;
 		// the app's selection ( from a screen, the card, Mars ) becomes the table's pick; a pick that left the system goes
-		if ( app.selected !== this._appSel ) { this._appSel = app.selected; if ( isOrbiter( world.bodies[ app.selected ] ) ) { this.sel = app.selected; this.setCenter( true, 'system' ); } }
+		if ( app.selected !== this._appSel ) { this._appSel = app.selected; if ( isOrbiter( world.bodies[ app.selected ] ) ) { this.sel = app.selected; if ( this.lockShip ) { this.lockShip = false; this._cFrom = this.sc.slice(); this._cU = 0; } this.setCenter( true, 'system' ); } }
 		if ( this.sel >= 0 && ! pl.some( ( q ) => q.index === this.sel ) ) this.sel = - 1;
 		this._centreFrame( dt );
 		this._apply();
@@ -778,7 +853,8 @@ export class HoloTable {
 		this._btnState( app, view );
 
 		// the hover under the pointer ( the centre dot when walking under pointer lock )
-		this.hover = - 1; this.hoverBtn = null; this.hoverBill = null;
+		this.hover = - 1; this.hoverBtn = null; this.hoverBill = null; this.hoverPath = - 1;
+		this._pathPickable = !! ( app.orbit && app.orbit.active && ! ( app.orbit.autopilot.active && app.orbit.autopilot.kind === 'transfer' ) );
 		if ( this.pointer && cockpit && ! opening ) {
 
 			const [ x, y, w, h ] = this.pointer;
@@ -790,6 +866,7 @@ export class HoloTable {
 				if ( hit && hit.kind === 'planet' ) this.hover = hit.index;
 				if ( hit && hit.kind === 'button' ) this.hoverBtn = hit;
 				if ( hit && hit.kind === 'bill' ) this.hoverBill = hit;
+				if ( hit && hit.kind === 'path' ) this.hoverPath = hit.index;
 				if ( this.layer === 'galaxy' ) this.gHover = hit && hit.kind === 'system' ? hit.i : - 1;
 
 			} else { const hit = this.pick( cockpit, x, y, w, h, true ); if ( hit && hit.kind === 'button' ) this.hoverBtn = hit; if ( hit && hit.kind === 'bill' ) this.hoverBill = hit; }
@@ -921,20 +998,37 @@ export class HoloTable {
 			}
 
 			if ( view.target && view.target.orbit ) { const O = view.target.orbit; B.line( O, O.length / 3, 1, 0.0022, col( AMBER, 0.7 ), { closed: true, dash: true } ); }
-			const line = ( P, c, dash ) => {
+			// a path as a soft glow under a bright core, fading along its time ( the near future brightest ), with beads at equal
+			// times so its speed reads ( close where it is slow, at apoapsis )
+			const pa = [ 0, 0, 0 ], pb = [ 0, 0, 0 ];
+			const path = ( P, c, k, { dash = false, beads = 0 } = {} ) => {
 
 				if ( ! P || P.length < 6 ) return;
 				const n = P.length / 3, stride = Math.max( 1, Math.ceil( n / 700 ) );
-				B.line( P, n, stride, 0.0026, c, { dash } );
-				segs += Math.ceil( n / stride );
+				let j = 0;
+				for ( let i = 0; i + stride < n; i += stride, j ++ ) {
+
+					if ( dash && j % 3 === 2 ) continue;
+					const i2 = Math.min( n - 1, i + stride ), f = 1 - 0.65 * i / n;
+					pa[ 0 ] = P[ i * 3 ]; pa[ 1 ] = P[ i * 3 + 1 ]; pa[ 2 ] = P[ i * 3 + 2 ];
+					pb[ 0 ] = P[ i2 * 3 ]; pb[ 1 ] = P[ i2 * 3 + 1 ]; pb[ 2 ] = P[ i2 * 3 + 2 ];
+					if ( ! Number.isFinite( pa[ 0 ] + pa[ 1 ] + pa[ 2 ] + pb[ 0 ] + pb[ 1 ] + pb[ 2 ] ) ) continue;
+					B.seg( pa, pb, 0.011, col( c, 0.09 * k * f ) );
+					B.seg( pa, pb, 0.0034, col( c, 1.25 * k * f ) );
+					segs ++;
+
+				}
+
+				if ( beads ) for ( let i = Math.floor( n / beads ); i < n; i += Math.max( 1, Math.floor( n / beads ) ) ) B.sprite( [ P[ i * 3 ], P[ i * 3 + 1 ], P[ i * 3 + 2 ] ], 0.011, 2, col( c, 0.9 * k * ( 1 - 0.6 * i / n ) ) );
 
 			};
 
-			line( view.path, col( INK, 1.1 ), false );
-			if ( view.plan ) line( view.plan, view.planAuto ? col( AMBER, 1 ) : col( CYAN, 1.3 ), true );
+			path( view.path, SHIP_C, 1, { beads: 24 } );
+			if ( view.plan ) path( view.plan, view.planAuto ? AMBER : WHITE, 1.1, { dash: true, beads: 16 } );
 
 		}
 
+		this._pathPts = view && view.path && view.path.length >= 6 ? view.path : null; // what a pick on the path places a node on
 		this.stats.path = segs;
 		B.commit();
 
@@ -1017,12 +1111,19 @@ export class HoloTable {
 		const sp = app.ship.position, ship = [ sp.x, sp.y, sp.z ];
 		const hs = this.mapPoint( ship, new Vector3() );
 		this.placeDir( _d.set( 0, 0, - 1 ).applyQuaternion( app.ship.quaternion ), this.P.system, _d );
-		B.sprite( ship, 0.034, 7, col( CYAN, 2.4 ) );
-		B.seg( [ hs.x, hs.y, hs.z ], [ hs.x + _d.x * 0.06, hs.y + _d.y * 0.06, hs.z + _d.z * 0.06 ], 0.002, col( CYAN, 1.4 ), true );
-		drop( ship, col( CYAN, 0.45 ) );
+		const pulse = 0.75 + 0.25 * Math.sin( t * 3.2 );
+		B.sprite( ship, 0.04, 7, col( SHIP_C, 2.6 ) );
+		B.sprite( ship, 0.07 + 0.012 * pulse, 4, col( SHIP_C, 0.7 * pulse ) );
+		B.seg( [ hs.x, hs.y, hs.z ], [ hs.x + _d.x * 0.07, hs.y + _d.y * 0.07, hs.z + _d.z * 0.07 ], 0.0024, col( SHIP_C, 1.6 ), true );
+		drop( ship, col( SHIP_C, 0.5 ) );
+		const apOn = !! ( app.orbit && app.orbit.autopilot && app.orbit.autopilot.active );
 
 		// apsides, the closest approach ( or encounter ) and the maneuver node
-		if ( view && view.orbit && view.orbit.apsides ) for ( const a of view.orbit.apsides ) if ( a.pos ) B.sprite( a.pos, 0.014, 2, col( INK, 0.8 ) );
+		const aps = view && view.orbit && view.orbit.apsides ? view.orbit.apsides.filter( ( a ) => a.pos ).slice( 0, 2 ) : [];
+		for ( const a of aps ) { B.sprite( a.pos, 0.018, 2, col( SHIP_C, 1.1 ) ); B.sprite( a.pos, 0.028, 4, col( SHIP_C, 0.6 ) ); }
+		// the path under the pointer: where a click puts the node
+		const hp = this.hoverPath >= 0 && this._pathPts ? [ this._pathPts[ this.hoverPath * 3 ], this._pathPts[ this.hoverPath * 3 + 1 ], this._pathPts[ this.hoverPath * 3 + 2 ] ] : null;
+		if ( hp ) { B.sprite( hp, 0.05, 4, col( WHITE, 1.6 ) ); B.sprite( hp, 0.016, 7, col( WHITE, 1.8 ) ); }
 		const c = view ? view.closest : null;
 		if ( c && c.shipPos && c.targetPos ) {
 
@@ -1055,7 +1156,19 @@ export class HoloTable {
 		if ( enc ) want.push( [ enc, 'mono' ] );
 		const worms = this.anom ? this.worms.slice( 0, 8 ) : [];
 		for ( const w of worms ) want.push( [ w.login, 'mono' ] );
+		const shipL = apOn ? 'SHIP  AUTOPILOT' : 'SHIP';
+		want.push( [ shipL, 'wide' ] );
+		const apsL = aps.map( ( a ) => `${ a.kind === 'peri' || /^p/i.test( a.kind ) ? 'PE' : 'AP' } ${ fmtR( a.r ) } M  ${ fmtS( a.inS ) }` );
+		for ( const l of apsL ) want.push( [ l, 'mono' ] );
+		const ndL = nd && nd.pos ? `NODE ${ fmtV( nd.left ?? nd.total ?? 0 ) }c  ${ fmtS( nd.inS ) }` : null;
+		if ( ndL ) want.push( [ ndL, 'mono' ] );
+		if ( hp ) want.push( [ 'SET NODE HERE', 'wide' ] );
 		this._liveLabels = ( rw ) => {
+
+			{ const r = rw.get( shipL + '|wide' ); B.label( ship, r, 0.042, 0.036, 0.03, col( SHIP_C, 1.9 ) ); L.push( shipL ); }
+			aps.forEach( ( a, i ) => { B.label( a.pos, rw.get( apsL[ i ] + '|mono' ), 0.032, 0.022, - 0.02, col( SHIP_C, 1.4 ) ); L.push( apsL[ i ] ); } );
+			if ( ndL ) { B.label( nd.pos, rw.get( ndL + '|mono' ), 0.034, 0.03, 0.024, col( nd.auto ? AMBER : WHITE, 1.5 ) ); L.push( ndL ); }
+			if ( hp ) { B.label( hp, rw.get( 'SET NODE HERE|wide' ), 0.028, 0.03, 0.024, col( WHITE, 1.6 ) ); L.push( 'SET NODE HERE' ); }
 
 			for ( const [ e, cl, a ] of named ) { B.label( e.p, rw.get( e.name + '|name' ), 0.075, 0.026, 0.022, col( cl, a ) ); L.push( e.name ); }
 			if ( orb ) { B.label( selE.p, rw.get( orb + '|mono' ), 0.03, 0.024, - 0.022, col( PALE, 1.1 ) ); L.push( orb ); }
@@ -1176,6 +1289,7 @@ export class HoloTable {
 
 	_slotId( slot ) {
 
+		if ( STRIP_IDS.has( slot ) ) return this.layer === 'system' && ! this.charting && ! this._openingNow ? slot : null; // the strip: the system's plan only
 		if ( slot[ 0 ] !== 'a' || slot === 'anom' ) return slot;
 		const i = Number( slot[ 1 ] );
 		return ( this.layer === 'system' ? [ 'target', 'plot', 'engage', 'warp', 'cancel' ] : [ 'jump', 'back', null, null, null ] )[ i ];
@@ -1196,7 +1310,7 @@ export class HoloTable {
 		set( 'zoomOut', 'ZOOM -', map ); set( 'zoomIn', 'ZOOM +', map ); set( 'fit', 'FIT', map );
 		set( 'rotL', 'ROT L', map ); set( 'rotR', 'ROT R', map ); set( 'reset', 'RESET', map );
 		set( 'grab', this.holding() ? 'MOVING' : 'GRAB', map, this.holding(), 'view' );
-		const canC = sys ? !! pe : !! this.gSel;
+		const canC = sys ? !! pe || this.lockShip : !! this.gSel;
 		set( 'center', this.lock[ this.layer ] ? 'CENTERED' : 'CENTER', map && ( canC || this.lock[ this.layer ] ), this.lock[ this.layer ], 'view' );
 		set( 'target', 'TARGET', pe && ! busy, pe && app.selected === pe.index, 'act' );
 		set( 'plot', 'PLOT', pe && ! busy, pe && app.course === pe.name, 'act' );
@@ -1207,6 +1321,22 @@ export class HoloTable {
 		set( 'jump', 'JUMP', this.gSel && this.gSel !== here && ! busy, !! this._jumpTo, 'act' );
 		set( 'back', 'BACK', ! opening, false, 'view' );
 		set( 'anom', 'ANOMALIES', an && ! opening, this.anom && an, 'anom' );
+		// the flight-plan strip: the orbit game's node and its burn, as the NAV screen works them ( one plan, OrbitGame )
+		const live = !! ( o && o.active ) && ! busy, xfer = !! ( ap && ap.active && ap.kind === 'transfer' ), node = o ? o.node : null;
+		const nodeDv = node ? Math.hypot( ...node.dv ) : 0;
+		set( 'sNode', node ? 'NEXT' : 'NODE', live && ! xfer, !! node, 'act' );
+		set( 'sBurn', ap && ap.active && ap.kind === 'node' ? 'BURNING' : 'BURN', live && !! node && ( nodeDv > 1e-5 || ( ap && ap.active && ap.kind === 'node' ) ), ap && ap.active && ap.kind === 'node', 'act' );
+		set( 'sDel', 'DEL', live && !! node, false, 'danger' );
+		for ( let i = 0; i < 3; i ++ ) {
+
+			set( 'sM' + i, '-', live && ! xfer, false, 'act' );
+			set( 'sA' + i, node ? `${ AXIS_NAMES[ i ] } ${ fmtV( node.dv[ i ] ) }` : AXIS_NAMES[ i ], live && ! xfer, !! node && o.axis === i, 'act' );
+			set( 'sP' + i, '+', live && ! xfer, false, 'act' );
+
+		}
+
+		set( 'sShip', this.lockShip ? 'ON SHIP' : 'SHIP', ! opening && ! this.charting && !! this._shipP, this.lockShip && this.lock.system, 'view' );
+		set( 'sAuto', 'AUTO WARP', tw && typeof tw.setAuto === 'function' && ! busy, tw && tw.auto, 'act' );
 		this._anomApi = an;
 		this._selName = pe ? pe.name : null;
 
@@ -1249,7 +1379,7 @@ export class HoloTable {
 		// only the rail on the eye's side: the far rail's plates face away. At an end of the table, both
 		const ex = ck ? _v.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I ).x : 1;
 		this._sides = Math.abs( ex ) > T.w / 2 ? [ Math.sign( ex ) ] : SIDES;
-		for ( const p of PLATES ) {
+		for ( const p of ALL_PLATES ) {
 
 			const id = this._slotId( p.id );
 			const s = id ? this.btn.get( id ) : null;
@@ -1282,6 +1412,23 @@ export class HoloTable {
 			want.push( [ 'LOG SCALE', 'wide' ] );
 
 		}
+
+		// the flight-plan strip's readout: the autopilot ( or the plan's line ) and the orbit, refreshed four times a second so the
+		// atlas is not redrawn every frame
+		const stripOn = sys && ! this.charting && ! opening;
+		if ( stripOn && ( ! this._stripText || t - this._stripT > 0.25 ) ) {
+
+			this._stripT = t;
+			const ov = app.orbit ? app.orbit.view : null, ap = app.orbit && app.orbit.autopilot;
+			const l1 = ! ov || ! ov.active ? 'ORBIT COMPUTER OFF' : ap && ap.active ? ap.text.toUpperCase() : ( ov.message && ov.message.text ) ? ov.message.text.toUpperCase() : ( ov.status || '' ).toUpperCase();
+			const O = ov && ov.orbit, PO = ov && ov.planOrbit;
+			const orb = ( o ) => o.fate === 'escape' ? 'ESCAPE' : o.fate === 'plunge' ? 'PLUNGE' : `PE ${ fmtR( o.rPeri ) }  AP ${ fmtR( o.rApo ) } M  T ${ fmtS( o.periodS ) }`;
+			const l2 = O ? `ORBIT  ${ orb( O ) }${ PO ? `   PLAN  ${ orb( PO ) }` : '' }` : 'ORBIT  PREDICTING';
+			this._stripText = [ clip( l1, 70 ), clip( l2, 70 ), ap && ap.active ? 'auto' : ov && ov.message && ov.message.kind === 'warn' ? 'warn' : '' ];
+
+		}
+
+		if ( stripOn ) for ( let i = 0; i < 2; i ++ ) want.push( [ this._stripText[ i ], 'mono' ] );
 
 		// the readouts: the layer and what it shows
 		const sysName = ( app.world.login || '' ).toUpperCase();
@@ -1316,10 +1463,10 @@ export class HoloTable {
 			const hov = this.hoverBtn && this.hoverBtn.id === id && this.hoverBtn.side === p.side;
 			const pr = this.pressed && this.pressed.id === id && this.pressed.side === p.side ? Math.max( 0, 1 - ( t - this.pressed.t ) / 0.35 ) : 0;
 			const base = ! s.on ? DIM : s.tone === 'danger' ? DANGER : s.tone === 'act' ? AMBER : s.tone === 'anom' ? VIOLET : CYAN;
-			const fill = ! s.on ? 0.05 : ( s.lit ? 0.3 : 0.12 ) + ( hov ? 0.08 : 0 ) + pr * 0.45;
+			const fill = p.strip ? ( ! s.on ? 0.02 : ( s.lit ? 0.2 : 0.055 ) + ( hov ? 0.08 : 0 ) + pr * 0.4 ) : ! s.on ? 0.05 : ( s.lit ? 0.3 : 0.12 ) + ( hov ? 0.08 : 0 ) + pr * 0.45;
 			const edge = ! s.on ? 0.25 : ( hov ? 3 : s.lit ? 1.6 : 0.9 ) + pr;
 			const c = p.c.clone().addScaledVector( p.n, - pr * 0.004 ); // pressed: the plate dips
-			const du = BTN.w / 2, dv = BTN.d / 2;
+			const du = p.w / 2, dv = p.d / 2;
 			const at = ( a, b ) => [ c.x + p.u.x * a + p.v.x * b, c.y + p.u.y * a + p.v.y * b, c.z + p.u.z * a + p.v.z * b ];
 			const k0 = at( - du, - dv ), k1 = at( du, - dv ), k2 = at( du, dv ), k3 = at( - du, dv );
 			B.quad( k0, k1, k2, k3, col( base, fill ) );
@@ -1328,11 +1475,40 @@ export class HoloTable {
 			const row = rw.get( s.label + '|btn' );
 			if ( row ) {
 
-				const h = Math.min( 0.044, ( BTN.w - 0.016 ) / row.aspect );
+				const h = Math.min( p.strip ? 0.032 : 0.044, ( p.w - ( p.strip ? 0.012 : 0.016 ) ) / row.aspect );
 				const lc = c.clone().addScaledVector( p.n, 0.001 );
-				B.flatLabel( lc, p.u, p.v, h, row, col( ! s.on ? DIM : hov ? WHITE : s.lit ? WHITE : base, ! s.on ? 0.6 : hov ? 2.4 : 1.7 ) );
+				const ink = p.strip && s.on && ! hov && ! s.lit ? [ 0.45 * base[ 0 ] + 0.55, 0.45 * base[ 1 ] + 0.55, 0.45 * base[ 2 ] + 0.55 ] : null; // the strip's small type: near white, tinted by its tone
+				B.flatLabel( lc, p.u, p.v, h, row, col( ! s.on ? DIM : hov ? WHITE : s.lit ? WHITE : ink || base, ! s.on ? 0.6 : hov ? 2.4 : p.strip ? 2.2 : 1.7 ) );
 
 			}
+
+		}
+
+		if ( stripOn ) for ( const S of STRIPS ) {
+
+			if ( ! this._sides.includes( S.side ) ) continue;
+			// the strip's bezel: a faint pane under the buttons and the readout, edged
+			const at = ( a, b ) => [ S.c.x + S.u.x * a + S.v.x * b, S.c.y + S.u.y * a + S.v.y * b, S.c.z + S.u.z * a + S.v.z * b ];
+			const hu = S.len / 2 + 0.02, b0 = - STRIP.d / 2 - 0.014, b1 = STRIP.d / 2 + 0.084;
+			const q0 = at( - hu, b0 ), q1 = at( hu, b0 ), q2 = at( hu, b1 ), q3 = at( - hu, b1 );
+			const nb = S.n.clone().multiplyScalar( - 0.002 );
+			const sink = ( q ) => [ q[ 0 ] + nb.x, q[ 1 ] + nb.y, q[ 2 ] + nb.z ];
+			B.quad( sink( q0 ), sink( q1 ), sink( q2 ), sink( q3 ), col( CYAN, 0.035 ) );
+			const ec = col( CYAN, 0.55 );
+			B.seg( q0, q1, 0.0016, ec, true ); B.seg( q1, q2, 0.0012, col( CYAN, 0.3 ), true ); B.seg( q2, q3, 0.0016, ec, true ); B.seg( q3, q0, 0.0012, col( CYAN, 0.3 ), true );
+			const [ s1, s2, kind ] = this._stripText;
+			const tone = kind === 'auto' ? AMBER : kind === 'warn' ? DANGER : PALE;
+			for ( const [ str, off, c ] of [ [ s1, 0.064, col( tone, 2.7 ) ], [ s2, 0.033, col( PALE, 1.8 ) ] ] ) {
+
+				const r = rw.get( str + '|mono' );
+				if ( ! r ) continue;
+				const h = Math.min( 0.025, ( S.len - 0.02 ) / r.aspect );
+				const w = h * r.aspect, lc = new Vector3( ...at( - S.len / 2 + w / 2, STRIP.d / 2 + off - 0.012 ) ).addScaledVector( S.n, 0.001 );
+				B.flatLabel( lc, S.u, S.v, h, r, c );
+
+			}
+
+			if ( kind === 'auto' ) { const blink = 0.5 + 0.5 * Math.abs( Math.sin( t * 2.4 ) ); B.seg( at( - hu, b1 ), at( hu, b1 ), 0.003, col( AMBER, 1.4 * blink ), true ); }
 
 		}
 
@@ -1468,8 +1644,8 @@ export class HoloTable {
 		}
 
 		if ( tv < 0 ) return null;
-		// the buttons: the ray against each plate
-		for ( const p of PLATES ) {
+		// the buttons: the ray against each plate ( the rails' and the flight-plan strips' )
+		for ( const p of ALL_PLATES ) {
 
 			const id = this._slotId( p.id );
 			if ( ! id || ! this.btn.has( id ) || ( this._sides && ! this._sides.includes( p.side ) ) ) continue;
@@ -1478,7 +1654,7 @@ export class HoloTable {
 			const tt = _v.copy( p.c ).sub( _to ).dot( p.n ) / den;
 			if ( tt <= 0 ) continue;
 			_w.copy( _to ).addScaledVector( _td, tt ).sub( p.c );
-			if ( Math.abs( _w.dot( p.u ) ) < BTN.w / 2 + 0.004 && Math.abs( _w.dot( p.v ) ) < BTN.d / 2 + 0.004 ) return { kind: 'button', id, side: p.side };
+			if ( Math.abs( _w.dot( p.u ) ) < p.w / 2 + 0.004 && Math.abs( _w.dot( p.v ) ) < p.d / 2 + 0.004 ) return { kind: 'button', id, side: p.side };
 
 		}
 
@@ -1498,7 +1674,30 @@ export class HoloTable {
 
 			}
 
-			return best || { kind: 'table' };
+			if ( best ) return best;
+			// the ship's predicted path: a pick there places the maneuver node at that point ( as a click on the NAV screen's path )
+			const P = this._pathPts;
+			if ( P && this._pathPickable ) {
+
+				let bi = - 1, bd2 = PICK_RAD * 0.7;
+				const n = P.length / 3, st = Math.max( 1, Math.floor( n / 900 ) );
+				for ( let i = 0; i < n; i += st ) {
+
+					const q = this.mapPoint( [ P[ i * 3 ], P[ i * 3 + 1 ], P[ i * 3 + 2 ] ], _v );
+					if ( ! this.inside( q ) ) continue;
+					q.sub( _to );
+					const along = q.dot( _td );
+					if ( along <= 0 ) continue;
+					const ang = Math.sqrt( Math.max( 0, q.lengthSq() - along * along ) ) / along;
+					if ( ang < bd2 ) { bd2 = ang; bi = i; }
+
+				}
+
+				if ( bi >= 0 ) return { kind: 'path', index: bi };
+
+			}
+
+			return { kind: 'table' };
 
 		}
 
@@ -1595,7 +1794,8 @@ export class HoloTable {
 
 		}
 
-		if ( hit.kind === 'planet' ) { this.sel = hit.index; this.setCenter( true, 'system' ); return { consumed: true, action: null }; }
+		if ( hit.kind === 'planet' ) { this.sel = hit.index; this.lockShip = false; this.setCenter( true, 'system' ); this._cFrom = this.sc.slice(); this._cU = 0; return { consumed: true, action: null }; }
+		if ( hit.kind === 'path' ) { this.fired.push( 'path' ); return { consumed: true, action: { type: 'orbit', op: 'nodeAt', index: hit.index } }; }
 		if ( hit.kind === 'system' ) {
 
 			// a click on the current system, picked already, drills back in
@@ -1627,7 +1827,7 @@ export class HoloTable {
 			case 'zoomOut': this.zoomBy( 1 / STEP_ZOOM ); return null;
 			case 'grab': return null;
 			case 'fit': this.fit( view, world ); return null;
-			case 'center': this.setCenter( ! this.lock[ this.layer ] ); return null;
+			case 'center': if ( this.layer === 'system' && this.lockShip ) { this.lockShip = false; if ( this.sel >= 0 ) { this._cFrom = this.sc.slice(); this._cU = 0; return null; } } this.setCenter( ! this.lock[ this.layer ] ); return null;
 			case 'rotL': this.view.yawT -= STEP_TURN; return null;
 			case 'rotR': this.view.yawT += STEP_TURN; return null;
 			case 'reset': this.resetView( view, world ); return null;
@@ -1635,6 +1835,13 @@ export class HoloTable {
 			case 'jump': this._jumpTo = this.gSel; this._jumpSeen = false; return { type: 'jump', login: this.gSel };
 			case 'target': case 'plot': case 'engage': return { type: id, name: this._selName };
 			case 'warp': case 'cancel': return { type: id, name: this._selName };
+			case 'sNode': return { type: 'orbit', op: 'node' };
+			case 'sBurn': return { type: 'orbit', op: 'burn' };
+			case 'sDel': return { type: 'orbit', op: 'del' };
+			case 'sA0': case 'sA1': case 'sA2': return { type: 'orbit', op: 'axis', axis: Number( id[ 2 ] ) };
+			case 'sM0': case 'sM1': case 'sM2': case 'sP0': case 'sP1': case 'sP2': return { type: 'orbit', op: 'adj', axis: Number( id[ 2 ] ), sign: id[ 1 ] === 'P' ? 1 : - 1 };
+			case 'sShip': this.centreShip( ! this.lockShip, view, world ); return null;
+			case 'sAuto': return { type: 'autoWarp' };
 			default: return null;
 
 		}
@@ -1665,6 +1872,7 @@ const fmtR = ( x ) => ! Number.isFinite( x ) ? 'inf' : x < 10 ? x.toFixed( 1 ) :
 const fmtS = ( s ) => ! Number.isFinite( s ) ? '' : s < 60 ? `${ Math.max( 0, Math.round( s ) ) }s` : `${ Math.floor( s / 60 ) }m${ String( Math.round( s % 60 ) ).padStart( 2, '0' ) }s`;
 const clip = ( s, n ) => s.length > n ? s.slice( 0, n - 1 ) + '…' : s;
 const fmtN = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
+const fmtV = ( x ) => `${ x < 0 ? '-' : '+' }${ Math.abs( x ).toFixed( 3 ) }`;
 const fmtW = ( w ) => w >= 1000 ? `${ w / 1000 }K` : String( w );
 
 export { CENTRE as HOLO_CENTRE, K_MIN as HOLO_K_MIN, K_MAX as HOLO_K_MAX, G_FIT as HOLO_G_FIT };

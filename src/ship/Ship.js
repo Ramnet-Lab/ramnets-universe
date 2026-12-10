@@ -6,6 +6,7 @@ import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, P
 import { bakeShipTextures } from './ShipTextures.js';
 import { bakeSurfaces } from './interior/surface.js';
 import { shipLabelTexture, shipLabelGeometry } from './ShipLabels.js';
+import { addBridgeProps } from './BridgeProps.js';
 import {
 	hullMaterial, tileMaterial, carbonMaterial, edgeMaterial, cabinMaterial, cabinLightMaterial, doorMaterial, glassMaterial, metalMaterial, nozzleMaterial, lampMaterial, plumeMaterial, exhaustMaterial, throatMaterial,
 	installSpaceLighting, shipLabelMaterial,
@@ -178,6 +179,7 @@ export class Ship {
 		for ( const k of [ 'frame', 'wall', 'lamps' ] ) this.addInterior( 'cabin_' + k, new Mesh( ck.cabin[ k ], cmat[ k ] ) );
 		this.addInterior( 'cabin_lights', new Mesh( ck.cabin.lights, cabinLightMaterial() ) );
 		this.addInterior( 'cabin_markings', new Mesh( shipLabelGeometry( true ), shipLabelMaterial( shipLabelTexture(), true ) ) );
+		addBridgeProps( ( k, m ) => this.addInterior( k, m ) ); // the bridge's dressing ( src/ship/BridgeProps.js )
 		this.doors = new ShipDoors(SEAT);
 		this.doorMaterial = doorMaterial();
 		this.addInterior('cabin_doors',new Mesh(ck.doors,this.doorMaterial));

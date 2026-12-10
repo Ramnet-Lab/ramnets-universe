@@ -507,45 +507,66 @@ function buildDash( quads ) {
 
 	// Complete pilot chair, authored in eye space. Rounded cushions sit on an independent
 	// composite shell; controls stay below the screen sightlines and all sides are closed.
+	// It reclines as a real seat does: the pan rakes back about the swivel, the back opens about its
+	// hinge at the pan's rear to 106 degrees from the pan ( 21 from vertical ), and the head restraint
+	// follows the back on its posts, set forward so it stays the old distance behind the fixed eye. The
+	// whole seat stands forward of where an upright one would so the reclined back clears the aisle.
+	// Each part carries its frame's tilt in colour g ( the soft surface turns it upright again ).
 	{
 		const PAD = [4,0,0], SHELL = [5,0,0], METAL = [6,0,0];
-		const at = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
-		const pad = ( x, y, z, w, h, d, r, color = PAD ) => seat.addGeometry( new RoundedBoxGeometry( w, h, d, 1, r ), color, at( x,y,z ) );
-		const box = ( x,y,z,w,h,d,color=SHELL ) => seat.box( V(x,y,z),V(1,0,0),UP,V(0,0,1),w/2,h/2,d/2,color );
+		const D = Math.PI / 180, RAKE = 5 * D, OPEN = 16 * D, SHIFT = - 0.25, HEAD = 0.1;
+		const T = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
+		const about = ( y, z, a ) => T( 0, y, z ).multiply( new Matrix4().makeRotationX( a ) ).multiply( T( 0, - y, - z ) );
+		const BASE = { M: T( 0, 0, SHIFT ), a: 0 };
+		const PAN = { M: BASE.M.clone().multiply( about( - 1.10, 0.20, RAKE ) ), a: RAKE }; // about the swivel
+		const BACK = { M: PAN.M.clone().multiply( about( - 0.86, 0.40, OPEN ) ), a: RAKE + OPEN }; // the pan's rear edge
+		const HEADF = { M: BACK.M.clone().multiply( T( 0, 0, - HEAD ) ), a: BACK.a };
+		const at = ( F, x, y, z ) => F.M.clone().multiply( T( x, y, z ) );
+		const tint = ( F, c ) => [ c[ 0 ], F.a, 0 ];
+		const pad = ( F, x, y, z, w, h, d, r, color = PAD ) => seat.addGeometry( new RoundedBoxGeometry( w, h, d, 1, r ), tint( F, color ), at( F, x,y,z ) );
+		const box = ( F, x,y,z,w,h,d,color=SHELL ) => seat.addGeometry( new BoxGeometry( w, h, d ), tint( F, color ), at( F, x,y,z ) );
+		const cyl = ( F, g, color, x, y, z ) => seat.addGeometry( g, tint( F, color ), at( F, x, y, z ) );
 		// Floor plate, telescopic pedestal, swivel collar and cushion pan.
-		pad(0,-1.62,0.2,0.86,0.08,0.85,0.035,SHELL);
-		seat.addGeometry(new CylinderGeometry(0.13,0.18,0.43,16),METAL,at(0,-1.365,0.2));
-		seat.addGeometry(new CylinderGeometry(0.25,0.25,0.08,20),SHELL,at(0,-1.115,0.2));
-		pad(0,-1.04,0.14,0.85,0.16,0.86,0.06,SHELL);
-		pad(0,-0.92,0.08,0.66,0.16,0.72,0.065);
-		for(const x of [-0.355,0.355]) pad(x,-0.83,0.1,0.15,0.24,0.72,0.06);
-		// Back shell and individually upholstered lumbar, thoracic and head sections.
-		pad(0,-0.38,0.56,0.85,1.3,0.18,0.075,SHELL);
-		pad(0,-0.63,0.432,0.64,0.36,0.17,0.055);
-		pad(0,-0.21,0.445,0.60,0.43,0.16,0.055);
-		pad(0,0.23,0.49,0.48,0.32,0.17,0.06);
-		for(const x of [-0.355,0.355]) pad(x,-0.27,0.43,0.16,0.7,0.24,0.055);
+		pad(BASE,0,-1.62,0.2,0.86,0.08,0.85,0.035,SHELL);
+		cyl(BASE,new CylinderGeometry(0.13,0.18,0.43,16),METAL,0,-1.365,0.2);
+		cyl(BASE,new CylinderGeometry(0.25,0.25,0.08,20),SHELL,0,-1.115,0.2);
+		pad(PAN,0,-1.04,0.14,0.85,0.16,0.86,0.06,SHELL);
+		pad(PAN,0,-0.92,0.08,0.66,0.16,0.72,0.065);
+		for(const x of [-0.355,0.355]) pad(PAN,x,-0.83,0.1,0.15,0.24,0.72,0.06);
+		// Recline hinge: a satin knuckle each side where the back's shell meets the pan's.
+		for(const x of [-0.437,0.437]) cyl(PAN,new CylinderGeometry(0.04,0.04,0.025,8).rotateZ(Math.PI/2),METAL,x,-0.86,0.40);
+		// Back shell and individually upholstered lumbar, thoracic and head sections; the lumbar
+		// section stands proud of the thoracic one so the back's face follows the spine's curve.
+		pad(BACK,0,-0.38,0.56,0.85,1.3,0.18,0.075,SHELL);
+		pad(BACK,0,-0.63,0.418,0.64,0.36,0.20,0.06);
+		pad(BACK,0,-0.21,0.445,0.60,0.43,0.16,0.055);
+		pad(HEADF,0,0.23,0.49,0.48,0.32,0.17,0.06);
+		for(const x of [-0.12,0.12]) cyl(HEADF,new CylinderGeometry(0.011,0.011,HEAD+0.03,6,1,true).rotateX(Math.PI/2),METAL,x,0.2,0.575+HEAD/2-0.015);
+		for(const x of [-0.355,0.355]) pad(BACK,x,-0.27,0.43,0.16,0.7,0.24,0.055);
 		// Piping and stitch channels have real relief; no large quilt texture on the seat.
 		for(const x of [-0.25,0.25]) {
-			box(x,-0.835,0.06,0.008,0.004,0.57,METAL);
-			box(x,-0.25,0.358,0.006,0.33,0.004,METAL);
+			box(PAN,x,-0.835,0.06,0.008,0.004,0.57,METAL);
+			box(BACK,x,-0.25,0.358,0.006,0.33,0.004,METAL);
 		}
-		for(const z of [-0.16,0.02,0.2]) box(0,-0.837,z,0.49,0.003,0.005);
-		// Two cantilevered arms, padded wrists and recessed controller wells.
+		for(const z of [-0.16,0.02,0.2]) box(PAN,0,-0.837,z,0.49,0.003,0.005);
+		// Two cantilevered arms, padded wrists and recessed controller wells, carried on the pan. They
+		// ride 0.18 m further back on it than the seat moved forward, so the hands and grips stay about
+		// where they were for the fixed eye, below its sightlines to Mars and the console.
 		for(const sx of [-1,1]) {
-			pad(sx*0.49,-0.77,0.35,0.075,0.48,0.13,0.02,SHELL);
-			pad(sx*0.49,-0.55,-0.02,0.18,0.12,0.69,0.035,SHELL);
-			pad(sx*0.49,-0.477,0.12,0.15,0.05,0.31,0.024);
-			box(sx*0.49,-0.482,-0.22,0.14,0.015,0.17,METAL);
-			seat.addGeometry(new CylinderGeometry(0.028,0.035,0.035,12),SHELL,at(sx*0.49,-0.46,-0.22));
-			seat.addGeometry(new CylinderGeometry(0.012,0.016,0.09,10),METAL,at(sx*0.49,-0.405,-0.22));
-			pad(sx*0.49,-0.35,-0.22,0.055,0.055,0.075,0.018,SHELL);
+			const ARM = { M: PAN.M.clone().multiply( T( 0, 0, 0.18 ) ), a: PAN.a };
+			pad(ARM,sx*0.49,-0.77,0.33,0.075,0.48,0.13,0.02,SHELL);
+			pad(ARM,sx*0.49,-0.55,-0.02,0.18,0.12,0.69,0.035,SHELL);
+			pad(ARM,sx*0.49,-0.477,0.12,0.15,0.05,0.31,0.024);
+			box(ARM,sx*0.49,-0.482,-0.22,0.14,0.015,0.17,METAL);
+			cyl(ARM,new CylinderGeometry(0.028,0.035,0.035,12),SHELL,sx*0.49,-0.46,-0.22);
+			cyl(ARM,new CylinderGeometry(0.012,0.016,0.09,10),METAL,sx*0.49,-0.405,-0.22);
+			pad(ARM,sx*0.49,-0.35,-0.22,0.055,0.055,0.075,0.018,SHELL);
 		}
 		// Rear service cover, tension ribs, shoulder anchors and foot brace.
-		pad(0,-0.41,0.665,0.56,0.68,0.035,0.025,SHELL);
-		for(const x of [-0.32,0.32]) box(x,-0.38,0.67,0.026,0.86,0.025,METAL);
-		for(const x of [-0.21,0.21]) pad(x,0.12,0.60,0.10,0.045,0.12,0.015,METAL);
-		pad(0,-1.45,-0.37,0.62,0.055,0.14,0.02,METAL);
+		pad(BACK,0,-0.41,0.665,0.56,0.68,0.035,0.025,SHELL);
+		for(const x of [-0.32,0.32]) box(BACK,x,-0.38,0.67,0.026,0.86,0.025,METAL);
+		for(const x of [-0.21,0.21]) box(BACK,x,0.12,0.60,0.10,0.045,0.12,METAL); // hidden behind the shell's top: plain blocks
+		pad(BASE,0,-1.45,-0.37,0.62,0.055,0.14,0.02,METAL);
 	}
 
 	// the console itself ( the chair above is its own block )
@@ -791,34 +812,49 @@ export function buildScienceStation() {
 
 	}
 
-	// the swivel chair: five-spoke base on casters, gas column, shell seat, cushions, a back with a head pad, low arms
+	// the swivel chair: five-spoke base on casters, gas column, shell seat, cushions, a back with a head pad, low arms. The seat
+	// rakes 3 degrees about the column's plate and the back opens to 102 degrees from it ( 15 from vertical ) about the pan's
+	// rear, carried on a J-bar spine; the head pad follows the back on its post. Each part's tilt travels in colour g, b
+	// ( angle, the station's axis yaw ) for the soft surface.
 	{
 
 		const PAD = [ 4, 0, 0 ], SHELL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
-		const at = ( x, y, z ) => new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) );
-		const pad = ( x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( col === PAD ? new RoundedBoxGeometry( w, h, d, 1, r ) : new BoxGeometry( w, h, d ), col, at( x, y, z ) );
+		const D = Math.PI / 180, RAKE = 3 * D, OPEN = 12 * D, PSI = - S.yaw;
+		const T = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
+		const about = ( y, z, a ) => T( 0, y, z ).multiply( new Matrix4().makeRotationX( a ) ).multiply( T( 0, - y, - z ) );
+		const BASE = { M: M, a: 0 };
+		const PAN = { M: M.clone().multiply( T( 0, 0, - 0.05 ) ).multiply( about( 0.6, 0.05, RAKE ) ), a: RAKE }; // slid forward on its plate
+		const BACK = { M: PAN.M.clone().multiply( about( 0.74, 0.26, OPEN ) ), a: RAKE + OPEN };
+		const HEADF = { M: BACK.M.clone().multiply( T( 0, 0, - 0.05 ) ), a: BACK.a };
+		const at = ( F, x, y, z ) => F.M.clone().multiply( T( x, y, z ) );
+		const tint = ( F, c ) => [ c[ 0 ], F.a, F.a ? PSI : 0 ];
+		const pad = ( F, x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( col === PAD ? new RoundedBoxGeometry( w, h, d, 1, r ) : new BoxGeometry( w, h, d ), tint( F, col ), at( F, x, y, z ) );
+		const geo = ( F, g, col, x, y, z ) => seat.addGeometry( g, tint( F, col ), at( F, x, y, z ) );
 		for ( let i = 0; i < 5; i ++ ) {
 
 			const a = i / 5 * Math.PI * 2 + 0.3;
-			const m = new Matrix4().multiplyMatrices( at( 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
+			const m = new Matrix4().multiplyMatrices( at( BASE, 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
 			seat.addGeometry( new BoxGeometry( 0.05, 0.035, 0.34 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
 			seat.addGeometry( new SphereGeometry( 0.03, 6, 4 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
 
 		}
 
-		seat.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.07, 6 ), SHELL, at( 0, 0.1, 0 ) );
-		seat.addGeometry( new CylinderGeometry( 0.032, 0.032, 0.44, 8 ), METAL, at( 0, 0.36, 0 ) );
-		seat.addGeometry( new CylinderGeometry( 0.12, 0.12, 0.05, 12 ), SHELL, at( 0, 0.6, 0 ) );
-		pad( 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
-		pad( 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
-		pad( 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
-		pad( 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
-		pad( 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
-		seat.addGeometry( new CylinderGeometry( 0.018, 0.018, 0.2, 6 ), METAL, at( 0, 1.28, 0.36 ) );
+		geo( BASE, new CylinderGeometry( 0.06, 0.07, 0.07, 6 ), SHELL, 0, 0.1, 0 );
+		geo( BASE, new CylinderGeometry( 0.032, 0.032, 0.44, 8 ), METAL, 0, 0.36, 0 );
+		geo( BASE, new CylinderGeometry( 0.12, 0.12, 0.05, 12 ), SHELL, 0, 0.6, 0 );
+		pad( PAN, 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
+		pad( PAN, 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
+		// the J-bar: a flat spine from under the pan's rear, up behind the back shell
+		pad( PAN, 0, 0.635, 0.33, 0.09, 0.03, 0.16, 0, SHELL );
+		pad( BACK, 0, 0.78, 0.39, 0.09, 0.3, 0.03, 0, SHELL );
+		pad( BACK, 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
+		pad( BACK, 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
+		pad( HEADF, 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
+		geo( BACK, new CylinderGeometry( 0.018, 0.018, 0.26, 6 ), METAL, 0, 1.3, 0.335 );
 		for ( const s of [ - 1, 1 ] ) {
 
-			seat.addGeometry( new CylinderGeometry( 0.016, 0.016, 0.2, 6 ), METAL, at( s * 0.28, 0.78, 0.05 ) );
-			pad( s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
+			geo( PAN, new CylinderGeometry( 0.016, 0.016, 0.2, 6 ), METAL, s * 0.28, 0.78, 0.05 );
+			pad( PAN, s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
 
 		}
 

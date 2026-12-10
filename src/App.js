@@ -31,6 +31,7 @@ import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
+import { routeTo } from './data/route.js';
 import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
 import { HoloHud } from './hud/HoloHud.js';
@@ -112,8 +113,7 @@ const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forec
 // the science station's instruments ( team science-instruments ): loaded on the first approach to the station or the first sit
 // there; a build without the module mounts a standby deck instead ( an empty glob, no import error )
 const SCIENCE_DECK = import.meta.glob( './science/ScienceDeck.js' );
-const NAV_SIT_S = 0.8;
-const NO_KEYS = { down: () => false, hit: () => false }; // the orbit game's input at the science station // s: the glide back to the seat when the holo card's autopilot button seats a walking pilot
+const NO_KEYS = { down: () => false, hit: () => false }; // the orbit game's input away from the seat ( the science station, on foot )
 const HOLO_KEY = 'ru.holo'; // the holographic HUD ( key O ), on unless switched off
 const readHolo = () => { try { return localStorage.getItem( HOLO_KEY ) !== '0'; } catch { return true; } };
 const CENTRE_RATE = 1.6; // 1/s: how fast a pick eases the view onto the planet
@@ -239,6 +239,11 @@ export class App {
 		this.cockpit = null;
 		this.marsVoice = null;
 		this.course = null; // name of the laid-in course
+		this.courseSystem = null; // the destination system of a galaxy course ( setCourseSystem ), a login
+		this.courseRoute = null; // its wormhole route, [ here, hop, ..., destination ]; [ here, destination ] when courseDirect
+		this.courseDirect = false; // no wormhole route: the course is one direct jump
+		this.courseLoading = false; // the route waits on the full galaxy graph
+		this._courseAuto = false; // Jump chains through every hop of the route
 		this._courseIdx = - 1;
 		this._courseS = { name: '', bearingDeg: 0 };
 		this.revealed = false;
@@ -437,6 +442,7 @@ export class App {
 
 		if ( this._prologue ) this._endPrologue();
 		this._postArrived( aborted );
+		this._courseArrived( aborted );
 		const next = this._travelNext;
 		this._travelNext = null;
 		if ( next ) this._hostTravel( next );
@@ -797,6 +803,8 @@ export class App {
 			case 'marsTalk': if ( this.marsChat ) this.marsChat.open(); break;
 			case 'jump': this.anomalyJump( a.login ); break;
 			case 'target': this.anomalyTarget( a.name ); break;
+			case 'courseJump': this.courseJump(); break;
+			case 'courseClear': this.setCourseSystem( null ); break;
 
 		}
 
@@ -836,8 +844,8 @@ export class App {
 	}
 
 	// per cockpit frame: the hover follows the centre dot while walking under pointer lock, Q / E turn the map near the table,
-	// then the hologram follows the system, the galaxy, the ship and the orbit game. An ENGAGE pressed on foot waits here until
-	// the pilot is back in the seat and the orbit game has the target, then flies the transfer ( as T does )
+	// then the hologram follows the system, the galaxy, the ship and the orbit game. An ENGAGE waits here until the orbit game has
+	// the target, then flies the transfer ( as T does ), with the pilot wherever they stand
 	_holoTableFrame( dt ) {
 
 		const ht = this.holoTable, c = this.cockpit;
@@ -886,13 +894,16 @@ export class App {
 			case 'target': if ( a.name ) this.selectByName( a.name ); break;
 			case 'plot': if ( a.name ) { this.selectByName( a.name ); this.setCourse( a.name ); } break;
 			case 'engage':
-				// the autopilot flies only from the pilot seat ( _orbitFrame ): ENGAGE sits the pilot down, then the transfer starts
+				// the autopilot flies from anywhere aboard ( _orbitFrame ): the pilot stays where they stand. The transfer starts once the
+				// orbit game has the planet as its target ( the selection reaches it next frame, _holoTableFrame ); again: cancel
 				if ( ! a.name ) break;
+				if ( ap && ap.active && ap.kind === 'transfer' && o.target && o.target.name === a.name ) { ap.cancel( 'cancelled' ); o.say( 'Autopilot off', 'warn', 4 ); this._holoEngage = null; break; }
 				this.selectByName( a.name );
 				this.setCourse( a.name, true );
-				if ( this.cockpit && this.cockpit.walking ) this.setWalking( false, 'helm' );
 				this._holoEngage = { name: a.name, t: 0 };
 				break;
+			case 'orbit': if ( o ) o.action( a ); break; // the table's flight-plan strip: NODE, BURN, DEL, the node's delta-v, a pick on the path
+			case 'autoWarp': if ( tw ) tw.setAuto( ! tw.auto ); break;
 			case 'warp': if ( tw ) { const L = tw.levels, i = L.indexOf( tw.level ); tw.set( L[ ( i + 1 ) % L.length ] ); } break;
 			case 'cancel':
 				this._holoEngage = null;
@@ -998,6 +1009,9 @@ export class App {
 			onHiddenChange: ( h ) => { this.hud.hidden = h; },
 			onGalaxyOpen: ( open ) => { this.clockPaused = open; },
 			onTravel: ( login ) => this.travel( login ),
+			onCourse: ( login ) => this.setCourseSystem( login ),
+			onCourseJump: ( login ) => { if ( login && login !== this.courseSystem ) this.setCourseSystem( login, true ); return this.courseJump(); },
+			galaxyState: () => this.galaxyState(),
 			onView: ( mode ) => this.setMode( mode ),
 			onHome: () => this.goHome(),
 			onSkip: () => this.skipPrologue(),
@@ -2215,7 +2229,6 @@ export class App {
 				this._cockpitFeed( dt );
 				this._scienceFrame();
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
-				this._navSitFrame( dt );
 				this._holoTableFrame( dt );
 
 			}
@@ -2509,8 +2522,8 @@ export class App {
 	// "Add to nav computer & autopilot" sets the card's planet as the orbit game's target and starts its autopilot transfer ( as T:
 	// Lambert, shooting, capture ) in real time; "Warp" does the same with the time warp's auto mode on ( coasts warped, x1 near the
 	// target and at burns: the warp is the time-warp system's own, found by _warpApi; without it the button is not shown ). Again on
-	// an engaged button: cancel. From explore the view goes to the cockpit; on foot the pilot sits back down first ( a short glide to
-	// the seat ), then it engages. Any flight key still takes the controls back ( OrbitGame._keys ).
+	// an engaged button: cancel. From explore the view goes to the cockpit; on foot the pilot stays on foot and the autopilot flies.
+	// Any flight key from the seat still takes the controls back ( OrbitGame._keys ).
 
 	// the time warp's auto toggle, by feature detection: app.timeWarp.setAuto( on ), else orbit.setAutoWarp( on ); null: none
 	_warpApi() {
@@ -2534,8 +2547,6 @@ export class App {
 		this._navPending = { index: i, warp: !! warp, t: 0 };
 		this._navHint = null;
 		if ( this.mode === 'explore' ) this.setMode( 'cockpit' );
-		const c = this.mode === 'cockpit' ? this.cockpit : null;
-		if ( c && c.walking ) { this._navSit = { eye: c.eye.clone(), q: c.headQuat.clone(), t: 0 }; this.setWalking( false, 'helm' ); }
 
 	}
 
@@ -2587,12 +2598,15 @@ export class App {
 			} else if ( p.t > 3 ) {
 
 				this._navPending = null;
-				this._navHint = { index: p.index, text: this.flight.state !== 'flying' ? 'The craft is not flying: respawn ( R ) first' : 'Take the helm ( F ) to engage the autopilot' };
+				this._navHint = { index: p.index, text: this.flight.state !== 'flying' ? 'The craft is not flying: respawn ( R ) first' : 'The orbit computer is not live: wait for the jump to end' };
 
 			}
 
 		}
 
+		// away from the helm while the autopilot flies: the HUD's pill says so ( the ship flies itself; F at the helm takes it back )
+		const away = walking || this.atScience;
+		this.ui.setAutopilot( away && ap.active && this.mode === 'cockpit' ? ap.text || 'flying the plan' : null );
 		const flying = ap.active && ap.kind === 'transfer';
 		if ( ! flying && this._navWarpPrev !== undefined && ! this._navPending ) this._navEndWarp();
 		if ( ! this._cardName ) return;
@@ -2602,21 +2616,6 @@ export class App {
 		this.holo.setNav( { on, text, hint: this._navHint && this._navHint.index === i ? this._navHint.text : '' } );
 		// on foot, the button or link under the centre dot glows ( a click there works it, _navDotClick )
 		if ( walking && this.input.locked && this.holoShown ) this.holo.aimAt( window.innerWidth / 2, window.innerHeight / 2 ); else this.holo.aimAt( null );
-
-	}
-
-	// the glide back to the seat after the card's button seated a walking pilot ( _navAuto ): for NAV_SIT_S s after the cockpit's
-	// own head update the eye and head pose blend from where the walker stood to the seat's
-	_navSitFrame( dt ) {
-
-		const g = this._navSit, c = this.cockpit;
-		if ( ! g ) return;
-		g.t += dt / NAV_SIT_S;
-		if ( g.t >= 1 || c.walking || ! c.active ) { this._navSit = null; return; }
-		const k = g.t * g.t * ( 3 - 2 * g.t );
-		c.eye.lerpVectors( g.eye, c.eye, k );
-		const seat = c.headQuat.clone();
-		c.headQuat.copy( g.q ).slerp( seat, k );
 
 	}
 
@@ -2707,6 +2706,85 @@ export class App {
 
 	}
 
+	// a course to another system ( the galaxy chart's Set course, the galaxy screen ): the shortest wormhole route from here
+	// ( data/route.js ), its first throat laid in as this system's course ( selected, the NAV course, the orbit game's target, so the
+	// autopilot can fly into it ). Each arrival lays in the next hop ( _courseArrived ). No wormhole route: the course is one direct
+	// jump ( travel ). null clears it. courseSystem / courseRoute / courseDirect / courseLoading are what the screens and the chart
+	// table read. silent: no word from Mars
+	setCourseSystem( login, silent ) {
+
+		this._courseAuto = false;
+		const had = this.courseSystem, hop = this.courseRoute && this.courseRoute[ 1 ];
+		if ( ! login || login === this.world.login ) {
+
+			this.courseSystem = null; this.courseRoute = null; this.courseDirect = false; this.courseLoading = false;
+			if ( had && this.course && this.course === hop ) this.setCourse( null, true );
+			if ( had && ! silent && this.cockpit ) this.cockpit.screens.mars.say( 'Galaxy course cleared.' );
+			return false;
+
+		}
+
+		const g = this.galaxy, here = this.world.login;
+		const route = routeTo( g, here, login );
+		this.courseSystem = login;
+		this.courseDirect = ! route;
+		this.courseRoute = route || [ here, login ];
+		this.courseLoading = ! route && ! g.full;
+		// the slice knows only the home network's links: a route not found yet is searched again once the whole graph is in
+		if ( this.courseLoading ) g.ensureFull().then( () => { if ( this.courseSystem === login && this.courseLoading ) this.setCourseSystem( login, true ); } ).catch( () => { this.courseLoading = false; } );
+		const next = this.courseRoute[ 1 ];
+		if ( ! this.courseDirect && ! this.world.isPrologue && ! this._travel && this._bodyIndex( next ) >= 0 ) { this.selectByName( next ); this.setCourse( next, true ); }
+		if ( ! silent && this.cockpit && ! this.courseLoading ) {
+
+			const n = this.courseRoute.length - 1;
+			this.cockpit.screens.mars.say( this.courseDirect ? `Course laid in for ${ login }: no wormhole route, one direct jump.` : `Course laid in for ${ login }, ${ n } jump${ n === 1 ? '' : 's' } through ${ next }.` );
+
+		}
+
+		return true;
+
+	}
+
+	// the course's next jump: through the next throat of the route ( or straight there without one ), and on through every hop
+	// after it as each arrival comes in. False when no course is set or a jump cannot start now
+	courseJump() {
+
+		if ( ! this.courseSystem ) return false;
+		const hop = this.courseDirect ? this.courseSystem : this.courseRoute[ 1 ];
+		if ( ! this.canJump( hop ) ) return false;
+		this._courseAuto = true;
+		return this.anomalyJump( hop );
+
+	}
+
+	// a jump ended: at the destination the course is done, elsewhere the route is found again from here and the next hop laid in
+	// ( after a Jump, the next jump starts after a beat )
+	_courseArrived( aborted ) {
+
+		if ( ! this.courseSystem ) return;
+		if ( aborted ) { this._courseAuto = false; return; }
+		const dest = this.courseSystem;
+		if ( this.world.login === dest ) {
+
+			this.setCourseSystem( null, true );
+			if ( this.cockpit ) this.cockpit.screens.mars.say( `Arrived at ${ dest }.` );
+			return;
+
+		}
+
+		const auto = this._courseAuto;
+		this.setCourseSystem( dest, true );
+		if ( auto ) setTimeout( () => { if ( this.courseSystem === dest && ! this._travel ) this.courseJump(); }, 450 );
+
+	}
+
+	// what the galaxy chart shows of the app: the system the craft is in and the galaxy course
+	galaxyState() {
+
+		return { here: this.world.isPrologue ? null : this.world.login, course: this.courseSystem, route: this.courseRoute, direct: this.courseDirect, loading: this.courseLoading, canJump: !! this.courseSystem && this.canJump( this.courseDirect ? this.courseSystem : this.courseRoute[ 1 ] ) };
+
+	}
+
 	// a wormhole of this system as the target: selected ( card, orbit game target ) and the course laid in on the NAV screen
 	anomalyTarget( name ) {
 
@@ -2753,16 +2831,17 @@ export class App {
 
 	}
 
-	// the orbit game ( src/flight/orbit/OrbitGame.js ): keys, the target from the selection, predictions, the autopilot. Live only in a
-	// ship view in the pilot seat while flying; never during the opening, a jump or on foot in the cabin ( the autopilot lets go there ).
-	// The autopilot's turn is _orbitSteer's, its throttle goes to _flightStep.
+	// the orbit game ( src/flight/orbit/OrbitGame.js ): keys, the target from the selection, predictions, the autopilot. Live in a ship
+	// view while flying, wherever the pilot is ( the seat, the science station, on foot: the plan and the autopilot run on, worked from
+	// the cartography table and the NAV screen ); never during the opening, a jump or in the explore view. Its keys are the seat's
+	// only: on foot W A S D walk. The autopilot's turn is _orbitSteer's, its throttle goes to _flightStep.
 	_orbitFrame( dt, shipMode, walking, science = false ) {
 
 		const o = this.orbit;
-		const reason = this._prologue || this.world.isPrologue ? 'the opening' : this._travel ? 'a jump' : walking ? 'out of the pilot seat' : ! shipMode ? 'the explore view' : null;
+		const reason = this._prologue || this.world.isPrologue ? 'the opening' : this._travel ? 'a jump' : ! shipMode ? 'the explore view' : null;
 		_tmp.set( 0, 0, - 1 ).applyQuaternion( this.ship.quaternion ).toArray( this._noseA || ( this._noseA = [ 0, 0, - 1 ] ) );
 		const ctx = this._orbitCtx || ( this._orbitCtx = { input: this.input, nameOf: ( i ) => this._bodyName( this.world.bodies[ i ] ) } );
-		ctx.input = science ? NO_KEYS : this.input; // at the science station the orbit keys are off, but the game and its autopilot run
+		ctx.input = science || walking ? NO_KEYS : this.input; // at the science station and on foot the orbit keys are off, but the game and its autopilot run
 		ctx.active = ! reason; // the keys themselves are off while typing or with the chart up ( Input.enabled )
 		ctx.reason = reason;
 		ctx.timeM = this.timeM;
@@ -2809,7 +2888,7 @@ export class App {
 
 		const o = this.orbit, v = o.view || {};
 		const forced = this.shipControl.forced;
-		const thrusting = shipMode && ! walking && ( ( forced ? forced.throttle : this.thrustCmd.throttle ) !== 0 || !! ( o.command && o.command.throttle > 0 ) );
+		const thrusting = shipMode && ( ( ! walking && ( forced ? forced.throttle : this.thrustCmd.throttle ) !== 0 ) || !! ( o.command && o.command.throttle > 0 ) ); // the autopilot's burns count on foot too
 		this.warp = warpFor( {
 			level: this.warpLevel, auto: this.autoWarp && shipMode, autopilot: shipMode ? o.autopilot : null, flight: shipMode ? this.flight : null, timeRate: TIME_RATE,
 			nodeInS: shipMode && v.node ? v.node.inS : NaN, encounterInS: shipMode && v.closest && v.closest.encounter ? ( v.closest.inS ?? NaN ) : NaN, thrusting, blocked,
