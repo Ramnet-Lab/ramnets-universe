@@ -12,12 +12,11 @@ const _eye = new Vector3();
 export const COCKPIT_NEAR_M = 0.12; // the cockpit camera's near plane at the seat, ship metres ( 0.0004 world units )
 const _ctr = new Vector3();
 
-// Chase offset behind and above the nose-to-tail axis, in world units (the craft is 0.061 long, so the
-// camera sits 1.4 lengths back); the camera looks 0.075 ahead of the craft and LOOK_UP above its axis, which
-// pitches the view up so the whole craft, wings and fins, sits in the lower third of the frame under the hole.
-const CHASE = new Vector3( 0, 0.03, 0.085 );
-const LOOK_AHEAD = 0.075;
-const LOOK_UP = 0.021;
+// Chase offsets are world units. The longer aft hull needs enough clearance for both engine
+// exits to stay within the lower third of the frame, leaving the hole and galaxy above it.
+const CHASE = new Vector3( 0, 0.063, 0.21 );
+const LOOK_AHEAD = 0.09;
+const LOOK_UP = 0.01;
 
 // Chase and cockpit cameras for the Ship. The chase camera keeps a world-space offset from the craft and
 // springs it toward the desired one (the craft's own motion adds no lag), the heading is smoothed by a

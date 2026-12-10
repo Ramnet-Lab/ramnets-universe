@@ -12,7 +12,7 @@ export function shipLabelTexture() {
 	const canvas = document.createElement( 'canvas' );
 	canvas.width = 1024; canvas.height = 512;
 	const c = canvas.getContext( '2d' );
-	const names = [ 'ASTERLINE  /  07', '01  /  OBSERVATION', '02  /  CREW COMMON', '03  /  SYSTEMS', 'AFT  /  DOCKING', 'SURVEY LAUNCH  /  A07', 'FLIGHT DECK', 'PRESSURE  /  NOMINAL' ];
+	const names = [ 'ASTERLINE  /  07', '01  /  OBSERVATION', '02  /  CREW COMMON', '03  /  SYSTEMS', 'AFT  /  COMMON', 'SURVEY LAUNCH  /  A07', 'AFT DECK / ACCESS', '04  /  ENGINEERING' ];
 	c.textBaseline = 'middle'; c.textAlign = 'center';
 	for ( let i = 0; i < names.length; i ++ ) {
 		c.fillStyle = i === 0 || i === 5 ? '#d9dedb' : '#82adb7';
@@ -38,16 +38,17 @@ export function shipLabelGeometry( interior ) {
 		for ( const i of [ 0, 1, 2, 0, 2, 3 ] ) { p.push( ...corners[ i ].toArray() ); n.push( ...N.toArray() ); uv.push( ...tex[ i ] ); }
 	};
 	if ( interior ) {
-		add( 0, [ 0, 1.60, -6.68 ], [ 1, 0, 0 ], [ 0, 1, 0 ], 2.3 );
+		add( 0, [ 0, 1.60, -7.00 ], [ 1, 0, 0 ], [ 0, 1, 0 ], 2.3 );
 		add( 1, [ 0, -0.944, -6.6 ], [ 1, 0, 0 ], [ 0, 0, -1 ], 2.3 );
-		add( 2, [ -2.37, 1.15, 4.3 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 2.1 );
-		add( 3, [ 1.697, 1.52, 4.3 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 2.1 );
-		add( 4, [ 0, 1.52, 5.68 ], [ -1, 0, 0 ], [ 0, 1, 0 ], 1.9 );
-		add( 7, [ 0, 1.1, 5.47 ], [ -1, 0, 0 ], [ 0, 1, 0 ], 1.3 );
+		add( 2, [ -1.40, 1.43, 10.1 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 2.1 );
+		add( 3, [ 1.40, 1.43, 10.1 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 2.1 );
+		add( 4, [ 0, 1.43, 21.0 ], [ -1, 0, 0 ], [ 0, 1, 0 ], 1.9 );
+		add( 7, [ 0, 1.43, 17.50 ], [ -1, 0, 0 ], [ 0, 1, 0 ], 1.3 );
+		add(6,[0,1.43,5.70],[-1,0,0],[0,1,0],1.6);
 	} else {
-		add( 0, [ 0, 2.25, 4.65 ], [ 1, 0, 0 ], [ 0, 0, -1 ], 1.6 );
-		add( 5, [ 5.517, 0.45, 5.25 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 1.9 );
-		add( 5, [ -5.517, 0.45, 5.25 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 1.9 );
+		add( 0, [ 0, 2.63, 10.5 ], [ 1, 0, 0 ], [ 0, 0, -1 ], 1.6 );
+		add( 5, [ 12.35, 1.37, 17.5 ], [ 0, 0, -1 ], [ -1, 0, 0 ], 1.9 );
+		add( 5, [ -12.35, 1.37, 17.5 ], [ 0, 0, 1 ], [ 1, 0, 0 ], 1.9 );
 	}
 	const g = new BufferGeometry();
 	g.setAttribute( 'position', new Float32BufferAttribute( new Float32Array( p ), 3 ) );

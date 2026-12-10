@@ -397,7 +397,7 @@ export class Cockpit {
 	_floorAt( x, z ) {
 
 		const w = this._walk;
-		if ( w.boundary ) {
+		if ( w.boundary && !(w.extension && x>=w.extension.min[0] && x<=w.extension.max[0] && z>=w.extension.min[2] && z<=w.extension.max[2]) ) {
 			let inside = false;
 			for ( let i = 0; i < w.boundary.length; i ++ ) {
 				const a = w.boundary[ i ], b = w.boundary[ ( i + 1 ) % w.boundary.length ];
@@ -408,6 +408,7 @@ export class Cockpit {
 			}
 			if ( ! inside ) return null;
 		}
+		if (this.ship?.doors?.blocks(x,z,w.radius)) return null;
 		for ( const b of w.obstacles || [] ) if ( x > b.min[ 0 ] && x < b.max[ 0 ] && z > b.min[ 2 ] && z < b.max[ 2 ] ) return null;
 		for ( const a of this._walk.areas ) if ( x >= a.min[ 0 ] && x <= a.max[ 0 ] && z >= a.min[ 2 ] && z <= a.max[ 2 ] ) return a;
 		return null;
@@ -417,6 +418,7 @@ export class Cockpit {
 	update( dt ) {
 
 		if ( ! this.active ) return;
+		this.ship.updateDoors?.(dt,this.walking?this.feet:null);
 		this.time += dt;
 		if ( this.camera.aspect ) this.aspect = this.camera.aspect;
 

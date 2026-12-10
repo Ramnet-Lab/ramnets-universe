@@ -293,7 +293,7 @@ export class App {
 		this._installHolo();
 
 		// the player's craft: spawns at ( 0, 4, 40 ) facing the hole; modes explore / chase / cockpit (C)
-		this.ship = new Ship( { blackbody: this.blackbody } );
+		this.ship = new Ship( { blackbody: this.blackbody, starfield: this.starfield } );
 		this.ship.position.set( 0, 4, 40 );
 		this.ship.lookAt( new Vector3( 0, 0, 0 ) );
 		this.shipRenderer = new ShipRenderer( { engine, ship: this.ship, color: this.color, velocity: this.velocity, depth: this.depth } );

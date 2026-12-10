@@ -1,16 +1,17 @@
+import { ShipDoors } from './ShipDoors.js';
 import { Group, Mesh, Vector3, Quaternion, Matrix4, Color } from '../engine/index.js';
 import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { dashMaterial, marsMaterial, lampMaterial as cockpitLampMaterial, glassMaterial as cockpitGlassMaterial } from '../cockpit/CockpitMaterials.js';
-import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, EXIT_Z, THROAT_Z, COCKPIT_EYE, HULL_OFFSET } from './ShipGeometry.js';
+import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, COCKPIT_EYE, HULL_OFFSET, SEAT } from './ShipGeometry.js';
 import { bakeShipTextures } from './ShipTextures.js';
 import { shipLabelTexture, shipLabelGeometry } from './ShipLabels.js';
 import {
-	hullMaterial, tileMaterial, carbonMaterial, edgeMaterial, cabinMaterial, cabinLightMaterial, glassMaterial, metalMaterial, nozzleMaterial, lampMaterial, plumeMaterial, exhaustMaterial, throatMaterial,
+	hullMaterial, tileMaterial, carbonMaterial, edgeMaterial, cabinMaterial, cabinLightMaterial, doorMaterial, glassMaterial, metalMaterial, nozzleMaterial, lampMaterial, plumeMaterial, exhaustMaterial, throatMaterial,
 	installSpaceLighting, shipLabelMaterial,
 } from './ShipMaterials.js';
 
-// World scale: the craft is modelled in metres (18.4 m long) and drawn under a Group scaled by 1/300, so
-// one world unit (one black hole mass M) is 300 m of ship and the hull is about 0.061 units long.
+// World scale: local metres under a Group scaled by 1/300. The new craft is 33.6 m long;
+// one world unit (one black hole mass M) is 300 m. All uploads use the floating render origin.
 export const SHIP_SCALE = 1 / 300;
 
 const Z = new Vector3( 0, 0, 1 );
@@ -23,10 +24,10 @@ const _v = new Vector3();
 // torque command in -1..1, each thruster fires when its torque lines up with the command.
 export class Ship {
 
-	constructor( { blackbody } ) {
+	constructor( { blackbody, starfield } ) {
 
 		this.blackbody = blackbody;
-		installSpaceLighting();
+		installSpaceLighting( starfield );
 		this.group = new Group();
 		this.group.name = 'ship';
 		this.group.scale.setScalar( SHIP_SCALE );
@@ -110,7 +111,7 @@ export class Ship {
 		for ( const n of NOZZLES ) {
 
 			const th = new Mesh( geo.throat, this.throatMat );
-			th.position.set( n.x, n.y, THROAT_Z );
+			th.position.set( n.x, n.y, n.startZ + 0.28 * ( n.exitZ - n.startZ ) );
 			th.scale.setScalar( n.throatR );
 			th.layers.set( LAYERS.TRANSPARENT );
 			th.frustumCulled = false;
@@ -120,7 +121,7 @@ export class Ship {
 			for ( const L of this.plumeLayers ) {
 
 				const m = new Mesh( geo.exhaust, L.mat );
-				m.position.set( n.x, n.y, EXIT_Z - 0.1 );
+				m.position.set( n.x, n.y, n.exitZ - 0.1 );
 				m.layers.set( LAYERS.TRANSPARENT );
 				m.frustumCulled = false;
 				m.visible = false;
@@ -175,8 +176,18 @@ export class Ship {
 		for ( const k of [ 'frame', 'wall', 'lamps' ] ) this.addInterior( 'cabin_' + k, new Mesh( ck.cabin[ k ], cmat[ k ] ) );
 		this.addInterior( 'cabin_lights', new Mesh( ck.cabin.lights, cabinLightMaterial() ) );
 		this.addInterior( 'cabin_markings', new Mesh( shipLabelGeometry( true ), shipLabelMaterial( shipLabelTexture(), true ) ) );
+		this.doors = new ShipDoors(SEAT);
+		this.doorMaterial = doorMaterial();
+		this.addInterior('cabin_doors',new Mesh(ck.doors,this.doorMaterial));
 		this.stats.interiorMs = performance.now() - t0;
 
+	}
+
+	updateDoors(dt, feet) {
+		if (!this.doors) return;
+		this.doors.update(dt,feet);
+		this.doorMaterial.set('doorOpenA',this.doors.open.slice(0,4));
+		this.doorMaterial.set('doorOpenB',[this.doors.open[4],0,0,0]);
 	}
 
 	// an interior mesh ( cockpit shell, screens, lettering ): drawn only from the pilot's seat, never culled, no shadow map
