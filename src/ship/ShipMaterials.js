@@ -9,6 +9,7 @@ import { DOORS } from './ShipDoors.js';
 import { interiorLightingModule } from './ShipInteriorLighting.js';
 import { envProbeModule } from '../render/EnvProbe.js';
 import { cabinLightsModule } from '../cockpit/CabinLights.js';
+import { surfaceCoreModule, surfKindModule, surfTextures, KINDS, PATH_GAIN, SURF_DEBUG } from './interior/surface.js';
 import { SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
@@ -293,76 +294,67 @@ const DOOR_VERT = `
 `;
 export const doorMaterial = () => cabinMaterial('door');
 
+// Interior surfaces come from the surface modules ( src/ship/interior/surface.js: the contract and the routing table ).
+// kind 'panel' is the frame mesh: floor ( deck ), walls and bulkheads ( metal_panel 0 ), ceiling ( metal_panel 1 );
+// 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the insulated walls ( soft 8 ); 'seat' the upholstery ( soft, colour r ).
 export function cabinMaterial( kind ) {
 
-	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door';
+	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door', panel = ! ( quilt || seat || door );
+	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : [ 'soft' ];
+	const textures = Object.assign( {}, ...kinds.map( surfTextures ) );
+	const variant = seat ? 'in.color.r' : quilt ? '8.0' : door ? '3.0' : 'select( 0.0, 1.0, baseNormal.y < -0.7 )';
+	const pick = panel ? /* wgsl */`
+	let isFloor = baseNormal.y > 0.7 && p.y < -1.55;
+	var sf: Surf;
+	var kindId = 0;
+	if ( isFloor ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_metal_panel( c ); }` : /* wgsl */`
+	let sf = surf_${ kinds[ 0 ] }( c );
+	let kindId = ${ KINDS.indexOf( kinds[ 0 ] ) };`;
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
-        uniforms: door ? {doorOpenA:['vec4f',[0,0,0,0]],doorOpenB:['vec4f',[0,0,0,0]]} : {},
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
+		uniforms: door ? { doorOpenA: [ 'vec4f', [ 0, 0, 0, 0 ] ], doorOpenB: [ 'vec4f', [ 0, 0, 0, 0 ] ] } : {},
+		textures,
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let baseNormal = normalize( in.vs.vLN );
-    let hull=p+vec3f(${fl(SEAT.x)},${fl(SEAT.y)},${fl(SEAT.z)});
-    let footprint = max(length(dpdx(p)),length(dpdy(p)));
-    let detail = 1.0-smoothstep(0.0015,0.012,footprint);
-    let grain = vec3f(mx_noise_float3(p*170.0),mx_noise_float3(p*170.0+7.0),mx_noise_float3(p*170.0+17.0));
-    let n = normalize(baseNormal+(grain-baseNormal*dot(grain,baseNormal))*detail*${seat?'0.018':quilt?'0.008':'0.003'});
+	let c = sxCtx( p, baseNormal, ${ variant } );
+	${ pick }
+	let n = sxNormal( c, sf );
+	let metal = sat( sf.metal );
+	let rough = clamp( sf.rough, 0.04, 1.0 );
+	let f0 = mix( vec3f( 0.04 ), sf.albedo, metal );
+	let ao = sat( sf.ao );
 	var acc = vec3f( 0.0 );
-    var spec = vec3f(0.0);
-    let V = transpose(shRot(draw.model))*in.V;
-    let scuff = smoothstep(0.25,0.60,mx_noise_float3(p*vec3f(2.0,12.0,28.0)));
-    let floorFinish=smoothstep(0.85,0.98,baseNormal.y)*step(p.y,-1.60);
-    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'mix(mix(0.38,0.55,max(-baseNormal.y,0.0)),0.21,floorFinish)'}+scuff*0.035;
+	var spec = vec3f( 0.0 );
+	let V = transpose( shRot( draw.model ) ) * in.V;
 	{
-		let cl = cabinLightsEval( p, n, V, surfaceRoughness, vec3f( 0.04 ), 1.0 );
+		let cl = cabinLightsEval( p, n, V, rough, f0, 1.0 );
 		acc += cl.diffuse;
 		spec += cl.spec;
 	}
-    spec*=1.0-0.8*max(-baseNormal.y,0.0); // satin crown, polished deck
+	spec *= ( 1.0 - 0.8 * max( - baseNormal.y, 0.0 ) ) * mix( 1.0, ao, 0.7 ); // satin crown, polished deck; cavities hold no highlight
 	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
-	let q = shPlane( p, n );
-	let fine = mx_noise_float3( p * 40.0 );
-	${ seat ? `
-	let variant = in.color.r;
-	var alb = mix( vec3f( 0.13, 0.125, 0.12 ), vec3f( 0.07, 0.07, 0.075 ), step( 4.5, variant ) );
-	alb = mix( alb, vec3f( 0.5, 0.48, 0.45 ), step( 5.5, variant ) ) * ( 0.94 + 0.06 * fine );
-	` : door ? `
-    let g=shGrid(q,vec2f(0.42,0.65),0.002);
-    let brushed=mx_noise_float3(p*vec3f(120.0,2.0,120.0));
-    var alb=vec3f(0.20,0.225,0.24)*(0.96+0.04*brushed)*(1.0-g.x*0.32);
-    ` : quilt ? `
-    let panels=shGrid(q,vec2f(0.8,0.55),0.0025);
-    let weave=mx_noise_float3(p*vec3f(90.0,150.0,90.0));
-    let perforation=length(fract(q*70.0)-0.5);
-    let micro=(1.0-smoothstep(0.10,0.17,perforation))*(1.0-smoothstep(0.006,0.02,max(fwidth(q.x),fwidth(q.y))));
-    var alb=vec3f(0.14,0.15,0.155)*(0.97+0.03*weave)*(1.0-micro*0.25);
-    alb*=1.0-panels.x*0.45;
-	` : `
-	let g = shGrid( q, vec2f( 1.2, 0.8 ), 0.0025 );
-	var alb = vec3f( 0.105, 0.12, 0.13 ) * ( 0.93 + 0.07 * fine );
-	alb = mix( alb, alb * 0.35, g.x * 0.8 );
-	alb *= mix( 1.0, 0.6, smoothstep( 0.8, 0.95, n.y ) ); // the floor is darker
-	alb *= mix( 1.0, 0.66, smoothstep( 0.8, 0.95, - n.y ) ); // the ceiling a touch darker, light grey
-	` }
-    // Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
-    let ground=step(p.y,-1.62)*max(n.y,0.0);
-    var contact=1.0;
-    ${[[-3.85,10,0.42,2.4],[3.8,9.6,0.42,2.5],[-3.1,19.2,0.55,0.9],[3.1,19.2,0.55,0.9],[-3.4,22.3,0.5,0.7],[3.4,22.3,0.5,0.7],[0,-3.15,0.5,0.5]].map(([x,z,w,d])=>`{
-      let distance=length(max(abs(p.xz-vec2f(${fl(x)},${fl(z-SEAT.z)}))-vec2f(${fl(w)},${fl(d)}),vec2f(0.0)));
-      contact*=1.0-ground*0.42*exp(-distance/0.18);
-    }`).join('\n')}
-    alb*=contact;
-    let rot=shRot(draw.model);
-    let L=transpose(rot)*frame.sunDir;
-    let windowLight=cabinWindow(p,L);
-    let direct=frame.sunColor*windowLight*(0.035+0.32*max(dot(n,L),0.0));
-    let R=reflect(-V,n);
-    let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
-    let outside=cabinWindow(p,R);
-    let reflection=(shCelestial(rot*R,surfaceRoughness)*outside+cabinDisplayReflection(p,R,surfaceRoughness))*fresnel*${seat?'0.08':quilt?'0.06':'0.7'}*contact;
+	var alb = sf.albedo * ${ PATH_GAIN.cabin.toFixed( 4 ) } * ( 1.0 - metal ) * ao;
+	// Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
+	let ground = step( p.y, -1.62 ) * max( n.y, 0.0 );
+	var contact = 1.0;
+	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.15, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
+		let distance = length( max( abs( p.xz - vec2f( ${ fl( x ) }, ${ fl( z - SEAT.z ) } ) ) - vec2f( ${ fl( w ) }, ${ fl( d ) } ), vec2f( 0.0 ) ) );
+		contact *= 1.0 - ground * 0.42 * exp( - distance / 0.18 );
+	}` ).join( '\n\t' ) }
+	alb *= contact;
+	let rot = shRot( draw.model );
+	let L = transpose( rot ) * frame.sunDir;
+	let windowLight = cabinWindow( p, L );
+	let direct = frame.sunColor * windowLight * ( 0.035 + 0.32 * max( dot( n, L ), 0.0 ) );
+	let R = reflect( - V, n );
+	let fresnel = f0 + ( 1.0 - f0 ) * pow( 1.0 - max( dot( n, V ), 0.0 ), 5.0 );
+	let outside = cabinWindow( p, R );
+	let reflection = ( shCelestial( rot * R, rough ) * outside + cabinDisplayReflection( p, R, rough ) ) * fresnel * ${ seat ? '0.08' : quilt ? '0.06' : '0.7' } * contact * mix( 1.0, ao, 0.7 );
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
-	s.emissive = (alb * ( fill + acc + direct ) + spec * ${seat?'0.2':quilt?'0.15':'1.0'} + reflection) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	s.emissive = ( alb * ( fill + acc + direct ) + spec * ${ seat ? '0.2' : quilt ? '0.15' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	${ SURF_DEBUG ? `{ let dbg = sxDebug( ${ SURF_DEBUG }, c, sf, n, kindId ); if ( dbg.x >= 0.0 ) { s.emissive = dbg * 0.35 / max( 1.0, frame.exposure * frame.exposure ); } }` : '' }
 `,
 	} );
 
