@@ -356,7 +356,13 @@ export class FeedPane extends HoloPane {
 
 		// the signals
 		const top = 134, rh = 58, x0 = 22, rw = W - 44;
-		if ( ! v.rows.length ) put( ctx, v.ev.status === 'ok' ? ( m.query ? `nothing on this channel matches “${ m.query }”` : 'no signals on this channel' ) : v.ev.list.length ? 'no signals in this band' : 'awaiting first contact…', W / 2, top + 5 * rh, SANS( 26, 500 ), HK.dim, 'center' );
+		if ( ! v.rows.length ) {
+
+			const why = v.ev.list.length ? ( m.query ? `nothing on this channel matches “${ m.query }”` : 'no signals in this band' ) : v.ev.status === 'ok' ? 'no public signals on this channel' : v.ev.status === 'rate limited' || limited() ? 'the public API allowance is spent: no signals cached for this channel yet' : v.ev.status === 'error' ? 'no link: retrying in a moment' : 'listening for the first contact…';
+			put( ctx, why, W / 2, top + 5 * rh, SANS( 28, 500 ), v.ev.list.length || v.ev.status === 'ok' ? HK.dim : HK.amber, 'center' );
+			if ( ! v.ev.list.length ) put( ctx, 'tune another channel with ← → or the dial; SCAN retries', W / 2, top + 5 * rh + 44, MONO( 17, 400 ), HK.dim, 'center' );
+
+		}
 		const here = new Set( ( ( m.app && m.app.world && m.app.world.bodies ) || [] ).filter( ( b ) => b.repo ).map( ( b ) => b.repo.name ) );
 		const cur = m.current();
 		v.rows.forEach( ( e, i ) => {
@@ -675,14 +681,15 @@ export class CommsPad extends Screen {
 // ------------------------------------------------------------------------------------------------ the station
 
 // the desk's arrangement for the crew desk framework ( Stations.js ): degrees and metres from the seated eye, yaw + to the operator's
-// right; the feed first, the main pane the seat faces. The feed spans about +-36 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-58, toed in to face the eye
+// right; the feed first, the main pane the seat faces. The feed spans about +-41 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-62; the pad
+// is a real keyboard's width on the glass top, toed in to face the eye
 export const config = {
 	panes: [
-		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.3, yaw: 0, elev: - 8, dist: 0.95 },
-		{ id: 'channels', canvas: [ 640, 800 ], w: 0.6, yaw: - 58, elev: - 8, dist: 0.95 },
-		{ id: 'scope', canvas: [ 640, 800 ], w: 0.6, yaw: 58, elev: - 8, dist: 0.95 },
+		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 8, dist: 0.95 },
+		{ id: 'channels', canvas: [ 640, 800 ], w: 0.55, yaw: - 62, elev: - 8, dist: 0.95 },
+		{ id: 'scope', canvas: [ 640, 800 ], w: 0.55, yaw: 62, elev: - 8, dist: 0.95 },
 	],
-	pad: { canvas: PAD, w: 0.62, reach: 0.72, x: 0, yaw: 0 },
+	pad: { canvas: PAD, w: 0.8, reach: 0.74, x: 0, yaw: 0 },
 };
 
 export class CommsStation {

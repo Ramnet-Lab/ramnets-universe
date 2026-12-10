@@ -88,7 +88,7 @@ try {
 
 		check( 'layout: panes over the desk, short of the bulkhead, inside the bay, their smallest text readable from the chair', ! bad.length, bad.join( '; ' ) );
 		const pad = config.pad, ph = pad.w * pad.canvas[ 1 ] / pad.canvas[ 0 ];
-		check( 'layout: the pad lies on the glass top ( 0.6 to 1.19 m ahead ), a real keyboard\'s size', pad.reach - ph / 2 >= 0.6 && pad.reach + ph / 2 <= 1.19 && pad.w > 0.5 && pad.w < 0.75, `${ pad.reach } ± ${ ( ph / 2 ).toFixed( 2 ) }` );
+		check( 'layout: the pad lies on the glass top ( 0.6 to 1.19 m ahead ), a real keyboard\'s size', pad.reach - ph / 2 >= 0.6 && pad.reach + ph / 2 <= 1.19 && pad.w > 0.5 && pad.w < 0.9, `${ pad.reach } ± ${ ( ph / 2 ).toFixed( 2 ) }` );
 
 	}
 
