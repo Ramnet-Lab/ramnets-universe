@@ -196,7 +196,7 @@ console.log( 'All screen dimensions ( the science station\'s from its seat ) and
 
 // A walking observer sees the top of each console wing pod ( behind its screen, out along its yaw ) and of the binnacle's hood.
 // Regress the old eye-facing normal heuristic, which culled these surfaces and exposed the instrument backs.
-for (const [yaw,s,lo,hi] of [[-35,1.0,-0.7,-0.4],[35,1.0,-0.7,-0.4],[0,1.15,-0.4,-0.2]]) {
+for (const [yaw,s,lo,hi] of [[-36,1.0,-0.7,-0.4],[36,1.0,-0.7,-0.4],[0,1.15,-0.4,-0.2]]) {
 	const t=yaw*Math.PI/180;
 	ray.origin.set(Math.sin(t)*s,0.5,-Math.cos(t)*s); ray.direction.set(0,-1,0);
 	let top=-Infinity, up=0;
@@ -206,6 +206,20 @@ for (const [yaw,s,lo,hi] of [[-35,1.0,-0.7,-0.4],[35,1.0,-0.7,-0.4],[0,1.15,-0.4
 		if(ray.intersectTriangle(a,b,c,false,hit)&&hit.y>top){top=hit.y;up=nr[i+1];}
 	}
 	assert(top>lo && top<hi && up>0.3,`closed console ( yaw ${yaw} ) has an outward upper surface ( ${top.toFixed(2)} m )`);
+}
+// The wing screens' inner bottom corners ( the glass, right to its edge ) are seen from the seat past the binnacle and the
+// fairings that join it to the wings ( a hit within a few centimetres of the corner is the screen's own bezel ).
+for(const k of ['flight','galaxy']) {
+	const q=ck.quads[k], inner=-Math.sign(q.center.x);
+	for(const [x,y] of [[0.5,-0.5],[0.45,-0.5],[0.5,-0.4],[0.5,-0.3]]) {
+		const t=q.center.clone().addScaledVector(q.right,inner*q.w*x).addScaledVector(q.up,q.h*y), dist=t.length();
+		ray.origin.set(0,0,0); ray.direction.copy(t).normalize();
+		const p=ck.dash.attributes.position.array;
+		for(let i=0;i<p.length;i+=9) {
+			a.fromArray(p,i);b.fromArray(p,i+3);c.fromArray(p,i+6);
+			if(ray.intersectTriangle(a,b,c,false,hit)) assert(hit.length()>dist-0.004||hit.distanceTo(t)<0.045,`${k}: the console hides the screen's inner bottom corner ( ${x}, ${y} )`);
+		}
+	}
 }
 // The console stays under the panoramic window band: seen from the seat, every point of it is at least 3 degrees below the
 // sill line of the pane behind it.

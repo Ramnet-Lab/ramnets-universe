@@ -47,15 +47,16 @@ export function dirOf( yawDeg, elevDeg, out = new Vector3() ) {
 // tilted back past facing the eye by `tilt` degrees, so its top edge stands farther away than its bottom edge, like an instrument
 // binnacle. Spec: [ yaw ( + starboard ), elevation of the centre, distance from the eye, width, tilt ] in degrees and metres, in
 // the console's final eye space ( the seated eye is the origin, the floor at FLOOR_Y ); the height follows the canvas aspect.
-// The centre stack keeps within about 17 degrees of the bow so the phone's narrow seated view holds it whole; the wings stand
-// 3 degrees clear of it, and the clocks strip's top edge stays 4 degrees under the window sill as seen from the seat.
+// The centre stack keeps within about 17 degrees of the bow so the phone's narrow seated view holds it whole. The wings stand
+// far enough out that their inner bottom corners clear the binnacle's narrowed desk, and no farther, since the chair's arms
+// cover their outer bottom corners beyond about 36 degrees; the clocks strip's top edge stays 4 degrees under the window sill.
 export const FLOOR_Y = - 1.66;
 export const HELM = {
 	clocks: [ 0, - 17.2, 1.02, 0.44, 28 ],
 	nav: [ 0, - 25.6, 0.90, 0.44, 22 ],
 	worlds: [ 0, - 38.4, 0.80, 0.34, 24 ],
-	flight: [ - 35, - 35, 0.90, 0.37, 22 ],
-	galaxy: [ 35, - 35, 0.90, 0.365, 22 ],
+	flight: [ - 36, - 35, 0.90, 0.37, 22 ],
+	galaxy: [ 36, - 35, 0.90, 0.365, 22 ],
 };
 export const HELM_KEYS = [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ];
 

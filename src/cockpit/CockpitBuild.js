@@ -217,10 +217,12 @@ function buildShell() {
 // y: height ), counter-clockwise, swept across the module's width between two capped ends; the chamfer bands are satin trim, so every
 // crease of the silhouette carries a bright edge. The binnacle on the centre line steps up from the worlds desk to the nav facet and
 // the clocks crest, each screen on its own facet; the two wing pods, yawed in toward the seat, carry the flight and galaxy screens
-// over cabinets that run to the plinth. Each screen sits in a raised, stepped bezel on its facet, a little proud of a dark backing.
+// over cabinets that run to the plinth. Fairings join the pods to the binnacle, so the whole reads as one piece. Each screen sits in
+// a raised, stepped bezel on its facet, a little proud of a dark backing.
 
 const H_BODY = [ 0, 0, 0 ], H_TRIM = [ 1, 0, 0 ], H_KNOB = [ 2, 0, 0 ], H_PANEL = [ 5, 0, 0 ];
 const FACET_BACK = 0.008; // a facet's surface lies this far behind its screen's plane
+const DESK_FRONT = 0.200; // the half width of the binnacle desk's front ( lip and worlds facet )
 
 // a planar polygon ( fanned from its first point ). detail: the face carries its own coordinates ( metres from its bounding corner,
 // the size in colour g, b ) so the console surface puts screws and an engraved frame on it; otherwise size 0
@@ -380,6 +382,27 @@ function creaseStrip( soup, F, P, i, halfW, x0 = 0 ) {
 
 }
 
+// a ruled fairing between two modules: profile PA ( counter-clockwise in frame FA's s, y ) at FA.x = xa and profile PB, of the same
+// length, at FB.x = xb, joined edge for edge and capped at both ends; col( i ): the face off profile edge i
+function bridge( soup, FA, PA, xa, FB, PB, xb, col ) {
+
+	const n = PA.length, A = PA.map( ( p ) => fAt( FA, p[ 0 ], p[ 1 ], xa ) ), B = PB.map( ( p ) => fAt( FB, p[ 0 ], p[ 1 ], xb ) );
+	for ( let i = 0; i < n; i ++ ) {
+
+		const j = ( i + 1 ) % n, rough = edgeOut( FA, PA[ i ], PA[ j ] ).add( edgeOut( FB, PB[ i ], PB[ j ] ) );
+		for ( const t of [ [ A[ i ], A[ j ], B[ j ] ], [ A[ i ], B[ j ], B[ i ] ] ] ) face( soup, t, faceNormal( t, rough ), col( i ) );
+
+	}
+
+	const toward = B[ 0 ].clone().sub( A[ 0 ] );
+	for ( const [ R, P, sign ] of [ [ A, PA, - 1 ], [ B, PB, 1 ] ] ) {
+
+		for ( const [ a, b, d ] of earcut2( P ) ) face( soup, [ R[ a ], R[ b ], R[ d ] ], faceNormal( [ R[ a ], R[ b ], R[ d ] ], toward.clone().multiplyScalar( sign ) ), H_BODY, false );
+
+	}
+
+}
+
 // a screen's bezel: a stepped frame round the screen, rising from its facet to a satin top a little proud of the glass, with
 // chamfered corners, and the dark backing the glass lies on
 function bezel( soup, q, border = 0.016 ) {
@@ -441,6 +464,7 @@ function buildHelm( dash ) {
 	}
 
 	// the binnacle: lip, worlds desk, nav facet, clocks crest under a short visor, the hood running back to the rear face
+	let bin;
 	{
 
 		const W = Q.worlds, N = Q.nav, C = Q.clocks;
@@ -453,8 +477,9 @@ function buildHelm( dash ) {
 		const L1 = [ W0[ 0 ] - 0.022, W0[ 1 ] - 0.02 ], L2 = [ W0[ 0 ] - 0.012, W0[ 1 ] - 0.075 ];
 		// the desk: lip, worlds facet, and a hood that runs back inside the head
 		const D = [ [ L2[ 0 ] + 0.15, - 0.80 ], [ 1.24, - 0.80 ], R2, [ 1.30, N0[ 1 ] - 0.06 ], [ N0[ 0 ] + 0.04, N0[ 1 ] - 0.02 ], W1, W0, L1, L2 ];
-		extrude( dash, F0, D, () => 0.235, 0.02 );
-		creaseStrip( dash, F0, D, 7, 0.215 );
+		// the desk's front narrows to just past the worlds bezel, so the wing screens' inner corners are seen past it
+		extrude( dash, F0, D, ( s, y ) => s < 0.75 && y > - 0.70 ? DESK_FRONT : 0.235, 0.02, ( i ) => i === 7 ? H_TRIM : H_BODY );
+		creaseStrip( dash, F0, D, 7, DESK_FRONT - 0.02 );
 		plateOn( dash, F0, D[ 2 ], D[ 3 ], 0.235, 0.05 ); // the rear access cover
 		plateOn( dash, F0, D[ 0 ], D[ 1 ], 0.235, 0.05 ); // the underside
 		// the head over it, wider: the nav facet, the clocks crest under a short visor, the hood back to the rear face
@@ -465,6 +490,7 @@ function buildHelm( dash ) {
 		// the spine: a low ridge down the middle of the hood, from the crest to the rear face
 		const S = [ [ K[ 0 ] + 0.03, K[ 1 ] - 0.012 ], [ R1[ 0 ] - 0.01, R1[ 1 ] - 0.01 ], [ R1[ 0 ] - 0.03, R1[ 1 ] + 0.02 ], [ Hb[ 0 ], Hb[ 1 ] + 0.012 ], [ K[ 0 ] + 0.07, K[ 1 ] - 0.002 ] ];
 		extrude( dash, F0, S, () => 0.05, 0.008 );
+		bin = { L1, L2, N0, R1 };
 
 	}
 
@@ -478,7 +504,7 @@ function buildHelm( dash ) {
 		const L1 = [ F0p[ 0 ] - 0.02, F0p[ 1 ] - 0.02 ], L2 = [ F0p[ 0 ] - 0.01, F0p[ 1 ] - 0.07 ];
 		const P = [ [ 0.82, FL ], [ 1.13, FL ], [ 1.15, - 0.70 ], [ 1.13, Hb[ 1 ] - 0.08 ], Hb, K, V1, F1p, F0p, L1, L2, [ 0.75, - 0.86 ], [ 0.75, - 1.47 ], [ 0.82, - 1.51 ] ];
 		const hw = ( s, y, side ) => side === out ? ( s < 0.72 ? 0.225 : 0.25 ) : ( y > - 0.82 ? 0.215 : 0.12 );
-		extrude( dash, F, P, hw, 0.02 );
+		extrude( dash, F, P, hw, 0.02, ( i ) => i === 9 ? H_TRIM : H_BODY );
 		for ( const i of [ 5, 9 ] ) creaseStrip( dash, F, P, i, 0.19 );
 		plateOn( dash, F, P[ 11 ], P[ 12 ], 0.17, 0.05, H_PANEL, out * 0.05 ); // the cabinet front
 		plateOn( dash, F, P[ 1 ], P[ 2 ], 0.18, 0.06, H_PANEL, out * 0.035 ); // the cabinet back
@@ -493,6 +519,16 @@ function buildHelm( dash ) {
 			dash.addGeometry( knob, H_KNOB, basisMatrix( q.right, q.up, q.normal, c ) );
 
 		}
+
+		// the fairing that joins the pod to the binnacle: its ends lie inside the two modules, its deck runs level from lip to lip
+		// ( under the sight lines to the screens' inner corners ), then a shoulder rises behind the screens from the pod's crest to
+		// the binnacle's head; the lip's satin band carries straight across, so the console reads as one piece. Below it a web
+		// closes the back of the knee well.
+		const sb = - out; // the binnacle's side toward this pod, along F0.x
+		const fA = [ [ bin.L2[ 0 ] + 0.15, - 0.80 ], [ 1.22, - 0.80 ], [ 1.29, - 0.70 ], [ 1.20, bin.R1[ 1 ] - 0.04 ], [ bin.N0[ 0 ] + 0.10, bin.N0[ 1 ] + 0.01 ], [ bin.L1[ 0 ] + 0.21, bin.L1[ 1 ] ], bin.L1, bin.L2 ];
+		const fB = [ [ 0.72, - 0.80 ], [ 1.10, - 0.80 ], [ 1.13, - 0.70 ], [ Hb[ 0 ], Hb[ 1 ] - 0.012 ], [ K[ 0 ], K[ 1 ] - 0.012 ], [ L1[ 0 ] + 0.12, L1[ 1 ] ], L1, L2 ];
+		bridge( dash, F0, fA, sb * ( DESK_FRONT - 0.008 ), F, fB, - out * 0.20, ( i ) => i === 6 ? H_TRIM : H_BODY );
+		bridge( dash, F0, [ [ 1.02, FL ], [ 1.27, FL ], [ 1.25, - 0.76 ], [ 0.96, - 0.76 ], [ 0.99, - 1.45 ] ], sb * 0.20, F, [ [ 0.85, FL ], [ 1.10, FL ], [ 1.12, - 0.76 ], [ 0.80, - 0.76 ], [ 0.80, - 1.45 ] ], - out * 0.10, () => H_BODY );
 
 	}
 
