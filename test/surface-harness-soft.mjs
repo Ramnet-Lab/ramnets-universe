@@ -1,0 +1,348 @@
+// Stand-alone harness for the soft and console surface modules ( src/ship/interior/soft.js, console.js ).
+// Bakes each module's maps exactly as the surface contract describes, mipmaps them, and ray-marches a lit sample scene at
+// real scale: a wall at z = 0 and a row of rounded boxes 0.5 x 0.35 x 0.4 m in front of it, under a moving point light.
+// Plain WebGPU, no engine renderer; the WGSL helpers come from the engine's commonModule so the bake code is identical.
+//
+//   test/surface-harness-soft.html?wall=soft:8&objs=soft:0,soft:4,soft:5,soft:6&dist=1.2&yaw=0&pitch=0&t=0.3&view=lit
+//   view: lit | albedo | normal | rough | ao | metal | uv | nan
+//
+// window.__harness: { ready, error, bytes, maps, render( params ), pixels( params ) -> Uint8Array, hashMap( kind, label ) }
+import { commonModule } from '../src/engine/render/wgsl/common.js';
+import soft from '../src/ship/interior/soft.js';
+import consoleSurface from '../src/ship/interior/console.js';
+
+const MODULES = [ soft, consoleSurface ];
+
+// commonModule's depth helpers read the engine's frame uniforms; stand in a private dummy so it compiles alone
+const FRAME_STUB = /* wgsl */`
+struct HarnessFrame { invProj: mat4x4f, invViewProj: mat4x4f, invView: mat4x4f, viewProjNoJitter: mat4x4f, jitter: vec2f }
+var<private> frame: HarnessFrame;
+`;
+const COMMON = FRAME_STUB + commonModule.code;
+
+const CONTRACT = /* wgsl */`
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32 }
+struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
+@group( 0 ) @binding( 1 ) var sAniso: sampler;
+fn sxTexUV( t: texture_2d<f32>, uv: vec2f, c: SurfCtx, metres: f32 ) -> vec4f { return textureSampleGrad( t, sAniso, uv / metres, c.duvdx / metres, c.duvdy / metres ); }
+fn sxTex( t: texture_2d<f32>, c: SurfCtx, metres: f32 ) -> vec4f { return sxTexUV( t, c.uv, c, metres ); }
+`;
+
+const FS_VERT = /* wgsl */`
+struct VO { @builtin( position ) pos: vec4f, @location( 0 ) uv: vec2f }
+@vertex fn vs( @builtin( vertex_index ) i: u32 ) -> VO {
+	let p = vec2f( f32( ( i << 1u ) & 2u ), f32( i & 2u ) );
+	var o: VO;
+	o.pos = vec4f( p * 2.0 - 1.0, 0.0, 1.0 );
+	o.uv = vec2f( p.x, 1.0 - p.y );
+	return o;
+}
+`;
+
+const fmtOf = ( label ) => label.startsWith( 'alb' ) ? 'rgba8unorm-srgb' : 'rgba8unorm';
+const mipCount = ( w, h ) => Math.floor( Math.log2( Math.max( w, h ) ) ) + 1;
+
+export async function createHarness( canvas ) {
+
+	const adapter = await navigator.gpu.requestAdapter( { powerPreference: 'high-performance' } );
+	const device = await adapter.requestDevice();
+	const errors = [];
+	device.addEventListener( 'uncapturederror', ( e ) => errors.push( e.error.message ) );
+	const ctx = canvas.getContext( 'webgpu' );
+	const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
+	ctx.configure( { device, format: canvasFormat, alphaMode: 'opaque' } );
+
+	const check = async ( module, label ) => {
+
+		const info = await module.getCompilationInfo();
+		const bad = info.messages.filter( ( m ) => m.type === 'error' );
+		if ( bad.length ) throw new Error( label + ': ' + bad.map( ( m ) => `${ m.lineNum }:${ m.linePos } ${ m.message }` ).join( '\n' ) );
+
+	};
+
+	// ---- mip generation: a linear 2x2 box down-sample per level
+	const mipModule = device.createShaderModule( { code: FS_VERT + `
+@group( 0 ) @binding( 0 ) var src: texture_2d<f32>;
+@group( 0 ) @binding( 1 ) var smp: sampler;
+@fragment fn fs( in: VO ) -> @location( 0 ) vec4f { return textureSampleLevel( src, smp, in.uv, 0.0 ); }
+` } );
+	const linear = device.createSampler( { minFilter: 'linear', magFilter: 'linear' } );
+	const mipPipes = {};
+	const mipPipe = ( format ) => mipPipes[ format ] ??= device.createRenderPipeline( { layout: 'auto', vertex: { module: mipModule, entryPoint: 'vs' }, fragment: { module: mipModule, entryPoint: 'fs', targets: [ { format } ] } } );
+	function mipmap( tex, format, levels ) {
+
+		const enc = device.createCommandEncoder();
+		for ( let l = 1; l < levels; l ++ ) {
+
+			const pipe = mipPipe( format );
+			const bg = device.createBindGroup( { layout: pipe.getBindGroupLayout( 0 ), entries: [ { binding: 0, resource: tex.createView( { baseMipLevel: l - 1, mipLevelCount: 1 } ) }, { binding: 1, resource: linear } ] } );
+			const pass = enc.beginRenderPass( { colorAttachments: [ { view: tex.createView( { baseMipLevel: l, mipLevelCount: 1 } ), loadOp: 'clear', storeOp: 'store', clearValue: [ 0, 0, 0, 0 ] } ] } );
+			pass.setPipeline( pipe ); pass.setBindGroup( 0, bg ); pass.draw( 3 ); pass.end();
+
+		}
+
+		device.queue.submit( [ enc.finish() ] );
+
+	}
+
+	// ---- bake every map of every module
+	const maps = {};
+	let bytes = 0;
+	const t0 = performance.now();
+	for ( const mod of MODULES ) {
+
+		for ( const m of mod.maps ) {
+
+			const format = fmtOf( m.label );
+			const levels = mipCount( m.width, m.height );
+			const tex = device.createTexture( { label: `${ mod.kind } ${ m.label }`, size: [ m.width, m.height ], format, mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } );
+			const code = COMMON + m.wgsl + FS_VERT + `
+@fragment fn fs( in: VO ) -> @location( 0 ) vec4f { return bake_${ mod.kind }_${ m.label }( in.pos.xy / vec2f( ${ m.width }.0, ${ m.height }.0 ), ${ m.metres.toFixed( 6 ) } ); }`;
+			const module = device.createShaderModule( { label: `bake ${ mod.kind } ${ m.label }`, code } );
+			await check( module, `bake ${ mod.kind } ${ m.label }` );
+			const pipe = device.createRenderPipeline( { layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [ { format } ] } } );
+			const enc = device.createCommandEncoder();
+			const pass = enc.beginRenderPass( { colorAttachments: [ { view: tex.createView( { baseMipLevel: 0, mipLevelCount: 1 } ), loadOp: 'clear', storeOp: 'store', clearValue: [ 0, 0, 0, 0 ] } ] } );
+			pass.setPipeline( pipe ); pass.draw( 3 ); pass.end();
+			device.queue.submit( [ enc.finish() ] );
+			mipmap( tex, format, levels );
+			maps[ `${ mod.kind }_${ m.label }` ] = { tex, m, format };
+			bytes += Math.round( m.width * m.height * 4 * 4 / 3 );
+
+		}
+
+	}
+
+	await device.queue.onSubmittedWorkDone();
+	const bakeMs = performance.now() - t0;
+
+	// ---- the sample scene
+	const names = Object.keys( maps );
+	const texDecl = names.map( ( k, i ) => `@group( 0 ) @binding( ${ 2 + i } ) var t_${ k }: texture_2d<f32>;` ).join( '\n' );
+	const MAXOBJ = 8;
+	const sceneCode = COMMON + `
+struct U { eye: vec4f, fwd: vec4f, right: vec4f, up: vec4f, light: vec4f, res: vec4f, wall: vec4f, objs: array<vec4f, ${ MAXOBJ }> }
+@group( 0 ) @binding( 0 ) var<uniform> u: U;
+` + CONTRACT + texDecl + MODULES.map( ( m ) => m.wgsl ).join( '\n' ) + FS_VERT + /* wgsl */`
+fn rbox( p: vec3f, b: vec3f, r: f32 ) -> f32 { let q = abs( p ) - b + r; return length( max( q, vec3f( 0.0 ) ) ) + min( max( q.x, max( q.y, q.z ) ), 0.0 ) - r; }
+fn objCentre( i: i32, n: i32 ) -> vec3f { return vec3f( ( f32( i ) - 0.5 * f32( n - 1 ) ) * 0.62, 0.0, 0.32 ); }
+fn sdf( p: vec3f ) -> vec2f {
+	var d = vec2f( p.z, 0.0 );
+	let n = i32( u.res.w );
+	for ( var i = 0; i < n; i ++ ) {
+		let r = u.objs[ i ].z;
+		let e = rbox( p - objCentre( i, n ), vec3f( 0.25, 0.175, 0.2 ), r );
+		if ( e < d.x ) { d = vec2f( e, f32( i + 1 ) ); }
+	}
+	return d;
+}
+fn shPlane( p: vec3f, n: vec3f ) -> vec2f {
+	let a = abs( n );
+	let useY = a.y >= a.x && a.y >= a.z;
+	let useX = a.x >= a.z;
+	return select( select( p.xy, p.zy, useX ), p.xz, useY );
+}
+fn shTB( n: vec3f ) -> mat2x3f {
+	let a = abs( n );
+	if ( a.y >= a.x && a.y >= a.z ) { return mat2x3f( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ) ); }
+	if ( a.x >= a.z ) { return mat2x3f( vec3f( 0.0, 0.0, 1.0 ), vec3f( 0.0, 1.0, 0.0 ) ); }
+	return mat2x3f( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ) );
+}
+fn bad( x: f32 ) -> bool { return ( bitcast<u32>( x ) & 0x7f800000u ) == 0x7f800000u; }
+fn aces( x: vec3f ) -> vec3f { return sat3( ( x * ( 2.51 * x + 0.03 ) ) / ( x * ( 2.43 * x + 0.59 ) + 0.14 ) ); }
+fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
+	let H = normalize( V + L );
+	let a = max( rough * rough, 0.002 );
+	let a2 = a * a;
+	let nh = sat( dot( N, H ) ); let nv = max( dot( N, V ), 1e-3 ); let nl = sat( dot( N, L ) );
+	let dd = nh * nh * ( a2 - 1.0 ) + 1.0;
+	let D = a2 / ( PI * dd * dd );
+	let k = a * 0.5;
+	let G = ( nv / ( nv * ( 1.0 - k ) + k ) ) * ( nl / ( nl * ( 1.0 - k ) + k ) );
+	let F = F0 + ( 1.0 - F0 ) * pow( 1.0 - sat( dot( H, V ) ), 5.0 );
+	return D * G * F / ( 4.0 * nv * nl + 1e-4 );
+}
+@fragment fn fs( in: VO ) -> @location( 0 ) vec4f {
+	let ndc = vec2f( in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0 );
+	let rd = normalize( u.fwd.xyz + ndc.x * u.right.xyz * u.res.z + ndc.y * u.up.xyz );
+	var t = 0.0;
+	var hit = vec2f( 0.0, -1.0 );
+	for ( var i = 0; i < 200; i ++ ) {
+		let h = sdf( u.eye.xyz + rd * t );
+		if ( h.x < 0.00005 * max( t, 0.1 ) ) { hit = vec2f( t, h.y ); break; }
+		t += h.x;
+		if ( t > 30.0 ) { break; }
+	}
+	let p = u.eye.xyz + rd * t;
+	let e = 0.0002;
+	let N = normalize( vec3f( sdf( p + vec3f( e, 0.0, 0.0 ) ).x - sdf( p - vec3f( e, 0.0, 0.0 ) ).x, sdf( p + vec3f( 0.0, e, 0.0 ) ).x - sdf( p - vec3f( 0.0, e, 0.0 ) ).x, sdf( p + vec3f( 0.0, 0.0, e ) ).x - sdf( p - vec3f( 0.0, 0.0, e ) ).x ) );
+	// derivatives in uniform control flow, before the per-kind branch ( as core does )
+	let uv = shPlane( p, N );
+	let duvdx = dpdx( uv ); let duvdy = dpdy( uv );
+	let footprint = max( length( dpdx( p ) ), length( dpdy( p ) ) );
+	let curv = length( fwidth( N ) ) / max( footprint, 1e-5 );
+	let idx = i32( hit.y );
+	var kv = u.wall.xy;
+	if ( idx > 0 ) { kv = u.objs[ idx - 1 ].xy; }
+	let tb = shTB( N );
+	var c: SurfCtx;
+	c.p = p + vec3f( 0.0, u.wall.z, 0.0 );
+	c.n = N; c.uv = uv; c.footprint = footprint; c.variant = kv.y; c.room = u.wall.w;
+	c.duvdx = duvdx; c.duvdy = duvdy; c.t = tb[ 0 ]; c.b = tb[ 1 ]; c.hull = c.p + vec3f( 0.0, 0.71, -3.4 ); c.curv = curv;
+	var s: Surf;
+	if ( kv.x < 0.5 ) { s = surf_soft( c ); } else { s = surf_console( c ); }
+	let nW = normalize( tb[ 0 ] * s.nT.x + tb[ 1 ] * s.nT.y + N * s.nT.z );
+	let V = - rd;
+	let L0 = u.light.xyz - p;
+	let L = normalize( L0 );
+	let dist2 = dot( L0, L0 );
+	let Li = vec3f( 1.0, 0.95, 0.88 ) * u.light.w / dist2;
+	let F0 = mix( vec3f( 0.04 ), s.albedo, s.metal );
+	let diff = s.albedo * ( 1.0 - s.metal ) / PI;
+	// soft shadow from the boxes onto the wall ( a few march steps )
+	var sh = 1.0;
+	var st = 0.004;
+	for ( var i = 0; i < 48; i ++ ) {
+		let h = sdf( p + nW * 0.0005 + L * st ).x;
+		sh = min( sh, 12.0 * h / st );
+		st += clamp( h, 0.004, 0.1 );
+		if ( st > sqrt( dist2 ) ) { break; }
+	}
+	sh = sat( sh );
+	let nl = sat( dot( nW, L ) ) * smoothstep( -0.05, 0.1, dot( N, L ) );
+	var col = ( diff + ggx( nW, V, L, s.rough, F0 ) ) * Li * nl * sh;
+	let amb = vec3f( 0.035, 0.04, 0.05 ) * ( 0.6 + 0.4 * nW.y ) * s.ao;
+	col += diff * PI * amb;
+	let R = reflect( rd, nW );
+	let env = mix( vec3f( 0.015, 0.016, 0.02 ), vec3f( 0.12, 0.13, 0.15 ), sat( R.y * 0.5 + 0.5 ) ) * ( 1.0 - 0.8 * s.rough );
+	let Fr = F0 + ( 1.0 - F0 ) * pow( 1.0 - sat( dot( nW, V ) ), 5.0 );
+	col += env * Fr * s.ao;
+	let mode = i32( u.res.x );
+	var o = aces( col * u.eye.w );
+	if ( mode == 1 ) { o = s.albedo * 4.0; }
+	if ( mode == 2 ) { o = s.nT * 0.5 + 0.5; }
+	if ( mode == 3 ) { o = vec3f( s.rough ); }
+	if ( mode == 4 ) { o = vec3f( s.ao ); }
+	if ( mode == 5 ) { o = vec3f( s.metal ); }
+	if ( mode == 6 ) { o = vec3f( fract( uv / 0.1 ), 0.0 ); }
+	if ( mode == 7 ) {
+		let nan = bad( s.albedo.x ) || bad( s.albedo.y ) || bad( s.albedo.z ) || bad( s.rough ) || bad( s.metal ) || bad( s.ao ) || bad( s.nT.x ) || bad( s.nT.y ) || bad( s.nT.z );
+		o = select( vec3f( 0.0 ), vec3f( 1.0, 0.0, 1.0 ), nan );
+	}
+	if ( mode == 7 ) { return vec4f( o, 1.0 ); }
+	return vec4f( pow( sat3( o ), vec3f( 1.0 / 2.2 ) ), 1.0 );
+}
+`;
+	const sceneModule = device.createShaderModule( { label: 'harness scene', code: sceneCode } );
+	await check( sceneModule, 'harness scene' );
+	const ubo = device.createBuffer( { size: 16 * ( 7 + MAXOBJ ), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
+	const aniso = device.createSampler( { addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 16 } );
+	const pipes = {};
+	const pipeFor = ( format ) => pipes[ format ] ??= device.createRenderPipeline( { layout: 'auto', vertex: { module: sceneModule, entryPoint: 'vs' }, fragment: { module: sceneModule, entryPoint: 'fs', targets: [ { format } ] } } );
+	const bgFor = ( pipe ) => device.createBindGroup( { layout: pipe.getBindGroupLayout( 0 ), entries: [ { binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: aniso }, ...names.map( ( k, i ) => ( { binding: 2 + i, resource: maps[ k ].tex.createView() } ) ) ] } );
+
+	const VIEWS = { lit: 0, albedo: 1, normal: 2, rough: 3, ao: 4, metal: 5, uv: 6, nan: 7 };
+	const parseKV = ( s ) => { const [ k, v ] = String( s ).split( ':' ); return [ k === 'console' ? 1 : 0, Number( v ) ]; };
+	function upload( q, width, height ) {
+
+		const dist = Number( q.dist ?? 1.2 ), yaw = Number( q.yaw ?? 0 ) * Math.PI / 180, pitch = Number( q.pitch ?? 0 ) * Math.PI / 180;
+		const tgt = ( q.target ?? '0,0,0.32' ).split( ',' ).map( Number );
+		const eye = [ tgt[ 0 ] + dist * Math.sin( yaw ) * Math.cos( pitch ), tgt[ 1 ] + dist * Math.sin( pitch ), tgt[ 2 ] + dist * Math.cos( yaw ) * Math.cos( pitch ) ];
+		if ( q.jitter ) { eye[ 0 ] += Number( q.jitter ); }
+		const sub = ( a, b ) => a.map( ( x, i ) => x - b[ i ] );
+		const norm = ( a ) => { const l = Math.hypot( ...a ); return a.map( ( x ) => x / l ); };
+		const cross = ( a, b ) => [ a[ 1 ] * b[ 2 ] - a[ 2 ] * b[ 1 ], a[ 2 ] * b[ 0 ] - a[ 0 ] * b[ 2 ], a[ 0 ] * b[ 1 ] - a[ 1 ] * b[ 0 ] ];
+		const fwd = norm( sub( tgt, eye ) );
+		const right = norm( cross( fwd, [ 0, 1, 0 ] ) );
+		const up = cross( right, fwd );
+		const tanH = Math.tan( Number( q.fov ?? 50 ) * Math.PI / 360 );
+		const time = Number( q.t ?? 0 );
+		const lr = Number( q.lr ?? 0.9 );
+		const light = q.light ? q.light.split( ',' ).map( Number ) : [ Math.cos( time * 2 * Math.PI ) * lr, 0.35 + 0.25 * Math.sin( time * 4.0 ), 0.75 + Math.sin( time * 2 * Math.PI ) * 0.35 ];
+		const objs = ( q.objs ?? 'soft:0,soft:4,soft:5,soft:6' ).split( ',' ).filter( Boolean ).slice( 0, MAXOBJ );
+		const radius = Number( q.radius ?? 0.06 );
+		const f = new Float32Array( 4 * ( 7 + MAXOBJ ) );
+		f.set( [ ...eye, Number( q.exposure ?? 1.6 ) ], 0 );
+		f.set( [ ...fwd, 0 ], 4 );
+		f.set( [ ...right.map( ( x ) => x * tanH * width / height ), 0 ], 8 );
+		f.set( [ ...up.map( ( x ) => x * tanH ), 0 ], 12 );
+		f.set( [ ...light, Number( q.power ?? 1.5 ) ], 16 );
+		f.set( [ VIEWS[ q.view ?? 'lit' ] ?? 0, 0, 1, objs.length ], 20 );
+		f.set( [ ...parseKV( q.wall ?? 'soft:8' ), Number( q.floor ?? - 0.66 ), Number( q.room ?? 1 ) ], 24 );
+		objs.forEach( ( o, i ) => f.set( [ ...parseKV( o ), radius, 0 ], 28 + i * 4 ) );
+		f[ 22 ] = 1; // right already carries the aspect
+		device.queue.writeBuffer( ubo, 0, f );
+
+	}
+
+	function draw( view, format, q, width, height ) {
+
+		upload( q, width, height );
+		const pipe = pipeFor( format );
+		const enc = device.createCommandEncoder();
+		const pass = enc.beginRenderPass( { colorAttachments: [ { view, loadOp: 'clear', storeOp: 'store', clearValue: [ 0, 0, 0, 1 ] } ] } );
+		pass.setPipeline( pipe ); pass.setBindGroup( 0, bgFor( pipe ) ); pass.draw( 3 ); pass.end();
+		device.queue.submit( [ enc.finish() ] );
+
+	}
+
+	async function readTexture( tex, w, h, level = 0 ) {
+
+		const bpr = Math.ceil( w * 4 / 256 ) * 256;
+		const buf = device.createBuffer( { size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ } );
+		const enc = device.createCommandEncoder();
+		enc.copyTextureToBuffer( { texture: tex, mipLevel: level }, { buffer: buf, bytesPerRow: bpr }, [ w, h ] );
+		device.queue.submit( [ enc.finish() ] );
+		await buf.mapAsync( GPUMapMode.READ );
+		const src = new Uint8Array( buf.getMappedRange() );
+		const out = new Uint8Array( w * h * 4 );
+		for ( let y = 0; y < h; y ++ ) out.set( src.subarray( y * bpr, y * bpr + w * 4 ), y * w * 4 );
+		buf.unmap(); buf.destroy();
+		return out;
+
+	}
+
+	return {
+		device, errors, bytes, bakeMs, maps: names.map( ( k ) => ( { name: k, metres: maps[ k ].m.metres, width: maps[ k ].m.width, format: maps[ k ].format } ) ),
+		render( q ) { draw( ctx.getCurrentTexture().createView(), canvasFormat, q, canvas.width, canvas.height ); },
+		async pixels( q, w = 640, h = 400 ) {
+
+			const tex = device.createTexture( { size: [ w, h ], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } );
+			draw( tex.createView(), 'rgba8unorm', q, w, h );
+			const px = await readTexture( tex, w, h );
+			tex.destroy();
+			return px;
+
+		},
+		async mapPixels( name, level = 0 ) {
+
+			const { tex, m } = maps[ name ];
+			return readTexture( tex, Math.max( 1, m.width >> level ), Math.max( 1, m.height >> level ), level );
+
+		},
+		// re-bake one map into a fresh texture and compare it bit for bit ( determinism )
+		async rebakeEqual( name ) {
+
+			const [ kind, label ] = name.split( /_(.+)/ );
+			const mod = MODULES.find( ( x ) => x.kind === kind );
+			const m = mod.maps.find( ( x ) => x.label === label );
+			const format = fmtOf( label );
+			const tex = device.createTexture( { size: [ m.width, m.height ], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } );
+			const code = COMMON + m.wgsl + FS_VERT + `@fragment fn fs( in: VO ) -> @location( 0 ) vec4f { return bake_${ kind }_${ label }( in.pos.xy / vec2f( ${ m.width }.0, ${ m.height }.0 ), ${ m.metres.toFixed( 6 ) } ); }`;
+			const module = device.createShaderModule( { code } );
+			const pipe = device.createRenderPipeline( { layout: 'auto', vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [ { format } ] } } );
+			const enc = device.createCommandEncoder();
+			const pass = enc.beginRenderPass( { colorAttachments: [ { view: tex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [ 0, 0, 0, 0 ] } ] } );
+			pass.setPipeline( pipe ); pass.draw( 3 ); pass.end();
+			device.queue.submit( [ enc.finish() ] );
+			const a = await readTexture( tex, m.width, m.height );
+			const b = await readTexture( maps[ name ].tex, m.width, m.height );
+			tex.destroy();
+			let diff = 0;
+			for ( let i = 0; i < a.length; i ++ ) if ( a[ i ] !== b[ i ] ) diff ++;
+			return diff;
+
+		},
+	};
+
+}

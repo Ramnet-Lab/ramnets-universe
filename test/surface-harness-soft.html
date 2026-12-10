@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>soft and console surface harness</title>
+<style>
+	html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #9ab; font: 12px system-ui, sans-serif; }
+	canvas { display: block; width: 100vw; height: 100vh; }
+	#info { position: fixed; left: 8px; top: 6px; pointer-events: none; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="info"></div>
+<script type="module">
+// Soft and console harness: query parameters as in test/surface-harness-soft.mjs; anim=1 moves the light.
+import { createHarness } from './surface-harness-soft.mjs';
+const canvas = document.getElementById( 'c' );
+const q = Object.fromEntries( new URLSearchParams( location.search ) );
+canvas.width = Number( q.w || innerWidth * devicePixelRatio );
+canvas.height = Number( q.h || innerHeight * devicePixelRatio );
+window.__harness = { ready: false };
+try {
+
+	const h = await createHarness( canvas );
+	Object.assign( window.__harness, h, { ready: true } );
+	document.getElementById( 'info' ).textContent = q.clean ? '' : `maps ${ ( h.bytes / 1048576 ).toFixed( 1 ) } MiB with mips, bake ${ h.bakeMs.toFixed( 0 ) } ms`;
+	const t0 = performance.now();
+	const frame = () => {
+
+		h.render( q.anim ? { ...q, t: ( performance.now() - t0 ) / 8000 } : q );
+		if ( q.anim ) requestAnimationFrame( frame );
+
+	};
+	frame();
+
+} catch ( e ) {
+
+	window.__harness.error = String( e.message || e );
+	document.getElementById( 'info' ).textContent = window.__harness.error;
+
+}
+</script>
+</body>
+</html>
