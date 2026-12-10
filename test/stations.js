@@ -281,8 +281,8 @@ async function run() {
 		let reached = 0;
 		const spy = ( e ) => { if ( e.code === 'KeyQ' ) reached ++; };
 		W.addEventListener( 'keydown', spy );
-		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyQ', key: 'q', bubbles: true } ) );
-		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyZ', key: 'z', bubbles: true } ) );
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyQ', key: 'q', bubbles: true } ) ); // from the page, as a real key: the window's capture runs first
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyZ', key: 'z', bubbles: true } ) ); // from the page, as a real key: the window's capture runs first
 		W.removeEventListener( 'keydown', spy );
 		st.key = key0;
 		if ( pad ) pad.light = light0;
