@@ -19,8 +19,8 @@ import { WARP_LEVELS } from '../../flight/ShipFlight.js';
 
 export const config = {
 	panes: [
-		{ id: 'main', canvas: [ 1536, 800 ], w: 1.65, yaw: 0, elev: - 8, dist: 0.95, tilt: 0 },
-		{ id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 63, elev: - 8, dist: 0.85, tilt: 0 },
+		{ id: 'main', canvas: [ 1536, 800 ], w: 1.65, yaw: 0, elev: - 1.5, dist: 0.95, tilt: 0 },
+		{ id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 63, elev: - 3, dist: 0.85, tilt: 0 },
 	],
 	pad: { canvas: [ 1120, 400 ], w: 0.72, reach: 0.76, x: 0, yaw: 0 },
 };
