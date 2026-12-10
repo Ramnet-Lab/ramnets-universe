@@ -361,7 +361,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	if ( bridgeLike ) {
 		// graphite coated plate ( linear 0.11 ), hard polished clear coat, scuffs haze it
 		alb = vec3f( 0.105, 0.11, 0.118 ) * panelTone * ( 0.92 + 0.16 * tone );
-		rough = 0.13 + 0.05 * tGrime.z + 0.06 * panelRough + 0.24 * scuff + 0.14 * scratch * ( 0.3 + 0.7 * walk ) + 0.06 * walk;
+		rough = 0.13 + 0.05 * tGrime.z + 0.06 * panelRough + 0.16 * scuff + 0.14 * scratch * ( 0.3 + 0.7 * walk ) + 0.06 * walk;
 		alb *= 1.0 + 0.35 * scuff * walk;
 		// a hard clear coat levels most of the micro relief: pits stay, the orange peel is faint
 		grad *= 0.3;
@@ -382,9 +382,11 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	} else {
 		// painted plate ( grey-green, linear 0.17 ), satin; along the walk line the paint is rubbed through to steel
 		alb = vec3f( 0.2, 0.212, 0.208 ) * panelTone * ( 0.9 + 0.2 * tone );
-		rough = 0.42 + 0.12 * tGrime.z + 0.08 * panelRough + 0.12 * scuff;
+		rough = 0.46 + 0.1 * tGrime.z + 0.08 * panelRough;
 		// traffic polishes the paint along the walk line and leaves rubber heel marks; scratches there go through to steel
-		rough = mix( rough, 0.3, walk * 0.5 * ( 0.5 + 0.5 * tGrime.z ) );
+		// the polished band carries a soft streak of the ceiling strip; rubber scuffs break it up
+		rough = mix( rough, 0.3 + 0.06 * tGrime.z, walk * 0.9 );
+		rough += 0.2 * scuff;
 		alb *= 1.0 - 0.35 * scuff * walk;
 		alb = mix( alb, vec3f( 0.32, 0.32, 0.31 ), sat( scratch * 1.6 - 0.5 ) * ( 0.04 + 0.35 * walk ) );
 		grad *= 1.2;
