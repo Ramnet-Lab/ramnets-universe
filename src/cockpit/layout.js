@@ -1,12 +1,11 @@
 import { Vector3 } from '../engine/index.js';
 
 // Cockpit layout, in the ship's own space (metres, +X starboard, +Y up, forward = -Z). The pilot's eye is the
-// origin of this space (COCKPIT_EYE = 0,0,0), so every number below is "relative to the eye". Dash, screens and
-// lamps are placed from the approved HTML mockup (1600 x 810 view, vertical fov 80 degrees) by projecting its pixel
-// boxes onto the dash face, so the 3D view at fov 80 reproduces the mockup's composition.
+// origin of this space (COCKPIT_EYE = 0,0,0), so every number below is "relative to the eye". The helm console's
+// screens are placed by angle and distance from the eye ( HELM ), and the console's facets are built round them.
 
 export const DEG = Math.PI / 180;
-export const DASH_DROP = 0.33; // shared by console geometry, screen glow and reflection proxies
+export const DASH_DROP = 0.33; // screenQuads() returns the helm quads this much high; its callers lower them by it
 export const WIND_R = 3.2; // metres: the windshield sits on a sphere around the eye
 
 // windshield opening in angle space ( yaw, elevation ) degrees, counter-clockwise: bottom left, bottom middle,
@@ -43,53 +42,40 @@ export function dirOf( yawDeg, elevDeg, out = new Vector3() ) {
 
 }
 
-// ---- the dash face: a plan curve, tilted toward the pilot, between the lip crest and the knees
-export const LIP_Y = - 0.27;
-export const FACE_TOP_Y = - 0.30;
-export const FACE_TILT = 0.30; // dz per metre of drop
-export const dashZ0 = ( x ) => - 1.0 + 0.16 * ( x / 1.3 ) * ( x / 1.3 );
-export const dashFaceZ = ( x, y ) => dashZ0( x ) + 0.04 + ( FACE_TOP_Y - y ) * FACE_TILT;
-export const dashNormal = ( x, y, out = new Vector3() ) => out.set( - 0.32 * x / 1.69, FACE_TILT, 1 ).normalize();
+// ---- the helm console ( CockpitBuild buildHelm ): a faceted binnacle on the centre line and two wing pods yawed in toward the
+// seat. Each screen sits on its own facet: it faces the eye in plan ( the wing screens are turned in toward the seat ), and is
+// tilted back past facing the eye by `tilt` degrees, so its top edge stands farther away than its bottom edge, like an instrument
+// binnacle. Spec: [ yaw ( + starboard ), elevation of the centre, distance from the eye, width, tilt ] in degrees and metres, in
+// the console's final eye space ( the seated eye is the origin, the floor at FLOOR_Y ); the height follows the canvas aspect.
+// The centre stack keeps within about 17 degrees of the bow so the phone's narrow seated view holds it whole; the wings stand
+// 3 degrees clear of it, and the clocks strip's top edge stays 4 degrees under the window sill as seen from the seat.
+export const FLOOR_Y = - 1.66;
+export const HELM = {
+	clocks: [ 0, - 17.2, 1.02, 0.44, 28 ],
+	nav: [ 0, - 25.6, 0.90, 0.44, 22 ],
+	worlds: [ 0, - 38.4, 0.80, 0.34, 24 ],
+	flight: [ - 35, - 35, 0.90, 0.37, 22 ],
+	galaxy: [ 35, - 35, 0.90, 0.365, 22 ],
+};
+export const HELM_KEYS = [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ];
 
-const MOCK_TX = 1.49, MOCK_TY = Math.tan( 40 * DEG );
-
-// mockup pixel -> point on the dash face
-export function onDash( px, py, out = new Vector3() ) {
-
-	const dx = ( px - 800 ) / 800 * MOCK_TX, dy = ( 405 - py ) / 405 * MOCK_TY;
-	let t = 1;
-	for ( let i = 0; i < 12; i ++ ) t = - dashFaceZ( dx * t, dy * t );
-	return out.set( dx * t, dy * t, - t );
-
-}
-
-// a panel quad: centre, orthonormal axes, size
-function quadAt( cx, cy, wpx, aspect, lift = 0.004 ) {
-
-	const c = onDash( cx, cy );
-	const l = onDash( cx - wpx / 2, cy ), r = onDash( cx + wpx / 2, cy );
-	const w = l.distanceTo( r );
-	const n = dashNormal( c.x, c.y );
-	const rt = new Vector3().subVectors( r, l );
-	rt.addScaledVector( n, - rt.dot( n ) ).normalize();
-	const up = new Vector3().crossVectors( n, rt ).normalize();
-	c.addScaledVector( n, lift );
-	return { center: c, right: rt, up, normal: n, w, h: w / aspect };
-
-}
-
-// the six screens. canvas sizes follow the screens contract; boxes are the mockup's pixel boxes.
+// the console screens' canvas sizes ( layout px ): the screens contract. Each quad takes its canvas' aspect.
 export const CANVAS = {
 	worlds: [ 1032, 480 ], nav: [ 1016, 296 ], flight: [ 616, 352 ], galaxy: [ 600, 344 ], clocks: [ 1192, 248 ], mars: [ 752, 552 ],
 };
 
-const MOCK_BOX = {
-	clocks: [ 795.5, 449, 232 ],
-	nav: [ 795.5, 510.5, 200 ],
-	worlds: [ 786, 612, 204 ],
-	flight: [ 550, 586, 122 ],
-	galaxy: [ 1033, 590, 116 ],
-};
+// a helm screen's quad in final eye space: centre, right, up, normal ( unit ), size
+export function helmQuad( k ) {
+
+	const [ yd, ed, dist, w, tilt ] = HELM[ k ];
+	const t = yd * DEG, p = ed * DEG, ne = - p + tilt * DEG; // the normal's elevation: toward the eye, then tilted back
+	const center = dirOf( yd, ed ).multiplyScalar( dist );
+	const normal = new Vector3( - Math.sin( t ) * Math.cos( ne ), Math.sin( ne ), Math.cos( t ) * Math.cos( ne ) );
+	const right = new Vector3( Math.cos( t ), 0, Math.sin( t ) );
+	const up = new Vector3().crossVectors( normal, right ).normalize();
+	return { center, right, up, normal, w, h: w * CANVAS[ k ][ 1 ] / CANVAS[ k ][ 0 ] };
+
+}
 
 // Mars: the robot docked at the starboard wing of the helm, turned to face the pilot. He stands 1.7 m from the eye,
 // 43 degrees right of the bow, inside the seated view and next to the console. His height is set so the top of the
@@ -121,11 +107,13 @@ export function ghzRackQuad( seat ) {
 
 export function screenQuads() {
 
+	// the helm's screens, raised by DASH_DROP: the callers ( buildCockpitGeometry, CabinLights, ShipInteriorLighting ) lower every
+	// console quad by it, a contract kept from when the dash was authored above its final height
 	const q = {};
-	for ( const k in MOCK_BOX ) {
+	for ( const k of HELM_KEYS ) {
 
-		const [ cx, cy, w ] = MOCK_BOX[ k ];
-		q[ k ] = quadAt( cx, cy, w, CANVAS[ k ][ 0 ] / CANVAS[ k ][ 1 ] );
+		q[ k ] = helmQuad( k );
+		q[ k ].center.y += DASH_DROP;
 
 	}
 
@@ -140,13 +128,14 @@ export function screenQuads() {
 
 }
 
-// amber lamp clusters on the dash: [ mock px x0, y0, columns, rows ]
+// amber lamp clusters on the helm's facets, in a screen's own frame: x, y metres from its centre along its right and up axes
+// ( the first lamp's centre ), cols x rows at pitch metres
 export const LAMPS = [
-	{ x: 558, y: 632, cols: 3, rows: 3, seed: 1 },
-	{ x: 930, y: 633, cols: 4, rows: 3, seed: 2 },
-	{ x: 704, y: 548, cols: 7, rows: 1, seed: 3, pitchPx: 30.5 },
-	{ x: 366, y: 534, cols: 6, rows: 1, seed: 4, pitchPx: 30 }, // glareshield row, left
-	{ x: 1006, y: 541, cols: 4, rows: 1, seed: 5, pitchPx: 30 },
+	{ on: 'nav', x: 0.255, y: 0.033, cols: 1, rows: 4, pitch: 0.022, seed: 1 },
+	{ on: 'nav', x: - 0.255, y: 0.033, cols: 1, rows: 4, pitch: 0.022, seed: 2 },
+	{ on: 'worlds', x: - 0.12, y: - 0.112, cols: 9, rows: 1, pitch: 0.03, seed: 3 },
+	{ on: 'flight', x: - 0.12, y: - 0.147, cols: 9, rows: 1, pitch: 0.03, seed: 4 },
+	{ on: 'galaxy', x: - 0.12, y: - 0.147, cols: 9, rows: 1, pitch: 0.03, seed: 5 },
 ];
 
 // The cartography table: a pool-table sized slab on the centre line aft of the pilot chair, its long side across the ship, with
