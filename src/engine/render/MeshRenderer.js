@@ -3,7 +3,9 @@ import { composeShader, createShaderModule, getBindGroupLayout, group0ForBlock }
 import { buildMeshShader } from './MeshShader.js';
 import { blendState } from './Material.js';
 import { SceneLighting } from './wgsl/lighting.js';
+// ramnet: floating origin
 import { FrameUniforms, getRenderOrigin } from './Frame.js';
+// ramnet: end floating origin
 import { Frustum, Matrix4, Sphere, Vector3 } from '../math/index.js';
 
 // Draws scene meshes: geometry upload, pipeline cache, per-draw uniforms, culling and sorting.
@@ -28,6 +30,7 @@ const _camPos = new Vector3();
 
 const _layouts = new WeakMap();
 
+// ramnet: floating origin
 // T( -origin ) * m into d at o: the model matrix relative to the render origin, composed in f64 before the f32 store
 function writeRelative( d, o, m ) {
 
@@ -45,6 +48,7 @@ function writeRelative( d, o, m ) {
 	}
 
 }
+// ramnet: end floating origin
 
 let _listToken = 0; // one per drawItems call (see BindingSet.getBindGroup)
 
@@ -111,8 +115,10 @@ export class MeshRenderer {
 	_slot( obj ) {
 
 		let g = obj.__draw;
+		// ramnet: floating origin
 		// f64: the matrices are kept absolute and shifted to the render origin ( Frame.setRenderOrigin ) when written
 		if ( ! g ) g = obj.__draw = { frame: - 1, slot: 0, cur: new Float64Array( 16 ), prev: new Float64Array( 16 ), has: false };
+		// ramnet: end floating origin
 		if ( g.frame === GPU.frame ) return g.slot;
 		if ( this.drawCount >= this.capacity ) throw new Error( 'MeshRenderer: draw buffer full' );
 		g.frame = GPU.frame;
@@ -125,8 +131,10 @@ export class MeshRenderer {
 		obj.resetVelocity = false;
 		const o = g.slot * DRAW_STRIDE / 4;
 		const d = this.drawData;
+		// ramnet: floating origin
 		writeRelative( d, o, g.cur );
 		writeRelative( d, o + 16, obj.staticVelocity ? g.cur : g.prev );
+		// ramnet: end floating origin
 		const p = obj.drawParams;
 		d[ o + 32 ] = obj.id ?? 0;
 		d[ o + 33 ] = p ? p[ 0 ] : 0;

@@ -39,6 +39,7 @@ fn viewFromDepth( uv: vec2f, d: f32 ) -> vec3f {
 	let p = frame.invProj * ndcFromUv( uv, d );
 	return p.xyz / p.w;
 }
+// ramnet: floating origin
 // world direction of the camera ray through uv. Built from the camera's own frame ( invProj, then the rotation of
 // invView ) rather than invViewProj minus cameraPos: that difference of two nearly equal positions lost the direction
 // to f32 rounding far from the world origin ( pixels of error at r ~ 1000 ). jitter is the NDC offset baked into viewProj.
@@ -46,6 +47,7 @@ fn viewRay( uv: vec2f ) -> vec3f {
 	let n = ndcFromUv( uv, 0.5 );
 	let v = frame.invProj * vec4f( n.xy - frame.jitter, 0.5, 1.0 );
 	return normalize( mat3x3f( frame.invView[ 0 ].xyz, frame.invView[ 1 ].xyz, frame.invView[ 2 ].xyz ) * ( v.xyz / v.w ) );
+// ramnet: end floating origin
 }
 // world position -> uv (y down) and depth
 fn projectToUv( P: vec3f ) -> vec3f {

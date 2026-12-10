@@ -96,7 +96,7 @@ export class GhzRackScreen extends Screen {
 
 	constructor() {
 
-		super( GHZ_W, GHZ_H );
+		super( GHZ_W, GHZ_H, 1 ); // 1 px per mm already; its static layer is a canvas of that size
 		this.awake = false;
 		this.near = false;
 		this.data = null;

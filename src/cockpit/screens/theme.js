@@ -66,15 +66,31 @@ export function text( ctx, str, x, y, { size = 10, color = C.text, align = 'left
 
 }
 
+// backing resolution of the screen canvases: 2 on a desktop ( a zoomed screen fills the view: 2x keeps the lettering under
+// about 1.3x magnification on a 2x display ), 1.5 on a touch device ( a phone zooms in to read but paints on a slower CPU )
+export function screenRes() {
+
+	if ( typeof window === 'undefined' ) return 1;
+	const q = typeof location !== 'undefined' ? new URLSearchParams( location.search ).get( 'screenres' ) : null;
+	if ( q ) return Math.min( 3, Math.max( 0.5, Number( q ) || 1 ) );
+	return window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ? 1.5 : 2;
+
+}
+
 export class Screen {
 
-	constructor( width, height ) {
+	// width, height: the layout size in canvas px, the units every screen paints in. res: backing pixels per layout px ( the
+	// canvas, and so the GPU texture, is res times larger ): a zoomed or close screen spans more device pixels than its layout
+	// size, and a 1:1 canvas was magnified into soft lettering there
+	constructor( width, height, res = screenRes() ) {
 
 		this.width = width;
 		this.height = height;
-		this.canvas = typeof document !== 'undefined' ? document.createElement( 'canvas' ) : new OffscreenCanvas( width, height );
-		this.canvas.width = width;
-		this.canvas.height = height;
+		this.res = res;
+		const cw = Math.round( width * res ), ch = Math.round( height * res );
+		this.canvas = typeof document !== 'undefined' ? document.createElement( 'canvas' ) : new OffscreenCanvas( cw, ch );
+		this.canvas.width = cw;
+		this.canvas.height = ch;
 		this.ctx = this.canvas.getContext( '2d' );
 		this.dirty = true;
 		ready.then( () => { this.dirty = true; } );
@@ -88,7 +104,7 @@ export class Screen {
 		this.dirty = false;
 		const ctx = this.ctx;
 		ctx.save();
-		ctx.setTransform( 1, 0, 0, 1, 0, 0 );
+		ctx.setTransform( this.res, 0, 0, this.res, 0, 0 );
 		ctx.clearRect( 0, 0, this.width, this.height );
 		this.paint( ctx );
 		ctx.restore();

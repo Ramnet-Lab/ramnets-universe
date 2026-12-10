@@ -12,6 +12,8 @@ import { commonModule } from '../engine/render/wgsl/common.js';
 import { Matrix4, Vector2, Vector3, MathUtils } from '../engine/math/index.js';
 import { TemporalUpscale } from './TemporalUpscale.js';
 import { MotionBlur } from './MotionBlur.js';
+import { ScreenOverlay } from './ScreenOverlay.js';
+import { MARS } from '../cockpit/layout.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
 const SHUTTER_S = 1 / 48;
@@ -58,6 +60,94 @@ fn acesFilmicToneMapping( colorIn: vec3f, exposure: f32 ) -> vec3f {
 	color = ACESOutputMat * color;
 	return clamp( color, vec3f( 0.0 ), vec3f( 1.0 ) );
 }
+`;
+
+// shared by the final pass and the crisp screen overlay ( ScreenOverlay.js ): bindings post, postResolved, postPlain,
+// postStreakSrc, postVeilA, postVeilB, postBloom, postExposure
+export const POST_SHARED = ACES + /* wgsl */`
+fn tm( c: vec3f ) -> vec3f { return c / ( max( c.r, max( c.g, c.b ) ) + 1.0 ); }
+// integer hash (per pixel and frame) -> [0, 1)
+fn postHash( p: vec2u, f: u32 ) -> f32 {
+	var x = p.x * 1664525u + p.y * 1013904223u + f * 2654435761u;
+	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
+	return f32( x >> 8u ) / 16777216.0;
+}
+
+fn bloomAt( uv: vec2f ) -> vec3f { return textureSampleLevel( postBloom, smpLinearClamp, uv, 0.0 ).rgb * post.bloom; }
+
+// Lens glare, in HDR before the tonemap. A veil: the two widest thresholded bloom levels, faintly. Streaks: the four arms of a
+// diffraction cross ( up, down, left, right ) gathered from the quarter resolution bloom level, only from sources the picture
+// shows well over white, falling off fast. Low intensity, no ghosts.
+fn glareAt( uv: vec2f ) -> vec3f {
+	let veil = ( textureSampleLevel( postVeilA, smpLinearClamp, uv, 0.0 ).rgb + textureSampleLevel( postVeilB, smpLinearClamp, uv, 0.0 ).rgb ) * 0.5 * post.veil;
+	var arms = vec3f( 0.0 );
+	if ( post.streak > 0.0 ) {
+		let texel = 1.0 / vec2f( textureDimensions( postStreakSrc ) );
+		let e = postExposure[ 0 ];
+		var offs = array<f32, 6>( 1.5, 3.0, 5.0, 8.0, 12.0, 18.0 );
+		for ( var i = 0; i < 6; i++ ) {
+			let o = offs[ i ];
+			let w = exp( - o * 0.2 );
+			let a = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
+			let b = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
+			let c = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( 0.0, o ) * texel, 0.0 ).rgb;
+			let d = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( 0.0, o ) * texel, 0.0 ).rgb;
+			arms += ( a * smoothstep( 1.0, 4.0, luminance( a ) * e ) + b * smoothstep( 1.0, 4.0, luminance( b ) * e )
+				+ c * smoothstep( 1.0, 4.0, luminance( c ) * e ) + d * smoothstep( 1.0, 4.0, luminance( d ) * e ) ) * w;
+		}
+		arms *= post.streak * 0.25;
+	}
+	return veil + arms;
+}
+
+// Filmic tone map with a hue-keeping highlight shoulder. Per channel ACES alone drives every channel of a very bright
+// colour to 1, so a blue-white 15 000 K disk and an orange 4500 K one both end as flat white. Here the ACES curve is also
+// applied to the largest channel only and the colour is scaled to match ( the hue survives ), the two are blended by how
+// bright the pixel is, and the last stretch toward white is a gentle desaturation instead of a clip: a very bright blue-white
+// keeps a blue tint, and the streaks in the hot region stay in the shoulder of the curve.
+fn filmicTone( c: vec3f, exposure: f32 ) -> vec3f {
+	let ch = acesFilmicToneMapping( c, exposure );
+	let n = max( max( c.r, c.g ), c.b );
+	let tn = acesFilmicToneMapping( vec3f( n ), exposure ).x;
+	let hp = c * ( tn / max( n, 1e-6 ) );
+	let k = smoothstep( 0.15, 1.5, n * exposure / 0.6 ) * 0.85;
+	var o = mix( ch, hp, k );
+	let l = luminance( o );
+	o = mix( o, vec3f( l ), 0.22 * smoothstep( 0.7, 1.0, tn ) );
+	return clamp( o, vec3f( 0.0 ), vec3f( 1.0 ) );
+}
+
+// the HUD's own contribution at this pixel ( the resolved image with the HUD minus the one without )
+fn postHudDelta( uv: vec2f ) -> vec3f {
+	let ipx = clamp( vec2i( uv * vec2f( textureDimensions( postResolved ) ) ), vec2i( 0 ), vec2i( textureDimensions( postResolved ) ) - 1 );
+	return textureLoad( postResolved, ipx, 0 ).rgb - textureLoad( postPlain, ipx, 0 ).rgb;
+}
+
+// exposure, grade, vignette, grain, tone map and sRGB of an HDR colour ( the scene, bloom, glare and HUD summed ) at a pixel
+fn postFinish( cIn: vec3f, uv: vec2f, pos: vec2f ) -> vec4f {
+	var c = cIn * postExposure[ 0 ];
+	// white balance nudge + saturation + contrast around mid grey (in linear HDR)
+	c = c * vec3f( 1.0 + post.warmth, 1.0, 1.0 - post.warmth );
+	let l = luminance( c );
+	c = mix( vec3f( l ), c, post.saturation );
+	c = pow( max( c, vec3f( 0.0 ) ) / 0.18, vec3f( post.contrast ) ) * 0.18;
+	// vignette (elliptical, soft)
+	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
+	let v = 1.0 - smoothstep( 0.25, 0.75, length( dv ) ) * post.vignette;
+	c = c * v;
+	// fine film grain (luminance-weighted): triangular white noise on the real pixel grid, new every
+	// frame (a fixed pattern on a fixed grid showed as diagonal hatching in dark gradients)
+	let px = vec2u( pos );
+	let fi = frame.frameIndex;
+	let n = ( postHash( px, fi ) + postHash( px + vec2u( 7919u, 104729u ), fi ) - 1.0 ) * 0.5;
+	c = c + c * ( n * post.grain );
+	// ACES filmic tone mapping with the exposure, sRGB transfer
+	let t = filmicTone( c, frame.exposure );
+	// +-1 LSB triangular dither before the 8-bit output: no banding in the sky gradients
+	let dq = ( postHash( px + vec2u( 31337u, 271u ), fi ) + postHash( px + vec2u( 1013u, 65537u ), fi ) - 1.0 ) / 255.0;
+	return vec4f( linearToSrgb( t ) + vec3f( dq ), 1.0 );
+}
+
 `;
 
 export class SpacePost {
@@ -286,24 +376,40 @@ ${ reduce }
 
 	}
 
+	// what POST_SHARED reads
+	_finishBindings() {
+
+		return {
+			post: { uniform: this.uniforms },
+			postResolved: { texture: () => this.taau.output },
+			postPlain: { texture: this._plain },
+			postStreakSrc: { texture: () => this.bloomDown[ 1 ].texture },
+			postVeilA: { texture: () => this.bloomDown[ 3 ].texture },
+			postVeilB: { texture: () => this.bloomDown[ 4 ].texture },
+			postBloom: { texture: () => this.bloomTex.texture },
+			postExposure: { storage: this.exposure, access: 'read' },
+		};
+
+	}
+
+	// the cockpit's canvas screens, redrawn crisp at output resolution after the upscale ( ScreenOverlay )
+	addCockpitScreens( cockpit ) {
+
+		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: cockpit.quads[ k ], texture: cockpit.tex[ k ], seam: k === 'mars' ? MARS.gap : 0 } );
+
+	}
+
 	_buildFinal() {
+
+		this.screens = new ScreenOverlay( this, POST_SHARED );
 
 		this._finalPass = new FullscreenPass( {
 			label: 'final (grade + tonemap)',
 			colorFormats: [ this.outputFormat ],
 			modules: [ commonModule, this.motionBlur.module ],
-			bindings: {
-				post: { uniform: this.uniforms },
-				postResolved: { texture: () => this.taau.output },
-				postPlain: { texture: this._plain },
-				postStreakSrc: { texture: () => this.bloomDown[ 1 ].texture },
-				postVeilA: { texture: () => this.bloomDown[ 3 ].texture },
-				postVeilB: { texture: () => this.bloomDown[ 4 ].texture },
-				postBloom: { texture: () => this.bloomTex.texture },
-				postExposure: { storage: this.exposure, access: 'read' },
-			},
-			code: ACES + /* wgsl */`
-fn tm( c: vec3f ) -> vec3f { return c / ( max( c.r, max( c.g, c.b ) ) + 1.0 ); }
+			bindings: this._finishBindings(),
+			code: POST_SHARED + /* wgsl */`
+
 fn loadResolved( p: vec2i ) -> vec3f { return textureLoad( postPlain, p, 0 ).rgb; }
 
 // RCAS (AMD FSR1 robust contrast-adaptive sharpening) on the resolved image: TAA converges to a
@@ -330,83 +436,10 @@ fn rcas( uvIn: vec2f ) -> vec3f {
 	return r / max( 1.0 - max( r.r, max( r.g, r.b ) ), 1e-3 );
 }
 
-// integer hash (per pixel and frame) -> [0, 1)
-fn postHash( p: vec2u, f: u32 ) -> f32 {
-	var x = p.x * 1664525u + p.y * 1013904223u + f * 2654435761u;
-	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
-	return f32( x >> 8u ) / 16777216.0;
-}
-
-fn bloomAt( uv: vec2f ) -> vec3f { return textureSampleLevel( postBloom, smpLinearClamp, uv, 0.0 ).rgb * post.bloom; }
-
-// Lens glare, in HDR before the tonemap. A veil: the two widest thresholded bloom levels, faintly. Streaks: the four arms of a
-// diffraction cross ( up, down, left, right ) gathered from the quarter resolution bloom level, only from sources the picture
-// shows well over white, falling off fast. Low intensity, no ghosts.
-fn glareAt( uv: vec2f ) -> vec3f {
-	let veil = ( textureSampleLevel( postVeilA, smpLinearClamp, uv, 0.0 ).rgb + textureSampleLevel( postVeilB, smpLinearClamp, uv, 0.0 ).rgb ) * 0.5 * post.veil;
-	var arms = vec3f( 0.0 );
-	if ( post.streak > 0.0 ) {
-		let texel = 1.0 / vec2f( textureDimensions( postStreakSrc ) );
-		let e = postExposure[ 0 ];
-		var offs = array<f32, 6>( 1.5, 3.0, 5.0, 8.0, 12.0, 18.0 );
-		for ( var i = 0; i < 6; i++ ) {
-			let o = offs[ i ];
-			let w = exp( - o * 0.2 );
-			let a = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
-			let b = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
-			let c = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( 0.0, o ) * texel, 0.0 ).rgb;
-			let d = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( 0.0, o ) * texel, 0.0 ).rgb;
-			arms += ( a * smoothstep( 1.0, 4.0, luminance( a ) * e ) + b * smoothstep( 1.0, 4.0, luminance( b ) * e )
-				+ c * smoothstep( 1.0, 4.0, luminance( c ) * e ) + d * smoothstep( 1.0, 4.0, luminance( d ) * e ) ) * w;
-		}
-		arms *= post.streak * 0.25;
-	}
-	return veil + arms;
-}
-
-// Filmic tone map with a hue-keeping highlight shoulder. Per channel ACES alone drives every channel of a very bright
-// colour to 1, so a blue-white 15 000 K disk and an orange 4500 K one both end as flat white. Here the ACES curve is also
-// applied to the largest channel only and the colour is scaled to match ( the hue survives ), the two are blended by how
-// bright the pixel is, and the last stretch toward white is a gentle desaturation instead of a clip: a very bright blue-white
-// keeps a blue tint, and the streaks in the hot region stay in the shoulder of the curve.
-fn filmicTone( c: vec3f, exposure: f32 ) -> vec3f {
-	let ch = acesFilmicToneMapping( c, exposure );
-	let n = max( max( c.r, c.g ), c.b );
-	let tn = acesFilmicToneMapping( vec3f( n ), exposure ).x;
-	let hp = c * ( tn / max( n, 1e-6 ) );
-	let k = smoothstep( 0.15, 1.5, n * exposure / 0.6 ) * 0.85;
-	var o = mix( ch, hp, k );
-	let l = luminance( o );
-	o = mix( o, vec3f( l ), 0.22 * smoothstep( 0.7, 1.0, tn ) );
-	return clamp( o, vec3f( 0.0 ), vec3f( 1.0 ) );
-}
-
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	// motion blur on the resolved image without the HUD, the HUD's own contribution added back crisp
-	let ipx = clamp( vec2i( uv * vec2f( textureDimensions( postResolved ) ) ), vec2i( 0 ), vec2i( textureDimensions( postResolved ) ) - 1 );
-	let hudDelta = textureLoad( postResolved, ipx, 0 ).rgb - textureLoad( postPlain, ipx, 0 ).rgb;
-	var c = ( mbApply( rcas( uv ), uv ) + hudDelta + bloomAt( uv ) + glareAt( uv ) ) * postExposure[ 0 ];
-	// white balance nudge + saturation + contrast around mid grey (in linear HDR)
-	c = c * vec3f( 1.0 + post.warmth, 1.0, 1.0 - post.warmth );
-	let l = luminance( c );
-	c = mix( vec3f( l ), c, post.saturation );
-	c = pow( max( c, vec3f( 0.0 ) ) / 0.18, vec3f( post.contrast ) ) * 0.18;
-	// vignette (elliptical, soft)
-	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
-	let v = 1.0 - smoothstep( 0.25, 0.75, length( dv ) ) * post.vignette;
-	c = c * v;
-	// fine film grain (luminance-weighted): triangular white noise on the real pixel grid, new every
-	// frame (a fixed pattern on a fixed grid showed as diagonal hatching in dark gradients)
-	let px = vec2u( in.pos.xy );
-	let fi = frame.frameIndex;
-	let n = ( postHash( px, fi ) + postHash( px + vec2u( 7919u, 104729u ), fi ) - 1.0 ) * 0.5;
-	c = c + c * ( n * post.grain );
-	// ACES filmic tone mapping with the exposure, sRGB transfer
-	let t = filmicTone( c, frame.exposure );
-	// +-1 LSB triangular dither before the 8-bit output: no banding in the sky gradients
-	let dq = ( postHash( px + vec2u( 31337u, 271u ), fi ) + postHash( px + vec2u( 1013u, 65537u ), fi ) - 1.0 ) / 255.0;
-	return vec4f( linearToSrgb( t ) + vec3f( dq ), 1.0 );
+	return postFinish( mbApply( rcas( uv ), uv ) + postHudDelta( uv ) + bloomAt( uv ) + glareAt( uv ), uv, in.pos.xy );
 }
 `,
 		} );
@@ -502,6 +535,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		for ( const [ pass, rt ] of this._bloomPasses ) pass.render( { colorViews: [ rt.texture ], clear: CLR } );
 		const out = this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView();
 		this._finalPass.render( { colorViews: [ out ], clear: CLR } );
+		this.screens.render( out, this._outW, this._outH );
 		// meter this frame's image; the result is used from the next frame on
 		this.meterKernel.dispatch( [ 1, 1, 1 ] );
 
