@@ -1861,6 +1861,7 @@ export class App {
 			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
 			else if ( r.browser ) this.holoBrowser?.act( r.browser ); // inside the click: a new tab may open
+			else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
 			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
 
 		} );
