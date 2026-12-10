@@ -17,6 +17,11 @@ import { HoloStation, holoMaterial, projectorBar, glassRing, padRect } from './h
 // the holo kit ( src/cockpit/holo/ ): a HoloStation gives the seat ( station 'browser': sit with F beside it, Esc stands up ), mounts
 // the two canvases as the screens 'web_pane' and 'web_keys' drawn by the post's hologram overlay, and routes a click's action to act
 // ( { open: url } opens the real page in a new tab, inside the click's event ).
+//
+// The link stays up while the visitor is aboard ( cockpit mode, seated anywhere or on foot ): on standby ( about 1 fps, no idle
+// timeout ) away from the desk, active when seated at it or zoomed onto the pane. It is let go when the visitor leaves the cockpit ( after
+// LEAVE_S, so a quick look outside does not spend one of the relay's few new sessions ), when the tab has been hidden for HIDE_S, or
+// on pagehide; it comes back on return. App calls away( dt ) each frame outside the cockpit.
 
 // ------------------------------------------------------------------------------------------------ walk boxes and a practical light
 
@@ -153,7 +158,25 @@ export class HoloBrowser {
 		const res = typeof window !== 'undefined' && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ? 1.1 : 1.5;
 		this.relay = new RelayClient( { url: relayUrl(), ...( relay || {} ) } );
 		this.pane = new BrowserScreen( this.relay, res, { login: this.login() } );
-		this._farT = 0;
+		this.leaveS = 15; this.hideS = 60; // s
+		this._outT = 0; this._hidden = false; this._gone = false;
+		if ( typeof document !== 'undefined' && typeof window !== 'undefined' ) {
+
+			this._onVis = () => {
+
+				clearTimeout( this._hideTimer );
+				if ( document.hidden ) this.relay.setMode( 'standby' ); // no frames run while hidden: standby now, released after hideS
+				if ( document.hidden ) this._hideTimer = setTimeout( () => { this._hidden = true; this.relay.release(); }, this.hideS * 1000 );
+				else this._hidden = false;
+
+			};
+			this._onHide = () => { this._gone = true; this.relay.release(); };
+			this._onShow = () => { this._gone = false; };
+			document.addEventListener( 'visibilitychange', this._onVis );
+			window.addEventListener( 'pagehide', this._onHide );
+			window.addEventListener( 'pageshow', this._onShow );
+
+		}
 		this.keys = new KeyboardScreen( Math.min( 1.5, res ) );
 		this.keys.onKey = ( e ) => this.key( e );
 
@@ -169,7 +192,7 @@ export class HoloBrowser {
 		// the hologram: the pane and its scrim and beam, the keys on the desk, the projection glass, the seat and the real keyboard
 		const st = this.station = new HoloStation( app, { name: 'browser', prefix: 'web_', seat: browserSeatSpec() } );
 		const q = browserQuads();
-		st.mount( { pane: { screen: this.pane, quad: q.web_pane }, keys: { screen: this.keys, quad: q.web_keys, desk: true } }, { act: ( a ) => this.act( a ), beams: { pane: projectorEnds() } } );
+		st.mount( { pane: { screen: this.pane, quad: q.web_pane }, keys: { screen: this.keys, quad: q.web_keys, desk: true } }, { act: ( a ) => this.act( a ), beams: { pane: projectorEnds() }, wake: () => this.wake } );
 		st.glass( deskGlass() );
 		st.keyboard( { onKey: ( e ) => this.pane.key( e ), pad: this.keys, paste: ( t ) => this.pane.paste( t ),
 			mods: ( e ) => /^[lLaArR]$/.test( e.key ) || ( this.relay.live && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
@@ -191,14 +214,37 @@ export class HoloBrowser {
 
 	frame( dt = 0 ) {
 
-		const near = this.station.near;
-		this.pane.setLogin( this.login() ); // arrival, a galaxy jump: the GitHub tab follows
+		const near = this.station.near, R = this.relay, P = this.pane;
+		P.setLogin( this.login() ); // arrival, a galaxy jump: the GitHub tab follows
 		this.station.frame( dt );
-		// the live session is the relay's scarce slot: let it go 20 s after the operator walks away
-		this._farT = near ? 0 : this._farT + dt;
-		if ( this.relay.open && this._farT > 20 ) this.relay.close();
+		P.away = ! near;
+		this._outT = 0;
+		if ( this._hidden || this._gone || ! R.available ) R.release();
+		else {
+
+			const [ w, h ] = P.liveSize;
+			R.hold( { w, h, first: () => P.firstUrl() } );
+			R.setMode( near && P.direct ? 'active' : 'standby' );
+
+		}
+		R.tick( dt );
 
 	}
+
+	// a frame outside the cockpit: the link is let go after LEAVE_S
+	away( dt = 0 ) {
+
+		const R = this.relay;
+		this.pane.away = true;
+		R.setMode( 'standby' );
+		this._outT += dt;
+		if ( R.keep && this._outT > this.leaveS ) R.release();
+		R.tick( dt );
+
+	}
+
+	// the pane repaints when a picture comes even with nobody near ( the cockpit's holo group asks ): standby's one a second
+	get wake() { return this.pane.dirty; }
 
 	// what a click on the pane or the keys returned ( Cockpit.pointerUp's browser ): open a real tab when asked ( inside the click )
 	act( a ) {
@@ -212,7 +258,14 @@ export class HoloBrowser {
 	// a key typed on the desk or the real keyboard
 	key( e ) { return this.station.key( e ); }
 
-	dispose() { this.station.dispose(); }
+	dispose() {
+
+		this.relay.release();
+		clearTimeout( this._hideTimer );
+		if ( this._onVis ) { document.removeEventListener( 'visibilitychange', this._onVis ); window.removeEventListener( 'pagehide', this._onHide ); window.removeEventListener( 'pageshow', this._onShow ); }
+		this.station.dispose();
+
+	}
 
 
 }

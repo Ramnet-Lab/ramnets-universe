@@ -4,9 +4,15 @@
 // hosts up front, so a typed address answers at once.
 //
 //   const r = new RelayClient( { url, WebSocket, decode, onChange } )
-//   r.connect( { w, h, first } )   opens a session ( one per visitor; reconnects only when asked: the relay allows a few an hour )
+//   r.connect( { w, h, first } )   opens a session ( one per visitor )
+//   r.hold( { w, h, first } )      keeps one open: reconnects by itself after any end or drop, backing off 2, 5, 15, then 60 s ( with
+//                                  jitter ) while attempts fail; first may be a function ( the url to open each time ). r.release() lets go
+//   r.retryNow()                   the next attempt at once ( the card's Re-enable ); r.retryIn its countdown, r.fails the failures in a row
+//   r.setMode( 'standby' | 'active' ) standby streams about 1 fps at low quality with no idle timeout; active the full stream. An
+//                                  active link with no input for nearly the relay's idle time drops to standby by itself ( no timeout )
 //   r.state     'off' | 'connecting' | 'queued' | 'live' | 'busy' | 'rate' | 'offline' | 'ended'
-//   r.frame     the last decoded frame ( an ImageBitmap or anything decode returned ), r.w, r.h its size
+//   r.frame     the last decoded frame ( an ImageBitmap or anything decode returned ), r.w, r.h its size; r.stale while it is from
+//               an earlier session ( kept on screen while the link comes back )
 //   r.page      { url, title, loading, canGoBack, canGoForward }, r.cursor, r.queue { position, of }, r.blocked { url, reason, at }
 //   r.endReason, r.error { code, message }, r.idleLeft ( s of input left before the relay's idle timeout )
 //   r.move( x, y ) ( sent once per tick ), r.click( x, y ), r.wheel( x, y, dy ), r.key( e ), r.text( s ), r.nav( text ),
@@ -26,6 +32,7 @@ export function relayUrl( search = typeof location !== 'undefined' ? location.se
 
 	} catch { /* no override */ }
 
+	if ( typeof navigator !== 'undefined' && navigator.webdriver ) return null;
 	return RELAY_DEFAULT;
 
 }
@@ -58,10 +65,16 @@ export const BLOCK_TEXT = {
 
 const MAX_UNACKED_DECODES = 2;
 const PING_EVERY = 25; // s
+const BACKOFF = [ 2, 5, 15, 60 ]; // s, after the 1st, 2nd, 3rd, 4th and later failed attempts in a row
+const CONNECT_S = 20; // s an attempt may take to reach ready or the queue
+const IDLE_MARGIN = 5; // s before the relay's idle timeout that an untouched active link drops to standby
+
+// relayUrl() under automation ( navigator.webdriver: the test runner ) is null unless the page names a relay: tests never reach the
+// real one ( they name a mock )
 
 export class RelayClient {
 
-	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null } = {} ) {
+	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null, random = Math.random } = {} ) {
 
 		this.url = url;
 		this.WS = WS;
@@ -75,6 +88,9 @@ export class RelayClient {
 		this.queue = null; this.blocked = null; this.error = null; this.endReason = null;
 		this.idleS = 120; this.idleLeft = 120; this.sid = '';
 		this._move = null; this._pingT = 0; this._decoding = 0; this._gen = 0; this._pendingNav = null;
+		this.random = random;
+		this.keep = null; this.fails = 0; this.retryIn = 0; this._connT = 0;
+		this.want = 'active'; this.sent = 'active'; this.stale = false;
 
 	}
 
@@ -86,7 +102,9 @@ export class RelayClient {
 
 		if ( this.open || ! this.available ) return false;
 		this._set( 'connecting' );
-		this.error = null; this.endReason = null; this.blocked = null; this.queue = null; this.frame = null;
+		this.error = null; this.endReason = null; this.blocked = null; this.queue = null;
+		this.stale = !! this.frame; // the last picture stays up until the new session's first
+		this.sent = 'active'; this._connT = 0;
 		const gen = ++ this._gen;
 		const q = new URLSearchParams( { w: String( Math.round( w ) ), h: String( Math.round( h ) ) } );
 		if ( first ) q.set( 'url', first );
@@ -98,6 +116,59 @@ export class RelayClient {
 		ws.onclose = ( e ) => { if ( gen === this._gen ) this._closed( e && e.code ); };
 		ws.onerror = () => {};
 		return true;
+
+	}
+
+	// keep a session open ( each frame while wanted ): the first hold connects at once
+	hold( opts ) {
+
+		if ( ! this.keep ) { this.retryIn = 0; this.fails = 0; }
+		this.keep = opts;
+
+	}
+
+	release() { this.keep = null; this.close(); }
+
+	retryNow() {
+
+		this.retryIn = 0;
+		if ( this.keep && ! this.open ) this._connectKept();
+
+	}
+
+	_connectKept() {
+
+		const k = this.keep;
+		this.connect( { w: k.w, h: k.h, first: typeof k.first === 'function' ? k.first() : k.first } );
+
+	}
+
+	// the next attempt's delay, for the failure just counted
+	_backoff( s ) {
+
+		let i = Math.min( this.fails, BACKOFF.length - 1 );
+		if ( s === 'rate' ) i = Math.max( i, 2 ); // rate limited: not sooner than 15 s
+		this.fails ++;
+		return BACKOFF[ i ] * ( 0.8 + 0.4 * this.random() );
+
+	}
+
+	setMode( m ) {
+
+		if ( m !== 'standby' && m !== 'active' ) return;
+		if ( m === 'active' && this.want !== 'active' ) this.idleLeft = this.idleS; // sitting down counts as activity
+		this.want = m;
+		this._syncMode();
+
+	}
+
+	get mode() { return this.want === 'active' && this.idleLeft > IDLE_MARGIN ? 'active' : 'standby'; }
+
+	_syncMode() {
+
+		const m = this.mode;
+		if ( ! this.live || m === this.sent ) return;
+		if ( this._send( { t: m } ) ) { this.sent = m; this._emit( 'page' ); }
 
 	}
 
@@ -116,6 +187,7 @@ export class RelayClient {
 
 		if ( s === this.state ) return;
 		this.state = s;
+		if ( this.keep && ( s === 'ended' || s === 'offline' || s === 'busy' || s === 'rate' ) ) this.retryIn = this._backoff( s );
 		this._emit( 'state' );
 
 	}
@@ -143,11 +215,13 @@ export class RelayClient {
 				this.sid = String( m.sid || '' ); this.w = m.w | 0; this.h = m.h | 0;
 				this.idleS = this.idleLeft = Math.max( 10, Number( m.idleS ) || 120 );
 				this.queue = null; this._set( 'live' );
+				this._syncMode();
 				if ( this._pendingNav ) { this._send( { t: 'nav', url: this._pendingNav } ); this._pendingNav = null; }
 				break;
 			case 'state':
 				this.page = { url: String( m.url || '' ), title: String( m.title || '' ), loading: !! m.loading, canGoBack: !! m.canGoBack, canGoForward: !! m.canGoForward };
 				this._emit( 'page' ); break;
+			case 'mode': if ( m.mode === 'standby' || m.mode === 'active' ) { this.sent = m.mode; this._syncMode(); } break; // the server's switch ( input ends standby there too )
 			case 'cursor': this.cursor = String( m.cursor || 'default' ); break;
 			case 'blocked': this.blocked = { url: String( m.url || '' ), reason: String( m.reason || 'host' ), at: Date.now() }; this._emit( 'page' ); break;
 			case 'resized': this.w = m.w | 0; this.h = m.h | 0; break;
@@ -167,7 +241,7 @@ export class RelayClient {
 
 	async _frame( buf ) {
 
-		const d = buf instanceof ArrayBuffer ? new Uint8Array( buf ) : buf instanceof Uint8Array ? buf : null;
+		const d = ArrayBuffer.isView( buf ) ? new Uint8Array( buf.buffer, buf.byteOffset, buf.byteLength ) : Object.prototype.toString.call( buf ) === '[object ArrayBuffer]' ? new Uint8Array( buf ) : null; // ( any realm's )
 		if ( ! d || d.length < 6 || d[ 0 ] !== 1 ) return;
 		const seq = new DataView( d.buffer, d.byteOffset, d.byteLength ).getUint32( 1 );
 		if ( this._decoding >= MAX_UNACKED_DECODES ) { this._send( { t: 'ack', seq } ); return; } // dropped: acked, so the stream never stalls
@@ -181,6 +255,7 @@ export class RelayClient {
 		if ( ! img ) return;
 		if ( this.frame && this.frame.close ) this.frame.close();
 		this.frame = img;
+		if ( this.live ) { this.stale = false; this.fails = 0; }
 		this._emit( 'frame' );
 
 	}
@@ -197,7 +272,7 @@ export class RelayClient {
 
 	// ---- input ( viewport px )
 
-	_input() { this.idleLeft = this.idleS; }
+	_input() { this.idleLeft = this.idleS; this._syncMode(); }
 
 	move( x, y ) { if ( this.live ) this._move = [ x, y ]; }
 
@@ -205,18 +280,18 @@ export class RelayClient {
 
 		if ( ! this.live ) return;
 		this._move = null;
+		this._input();
 		const m = { x, y, button: 'left', clicks: 1, mods: mods || undefined };
 		this._send( { t: 'mouse', type: 'down', buttons: 1, ...m } );
 		this._send( { t: 'mouse', type: 'up', buttons: 0, ...m } );
-		this._input();
 
 	}
 
 	wheel( x, y, dy ) {
 
 		if ( ! this.live ) return;
-		this._send( { t: 'wheel', x, y, dx: 0, dy: Math.max( - 2000, Math.min( 2000, dy ) ) } );
 		this._input();
+		this._send( { t: 'wheel', x, y, dx: 0, dy: Math.max( - 2000, Math.min( 2000, dy ) ) } );
 
 	}
 
@@ -225,10 +300,10 @@ export class RelayClient {
 	key( e ) {
 
 		if ( ! this.live ) return;
+		this._input();
 		const mods = { shift: !! e.shift, ctrl: !! e.ctrl, alt: !! e.alt, meta: !! e.meta };
 		if ( e.key && e.key.length === 1 && ! e.ctrl && ! e.meta && ! e.alt ) this._send( { t: 'text', text: e.key } );
 		else { this._send( { t: 'key', type: 'down', key: e.key, code: e.code, mods } ); this._send( { t: 'key', type: 'up', key: e.key, code: e.code, mods } ); }
-		this._input();
 
 	}
 
@@ -236,7 +311,7 @@ export class RelayClient {
 
 		if ( ! this.live ) return;
 		s = String( s || '' ).slice( 0, 1000 );
-		if ( s ) { this._send( { t: 'text', text: s } ); this._input(); }
+		if ( s ) { this._input(); this._send( { t: 'text', text: s } ); }
 
 	}
 
@@ -246,29 +321,31 @@ export class RelayClient {
 		const why = refuseTarget( text );
 		if ( why ) { this.blocked = { url: String( text ), reason: why, at: Date.now() }; this._emit( 'page' ); return why; }
 		const url = String( text ).trim().slice( 0, 2000 );
-		if ( this.live ) { this._send( { t: 'nav', url } ); this._input(); } else if ( this.open ) this._pendingNav = url; // sent once ready
+		if ( this.live ) { this._input(); this._send( { t: 'nav', url } ); } else if ( this.open ) this._pendingNav = url; // sent once ready
 		return null;
 
 	}
 
-	back() { if ( this.live ) { this._send( { t: 'back' } ); this._input(); } }
-	forward() { if ( this.live ) { this._send( { t: 'forward' } ); this._input(); } }
-	reload() { if ( this.live ) { this._send( { t: 'reload' } ); this._input(); } }
-	stop() { if ( this.live ) { this._send( { t: 'stop' } ); this._input(); } }
+	back() { if ( this.live ) { this._input(); this._send( { t: 'back' } ); } }
+	forward() { if ( this.live ) { this._input(); this._send( { t: 'forward' } ); } }
+	reload() { if ( this.live ) { this._input(); this._send( { t: 'reload' } ); } }
+	stop() { if ( this.live ) { this._input(); this._send( { t: 'stop' } ); } }
 
 	tick( dt ) {
 
+		if ( this.keep && ! this.open ) { this.retryIn -= dt; if ( this.retryIn <= 0 ) this._connectKept(); }
 		if ( ! this.ws ) return;
+		// an attempt that hangs: dropped, and counted as a failure
+		if ( this.state === 'connecting' ) {
+
+			this._connT += dt;
+			if ( this._connT > CONNECT_S ) { const ws = this.ws; this._gen ++; this.ws = null; try { ws.close( 1000 ); } catch { /* gone */ } this._set( 'offline' ); return; }
+
+		}
 		if ( this._move && this.live ) { this._send( { t: 'mouse', type: 'move', x: this._move[ 0 ], y: this._move[ 1 ], button: 'none', buttons: 0 } ); this._move = null; }
 		this._pingT -= dt;
 		if ( this._pingT <= 0 ) { this._pingT = PING_EVERY; this._send( { t: 'ping', ts: Date.now() } ); }
-		if ( this.live ) {
-
-			const before = Math.ceil( this.idleLeft );
-			this.idleLeft = Math.max( 0, this.idleLeft - dt );
-			if ( this.idleLeft < 30 && Math.ceil( this.idleLeft ) !== before ) this._emit( 'page' ); // the "still there?" countdown
-
-		}
+		if ( this.live && this.want === 'active' ) { this.idleLeft = Math.max( 0, this.idleLeft - dt ); this._syncMode(); } // untouched: to standby
 
 	}
 

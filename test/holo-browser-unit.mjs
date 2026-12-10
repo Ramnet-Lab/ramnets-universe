@@ -1,7 +1,8 @@
 // The holo browser's pane logic in node ( node test/holo-browser-unit.mjs ): the Quantum Link's card wording for every state of the
-// relay client, and the pane ( BrowserScreen ) on a mock relay: the link opens on first use only, Re-enable ( button or Enter ) opens a
-// new session and nothing reconnects by itself, the two tabs share one session, and the GitHub tab follows the system. The canvas is
-// a stub: nothing is painted here ( test/holo-browser.js paints it in a browser ). Exit code 1 on a failure.
+// relay client, and the pane ( BrowserScreen ) on a mock relay held open as HoloBrowser holds it: it reconnects by itself after every
+// end reason with the backoff, the last picture stays up while it does, the card shows only after several failures, Re-enable ( button
+// or Enter ) tries at once, standby and active switch, the two tabs share one session, and the GitHub tab follows the system. The canvas
+// is a stub: nothing is painted here ( test/holo-browser.js paints it in a browser ). Exit code 1 on a failure.
 import { existsSync } from 'node:fs';
 
 // a canvas that takes every call and draws nothing
@@ -26,7 +27,11 @@ class MockWS {
 	get first() { return new URL( this.url ).searchParams.get( 'url' ); }
 
 }
-const make = ( login ) => { const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode: async () => ( {} ) } ); return [ new BrowserScreen( r, 1, { login } ), r ]; };
+const make = ( login ) => { const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode: async () => ( {} ), random: () => 0.5 } ); return [ new BrowserScreen( r, 1, { login } ), r ]; };
+// as HoloBrowser.frame does: hold the link ( its first page from the pane ), the mode, the clock
+const frame = ( p, r, dt = 0.016, mode = 'standby' ) => { const [ w, h ] = p.liveSize; r.hold( { w, h, first: () => p.firstUrl() } ); r.setMode( mode ); r.tick( dt ); p.update( dt ); };
+const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1; new DataView( b.buffer ).setUint32( 1, seq ); ws.onmessage( { data: b.buffer } ); await new Promise( ( f ) => setTimeout( f, 0 ) ); };
+const wait = ( p, r, s ) => { for ( let t = 0; t < s; t += 0.25 ) frame( p, r, 0.25 ); };
 const ready = ( ws ) => ws.msg( { t: 'ready', sid: 's1', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } );
 const page = ( ws, url, extra = {} ) => ws.msg( { t: 'state', url, title: url, loading: false, canGoBack: false, canGoForward: false, ...extra } );
 
@@ -43,29 +48,49 @@ const page = ( ws, url, extra = {} ) => ws.msg( { t: 'state', url, title: url, l
 
 }
 
-// ---- the pane on a mock relay
+// ---- the pane on a mock relay, held open
 {
 
 	const [ p, r ] = make( 'Ramnet-Lab' );
 	p.draw();
-	check( 'pane: two tabs, GitHub on the system\'s account and CyberWatch; nothing connects until the pane is worked', p.tabs.map( ( t ) => t.label ).join() === 'GitHub,CyberWatch' && p.tabs[ 0 ].url === 'https://github.com/Ramnet-Lab' && ! MockWS.all.length );
-	p.direct = true; p.update( 0.016 );
+	check( 'pane: two tabs, GitHub on the system\'s account and CyberWatch; nothing connects until the link is held', p.tabs.map( ( t ) => t.label ).join() === 'GitHub,CyberWatch' && p.tabs[ 0 ].url === 'https://github.com/Ramnet-Lab' && ! MockWS.all.length );
+	check( 'standby screen: before any picture the pane shows the standby screen, not the card', p.view === 'standby' );
+	frame( p, r );
 	let ws = MockWS.all.at( - 1 );
-	check( 'pane: seated, the link opens on the GitHub tab\'s page', MockWS.all.length === 1 && ws.first === 'https://github.com/Ramnet-Lab' && r.state === 'connecting' );
-	ready( ws ); page( ws, 'https://github.com/Ramnet-Lab' );
+	check( 'held: the link opens at once, on the GitHub tab\'s page', MockWS.all.length === 1 && ws.first === 'https://github.com/Ramnet-Lab' && r.state === 'connecting' );
+	ready( ws );
+	check( 'standby: away from the desk the session is asked for standby once ready', ws.of( 'standby' ).length === 1 && ! ws.of( 'active' ).length );
+	frame( p, r, 0.016, 'active' );
+	check( 'active: seated, it asks for the full stream', ws.of( 'active' ).length === 1 && r.mode === 'active' );
+	frame( p, r, 0.016, 'standby' ); frame( p, r, 0.016, 'active' );
+	check( 'standby and active switch each time, and only on a change', ws.of( 'standby' ).length === 2 && ws.of( 'active' ).length === 2 );
+	// the server's mode message is the truth: input ended standby there, so no active is sent again
+	ws.sent.length = 0; ws.msg( { t: 'mode', mode: 'standby' } ); r.tick( 0.016 );
+	check( 'mode: the server says standby while the operator wants active: the client asks for active again', ws.of( 'active' ).length === 1 );
+	ws.sent.length = 0; ws.msg( { t: 'mode', mode: 'active' } ); r.tick( 0.016 );
+	check( 'mode: confirmed active, nothing more is sent', ! ws.of( 'active' ).length && ! ws.of( 'standby' ).length );
+	ws.sent.length = 0;
+	frame( p, r, 0.016, 'standby' ); frame( p, r, 0.016, 'active' ); frame( p, r, 0.016, 'standby' ); frame( p, r, 0.016, 'active' );
+	frame( p, r, 0.016, 'standby' ); frame( p, r, 0.016, 'active' );
+	// an untouched active link drops to standby before the relay's idle timeout, and input wakes it
+	for ( let t = 0; t < 116; t += 0.5 ) { r.tick( 0.5 ); }
+	check( 'active, untouched: it drops to standby before the idle timeout ( no timing out )', ws.of( 'standby' ).length === 4 && r.mode === 'standby' && r.live );
+	r.click( 3, 3 );
+	check( 'input wakes it: active again before the click', ws.sent.at( - 3 )?.t === 'active' && r.mode === 'active' );
+	await pic( ws );
+	page( ws, 'https://github.com/Ramnet-Lab' );
+	check( 'a picture: the page shows', p.view === 'page' && r.fails === 0 );
 	p.selectTab( 1 );
 	check( 'tabs: CyberWatch navigates the one session ( no second socket )', MockWS.all.length === 1 && ws.of( 'nav' ).at( - 1 )?.url === 'https://cyberwatch24.com' );
 	page( ws, 'https://github.com/Ramnet-Lab', { title: 'late' } ); // a late state of the page on its way out
 	page( ws, 'https://www.cyberwatch24.com/feed' );
 	p.selectTab( 0 );
 	check( 'tabs: each tab remembers its last page', ws.of( 'nav' ).at( - 1 )?.url === 'https://github.com/Ramnet-Lab' && p.tabs[ 1 ].url === 'https://www.cyberwatch24.com/feed' && p.tabs[ 0 ].url === 'https://github.com/Ramnet-Lab' );
-	// the system changes while the tab is on the old system's page: it follows
 	page( ws, 'https://github.com/Ramnet-Lab/' );
 	ws.sent.length = 0;
 	p.setLogin( 'octo-sys' );
 	check( 'system: a change moves the GitHub tab when it is on the old system\'s page', ws.of( 'nav' ).at( - 1 )?.url === 'https://github.com/octo-sys' && ! p.chip && p.tabs[ 0 ].home === 'https://github.com/octo-sys' );
 	page( ws, 'https://github.com/octo-sys' );
-	// the operator browses away, then the system changes: the page stays, a chip offers the new account
 	page( ws, 'https://github.com/octo-sys/some-repo/issues' );
 	ws.sent.length = 0;
 	p.setLogin( 'other-sys' );
@@ -73,25 +98,77 @@ const page = ( ws, url, extra = {} ) => ws.msg( { t: 'state', url, title: url, l
 	p.draw();
 	const chip = p.chromeHits.find( ( h ) => h.key === 'chip:login' );
 	check( 'system: the chip goes to the new account, and then goes away', chip && ( p.act( chip.act ), ws.of( 'nav' ).at( - 1 )?.url === 'https://github.com/other-sys' ) && ( page( ws, 'https://github.com/other-sys' ), p.chip === null ) );
-	// an untouched CyberWatch tab, the GitHub tab elsewhere: a system change updates the GitHub tab's page for when it is shown
 	p.selectTab( 1 ); ws.sent.length = 0;
 	p.tabs[ 0 ].url = p.tabs[ 0 ].home; p.setLogin( 'third' );
 	check( 'system: with CyberWatch shown, the unused GitHub tab is moved without touching the page', ! ws.of( 'nav' ).length && p.tabs[ 0 ].url === 'https://github.com/third' );
-	// timed out: the card offers Re-enable, which opens a new session on the shown tab's page; nothing reconnects by itself
-	ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 );
-	for ( let i = 0; i < 10; i ++ ) p.update( 0.5 );
+
+	// every end reason: back by itself after 2 s, on the shown tab's page, the last picture up and dimmed meanwhile
+	for ( const why of [ 'idle', 'max-duration', 'disconnected', 'crashed', 'shutdown' ] ) {
+
+		const n = MockWS.all.length, shot = r.frame;
+		ws.msg( { t: 'end', reason: why } ); ws.end( 1000 );
+		p.draw();
+		const dim = p.view === 'dim' && r.frame === shot && p.chromeHits.some( ( h ) => h.key === 'link:enable' );
+		wait( p, r, 1.5 );
+		const early = MockWS.all.length === n;
+		wait( p, r, 1 );
+		ws = MockWS.all.at( - 1 );
+		check( `reconnect after ${ why }: the last picture stays up, dimmed, and the link is back after the 2 s backoff`, dim && early && MockWS.all.length === n + 1 && ws.first === 'https://www.cyberwatch24.com/feed', `${ p.view } ${ dim } ${ early } ${ MockWS.all.length - n } ${ ws.first }` );
+		check( `reconnect after ${ why }: still the old picture, dimmed, until the new session's first`, p.view === 'dim' && r.stale );
+		ready( ws ); await pic( ws, 2 );
+		if ( p.view !== 'page' ) check( `reconnect after ${ why }: the new picture replaces it`, false, p.view );
+
+	}
+
+	// a dropped connection while connecting, again and again: 2, 5, 15, then 60 s apart; the card after the third failure
+	const gaps = [];
+	for ( let k = 0; k < 5; k ++ ) {
+
+		ws = MockWS.all.at( - 1 ); ws.end( 1006 );
+		const n = MockWS.all.length;
+		let t = 0;
+		while ( MockWS.all.length === n && t < 100 ) { frame( p, r, 0.25 ); t += 0.25; }
+		gaps.push( t );
+		if ( k === 1 ) check( 'failing: the strip over the dimmed picture, no card yet', p.view === 'dim' );
+
+	}
+	check( 'backoff: offline again and again retries 2, 5, 15, 60, 60 s apart', gaps.map( Math.round ).join() === '2,5,15,60,60', gaps.join() );
+	ws = MockWS.all.at( - 1 ); ws.end( 1006 );
 	p.draw();
 	const btn = p.chromeHits.find( ( h ) => h.key === 'link:enable' );
-	check( 'timed out: the card has one button, Re-enable, and nothing reconnects by itself', r.state === 'ended' && p.canEnable && btn && MockWS.all.length === 1 );
+	check( 'several failures: the full card, with Re-enable and the retry countdown behind it', p.view === 'card' && btn && r.retryIn > 30 );
+	const n = MockWS.all.length;
 	p.act( btn.act );
-	ws = MockWS.all.at( - 1 );
-	check( 'timed out: Re-enable opens a new session on the shown tab\'s page', MockWS.all.length === 2 && ws.first === 'https://www.cyberwatch24.com/feed' );
-	ws.end( 1006 );
-	check( 'offline: closed before ready', r.state === 'offline' && p.canEnable );
+	check( 'Re-enable tries at once', MockWS.all.length === n + 1 && r.state === 'connecting' );
+	MockWS.all.at( - 1 ).end( 1006 );
 	p.key( { key: 'Enter', code: 'Enter' } );
-	check( 'offline: Enter re-enables ( the desk key or the real one )', MockWS.all.length === 3 );
-	MockWS.all.at( - 1 ).msg( { t: 'error', code: 'busy' } ); MockWS.all.at( - 1 ).end( 4503 );
-	check( 'busy: the card again, no other mode', r.state === 'busy' && p.canEnable && linkCard( r )[ 0 ] === 'Quantum Link busy' );
+	check( 'Enter tries at once too ( the desk key or the real one )', MockWS.all.length === n + 2 );
+	// busy: queued, waiting in line ( no retry ), then the queue is full: retried with the backoff
+	ws = MockWS.all.at( - 1 ); ws.msg( { t: 'queue', position: 2, of: 4 } );
+	wait( p, r, 70 );
+	check( 'queued: waits in line, no new socket', MockWS.all.length === n + 2 && r.state === 'queued' && /2 of 4/.test( p._comingBack( true ) ) );
+	ws.msg( { t: 'error', code: 'busy' } ); ws.end( 4503 );
+	check( 'busy: retried after the backoff', r.state === 'busy' && r.retryIn > 0 && ( wait( p, r, 61 ), MockWS.all.length === n + 3 ) );
+	MockWS.all.at( - 1 ).end( 4429 );
+	check( 'rate limited: not retried sooner than 15 s', r.state === 'rate' && r.retryIn >= 12 );
+	// a hung attempt is dropped and counted
+	r.retryNow(); ws = MockWS.all.at( - 1 );
+	wait( p, r, 21 );
+	check( 'a hung attempt is dropped after 20 s, and only one socket is ever open', ws.readyState === 3 && r.state !== 'live' && MockWS.all.filter( ( w ) => w.readyState === 1 ).length <= 1 );
+	// released: no more attempts
+	r.release(); const m = MockWS.all.length;
+	for ( let i = 0; i < 400; i ++ ) { r.tick( 0.5 ); p.update( 0.5 ); }
+	check( 'released: the socket closes and nothing reconnects', MockWS.all.length === m && MockWS.all.every( ( w ) => w.readyState === 3 ) && r.state !== 'connecting' );
+
+}
+
+// ---- a one-off link ( nothing holds it ): it ends with the card, Re-enable opens it again
+{
+
+	const [ p, r ] = make( 'Ramnet-Lab' );
+	p.direct = true; p.enable(); const ws = MockWS.all.at( - 1 ); ready( ws );
+	ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 );
+	check( 'one-off: an ended link shows Quantum Link timed out with Re-enable', p.view === 'card' && linkCard( r )[ 0 ] === 'Quantum Link timed out' && p.canEnable );
 
 }
 
@@ -99,8 +176,8 @@ const page = ( ws, url, extra = {} ) => ws.msg( { t: 'state', url, title: url, l
 {
 
 	const r = new RelayClient( { url: null, WebSocket: MockWS } ), p = new BrowserScreen( r, 1 ), n = MockWS.all.length;
-	p.direct = true; p.update( 0.016 ); p.key( { key: 'Enter', code: 'Enter' } );
-	check( 'no relay: offline, no socket, no button', MockWS.all.length === n && ! p.canEnable && linkCard( r )[ 0 ] === 'Quantum Link offline' );
+	p.direct = true; frame( p, r ); p.key( { key: 'Enter', code: 'Enter' } );
+	check( 'no relay: offline, no socket, no button', MockWS.all.length === n && ! p.canEnable && p.view === 'card' && linkCard( r )[ 0 ] === 'Quantum Link offline' );
 
 }
 

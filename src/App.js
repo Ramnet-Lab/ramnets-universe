@@ -2298,6 +2298,7 @@ export class App {
 		this._audioFrame( dt, shipMode );
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		this._zoomPost();
+		if ( this.mode !== 'cockpit' ) this.holoBrowser?.away( dt ); // the holo browser's link is let go a while after the visitor leaves
 		if ( shipMode ) {
 
 			if ( this.mode === 'cockpit' ) {

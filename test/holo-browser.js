@@ -89,7 +89,7 @@ async function run() {
 	if ( ! app ) throw new Error( 'app did not start' );
 	const W = fr.contentWindow, c = app.cockpit, ui = app.ui.el, hb = app.holoBrowser, pane = hb.pane, R = hb.relay;
 	app.setHolo( false );
-	R.WS = MockWS; R.decode = decode; // the relay mocked: nothing reaches the network
+	R.WS = MockWS; R.decode = decode; R.close(); R.retryIn = 0; // the relay mocked ( and any first try at the unresolvable relay.test dropped )
 	const opened = [];
 	W.open = ( u, t, f ) => { opened.push( [ u, t, f ] ); return null; };
 	// at the page's body, as a real key ( dispatched at the window itself, the window's listeners would run in their order of
@@ -98,7 +98,20 @@ async function run() {
 	await wait( 800 );
 	check( 'app: the desk, chair, beam and hologram meshes are on the bridge; the two canvases are cockpit screens', hb.meshes.length >= 3 && c.meshes.web_pane && c.meshes.web_keys && c.tex.web_pane && app.post.holo.meshes.includes( c.meshes.web_pane ) && hb.holo.length === 3 && hb.holo.every( ( m ) => app.post.holo.meshes.includes( m ) ), `${ hb.meshes.length } meshes, ${ hb.triangles } triangles` );
 	check( 'app: no API client: the pane is the Quantum Link only, with a GitHub and a CyberWatch tab', ! hb.gh && pane.tabs.map( ( t ) => t.label ).join() === 'GitHub,CyberWatch' );
-	check( 'app: nothing connects before anyone sits at the desk', ! MockWS.all.length && R.state === 'off' );
+	let ws = await until( () => MockWS.all[ 0 ], 5000 );
+	check( 'app: aboard ( at the helm ), the link opens at once, on the system\'s GitHub account, one socket', ws && MockWS.all.length === 1 && ws.first === 'https://github.com/' + hb.login(), ws && ws.url );
+	ready( ws ); state( ws, 'https://github.com/' + hb.login() ); ws.frame( 1 );
+	await wait( 300 );
+	check( 'app: away from the desk it asks for standby', ws.of( 'standby' ).length === 1 && ! ws.of( 'active' ).length && R.mode === 'standby' && pane.view === 'page', JSON.stringify( ws.sent ) );
+	{
+
+		// standby's picture a second reaches the pane with nobody near ( the holo group wakes for it )
+		const t0 = c.last.web_pane;
+		ws.frame( 2 );
+		await wait( 400 );
+		check( 'app: a standby picture repaints the pane from across the bridge', c.last.web_pane > t0 && ! hb.station.near, `${ t0 } ${ c.last.web_pane }` );
+
+	}
 
 	// F away from the desk sits at the helm
 	app.setWalking( true );
@@ -126,7 +139,7 @@ async function run() {
 	// keys typed on foot stay the walker's
 	key( 'a', 'KeyA' ); key( 'a', 'KeyA', false );
 	await wait( 300 );
-	check( 'app: on foot the keys are not taken by the browser, and standing beside the desk opens no link', ! pane.addr.focus && ! MockWS.all.length, pane.addr.text );
+	check( 'app: on foot the keys are not taken by the browser, and standing beside the desk keeps the one link on standby', ! pane.addr.focus && MockWS.all.length === 1 && R.mode === 'standby', pane.addr.text );
 
 	// F beside the desk sits there; the link opens on the system's GitHub account
 	app.setWalking( false );
@@ -139,11 +152,8 @@ async function run() {
 
 	}
 	check( 'app: the note and the legend say how the desk works', ui.dataset.sci === 'on' && /Holo browser/.test( ui.querySelector( '.scinote' ).textContent ) && /type into the page/.test( ui.querySelector( '.hotkeys' ).textContent ) && /Re-enable/.test( ui.querySelector( '.hotkeys' ).textContent ), ui.querySelector( '.hotkeys' ).textContent );
-	let ws = MockWS.all[ 0 ];
 	const login = hb.login();
-	check( 'app: seated, the Quantum Link opens on the system\'s GitHub account', MockWS.all.length === 1 && ws.first === 'https://github.com/' + login, ws && ws.url );
-	ready( ws ); state( ws, 'https://github.com/' + login ); ws.frame( 1 );
-	await wait( 300 );
+	check( 'app: seated, the same link goes active ( no new socket )', MockWS.all.length === 1 && ws.of( 'active' ).length === 1 && R.mode === 'active', JSON.stringify( ws.sent.slice( - 3 ) ) );
 
 	// flight keys off: W goes to the page, the engines stay quiet
 	{
@@ -245,17 +255,24 @@ async function run() {
 
 	}
 
-	// timed out: the card, and Enter re-enables
+	// an end: the last picture stays up dimmed, the link comes back by itself; Enter tries at once
 	{
 
 		ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 );
 		await wait( 300 );
 		pane.draw();
-		check( 'app: an idle link shows Quantum Link timed out with Re-enable, and nothing reconnects by itself', R.state === 'ended' && pane.chromeHits.some( ( h ) => h.key === 'link:enable' ) && MockWS.all.length === 1 );
+		check( 'app: an ended link keeps the last picture up, dimmed, with the strip and Re-enable', R.state === 'ended' && pane.view === 'dim' && R.frame && pane.chromeHits.some( ( h ) => h.key === 'link:enable' ) && MockWS.all.length === 1 );
+		await until( () => MockWS.all.length === 2, 4000 );
+		ws = MockWS.all.at( - 1 );
+		check( 'app: it reconnects by itself after the backoff, on the shown tab\'s page', MockWS.all.length === 2 && ws.first === 'https://github.com/next-sys' && pane.view === 'dim', ws.url );
+		ws.end( 1006 );
+		await wait( 100 );
 		key( 'Enter', 'Enter' );
 		ws = MockWS.all.at( - 1 );
-		check( 'app: Enter while seated re-enables the link on the shown tab\'s page', MockWS.all.length === 2 && ws.first === 'https://github.com/next-sys', ws.url );
-		ready( ws );
+		check( 'app: Enter while seated tries at once', MockWS.all.length === 3 && R.state === 'connecting' );
+		ready( ws ); ws.frame( 3 );
+		await wait( 300 );
+		check( 'app: the new picture replaces the dimmed one; seated, the new session stays active ( its default )', pane.view === 'page' && R.mode === 'active' && ! ws.of( 'standby' ).length, `${ pane.view } ${ R.state } ${ R.stale } ${ JSON.stringify( ws.sent ) }` );
 
 	}
 
@@ -266,7 +283,46 @@ async function run() {
 	const n0 = ws.sent.length;
 	key( 'q', 'KeyQ' ); key( 'q', 'KeyQ', false );
 	check( 'app: standing, the keys are not typed into the browser', ws.sent.length === n0 && ! pane.addr.focus );
+	await wait( 300 );
+	check( 'app: stood up, the link drops to standby', ws.of( 'standby' ).length >= 1 && R.mode === 'standby' && R.live, JSON.stringify( ws.sent.slice( - 3 ) ) );
 	app.setWalking( false, 'helm' );
+
+	// the tab hidden past hideS lets the link go; visible again, it comes back
+	{
+
+		const D = W.document, hidden = ( on ) => { Object.defineProperty( D, 'hidden', { configurable: true, get: () => on } ); D.dispatchEvent( new W.Event( 'visibilitychange' ) ); };
+		hb.hideS = 0.2;
+		ws.sent.length = 0;
+		hidden( true );
+		check( 'app: the tab hidden, the link is on standby at once', R.want === 'standby' && R.sent === 'standby', JSON.stringify( ws.sent ) );
+		await wait( 500 );
+		check( 'app: hidden past hideS, the link is released', ws.readyState === 3 && ! R.keep && ! R.open );
+		const n = MockWS.all.length;
+		hidden( false );
+		ws = await until( () => MockWS.all.length > n && MockWS.all.at( - 1 ), 3000 );
+		check( 'app: visible again, it reconnects at once', ws && MockWS.all.length === n + 1 && MockWS.all.filter( ( w ) => w.readyState === 1 ).length === 1 );
+		ready( ws ); ws.frame( 4 );
+		hb.hideS = 60;
+		// pagehide releases, pageshow brings it back
+		W.dispatchEvent( new W.Event( 'pagehide' ) );
+		await wait( 100 );
+		check( 'app: pagehide releases the link', ws.readyState === 3 && ! R.open );
+		W.dispatchEvent( new W.Event( 'pageshow' ) );
+		ws = await until( () => MockWS.all.at( - 1 ).readyState === 1 && MockWS.all.at( - 1 ), 3000 );
+		check( 'app: pageshow brings it back', ws && R.open );
+		ready( ws ); ws.frame( 5 );
+		// leaving the cockpit releases after leaveS; boarding again reconnects
+		hb.leaveS = 0.3;
+		app.setMode( 'chase' );
+		await wait( 900 );
+		check( 'app: out of the cockpit, the link is released after leaveS', ws.readyState === 3 && ! R.keep );
+		const m = MockWS.all.length;
+		app.setMode( 'cockpit' );
+		ws = await until( () => MockWS.all.length > m && MockWS.all.at( - 1 ), 3000 );
+		check( 'app: back aboard, it reconnects', !! ws && MockWS.all.filter( ( w ) => w.readyState === 1 ).length === 1 );
+		hb.leaveS = 15;
+
+	}
 
 }
 
@@ -277,19 +333,21 @@ async function runLive() {
 	const n0 = MockWS.all.length;
 	const [ p, r ] = make();
 	const [ W, H ] = HOLO_BROWSER.canvas.pane, TOP = 104, BOT = H - 30;
-	p.update( 0.016 );
+	p.enable(); // a one-off link ( nothing holds it: HoloBrowser's own is tested above )
 	const ws = MockWS.all.at( - 1 );
 	const q = ws && new URL( ws.url ).searchParams;
-	check( 'live: worked, the pane opens a session at the page area\'s aspect', MockWS.all.length === n0 + 1 && r.state === 'connecting' && Math.abs( q.get( 'w' ) / q.get( 'h' ) - W / ( BOT - TOP ) ) < 0.01, ws && ws.url );
+	check( 'live: enabled, the pane opens a session at the page area\'s aspect', MockWS.all.length === n0 + 1 && r.state === 'connecting' && Math.abs( q.get( 'w' ) / q.get( 'h' ) - W / ( BOT - TOP ) ) < 0.01, ws && ws.url );
 	ready( ws ); state( ws, 'https://github.com/Ramnet-Lab' );
 	p.draw(); await wait( 400 ); p.draw(); // settle ( the fonts' own repaint )
-	ws.frame( 1 );
+	ws.frame( 1 ); // the first picture repaints the whole pane ( the standby screen goes ); the next only the page area
+	await wait( 50 ); p.draw();
+	ws.frame( 2 );
 	await wait( 50 );
-	check( 'live: a frame is acked and repaints only the page area', ws.of( 'ack' ).length === 1 && p.dirty && ( p.draw(), JSON.stringify( p.dirtyRect ) === JSON.stringify( [ 0, TOP, W, BOT - TOP ] ) ), JSON.stringify( p.dirtyRect ) );
+	check( 'live: a frame is acked and repaints only the page area', ws.of( 'ack' ).length === 2 && p.dirty && ( p.draw(), JSON.stringify( p.dirtyRect ) === JSON.stringify( [ 0, TOP, W, BOT - TOP ] ) ), JSON.stringify( p.dirtyRect ) );
 	const px = p.ctx.getImageData( Math.round( W / 2 * p.res ), Math.round( ( TOP + 200 ) * p.res ), 1, 1 ).data;
 	check( 'live: a light page is painted dark in the page area ( inverted for the additive pane ), tinted toward cyan', px[ 2 ] < 60 && px[ 0 ] <= px[ 2 ], Array.from( px ).join( ',' ) );
 	ws.sent.length = 0;
-	p.hover( 0.25, ( TOP + ( BOT - TOP ) / 2 ) / H ); p.update( 0.016 );
+	p.hover( 0.25, ( TOP + ( BOT - TOP ) / 2 ) / H ); r.tick( 0.016 );
 	p.hit( 0.25, ( TOP + ( BOT - TOP ) / 2 ) / H );
 	const mv = ws.of( 'mouse' );
 	check( 'live: hover and click map to the viewport', mv.length === 3 && mv[ 0 ].type === 'move' && mv[ 1 ].type === 'down' && mv[ 2 ].type === 'up' && Math.abs( mv[ 1 ].x - 288 ) <= 1 && Math.abs( mv[ 1 ].y - 250 ) <= 1, JSON.stringify( mv ) );
@@ -308,7 +366,7 @@ async function runLive() {
 	p.draw();
 	const open = p.chromeHits.find( ( h ) => h.key === 'open' );
 	check( 'live: Open goes to the live page\'s real address; no API mode anywhere', open && open.act && open.act.open === 'https://github.com/Ramnet-Lab' && ! p.chromeHits.some( ( h ) => /api|bm:/.test( h.key ) ) );
-	// the card: timed out, offline, busy; Re-enable each time, never by itself
+	// the card of a one-off link ( nothing holds it ): timed out, offline, busy; Re-enable each time
 	const card = () => { p.draw(); return p.chromeHits.find( ( h ) => h.key === 'link:enable' ); };
 	for ( const [ how, end, want ] of [ [ 'idle', ( w ) => { w.msg( { t: 'end', reason: 'idle' } ); w.end( 1000 ); }, 'Quantum Link timed out' ], [ 'hard cap', ( w ) => { w.msg( { t: 'end', reason: 'max-duration' } ); w.end( 1000 ); }, 'Quantum Link timed out' ], [ 'offline', ( w ) => w.end( 1006 ), 'Quantum Link offline' ], [ 'busy', ( w ) => { w.msg( { t: 'error', code: 'busy' } ); w.end( 4503 ); }, 'Quantum Link busy' ] ] ) {
 
@@ -319,7 +377,7 @@ async function runLive() {
 		const b = card();
 		const ok = b && MockWS.all.length === n;
 		const head = ( await import( '../src/cockpit/browser/linkCard.js' ) ).linkCard( r )[ 0 ];
-		check( `live: ${ how } shows the ${ want } card with Re-enable, and nothing reconnects by itself`, ok && head === want, `${ head } ${ MockWS.all.length - n }` );
+		check( `live, a one-off link: ${ how } shows the ${ want } card with Re-enable, and nothing reconnects by itself`, ok && head === want, `${ head } ${ MockWS.all.length - n }` );
 		p.hit( ( b.x + b.w / 2 ) / W, ( b.y + b.h / 2 ) / H );
 		check( `live: ${ how }: Re-enable opens a new session`, MockWS.all.length === n + 1 && r.state === 'connecting' );
 
