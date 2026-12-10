@@ -677,12 +677,12 @@ export class CommsPad extends Screen {
 // ------------------------------------------------------------------------------------------------ the station
 
 // the desk's arrangement for the crew desk framework ( Stations.js ): degrees and metres from the seated eye, yaw + to the operator's
-// right. The feed spans about +-34 degrees from the chair, the wings ( +-17.5 each ) sit clear of it at +-56, toed in to face the eye
+// right. The feed spans about +-36 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-58, toed in to face the eye
 export const config = {
 	panes: [
-		{ id: 'channels', canvas: [ 640, 800 ], w: 0.6, yaw: - 56, elev: - 8, dist: 0.95 },
+		{ id: 'channels', canvas: [ 640, 800 ], w: 0.6, yaw: - 58, elev: - 8, dist: 0.95 },
 		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.3, yaw: 0, elev: - 8, dist: 0.95 },
-		{ id: 'scope', canvas: [ 640, 800 ], w: 0.6, yaw: 56, elev: - 8, dist: 0.95 },
+		{ id: 'scope', canvas: [ 640, 800 ], w: 0.6, yaw: 58, elev: - 8, dist: 0.95 },
 	],
 	pad: { canvas: PAD, w: 0.62, reach: 0.72, x: 0, yaw: 0 },
 };
@@ -711,7 +711,8 @@ export class CommsStation {
 
 	}
 
-	update( dt ) { if ( ! this.active ) return; for ( const p of Object.values( this.panes ) ) p.update( dt ); this.pad.update( dt ); }
+	// the cockpit runs each screen's own update( dt ); nothing more to drive here
+	update() {}
 
 	// a key from the real keyboard while seated ( the framework has lit the pad's key ): true when taken
 	key( e ) { return !! this.model.key( e ); }

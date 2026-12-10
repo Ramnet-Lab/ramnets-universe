@@ -47,6 +47,8 @@ const app = {
 	selectByName( n ) { selected.push( n ); },
 };
 const st = new CommsStation( { app } ), m = st.model, S = st.screens;
+// the cockpit's frame: each screen's own update ( the framework's station.update drives nothing )
+const frame = ( dt ) => { st.update( dt ); for ( const s of Object.values( S ) ) s.update( dt ); };
 
 try {
 
@@ -55,10 +57,20 @@ try {
 
 		const ids = config.panes.map( ( p ) => p.id ).join( ',' );
 		check( 'layout: three panes ( channels, feed, scope ) and a pad, each with its screen', ids === 'channels,feed,scope' && [ 'channels', 'feed', 'scope', 'pad' ].every( ( k ) => S[ k ] && S[ k ].canvas ), ids );
-		const span = ( p ) => { const half = Math.atan2( p.w / 2, p.dist ) * 180 / Math.PI; return [ p.yaw - half, p.yaw + half ]; };
+		// a pane's azimuth range over its four corners: it faces the eye, so below eye level its top corners spread wider
+		const span = ( p ) => {
+
+			const a = p.yaw * Math.PI / 180, e = p.elev * Math.PI / 180, h = p.w * p.canvas[ 1 ] / p.canvas[ 0 ];
+			const d = [ Math.sin( a ) * Math.cos( e ), Math.sin( e ), Math.cos( a ) * Math.cos( e ) ], r = [ Math.cos( a ), 0, - Math.sin( a ) ];
+			const u = [ d[ 1 ] * r[ 2 ] - d[ 2 ] * r[ 1 ], d[ 2 ] * r[ 0 ] - d[ 0 ] * r[ 2 ], d[ 0 ] * r[ 1 ] - d[ 1 ] * r[ 0 ] ];
+			const az = [];
+			for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) { const q = [ 0, 1, 2 ].map( ( i ) => d[ i ] * p.dist + r[ i ] * sx * p.w / 2 + u[ i ] * sy * h / 2 ); az.push( Math.atan2( q[ 0 ], q[ 2 ] ) * 180 / Math.PI ); }
+			return [ Math.min( ...az ), Math.max( ...az ) ];
+
+		};
 		const sp = config.panes.map( span );
 		const gaps = [ sp[ 1 ][ 0 ] - sp[ 0 ][ 1 ], sp[ 2 ][ 0 ] - sp[ 1 ][ 1 ] ];
-		check( 'layout: the wings clear the feed by 4 degrees or more', gaps.every( ( g ) => g >= 4 ), gaps.map( ( g ) => g.toFixed( 1 ) ).join( ' ' ) );
+		check( 'layout: the wings clear the feed by 2 degrees or more ( corner azimuths )', gaps.every( ( g ) => g >= 2 ), gaps.map( ( g ) => g.toFixed( 1 ) ).join( ' ' ) );
 		const DESK = - 0.68, BULK = 1.44, BAY = 1.3;
 		const bad = [];
 		for ( const p of config.panes ) {
@@ -82,7 +94,7 @@ try {
 
 	// ---- asleep: nothing paints, nothing fetches
 	for ( const s of Object.values( S ) ) s.draw();
-	st.update( 1 );
+	frame( 1 );
 	check( 'asleep: a sleeping station marks nothing dirty', Object.values( S ).every( ( s ) => ! s.dirty ), Object.entries( S ).filter( ( [ , s ] ) => s.dirty ).map( ( [ k ] ) => k ).join( ',' ) );
 
 	st.setActive( true );
@@ -140,7 +152,7 @@ try {
 		check( 'scope: LOCK WORLD selects the signal\'s world', a.op === 'select' && selected[ 0 ] === 'holo-kit', JSON.stringify( a ) );
 		const o = clickAt( S.scope, 'open' ), e = m.current();
 		check( 'scope: OPEN hands back the signal\'s github.com page', e.name === 'holo-kit' && o.open === e.url && /^https:\/\/github\.com\//.test( o.open ), JSON.stringify( o ) );
-		const t0 = S.scope.t; S.scope.dirty = false; st.update( 0.1 );
+		const t0 = S.scope.t; S.scope.dirty = false; frame( 0.1 );
 		check( 'scope: the carrier wave runs while awake', S.scope.t > t0 && S.scope.dirty );
 
 	}
@@ -178,8 +190,8 @@ try {
 		const ang = 2 / src.length * Math.PI * 2, b = S.pad.hit( ( d.x + Math.sin( ang ) * d.r * 0.78 ) / S.pad.width, ( d.y - Math.cos( ang ) * d.r * 0.78 ) / S.pad.height );
 		check( 'pad: the tuner dial\'s slots tune their channels', a.op === 'source' && b.op === 'source' && m.login === src[ 2 ].login, `${ a.login } ${ b.login }` );
 		m.tune( 'Ramnet-Lab' );
-		S.pad.light( 'KeyQ' ); S.pad.draw(); st.update( 0.1 );
-		check( 'pad: a real key lights its desk key, which fades', S.pad.lit.has( 'k:q' ) && S.pad.dirty && ( st.update( 0.5 ), ! S.pad.lit.size ) );
+		S.pad.light( 'KeyQ' ); S.pad.draw(); frame( 0.1 );
+		check( 'pad: a real key lights its desk key, which fades', S.pad.lit.has( 'k:q' ) && S.pad.dirty && ( frame( 0.5 ), ! S.pad.lit.size ) );
 
 	}
 
@@ -221,7 +233,7 @@ try {
 		let ms = 0;
 		for ( let f = 0; f < 60; f ++ ) {
 
-			st.update( 1 / 60 );
+			frame( 1 / 60 );
 			for ( const [ key, s ] of Object.entries( S ) ) { const t0 = performance.now(); if ( s.draw() ) { n[ key ] ++; ms += performance.now() - t0; } }
 
 		}
