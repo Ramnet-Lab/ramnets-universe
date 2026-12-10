@@ -153,12 +153,14 @@ export const LAMPS = [
 // a hologram of the current system ( or the galaxy ) over its whole playing surface ( src/cockpit/HoloTable.js ). base is the
 // floor point under its centre ( eye space, like MARS ); yaw turns the table's frame about the vertical; top the height of the
 // playing surface above the floor; w and l the playing surface across ( frame x ) and along ( frame z, the long rails ); rail the width of the lit rails round it, standing railH proud of the surface.
-// The hologram's map plane floats holoY above the surface and spans holoDown below and holoUp above it; FIT puts the
-// farthest thing fitR from the centre. Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
+// The hologram fills the volume over the surface: from volBot above it up to volTop, which is the cabin's clearance over the
+// table ( ceil, measured from the cabin geometry: test/holotable.js checks it ) less 0.3 m. Its content sits round a view
+// centre at mid height, tilted to face whoever stands at a rail; FIT puts the farthest thing fitR from that centre. Table
+// metres are measured from holoY above the surface ( the buttons' panels and labels stand up to holoUp ). Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
 // derived from these numbers, so moving the table means editing only this.
 export const HOLO_TABLE = {
 	base: new Vector3( 0, - 1.66, 3.3 ), // hull ( 0, -0.95, -0.1 ): the 3.2 x 2.2 m spot the floor plan keeps clear aft of the chair
 	yaw: Math.PI / 2, // the table's own frame turned about the vertical: its long axis ( frame z ) runs across the ship
 	top: 0.88, w: 1.4, l: 2.5, rail: 0.14, railH: 0.035,
-	holoY: 0.2, holoDown: 0.17, holoUp: 0.36, fitR: 0.58,
+	holoY: 0.2, holoUp: 0.36, ceil: 2.36, volBot: 0.03, volTop: 2.06, fitR: 0.95,
 };
