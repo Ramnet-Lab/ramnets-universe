@@ -194,3 +194,77 @@ export const CABIN_PRACTICALS = [
 	// ghzgod's rack: the status LEDs above its face blink green while the walker is near ( Cockpit GHZ_NEAR )
 	{ a: [ 3.30, 1.36, 7.7 ], b: [ 3.30, 1.36, 8.3 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: true },
 ];
+
+// ---- the science station: a second seat on the bridge's starboard side, abeam of the helm ( src/science/ScienceDeck.js paints its
+// screens ). Its own frame: base is the floor point under the chair's swivel ( eye space, like MARS ), yaw turns the station's
+// forward from the bow toward starboard ( radians ). In that frame x runs to the station's right, y up and z back ( toward the
+// chair's back ), so the operator faces -z. The station stands 3.3 m to starboard and a little aft of the pilot, about 85 degrees
+// off the bow as the pilot sees it: clear of the forward and starboard-forward panes and of Mars ( 43 degrees, 1.7 m ). Its screens
+// sit on an arc round the operator's eye; quads are derived from these numbers, as are the geometry, the walk obstacle and the
+// lights. Canvas sizes are ScienceDeck's ( layout px ); each quad takes its canvas' aspect.
+export const SCIENCE_STATION = {
+	base: new Vector3( 3.35, - 1.66, 0.55 ), // hull ( 3.35, -0.95, -2.85 )
+	yaw: 22 * DEG,
+	eye: new Vector3( 0, 1.66, - 0.2 ), // the seated eye, station frame: the pilot's height over the floor, 0.2 m ahead of the swivel
+	deskY: 0.98, deskIn: 0.36, deskOut: 1.22, deskSpan: 60 * DEG, // desk top over the floor; the arc's radii round the eye, half span
+	pitch: - 6 * DEG, // the seated head's rest pitch: a little down, the desk in view under the monitors
+	yawLim: 72 * DEG, pitchMin: - 55 * DEG, pitchMax: 40 * DEG, // the seated head's turn about its rest
+	sitR: 1.9, // m: F within this of the swivel ( on foot ) sits here instead of at the helm
+	canvas: { spectrum: [ 640, 360 ], eoir: [ 400, 400 ], radio: [ 640, 360 ], target: [ 640, 120 ] },
+	// [ yaw from the eye ( + right ), elevation, distance, width ] in degrees and metres
+	screens: {
+		spectrum: [ - 28.5, - 7, 1.05, 0.58 ],
+		eoir: [ 0, - 8, 1.05, 0.40 ],
+		radio: [ 28.5, - 7, 1.05, 0.58 ],
+		target: [ 0, - 27, 0.82, 0.60 ],
+	},
+	dish: [ 47, - 30, 0.8 ], // the radio telescope's alignment model, on the desk's right wing: yaw, elevation, distance
+};
+export const SCIENCE_KEYS = [ 'spectrum', 'eoir', 'radio', 'target' ];
+
+// the station's frame: forward, right, back ( unit, eye space ) and a station-frame point -> eye space
+export function scienceFrame() {
+
+	const a = SCIENCE_STATION.yaw;
+	const right = new Vector3( Math.cos( a ), 0, Math.sin( a ) ), back = new Vector3( - Math.sin( a ), 0, Math.cos( a ) );
+	const up = new Vector3( 0, 1, 0 );
+	const at = ( x, y, z, out = new Vector3() ) => out.copy( SCIENCE_STATION.base ).addScaledVector( right, x ).addScaledVector( up, y ).addScaledVector( back, z );
+	return { right, up, back, at };
+
+}
+
+// a point on the operator's arc: yaw, elevation ( degrees ), distance from the seated eye -> station frame [ x, y, z ]
+export function scienceArc( yawDeg, elevDeg, r ) {
+
+	const e = SCIENCE_STATION.eye, t = yawDeg * DEG, p = elevDeg * DEG;
+	return [ e.x + r * Math.sin( t ) * Math.cos( p ), e.y + r * Math.sin( p ), e.z - r * Math.cos( t ) * Math.cos( p ) ];
+
+}
+
+// the science screens' quads, eye space, keyed 'sci_' + name, each facing the seated eye
+export function scienceQuads() {
+
+	const F = scienceFrame(), S = SCIENCE_STATION, q = {};
+	for ( const k of SCIENCE_KEYS ) {
+
+		const [ yd, ed, r, w ] = S.screens[ k ], [ cw, ch ] = S.canvas[ k ];
+		const t = yd * DEG, p = ed * DEG;
+		const center = F.at( ...scienceArc( yd, ed, r ) );
+		const dir = new Vector3().addScaledVector( F.right, Math.sin( t ) * Math.cos( p ) ).addScaledVector( F.up, Math.sin( p ) ).addScaledVector( F.back, - Math.cos( t ) * Math.cos( p ) );
+		const normal = dir.clone().negate();
+		const right = new Vector3().addScaledVector( F.right, Math.cos( t ) ).addScaledVector( F.back, Math.sin( t ) ).normalize();
+		const up = new Vector3().crossVectors( normal, right ).normalize();
+		q[ 'sci_' + k ] = { center, right, up, normal, w, h: w * ch / cw };
+
+	}
+
+	return q;
+
+}
+
+// the seated eye ( eye space ) and the station's forward yaw for the head ( radians, the cockpit's yaw sign: + turns left )
+export function scienceSeat() {
+
+	return { eye: scienceFrame().at( SCIENCE_STATION.eye.x, SCIENCE_STATION.eye.y, SCIENCE_STATION.eye.z ), yaw: - SCIENCE_STATION.yaw };
+
+}

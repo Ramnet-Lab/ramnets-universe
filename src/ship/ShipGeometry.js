@@ -3,7 +3,7 @@ import {
  mergeGeometries, Vector2, Vector3, Quaternion,
 } from '../engine/index.js';
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
-import { MARS, HOLO_TABLE, GHZ_RACK } from '../cockpit/layout.js';
+import { MARS, HOLO_TABLE, GHZ_RACK, SCIENCE_STATION, scienceFrame, scienceArc } from '../cockpit/layout.js';
 import { DOORS } from './ShipDoors.js';
 
 // Asterline 07: a circular observation saucer with tangent engine bodies and an inhabited aft spine.
@@ -328,6 +328,17 @@ const tableBox = () => {
  const T=HOLO_TABLE, x=T.base.x+SEAT.x, z=T.base.z+SEAT.z, q=Math.abs(Math.sin(T.yaw||0))>0.5, a=T.w/2+T.rail+0.23, b=T.l/2+T.rail+0.23, hx=q?b:a, hz=q?a:b;
  return box(x-hx,z-hz,x+hx,z+hz);
 };
+// The science station ( layout SCIENCE_STATION ), hull metres grown by the body radius: its desk's arc and, apart, its chair ( so the
+// aisle behind the chair, where the operator stands up, stays open ).
+const scienceBoxes = () => {
+ const S=SCIENCE_STATION, F=scienceFrame(), hull=(x,z)=>F.at(x,0,z).add(SEAT);
+ const bound=(pts)=>box(Math.min(...pts.map(p=>p.x))-0.23,Math.min(...pts.map(p=>p.z))-0.23,Math.max(...pts.map(p=>p.x))+0.23,Math.max(...pts.map(p=>p.z))+0.23);
+ const desk=[];
+ for(let i=0;i<=12;i++) for(const r of [S.deskIn+0.1,S.deskOut]) { const [x,,z]=scienceArc((i/6-1)*S.deskSpan/DEG,0,r); desk.push(hull(x,z)); }
+ const chair=[]; for(let i=0;i<8;i++){const a=i/8*Math.PI*2; chair.push(hull(0.3*Math.sin(a),0.3*Math.cos(a)));}
+ return [bound(desk),bound(chair)];
+};
+const DEG=Math.PI/180;
 // Obstacles include body clearance. The pressure-shell footprint follows the facets rather than a bounding box.
 export const CABIN_WALK = {
  eye:1.65, floor:CAB.floor-SEAT.y, ceiling:1.95-SEAT.y,
@@ -349,6 +360,7 @@ export const CABIN_WALK = {
   box(-4.25,7.2,-3.25,12.6),box(3.2,7.2,4.25,12.6),
   box(-3.85,18.3,-2.2,20.4),box(2.2,18.3,3.85,20.4),
   box(-3.48,11.8,-2.12,13.2),box(-4.13,21.37,-2.67,23.1),box(2.67,21.37,4.13,23.1),
+  ...scienceBoxes(),
  ],
 };
 
@@ -649,7 +661,7 @@ export function buildInteriorGeometry() {
  holoTable(frame,wall,lights);
  const shellGeo={frame:toEye(colored(s.frame)),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
- geo.cabin={frame:toEye(colored(frame)),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
+ geo.cabin={frame:merge([toEye(colored(frame)),geo.scienceFrame]),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
  geo.seat=merge([geo.seat,toEye(colored(upholstery))]);
  geo.doors=toEye(merge(leaves));
  return geo;

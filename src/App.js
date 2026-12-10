@@ -27,6 +27,7 @@ import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
+import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
 import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage } from './data/galaxy.js';
@@ -133,7 +134,11 @@ const PROLOGUE_HULL_R = 150; // M: in the opening the craft is lit as if this fa
 const PROLOGUE_SHIP_EXPOSURE = 2;
 const LABELS_KEY = 'ru.labels';
 const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forecast ( a full one can take 10 ms )
-const NAV_SIT_S = 0.8; // s: the glide back to the seat when the holo card's autopilot button seats a walking pilot
+// the science station's instruments ( team science-instruments ): loaded on the first approach to the station or the first sit
+// there; a build without the module mounts a standby deck instead ( an empty glob, no import error )
+const SCIENCE_DECK = import.meta.glob( './science/ScienceDeck.js' );
+const NAV_SIT_S = 0.8;
+const NO_KEYS = { down: () => false, hit: () => false }; // the orbit game's input at the science station // s: the glide back to the seat when the holo card's autopilot button seats a walking pilot
 const HOLO_KEY = 'ru.holo'; // the holographic HUD ( key O ), on unless switched off
 const readHolo = () => { try { return localStorage.getItem( HOLO_KEY ) !== '0'; } catch { return true; } };
 const CENTRE_RATE = 1.6; // 1/s: how fast a pick eases the view onto the planet
@@ -544,7 +549,7 @@ export class App {
 		const r = shipMode ? f.radiusM : this.camera.position.length();
 		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - Math.max( f.rHorizon, f.rSurface ) ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
-		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
+		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) || this.atScience ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
 		st.inside = shipMode && !! t && t.phase !== 'outside';
 		a.update( st );
@@ -910,7 +915,7 @@ export class App {
 				if ( ! a.name ) break;
 				this.selectByName( a.name );
 				this.setCourse( a.name, true );
-				if ( this.cockpit && this.cockpit.walking ) this.setWalking( false );
+				if ( this.cockpit && this.cockpit.walking ) this.setWalking( false, 'helm' );
 				this._holoEngage = { name: a.name, t: 0 };
 				break;
 			case 'warp': if ( tw ) { const L = tw.levels, i = L.indexOf( tw.level ); tw.set( L[ ( i + 1 ) % L.length ] ); } break;
@@ -1765,7 +1770,7 @@ export class App {
 
 		if ( this._travel && ! this._prologue ) return; // R during a jump: the jump finishes first
 		if ( this._prologue ) this.skipPrologue(); // the opening ends: home, at the start pose
-		if ( this.cockpit && this.cockpit.walking ) { this.cockpit.setWalking( false ); this.ui.setWalking( false ); }
+		if ( this.cockpit && this.cockpit.walking ) { this.cockpit.setWalking( false, 'helm' ); this.ui.setWalking( false ); this.ui.setScience( false ); }
 		this._centre = null; // a centring turn or a fly-to glide in progress would pull the reset view away
 		this._fly = null;
 		this.flight.respawn();
@@ -2091,15 +2096,58 @@ export class App {
 
 	}
 
-	// F in the cockpit: stand up and walk the cabin ( mouse look under pointer lock, a click uses what the centre dot is on ), or sit back down
-	setWalking( on ) {
+	// F in the cockpit: stand up and walk the cabin ( mouse look under pointer lock, a click uses what the centre dot is on ), or sit back down:
+	// at the science station when standing beside it, else at the helm ( station: 'auto', 'helm' or 'science', Cockpit.setWalking )
+	setWalking( on, station = 'auto' ) {
 
 		const c = this.cockpit;
 		if ( ! c || this.mode !== 'cockpit' ) return;
-		c.setWalking( on );
+		c.setWalking( on, station );
 		if ( c.walking ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
 		this.input.consumeLook();
-		if ( this.ui ) this.ui.setWalking( c.walking );
+		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience ); }
+		if ( this.atScience ) this._ensureScience();
+
+	}
+
+	// seated at the science station: the pilot's flight controls are off ( keys, steering, throttle ); the autopilot keeps flying
+	get atScience() {
+
+		const c = this.cockpit;
+		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && c.station === 'science';
+
+	}
+
+	// the science deck: built once, on the first approach to the station ( on foot, Cockpit.scienceNear ) or the first sit there, its
+	// screens mounted on the station's quads and drawn again crisp after the upscale. ScienceDeck if the build has it, else the standby
+	_ensureScience() {
+
+		const c = this.cockpit;
+		if ( ! c || this._sciLoading || c.science ) return;
+		this._sciLoading = true;
+		const load = SCIENCE_DECK[ './science/ScienceDeck.js' ];
+		const mount = ( deck ) => {
+
+			this.science = deck;
+			for ( const k of c.mountScience( deck ) ) this.post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
+			deck.setActive( c.scienceNear );
+
+		};
+		( load ? load().then( ( m ) => new m.ScienceDeck( this ) ) : Promise.resolve( new ScienceStandby() ) )
+			.catch( ( err ) => { console.error( 'science deck:', err ); return new ScienceStandby(); } )
+			.then( mount );
+
+	}
+
+	// per cockpit frame: the deck comes up on the first approach and runs while someone is at or near the station
+	_scienceFrame() {
+
+		const c = this.cockpit;
+		const near = c.scienceNear;
+		if ( near && ! c.science ) this._ensureScience();
+		if ( this.science && near !== this._sciActive ) this.science.setActive( near );
+		this._sciActive = near;
+		if ( this.ui ) this.ui.setScience( this.atScience );
 
 	}
 
@@ -2170,12 +2218,13 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
-		this._orbitFrame( dt, shipMode, walking );
+		const science = this.atScience; // at the science station: no flight keys, the autopilot flies on ( _orbitFrame )
+		this._orbitFrame( dt, shipMode, walking, science );
 		this._navFrame( dt, walking );
-		this._throttleFrame( dt, shipMode, walking );
+		this._throttleFrame( dt, shipMode, walking || science );
 		this._warpFrame( shipMode, walking );
 		this.shipControl.cmd = this.thrustCmd;
-		this.shipControl.update( dt, shipMode && ! walking );
+		this.shipControl.update( dt, shipMode && ! walking && ! science );
 		this._orbitSteer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
@@ -2200,6 +2249,7 @@ export class App {
 				}
 
 				this._cockpitFeed( dt );
+				this._scienceFrame();
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				this._navSitFrame( dt );
 				this._holoTableFrame( dt );
@@ -2521,7 +2571,7 @@ export class App {
 		this._navHint = null;
 		if ( this.mode === 'explore' ) this.setMode( 'cockpit' );
 		const c = this.mode === 'cockpit' ? this.cockpit : null;
-		if ( c && c.walking ) { this._navSit = { eye: c.eye.clone(), q: c.headQuat.clone(), t: 0 }; this.setWalking( false ); }
+		if ( c && c.walking ) { this._navSit = { eye: c.eye.clone(), q: c.headQuat.clone(), t: 0 }; this.setWalking( false, 'helm' ); }
 
 	}
 
@@ -2742,12 +2792,13 @@ export class App {
 	// the orbit game ( src/flight/orbit/OrbitGame.js ): keys, the target from the selection, predictions, the autopilot. Live only in a
 	// ship view in the pilot seat while flying; never during the opening, a jump or on foot in the cabin ( the autopilot lets go there ).
 	// The autopilot's turn is _orbitSteer's, its throttle goes to _flightStep.
-	_orbitFrame( dt, shipMode, walking ) {
+	_orbitFrame( dt, shipMode, walking, science = false ) {
 
 		const o = this.orbit;
 		const reason = this._prologue || this.world.isPrologue ? 'the opening' : this._travel ? 'a jump' : walking ? 'out of the pilot seat' : ! shipMode ? 'the explore view' : null;
 		_tmp.set( 0, 0, - 1 ).applyQuaternion( this.ship.quaternion ).toArray( this._noseA || ( this._noseA = [ 0, 0, - 1 ] ) );
 		const ctx = this._orbitCtx || ( this._orbitCtx = { input: this.input, nameOf: ( i ) => this._bodyName( this.world.bodies[ i ] ) } );
+		ctx.input = science ? NO_KEYS : this.input; // at the science station the orbit keys are off, but the game and its autopilot run
 		ctx.active = ! reason; // the keys themselves are off while typing or with the chart up ( Input.enabled )
 		ctx.reason = reason;
 		ctx.timeM = this.timeM;

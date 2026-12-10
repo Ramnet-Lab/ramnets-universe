@@ -93,6 +93,7 @@ export class UI {
  <div class="chart" data-chart></div>
 </div>
  <div class="reticle" aria-hidden="true"></div>
+ <div class="scinote" role="status"><b>Science station</b><span>Flight controls are off here: the autopilot keeps flying</span><span class="k"><kbd>F</kbd> Stand up</span></div>
  <!-- outside the fade layer: R works with the interface hidden -->
  <div class="panel confirm" data-confirm role="dialog" aria-modal="true" aria-labelledby="ru-cf-t" hidden>
   <h3 id="ru-cf-t">Reset to the start?</h3><p>The ship goes back to its starting orbit and the view to its opening pose.</p>
@@ -257,8 +258,12 @@ export class UI {
 
 		}
 
-		const rows = ( this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down' ], [ [ 'Click' ], 'Chart table: press its rail buttons' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
+		const rows = ( this._science && v === 'cockpit' ? [
+			[ [ 'Drag' ], 'Look around the station' ], [ [ 'Click' ], 'Use a science screen ( click again: zoom in )' ], [ [ 'Wheel' ], 'Zoom the spectrum, image or sky' ], [ [ 'Esc' ], 'Back out of a zoomed screen' ],
+			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
+			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+		] : this._walking && v === 'cockpit' ? [
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at the science station when beside it )' ], [ [ 'Click' ], 'Chart table: press its rail buttons' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
 			[ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
@@ -566,6 +571,17 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		if ( on === !! this._walking ) return;
 		this._walking = on;
 		this.el.dataset.walk = on ? 'on' : 'off';
+		this._renderKeys();
+
+	}
+
+	// seated at the science station: its legend, and the note that the flight controls are off there ( the autopilot flies on )
+	setScience( on ) {
+
+		on = !! on;
+		if ( on === !! this._science ) return;
+		this._science = on;
+		this.el.dataset.sci = on ? 'on' : 'off';
 		this._renderKeys();
 
 	}
