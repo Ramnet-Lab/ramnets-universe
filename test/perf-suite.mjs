@@ -228,6 +228,7 @@ try {
 		console.log( `\n== ${ name }: ${ res.fpsMedian } fps ( interval median ${ res.intervalMedian } p95 ${ res.intervalP95 } ms ), _frame CPU median ${ res.frameCpuMedian } p95 ${ res.frameCpuP95 } ms, script ${ res.scriptMsPerFrame } task ${ res.taskMsPerFrame } layout ${ res.layoutMsPerFrame } ms/frame, app gpu ${ res.appGpuMs } ms, heap ${ res.heapMB } MB ( ${ res.heapDeltaMB >= 0 ? '+' : '' }${ res.heapDeltaMB } )` );
 		console.log( '  cpu ms/frame: ' + sys.filter( ( [ , ms ] ) => ms >= 0.05 ).map( ( [ k, ms ] ) => `${ k } ${ ms }` ).join( ', ' ) );
 		console.log( '  uploads/s: ' + up.slice( 0, 10 ).map( ( u ) => `${ u.kind } ${ u.perS }/s ${ u.KBperS } KB/s` ).join( ', ' ) );
+		if ( r.gpu && r.gpu.quiet ) console.log( `  gpu quiet ms ( cheapest 30% of frames ): total ${ r.gpu.quiet.totalMs } | ` + Object.entries( r.gpu.quiet.passes ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).slice( 0, 12 ).map( ( [ k, v ] ) => `${ k } ${ v }` ).join( ', ' ) );
 		if ( r.gpu ) console.log( `  gpu ms: total ${ r.gpu.totalMs && r.gpu.totalMs.median } | ` + ( r.gpu.passes || [] ).slice( 0, 12 ).map( ( p ) => `${ p.label } ${ p.median.toFixed ? p.median.toFixed( 2 ) : p.median }` ).join( ', ' ) );
 		if ( threads ) console.log( '  thread busy ms/frame: ' + threads.slice( 0, 8 ).map( ( t ) => `${ t.thread } ${ t.msPerFrame }` ).join( ', ' ) );
 		if ( alloc ) console.log( `  alloc KB/frame ( total ${ allocTotal } ): ` + alloc.slice( 0, 15 ).map( ( t ) => `${ t.fn } ${ t.KBperFrame }` ).join( '\n    ' ) );
