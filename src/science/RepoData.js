@@ -1,6 +1,6 @@
 // What the science station knows of a repository beyond the graph: its language byte shares ( GitHub's languages API ), its
 // dependencies ( the manifest on raw.githubusercontent.com: no API quota ) and its releases ( the releases API ). Everything is
-// fetched unauthenticated, for the instrument's target only, one request at a time, cached in memory and in localStorage, and
+// fetched through the GitHub relay ( src/data/gh.js ), for the instrument's target only, one request at a time, cached in memory and in localStorage, and
 // skipped while GitHub's rate limit is spent. When a value cannot be fetched it is derived from what the graph already has
 // ( language list, topics, description ) and marked so: every value carries src: 'graph' | 'api' | 'raw' | 'derived' | 'inferred'.
 //

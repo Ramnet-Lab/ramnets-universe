@@ -28,11 +28,11 @@ const SYSTEMS = [
 // a fork-heavy account the graph does not hold: 12 repos, 8 of them forks, two archived
 async function mockApi( page ) {
 
-	await page.route( 'https://api.github.com/**', async ( route ) => {
+	await page.route( 'https://browser.ultronb.com/gh/**', async ( route ) => {
 
 		const u = route.request().url();
 		const login = 'forky-shot';
-		if ( ! u.includes( '/users/' + login ) ) { await route.abort(); return; } // the home refresh and the rest: the bundled data
+		if ( ! u.includes( '/users/' + login ) ) { await route.fulfill( { status: 404, contentType: 'application/json', body: '{"message":"Not Found"}' } ); return; } // the home refresh and the rest: the bundled data ( a 404, not a dead relay )
 		let body;
 		if ( u.includes( '/following' ) ) body = [ 'karpathy', 'paultag', 'jeffheaton', 'gchq', 'nobody-out-there' ].map( ( l ) => ( { login: l } ) );
 		else if ( u.includes( '/repos' ) ) body = Array.from( { length: 12 }, ( _, i ) => ( { name: [ 'linux', 'llama.cpp', 'react', 'neovim', 'dotfiles', 'vpn-config', 'stock-bot', 'whisper', 'my-site', 'audio-lab', 'old-notes', 'kernel-hacks' ][ i ], full_name: login + '/' + [ 'linux', 'llama.cpp', 'react', 'neovim', 'dotfiles', 'vpn-config', 'stock-bot', 'whisper', 'my-site', 'audio-lab', 'old-notes', 'kernel-hacks' ][ i ], stargazers_count: i * 3, language: [ 'C', 'C++', 'JavaScript', 'Lua', 'Shell', 'Go', 'Python', 'Python', 'HTML', 'Rust', null, 'C' ][ i ], description: '', owner: { login }, default_branch: 'main', html_url: 'https://github.com/' + login, fork: i < 8, archived: i === 10 || i === 4, size: 1000 * i, forks_count: i % 3, topics: [] } ) );

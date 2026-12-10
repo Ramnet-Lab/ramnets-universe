@@ -35,6 +35,23 @@ try {
 
 		} );
 		page.on( 'pageerror', ( err ) => console.error( `[page exception] ${ err.message }` ) );
+		// GitHub stays off the network: in every frame, before any script, fetch answers the relay with a 404 ( nothing known,
+		// not a dead relay ) unless a suite stubs fetch over it, and a read of the public API directly is refused and fails the
+		// suite ( the game reads GitHub only through the relay ). Not page.route: routing turns off the HTTP cache galaxy-sync checks
+		await page.addInitScript( () => {
+
+			const real = window.fetch.bind( window );
+			const top = ( () => { try { return window.top.document && window.top; } catch { return window; } } )();
+			window.fetch = ( input, init ) => {
+
+				const u = String( input && input.url ? input.url : input );
+				if ( u.startsWith( 'https://browser.ultronb.com/gh/' ) ) return Promise.resolve( new Response( '{"message":"Not Found"}', { status: 404, headers: { 'Content-Type': 'application/json' } } ) );
+				if ( u.startsWith( 'https://api.github.com/' ) ) { ( top.__ghDirect = top.__ghDirect || [] ).push( u ); return Promise.reject( new TypeError( 'api.github.com is off limits in tests' ) ); }
+				return real( input, init );
+
+			};
+
+		} );
 		await page.goto( `http://127.0.0.1:${ PORT }/test/${ name }.html` );
 		try {
 
@@ -53,6 +70,14 @@ try {
 		}
 
 		const result = await page.evaluate( () => window.__result );
+		const direct = await page.evaluate( () => window.__ghDirect || [] ).catch( () => [] );
+		if ( direct.length ) {
+
+			console.log( `FAIL ${ name }: read api.github.com directly: ${ direct.slice( 0, 3 ).join( ' ' ) }` );
+			failed ++;
+
+		}
+
 		for ( const c of result.checks ) {
 
 			console.log( `${ c.pass ? 'PASS' : 'FAIL' } ${ c.name }: ${ c.detail }` );

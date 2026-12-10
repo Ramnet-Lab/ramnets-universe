@@ -1,4 +1,4 @@
-// What the crew stations read beyond the app's own state, all of it public GitHub and unauthenticated:
+// What the crew stations read beyond the app's own state, all of it public GitHub, read through the relay ( src/data/gh.js ):
 //   events( login )      an account's public events ( the comms station's signals ): the events API, one account at a time,
 //                        cached 10 minutes in memory and localStorage, never while the API's rate limit is spent ( shared with
 //                        src/science/RepoData.js, whose rateLimited() this also respects ), backing off on failure

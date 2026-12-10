@@ -141,7 +141,7 @@ for ( let i = 0; i < 40 && ! Data.license( bodies[ 1 ].repo ).id; i ++ ) await t
 	const info = RepoData.repoInfo( bodies[ 1 ].repo );
 	check( 'record: SCAN brings languages, dependencies and releases ( mocked API )', info.fetched && info.languages[ 0 ].name === 'JavaScript' && info.libs.length === 3 && info.releases && info.releases.count === 4, JSON.stringify( { f: info.fetched, l: info.libs.length, r: info.releases } ) );
 	check( 'record: the licence reads MIT', Data.license( bodies[ 1 ].repo ).id === 'MIT', JSON.stringify( Data.license( bodies[ 1 ].repo ) ) );
-	check( 'record: only public endpoints, no token', calls.every( ( u ) => /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//.test( u ) && ! /token|access_token/.test( u ) ), calls.join( ' ' ) );
+	check( 'record: only public endpoints, no token', calls.every( ( u ) => /^https:\/\/(browser\.ultronb\.com\/gh|raw\.githubusercontent\.com)\//.test( u ) && ! /token|access_token/.test( u ) ), calls.join( ' ' ) );
 	// every view paints without fault
 	st.setActive( true );
 	for ( const v of [ 'deps', 'releases', 'langs' ] ) { st.view = v; st.refresh(); for ( const k in st.screens ) st.screens[ k ].draw(); }

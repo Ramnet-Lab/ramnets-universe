@@ -128,7 +128,7 @@ const MOVE_KEYS = [ 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'Space' ];
 const easeInOut = ( t ) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow( - 2 * t + 2, 3 ) / 2;
 const lerpAngle = ( a, b, t ) => a + Math.atan2( Math.sin( b - a ), Math.cos( b - a ) ) * t;
 
-// the snapshot data when the live merge fails ( the unauthenticated API limit answers 403 ): never an uncaught error
+// the snapshot data when the live merge fails ( the relay down, or its allowance spent ): never an uncaught error
 async function homeData() {
 
 	try {

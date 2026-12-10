@@ -14,7 +14,7 @@
 //   deck.telescope         { az, el } radians, ship frame ( az 0 dead ahead, + to starboard; el + up ): where the radio beam points
 //
 // Reads the app read-only ( world, galaxy, ship, flight, selected, course, anomalies ) and acts only through its public methods
-// ( selectByName, setCourse, anomalies.target ). Fetches GitHub detail for the target only ( RepoData ), unauthenticated.
+// ( selectByName, setCourse, anomalies.target ). Fetches GitHub detail for the target only ( RepoData ), through the GitHub relay.
 
 import { Sky } from './Sky.js';
 import { SpectrumScreen } from './SpectrumScreen.js';

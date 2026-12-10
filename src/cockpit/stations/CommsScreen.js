@@ -1,6 +1,6 @@
 // COMMS: incoming signals. The public GitHub activity of the system the ship is in ( its account ) and of the accounts it follows ( the
 // galaxy's follow links: the wormholes out of here, then the home account's follows ), one channel at a time, newest first: pushes and
-// their commit lines, releases, issues, pull requests, stars, forks, new repositories. Fetched through data.events: unauthenticated,
+// their commit lines, releases, issues, pull requests, stars, forks, new repositories. Fetched through data.events: by way of the relay,
 // cached, one account at a time.
 //
 // The station is a holographic comms desk ( CommsStation ): three panes of light over the desk and a control pad projected on its top.

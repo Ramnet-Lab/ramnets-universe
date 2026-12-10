@@ -1,13 +1,10 @@
-// GitHub REST reads go through the lab's relay ( https://browser.ultronb.com/gh/<path> ), which answers with one server
-// token's 5000 an hour for every visitor instead of 60 an hour per address. When the relay is unreachable, fails ( 5xx ) or
-// is out of allowance ( 403, 429 ), the same read goes straight to api.github.com, and the relay is skipped for a minute so a
-// dead relay costs one failed request, not one per read. No token ever lives here.
+// Every GitHub REST read goes through the lab's relay ( https://browser.ultronb.com/gh/<path> ), which answers with one
+// server token's 5000 an hour for every visitor. The game never reads the public API itself: when the relay is unreachable,
+// times out or fails ( 5xx, 503 cache-only ), the read fails, the caller shows its offline state, and the relay is left alone
+// for a minute so a dead relay costs one failed request, not one per read. No token ever lives here.
 //
-// ?gh=off reads GitHub directly; ?gh=<https url> points at another relay ( dev ); ?gh=on uses the relay from a local host.
-// From localhost ( and in node ) the default is direct: the relay only lets the site's own origin in, so a local page would
-// spend a failed request on it, and tests never depend on it.
+// ?gh=<https url> points at another relay ( dev; plain http only to this machine ); ?gh=off means no GitHub data at all.
 
-export const GH_API = 'https://api.github.com/';
 export const GH_RELAY = 'https://browser.ultronb.com/gh/';
 export const GH_BACKOFF_MS = 60e3;
 const RELAY_TIMEOUT_MS = 8000;
@@ -41,35 +38,35 @@ function isLocal( host ) {
 
 }
 
-// the relay base for this page: null means direct only
-function baseFor( search, hostname ) {
+// the relay base for this page: null means no GitHub data ( ?gh=off )
+function baseFor( search ) {
 
 	const v = new URLSearchParams( search || '' ).get( 'gh' );
 	if ( v === 'off' ) return null;
-	if ( v === 'on' ) return GH_RELAY;
 	if ( v ) {
 
 		try {
 
 			const u = new URL( v );
 			// https anywhere, plain http only to this machine ( a local relay )
+			if ( u.hostname === 'api.github' + '.com' ) return GH_RELAY; // the public API is never a relay
 			if ( u.protocol === 'https:' || ( u.protocol === 'http:' && isLocal( u.hostname ) ) ) return u.href.endsWith( '/' ) ? u.href : u.href + '/';
 
 		} catch { /* not a url: the default */ }
 
 	}
 
-	return isLocal( hostname ) ? null : GH_RELAY;
+	return GH_RELAY;
 
 }
 
-let base = baseFor( globalThis.location?.search, globalThis.location?.hostname );
+let base = baseFor( globalThis.location?.search );
 let downUntil = 0;
 
-// tests and tools: set the page the module reads its choice from, or the base itself ( null: direct only )
+// tests and tools: the page query the module reads its choice from, or the base itself ( null: no GitHub data )
 export function ghConfig( opts = {} ) {
 
-	base = 'base' in opts ? opts.base : baseFor( opts.search, opts.hostname );
+	base = 'base' in opts ? opts.base : baseFor( opts.search );
 	downUntil = 0;
 	return base;
 
@@ -94,27 +91,36 @@ function relayFetch( fetchFn, url, init ) {
 
 }
 
-// fetch( 'https://api.github.com/' + path ), by way of the relay when it is up; resolves to whichever Response answered
+function unavailable( why ) {
+
+	const e = new Error( 'GitHub relay ' + why );
+	e.code = 'relay_unavailable';
+	return e;
+
+}
+
+// the GitHub REST read at path ( no leading slash, query included ), through the relay. Resolves to the relay's Response
+// ( GitHub's status and rate headers, 403 / 429 when its allowance is spent ); rejects when there is no relay to ask
 export async function ghFetch( path, init = {}, fetchFn ) {
 
+	if ( ! base ) throw unavailable( 'off' );
+	if ( ! ghAllowed( path ) ) throw unavailable( 'does not serve ' + path.split( '?' )[ 0 ] );
+	if ( Date.now() < downUntil ) throw unavailable( 'down' );
 	const f = fetchFn || ( ( u, o ) => globalThis.fetch( u, o ) );
-	if ( base && ghAllowed( path ) && Date.now() >= downUntil ) {
+	let res;
+	try {
 
-		try {
+		res = await relayFetch( f, base + path, init );
 
-			const res = await relayFetch( f, base + path, init );
-			if ( res.status < 500 && res.status !== 403 && res.status !== 429 ) return res;
+	} catch ( e ) {
 
-		} catch ( e ) {
-
-			if ( init.signal && init.signal.aborted ) throw e; // the caller gave up: not the relay's failure
-
-		}
-
+		if ( init.signal && init.signal.aborted ) throw e; // the caller gave up: not the relay's failure
 		downUntil = Date.now() + GH_BACKOFF_MS;
+		throw unavailable( 'unreachable' );
 
 	}
 
-	return f( GH_API + path, init );
+	if ( res.status >= 500 ) downUntil = Date.now() + GH_BACKOFF_MS;
+	return res;
 
 }

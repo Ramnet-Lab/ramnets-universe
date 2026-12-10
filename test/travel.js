@@ -26,13 +26,13 @@ async function run() {
 
 	try {
 
-		// mocked GitHub API for the uncharted accounts
+		// mocked GitHub relay for the uncharted accounts
 		const realFetch = window.fetch.bind( window );
 		const api = { mode: 'ok', reset: 0, calls: [] };
 		window.fetch = async ( url, opt ) => {
 
 			const u = String( url );
-			if ( ! u.startsWith( 'https://api.github.com/users/' ) || u.includes( '/events/' ) ) return realFetch( url, opt );
+			if ( ! u.startsWith( 'https://browser.ultronb.com/gh/users/' ) || u.includes( '/events/' ) ) return realFetch( url, opt );
 			api.calls.push( u );
 			if ( api.mode !== 'ok' ) return new Response( '{"message":"API rate limit exceeded"}', { status: api.mode === '429' ? 429 : 403, headers: { 'X-RateLimit-Reset': String( api.reset ), 'Content-Type': 'application/json' } } );
 			const login = decodeURIComponent( u.split( '/users/' )[ 1 ].split( '/' )[ 0 ] );

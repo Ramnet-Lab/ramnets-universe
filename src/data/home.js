@@ -1,4 +1,4 @@
-// Home account: bundled snapshot, refreshed by one unauthenticated live call.
+// Home account: bundled snapshot, refreshed by one live call through the GitHub relay ( gh.js ).
 
 import { ghFetch } from './gh.js';
 
