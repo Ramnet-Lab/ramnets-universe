@@ -107,7 +107,8 @@ export const surfaceCoreModule = new ShaderModule( {
 	name: 'surfaceCore',
 	deps: [ commonModule ],
 	code: /* wgsl */`
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f }
+// tilt: a reclined seat part's turn ( angle a, axis yaw psi; interior/seating.js ), zero for everything else
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f, tilt: vec2f }
 struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
 const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
 fn sxRoom( h: vec3f ) -> f32 {

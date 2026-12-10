@@ -328,7 +328,8 @@ export function cabinMaterial( kind ) {
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let baseNormal = normalize( in.vs.vLN );
-	let c = sxCtx( p, baseNormal, ${ variant } );
+	${ seat ? 'var' : 'let' } c = sxCtx( p, baseNormal, ${ variant } );
+	${ seat ? 'c.tilt = in.color.gb; // the seat part\'s recline ( interior/seating.js ), undone by the soft surface' : '' }
 	${ pick }
 	let n = sxNormal( c, sf );
 	let metal = sat( sf.metal );
@@ -349,7 +350,7 @@ export function cabinMaterial( kind ) {
 	// Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
 	let ground = step( p.y, -1.62 ) * max( n.y, 0.0 );
 	var contact = 1.0;
-	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.15, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
+	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.4, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
 		let distance = length( max( abs( p.xz - vec2f( ${ fl( x ) }, ${ fl( z - SEAT.z ) } ) ) - vec2f( ${ fl( w ) }, ${ fl( d ) } ), vec2f( 0.0 ) ) );
 		contact *= 1.0 - ground * 0.42 * exp( - distance / 0.18 );
 	}` ).join( '\n\t' ) }

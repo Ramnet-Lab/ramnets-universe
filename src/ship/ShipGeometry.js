@@ -5,6 +5,7 @@ import {
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
 import { MARS, HOLO_TABLE, GHZ_RACK, SCIENCE_STATION, scienceFrame, scienceArc } from '../cockpit/layout.js';
 import { DOORS } from './ShipDoors.js';
+import { SEATING_CUSHIONS, SEATING_SHELLS } from './interior/seating.js';
 
 // Asterline 07: a circular observation saucer with tangent engine bodies and an inhabited aft spine.
 // Hull coordinates are metres, forward -Z. Only the group transform enters world space, through
@@ -133,6 +134,24 @@ class Mesher {
 			const signs=[x,y,z], pts=hs.map((_,k)=>point(hs.map((h,j)=>signs[j]*(h-(j===k?0:r)))));
 			this.tri(...pts,c);
 		}
+	}
+
+	// a bevelled box in its own frame ( interior/seating.js: centre c, half extents h, bevel r ), tilted by a about
+	// k = ( cos psi, 0, -sin psi )
+	tiltedBevelBox( { c, h, r, a, psi } ) {
+
+		const t = new Mesher();
+		t.bevelBox( V3( 0, 0, 0 ), h[ 0 ], h[ 1 ], h[ 2 ], r );
+		const q = new Quaternion().setFromAxisAngle( V3( Math.cos( psi ), 0, - Math.sin( psi ) ), a ), v = new Vector3();
+		for ( let i = 0; i < t.p.length; i += 3 ) {
+
+			v.set( t.p[ i ], t.p[ i + 1 ], t.p[ i + 2 ] ).applyQuaternion( q );
+			this.p.push( v.x + c[ 0 ], v.y + c[ 1 ], v.z + c[ 2 ] );
+			v.set( t.n[ i ], t.n[ i + 1 ], t.n[ i + 2 ] ).applyQuaternion( q );
+			this.n.push( v.x, v.y, v.z );
+
+		}
+
 	}
 
 	geometry( { color = null } = {} ) {
@@ -641,7 +660,9 @@ function holoTable( frame, wall, lights ) {
 }
 
 export function buildInteriorGeometry() {
- const s=shell(true), frame=new Mesher(), ribs=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher(), upholstery=new Mesher();
+ const s=shell(true), frame=new Mesher(), ribs=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher();
+ // Upholstery: one mesh per recline, its tilt ( a, psi ) in colour g, b for the soft surface ( interior/seating.js ).
+ const upholstery=new Map(), uph=(variant,b)=>{const k=[variant,b.a,b.psi].join();if(!upholstery.has(k))upholstery.set(k,{m:new Mesher(),col:[variant,b.a,b.psi]});upholstery.get(k).m.tiltedBevelBox(b);};
  // A continuous low observation rail leaves the full panoramic upper glass clear.
  for(const w of panes) {
   const [a,b]=w.pts;
@@ -702,10 +723,9 @@ export function buildInteriorGeometry() {
  for(const x of [-0.49,0.49])beam(frame,at(x,0.05),at(x,MARS.h-0.04),0.035);
  // Port crew lounge: separate leather cushions, low table, cabinetry and reading lamps.
  frame.bevelBox(V3(-3.85,-0.65,10.0),0.42,0.3,2.4,0.09);
- for(let i=0;i<5;i++){
-  upholstery.bevelBox(V3(-3.75,-0.29,8.05+i*0.94),0.45,0.10,0.43,0.06);
-  upholstery.bevelBox(V3(-4.18,0.12,8.05+i*0.94),0.10,0.40,0.43,0.07);
- }
+ // Seats and the aft benches: raked pans and reclined backs ( interior/seating.js ), cognac leather ( 0 ) on composite shells ( 5 ).
+ for(const b of SEATING_CUSHIONS) uph(0,b);
+ for(const b of SEATING_SHELLS) uph(5,b);
  frame.bevelBox(V3(-2.8,-0.25,12.5),0.45,0.045,0.45,0.08);
  frame.box(V3(-2.8,-0.6,12.5),0.07,0.35,0.07);
  // Starboard systems workbench: layered service drawers and vertical equipment bays.
@@ -732,7 +752,6 @@ export function buildInteriorGeometry() {
  }
  for(const sx of [-1,1]){
   frame.bevelBox(V3(sx*3.4,-0.68,22.3),0.5,0.25,0.7,0.07);
-  upholstery.bevelBox(V3(sx*3.4,-0.36,22.3),0.49,0.08,0.68,0.06);
  }
  const leaves=[];
  DOORS.forEach((door,i)=>{
@@ -747,7 +766,7 @@ export function buildInteriorGeometry() {
  const shellGeo={frame:merge([toEye(colored(s.frame)),toEye(colored(s.ribs,[2,0,0]))]),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
  geo.cabin={frame:merge([toEye(colored(frame)),toEye(colored(ribs,[2,0,0])),geo.scienceFrame]),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
- geo.seat=merge([geo.seat,toEye(colored(upholstery))]);
+ geo.seat=merge([geo.seat,...[...upholstery.values()].map(u=>toEye(colored(u.m,u.col)))]);
  geo.doors=toEye(merge(leaves));
  return geo;
 }
