@@ -348,6 +348,8 @@ export class Trace {
 			bodyCount: [ 'u32', 0 ],
 			bodyRMin: [ 'f32', 0 ],
 			bodyRMax: [ 'f32', 0 ],
+			binLog0: [ 'f32', 0 ], // the bins' log2 r origin and bins per log2 r, set by render() from bodyRMin / bodyRMax
+			binScale: [ 'f32', 1 ],
 			cursor: [ 'vec2i', [ - 1, - 1 ] ], // internal-resolution pixel whose body id is written to pickBuffer
 			covered: [ 'u32', 0 ], // 1: skip the pixels trCover ( the scene depth, cabin drawn first ) has depth at ( see render() )
 			rEscape: [ 'f32', 400 ],
@@ -432,6 +434,17 @@ struct TrHit {
 // the straight step w0 -> w1 (world) against the bodies in the radial bins it spans. cam: the camera ( world ), first: this is the
 // ray's first step ( w0 = cam ), bent: the wormhole that last bent this ray ( it does not bend it again )
 fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32, cam: vec3f, first: bool, bent: u32 ) -> TrHit {
+	return trBodiesIn( w0, w1, trBin( rLo ), trBin( rHi ), cam, first, bent );
+}
+
+// the radial bin of r ( World._bins, even in log r ). Its bodies are entered with a little slack in r, so a bin a hair off at an
+// edge still holds every body the step can reach
+fn trBin( r: f32 ) -> u32 {
+	return u32( clamp( floor( ( log2( max( r, 1.0 ) ) - traceParams.binLog0 ) * traceParams.binScale ), 0.0, f32( BODY_BINS - 1u ) ) );
+}
+
+// as trBodies, over the bins b0 .. b1
+fn trBodiesIn( w0: vec3f, w1: vec3f, b0: u32, b1: u32, cam: vec3f, first: bool, bent: u32 ) -> TrHit {
 	var hit: TrHit;
 	hit.t = 2.0;
 	hit.id = NO_BODY;
@@ -448,11 +461,6 @@ fn trBodies( w0: vec3f, w1: vec3f, rLo: f32, rHi: f32, cam: vec3f, first: bool, 
 	let dd = max( dot( d, d ), 1e-12 );
 	let dh = d * inverseSqrt( dd );
 	let inv = 1.0 / dd;
-	// the bins are even in log r ( World._bins ): a system's orbits grow geometrically
-	let binLo = max( traceParams.bodyRMin, 1.0 );
-	let invBin = f32( BODY_BINS ) / max( log( max( traceParams.bodyRMax, binLo * 1.001 ) / binLo ), 1e-3 );
-	let b0 = u32( clamp( floor( log( max( rLo, binLo ) / binLo ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
-	let b1 = u32( clamp( floor( log( max( rHi, binLo ) / binLo ) * invBin ), 0.0, f32( BODY_BINS - 1u ) ) );
 	var mask = vec2u( 0u );
 	for ( var b = b0; b <= b1; b ++ ) {
 		let e = traceParams.binMask[ b >> 1u ];
@@ -615,6 +623,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 
 	var st = kerrInitPhotonTetrad( P0, traceParams.camE0, traceParams.camE1, traceParams.camE2, traceParams.camE3, nLoc );
 	var rPrev = kerrR( P0 );
+	var binPrev = trBin( rPrev ); // the radial bin of rPrev: each step works out the bin of its end only
 	var acc = vec3f( 0.0 );
 	var T = 1.0;
 	var s = 0.0; // coordinate path length so far
@@ -639,6 +648,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		let h = kerrStepSize( st.P, traceParams.quality ) * ( 1.0 + traceParams.farStep * smoothstep( 12.0, 30.0, rPrev ) ) * select( 1.0, 1.0 + 2.0 * smoothstep( 80.0, 400.0, rPrev ), goingOut );
 		var nx = kerrStepRK4( st.P, st.p, 1.0, h );
 		var r1 = kerrR( nx.P );
+		var bin1 = trBin( r1 );
 		let seg = length( nx.P - st.P );
 		var stop = false;
 
@@ -651,7 +661,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		let w0 = kerrFromKS( st.P );
 		let w1 = kerrFromKS( nx.P );
 		if ( hasBodies && max( rPrev, r1 ) >= traceParams.bodyRMin && min( rPrev, r1 ) <= traceParams.bodyRMax ) {
-			hit = trBodies( w0, w1, min( rPrev, r1 ), max( rPrev, r1 ), C, i == 0u, bent );
+			hit = trBodiesIn( w0, w1, min( binPrev, bin1 ), max( binPrev, bin1 ), C, i == 0u, bent );
 		}
 
 		// the disk plane Z = 0, unless an opaque body is in front of the crossing
@@ -739,6 +749,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 				let Pc = mix( w0, w1, hit.bendT );
 				nx.P = kerrToKS( Pc + bodyRotate( w1 - Pc, hit.bendAxis, hit.bendAngle ) );
 				r1 = kerrR( nx.P );
+				bin1 = trBin( r1 );
 			}
 			bent = hit.bendId;
 		}
@@ -747,6 +758,7 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		goingOut = outward;
 		s += seg;
 		rPrev = r1;
+		binPrev = bin1;
 		st = nx;
 		if ( stop || r1 < rCapture ) { break; }
 		if ( outward && r1 > traceParams.rEscape ) {
@@ -1063,7 +1075,19 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 	// velocity, hit or pick ), with the step budget of a moving view ( maxStepsMoving: a blurred reflection needs no more ). The
 	// sky is read at the mip of the face's texel, so the stars do not alias. Call after render(),
 	// which uploads the tetrad and the step budget this reuses.
+	// the radial bins of the bodies, in log2 r ( World._bins builds them the same way, in ln r )
+	_uploadBins() {
+
+		const P = this.params, F = P.fields;
+		const l0 = Math.max( F.bodyRMin.value, 1 );
+		P.set( 'binLog0', Math.log2( l0 ) );
+		P.set( 'binScale', BODY_BINS / Math.max( Math.log( Math.max( F.bodyRMax.value, l0 * 1.001 ) / l0 ), 1e-3 ) * Math.LN2 );
+
+	}
+
 	capture( target, first, count, size ) {
+
+		this._uploadBins();
 
 		const c = this._ensureCapture( target );
 		c.params.set( 'face', first );
@@ -1159,6 +1183,7 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 		const P = this.params, F = P.fields;
 		const rOut = Math.max( kerrParams.fields.rDiskOut.value + 4, F.bodyCount.value > 0 ? F.bodyRMax.value + 2 : 0, 30 );
 		P.set( 'rEscape', rOut );
+		this._uploadBins();
 		// fewer steps while the view changes ( the temporal upscale converges the missing rays at rest )
 		// ( absolute: the frame matrix is relative to the render origin, which follows the camera )
 		const O = FrameUniforms.fields.origin.value;
