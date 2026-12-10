@@ -151,6 +151,7 @@ console.log( 'Forward view, console, chart table, seat, doorways, science statio
 
 // the cabin's walking and clearance contracts, with the props' walk boxes in
 await import( './ship-bridge.mjs' );
+await import( './ship-corridors.mjs' ); // the seat-to-aft-common tour and the doors, with the props' walk boxes in
 // the room tour of test/ship-corridors.mjs through the real doors, from the bridge's aft floor: every room's waypoint is still
 // reached past the props, and each room's dressing can be walked up to
 {
