@@ -350,7 +350,7 @@ export const STATIONS = {
 		{ key: 'nav', name: 'NAVIGATION', kind: 'wall', x: - 8.7, pitch: - 10 },
 		{ key: 'comms', name: 'COMMS', kind: 'wall', x: 5.6, pitch: - 10 },
 		{ key: 'survey', name: 'SURVEY', kind: 'wall', x: 8.7, pitch: - 10 },
-		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 12, eyeH: 1.22, pane: { elev: 2 } }, // seated low: the pane at eye level
+		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 6, eyeH: 1.22, pane: { elev: 2 } }, // seated low: the pane at eye level
 	],
 };
 
