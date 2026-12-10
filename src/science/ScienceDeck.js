@@ -8,6 +8,7 @@
 //       wheel( dy ) zooms the wavelength axis / the image
 //   deck.setActive( on )   on while the player sits at the station or stands near it; inactive screens do no work
 //   deck.update( dt )      the four updates in one call
+//   deck.telescope         { az, el } radians, ship frame ( az 0 dead ahead, + to starboard; el + up ): where the radio beam points
 //
 // Reads the app read-only ( world, galaxy, ship, flight, selected, course, anomalies ) and acts only through its public methods
 // ( selectByName, setCourse, anomalies.target ). Fetches GitHub detail for the target only ( RepoData ), unauthenticated.
@@ -28,6 +29,12 @@ export class ScienceDeck {
 		this._last = 0;
 		this.ms = 0; // smoothed ms per frame the instruments cost ( their ticks and paints )
 		this.screens = { spectrum: new SpectrumScreen( this ), eoir: new EoirScreen( this ), radio: new RadioScreen( this ), target: new TargetScreen( this ) };
+
+	}
+
+	get telescope() {
+
+		return this.screens.radio.beam;
 
 	}
 
