@@ -693,7 +693,7 @@ export class App {
 		this.cabinLights = new CabinLights( { max: lq !== null ? Number( lq ) || 0 : phone ? PHONE_MAX : CABIN_LIGHTS_MAX, phone } );
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
-		this.holoBrowser = new HoloBrowser( this ); // the port desk's GitHub hologram ( its canvases drawn by the hologram overlay )
+		this.holoBrowser = new HoloBrowser( this ); // the port desk's browser hologram ( its canvases drawn by the hologram overlay )
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
 		this.marsVoice = new MarsVoice( this.audio );
 		this.marsVoice.attach( this.cockpit.screens.mars );

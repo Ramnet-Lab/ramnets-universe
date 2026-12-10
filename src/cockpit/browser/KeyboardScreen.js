@@ -11,7 +11,7 @@ export class KeyboardScreen extends KeyPad {
 
 	constructor( res ) {
 
-		super( { width: W, height: H, items: Q.items, res, legend: 'HOLO  BROWSER  ·  PUBLIC  API' } );
+		super( { width: W, height: H, items: Q.items, res, legend: 'HOLO  BROWSER  ·  QUANTUM  LINK' } );
 
 	}
 

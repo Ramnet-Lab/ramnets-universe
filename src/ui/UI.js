@@ -261,8 +261,8 @@ export class UI {
 		}
 
 		const rows = ( this._science && this._sciKind === 'browser' && v === 'cockpit' ? [
-			[ [ 'Type' ], 'Your keyboard or the desk keys type into the browser' ], [ [ 'Click' ], 'Follow a link or a button ( Open on github.com: a real tab )' ], [ [ 'Wheel' ], 'Scroll the page' ],
-			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Tab' ], 'Next browser tab' ], [ [ 'Esc' ], 'Stand up' ],
+			[ [ 'Type' ], 'Your keyboard or the desk keys type into the page' ], [ [ 'Click' ], 'Use the page, a tab or a button ( Open: a real tab )' ], [ [ 'Wheel' ], 'Scroll the page' ],
+			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Enter' ], 'Re-enable a timed-out link' ], [ [ 'Esc' ], 'Stand up' ],
 		] : this._science && v === 'cockpit' ? [
 			[ [ 'Drag' ], 'Look around the station' ], [ [ 'Click' ], 'Use a science screen ( click again: zoom in )' ], [ [ 'Wheel' ], 'Zoom the spectrum, image or sky' ], [ [ 'Esc' ], 'Back out of a zoomed screen' ],
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],

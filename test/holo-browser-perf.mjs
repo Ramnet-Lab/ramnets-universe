@@ -1,10 +1,9 @@
 // Frame cost of the holo browser: seated at the desk ( pane and keys in view, the pane repainting as the caret blinks ), frame
 // intervals with the desk shown and with it hidden ( meshes off, hologram meshes out of the overlay, canvases not drawn ), alternated
-// in blocks so load drift on the machine hits both. GitHub is mocked. PERF_PORT, VW, VH, BLOCKS ( default 6 ), SECS ( per block, 4 ).
+// in blocks so load drift on the machine hits both. The relay is off ( the offline card ). PERF_PORT, VW, VH, BLOCKS ( default 6 ), SECS ( per block, 4 ).
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
-import { ghMock } from './holo-browser-mock.mjs';
 
 const root = fileURLToPath( new URL( '..', import.meta.url ) );
 const PORT = Number( process.env.PERF_PORT || 5449 ), VW = Number( process.env.VW || 1600 ), VH = Number( process.env.VH || 900 );
@@ -16,8 +15,7 @@ const med = ( a ) => { const s = [ ...a ].sort( ( x, y ) => x - y ); return s[ s
 try {
 
 	const page = await browser.newPage( { viewport: { width: VW, height: VH } } );
-	await page.route( /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, ( r ) => { const a = ghMock( r.request().url() ); r.fulfill( { status: a.status, body: a.body, headers: a.headers } ); } );
-	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit` );
+	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&relay=off` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.holoBrowser && window.__app.engine.frame > 60, null, { timeout: 120000 } );
 	await page.evaluate( async () => {
 
