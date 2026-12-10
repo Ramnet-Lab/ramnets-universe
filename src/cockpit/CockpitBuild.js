@@ -1,6 +1,6 @@
-import { Vector3, RoundedBoxGeometry, CylinderGeometry, SphereGeometry, Matrix4 } from '../engine/index.js';
+import { Vector3, Vector2, RoundedBoxGeometry, CylinderGeometry, SphereGeometry, LatheGeometry, Matrix4, mergeGeometries } from '../engine/index.js';
 import { Soup, basisMatrix } from './Soup.js';
-import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT, DASH_DROP } from './layout.js';
+import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT, DASH_DROP, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceArc, scienceQuads } from './layout.js';
 
 // Static geometry of the cockpit, merged per material, in ship space (the eye is the origin):
 //   frame  the windshield bezel, its inner lip and bolts        (painted metal)
@@ -511,15 +511,226 @@ export function buildCockpitGeometry( canopy = null ) {
 	for ( const k in quads ) if ( k !== 'mars' ) quads[ k ].center.y -= DASH_DROP;
 	const lamps = buildLamps();
 	const mars = buildMars();
+	const sci = buildScienceStation();
+	Object.assign( quads, sci.quads );
 	return {
 		quads,
 		frame: shell.frame.toGeometry(),
 		wall: shell.wall.toGeometry(),
 		glass: shell.glass.toGeometry(),
 		dash: dash.toGeometry().translate( 0, - DASH_DROP, 0 ),
-		seat: dash.seat.toGeometry(),
-		lamps: lamps.toGeometry().translate( 0, - DASH_DROP, 0 ),
+		scienceFrame: sci.dash.toGeometry(), // the science station's body: the cabin's panel material ( ShipGeometry merges it into cabin.frame )
+		seat: mergeGeometries( [ dash.seat.toGeometry(), sci.seat.toGeometry() ] ),
+		lamps: mergeGeometries( [ lamps.toGeometry().translate( 0, - DASH_DROP, 0 ), sci.lamps.toGeometry() ] ),
 		mars: mars.toGeometry(),
 	};
+
+}
+
+// ---- the science station ( layout SCIENCE_STATION ) ---------------------------------------------------------------------
+// A curved desk on an arc round the seated eye, three monitors on stems above it ( SPECTRUM, EO/IR, RADIO ), the TARGET strip on a
+// sloped riser at the back of the desk, a row of status lamps, a light bar along the monitors' top edges, the radio telescope's
+// alignment model's pedestal and dial ( its dish and lit pointer turn: buildScienceDish, the cockpit animates them ), a swivel
+// chair and a deck plate. Authored in the station's frame ( floor y = 0, the operator faces -z ) and returned in eye space:
+// { dash, seat, lamps } Soups and the screen quads.
+const SCI_BODY = [ 0, 0, 0 ], SCI_TRIM = [ 1, 0, 0 ], SCI_KNOB = [ 2, 0, 0 ], SCI_FLOOR = [ 3, 0, 0 ];
+
+export function buildScienceStation() {
+
+	const S = SCIENCE_STATION, F = scienceFrame();
+	const M = basisMatrix( F.right, F.up, F.back, S.base );
+	const dash = new Soup(), seat = new Soup(), lamps = new Soup();
+	const L = ( x, y, z ) => F.at( x, y, z );
+	const dirL = ( x, y, z ) => new Vector3().addScaledVector( F.right, x ).addScaledVector( F.up, y ).addScaledVector( F.back, z ).normalize();
+	const block = ( soup, x, y, z, w, h, d, col, r = 0.02 ) => soup.addGeometry( new RoundedBoxGeometry( w, h, d, 1, Math.min( r, h / 3, d / 3, w / 3 ) ), col, new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) ) );
+	const ex = S.eye.x, ez = S.eye.z;
+	const arcP = ( t, r, y ) => L( ex + r * Math.sin( t ), y, ez - r * Math.cos( t ) );
+	const arcN = ( t, s ) => dirL( s * Math.sin( t ), 0, - s * Math.cos( t ) ); // s = 1 outward, -1 toward the operator
+
+	// deck plate under desk and chair: a low bevelled step that sets the station apart from the bridge floor
+	block( dash, 0, 0.011, - 0.25, 2.3, 0.022, 1.95, SCI_TRIM, 0.01 );
+
+	// the desk: a ring segment round the eye, a satin edge band facing the operator, a dark top
+	const N = 24, t0 = - S.deskSpan, t1 = S.deskSpan, top = S.deskY, th = 0.045, ri = S.deskIn, ro = S.deskOut;
+	for ( let i = 0; i < N; i ++ ) {
+
+		const a = t0 + ( t1 - t0 ) * i / N, b = t0 + ( t1 - t0 ) * ( i + 1 ) / N, m = ( a + b ) / 2;
+		dash.quad( arcP( a, ri, top ), arcP( a, ro, top ), arcP( b, ro, top ), arcP( b, ri, top ), F.up, SCI_BODY );
+		dash.quad( arcP( a, ri, top - th ), arcP( b, ri, top - th ), arcP( b, ro, top - th ), arcP( a, ro, top - th ), F.up.clone().negate(), SCI_BODY );
+		dash.quad( arcP( a, ri, top ), arcP( b, ri, top ), arcP( b, ri, top - th ), arcP( a, ri, top - th ), arcN( m, - 1 ), SCI_TRIM );
+		dash.quad( arcP( b, ro, top ), arcP( a, ro, top ), arcP( a, ro, top - th ), arcP( b, ro, top - th ), arcN( m, 1 ), SCI_BODY );
+		// the modesty panel under the desk's back edge, down to the plate, and its inner face
+		const rp = ro - 0.08, yb = 0.022;
+		dash.quad( arcP( b, rp, top - th ), arcP( a, rp, top - th ), arcP( a, rp, yb ), arcP( b, rp, yb ), arcN( m, - 1 ), SCI_BODY );
+		dash.quad( arcP( a, ro - 0.02, top - th ), arcP( b, ro - 0.02, top - th ), arcP( b, ro - 0.02, yb ), arcP( a, ro - 0.02, yb ), arcN( m, 1 ), SCI_BODY );
+		// a lit strip along the edge band's underside ( the desk's own glow line, like the helm's )
+		const g = 0.12;
+		lamps.quad( arcP( a, ri + 0.012, top - th - 0.0005 ), arcP( b, ri + 0.012, top - th - 0.0005 ), arcP( b, ri + 0.012 + g * 0.03, top - th - 0.0005 ), arcP( a, ri + 0.012 + g * 0.03, top - th - 0.0005 ), F.up.clone().negate(), [ 0.35, 0, 0 ] );
+
+	}
+
+	// end pedestals under the desk's wings and a cable spine at the back
+	for ( const s of [ - 1, 1 ] ) {
+
+		const t = s * ( S.deskSpan - 0.06 ), r = ( ri + ro ) / 2 + 0.06, p = [ ex + r * Math.sin( t ), ez - r * Math.cos( t ) ];
+		const w = new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( p[ 0 ], ( top - th ) / 2 + 0.011, p[ 1 ] ) ).multiply( new Matrix4().makeRotationY( - t ) );
+		dash.addGeometry( new RoundedBoxGeometry( 0.06, top - th - 0.022, ro - ri - 0.1, 1, 0.012 ), SCI_TRIM, w );
+
+	}
+
+	// the monitors: a dark glass plate, a satin bezel, a back shell and a stem down to the desk
+	const quads = scienceQuads();
+	for ( const k of SCIENCE_KEYS ) {
+
+		const q = quads[ 'sci_' + k ];
+		dash.box( q.center.clone().addScaledVector( q.normal, - 0.0055 ), q.right, q.up, q.normal, q.w / 2 + 0.004, q.h / 2 + 0.004, 0.003, SCI_KNOB );
+		frameRect( dash, q, 0.012, 0.014, SCI_TRIM, 0.004 );
+		if ( k === 'target' ) continue;
+		const back = q.center.clone().addScaledVector( q.normal, - 0.03 );
+		dash.addGeometry( new RoundedBoxGeometry( q.w + 0.03, q.h + 0.03, 0.04, 1, 0.012 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
+		// the stem: from behind the monitor's lower middle straight down to the desk top
+		const foot = back.clone().addScaledVector( q.normal, - 0.03 ).addScaledVector( q.up, - q.h * 0.2 );
+		const yTop = foot.y, yDesk = S.base.y + top;
+		dash.addGeometry( new CylinderGeometry( 0.018, 0.018, yTop - yDesk, 12 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( foot.x, ( yTop + yDesk ) / 2, foot.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.014, 20 ), SCI_TRIM, new Matrix4().makeTranslation( foot.x, yDesk + 0.007, foot.z ) );
+		// the light bar on the top edge, angled down at the desk
+		const bar = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.024 ).addScaledVector( q.normal, - 0.004 );
+		dash.box( bar, q.right, q.up, q.normal, q.w / 2 - 0.02, 0.009, 0.026, SCI_TRIM );
+		lamps.box( bar.clone().addScaledVector( q.up, - 0.0095 ).addScaledVector( q.normal, 0.012 ), q.right, q.up, q.normal, q.w / 2 - 0.04, 0.0012, 0.006, [ 0.4, 0, 0 ] );
+
+	}
+
+	// the TARGET strip's riser: a sloped block from the desk top up to the strip's back
+	{
+
+		const q = quads.sci_target;
+		const back = q.center.clone().addScaledVector( q.normal, - 0.025 );
+		dash.addGeometry( new RoundedBoxGeometry( q.w + 0.09, q.h + 0.06, 0.04, 1, 0.012 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
+		// two slim brackets from the strip's back down to the desk top
+		const yDesk = S.base.y + top;
+		for ( const sx of [ - 1, 1 ] ) {
+
+			const b = back.clone().addScaledVector( q.right, sx * ( q.w / 2 - 0.06 ) ).addScaledVector( q.normal, - 0.03 );
+			const hgt = b.y - yDesk;
+			dash.addGeometry( new RoundedBoxGeometry( 0.03, hgt, 0.05, 1, 0.008 ), SCI_TRIM, basisMatrix( q.right, F.up, new Vector3().crossVectors( q.right, F.up ), new Vector3( b.x, yDesk + hgt / 2, b.z ) ) );
+
+		}
+
+		// status lamps either side of the strip: data link, cryo, receiver, tracking
+		for ( const s of [ - 1, 1 ] ) for ( let i = 0; i < 4; i ++ ) {
+
+			const p = q.center.clone().addScaledVector( q.right, s * ( q.w / 2 + 0.026 ) ).addScaledVector( q.up, ( 1.5 - i ) * 0.022 ).addScaledVector( q.normal, - 0.0035 );
+			const b = s < 0 ? [ 1, 0.45, 0.06 ][ i % 3 ] : i === 3 ? 1 : 0.45;
+			lamps.box( p, q.right, q.up, q.normal, 0.0072, 0.0036, 0.0025, [ b, i * 1.7 + s, s > 0 && i === 3 ? 1 : 0 ] );
+
+		}
+
+	}
+
+	// keys: a low panel of hard keys on the desk's left wing, a trackball well on the right of centre
+	{
+
+		const t = - 0.62, r = 0.56, c = arcP( t, r, top + 0.006 ), n = F.up, rt = arcN( t + Math.PI / 2, 1 );
+		const fw = new Vector3().crossVectors( rt, n );
+		dash.box( c, rt, n, fw, 0.12, 0.006, 0.075, SCI_TRIM );
+		for ( let i = 0; i < 4; i ++ ) for ( let j = 0; j < 3; j ++ ) dash.box( c.clone().addScaledVector( rt, ( i - 1.5 ) * 0.054 ).addScaledVector( fw, ( j - 1 ) * 0.044 ).addScaledVector( n, 0.009 ), rt, n, fw, 0.02, 0.004, 0.016, SCI_KNOB );
+		const tb = arcP( 0.34, 0.5, top + 0.004 );
+		dash.addGeometry( new CylinderGeometry( 0.055, 0.06, 0.012, 24 ), SCI_TRIM, new Matrix4().makeTranslation( tb.x, tb.y + 0.002, tb.z ) );
+		dash.addGeometry( new SphereGeometry( 0.032, 20, 12 ), SCI_KNOB, new Matrix4().makeTranslation( tb.x, tb.y + 0.02, tb.z ) );
+
+	}
+
+	// the radio telescope's alignment model: a dial plate with twelve dim lamps round it ( a lit one turns to the dish's azimuth ) and
+	// a yoke the dish swings in
+	{
+
+		const p = scienceDishPivot();
+		const base = new Vector3( p.x, S.base.y + top, p.z );
+		dash.addGeometry( new CylinderGeometry( 0.085, 0.09, 0.012, 32 ), SCI_TRIM, new Matrix4().makeTranslation( base.x, base.y + 0.006, base.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.066, 0.066, 0.003, 32 ), SCI_KNOB, new Matrix4().makeTranslation( base.x, base.y + 0.0135, base.z ) );
+		for ( let i = 0; i < 12; i ++ ) {
+
+			const a = i / 12 * Math.PI * 2, r = 0.076, d = new Vector3( Math.sin( a ), 0, - Math.cos( a ) );
+			lamps.box( base.clone().addScaledVector( d, r ).setY( base.y + 0.0125 ), new Vector3().crossVectors( F.up, d ), F.up, d, 0.004, 0.0015, 0.004, [ 0.12, i, 0 ] );
+
+		}
+
+		dash.addGeometry( new CylinderGeometry( 0.012, 0.016, p.y - base.y - 0.015, 12 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( p.x, ( p.y + base.y + 0.015 ) / 2, p.z ) );
+
+	}
+
+	// the swivel chair: five-spoke base on casters, gas column, shell seat, cushions, a back with a head pad, low arms
+	{
+
+		const PAD = [ 4, 0, 0 ], SHELL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
+		const at = ( x, y, z ) => new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) );
+		const pad = ( x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( new RoundedBoxGeometry( w, h, d, 1, r ), col, at( x, y, z ) );
+		for ( let i = 0; i < 5; i ++ ) {
+
+			const a = i / 5 * Math.PI * 2 + 0.3;
+			const m = new Matrix4().multiplyMatrices( at( 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
+			seat.addGeometry( new RoundedBoxGeometry( 0.05, 0.035, 0.34, 1, 0.012 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
+			seat.addGeometry( new SphereGeometry( 0.03, 12, 8 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
+
+		}
+
+		seat.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.07, 16 ), SHELL, at( 0, 0.1, 0 ) );
+		seat.addGeometry( new CylinderGeometry( 0.032, 0.032, 0.44, 14 ), METAL, at( 0, 0.36, 0 ) );
+		seat.addGeometry( new CylinderGeometry( 0.12, 0.12, 0.05, 18 ), SHELL, at( 0, 0.6, 0 ) );
+		pad( 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
+		pad( 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
+		pad( 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
+		pad( 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
+		pad( 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
+		seat.addGeometry( new CylinderGeometry( 0.018, 0.018, 0.2, 10 ), METAL, at( 0, 1.28, 0.36 ) );
+		for ( const s of [ - 1, 1 ] ) {
+
+			seat.addGeometry( new CylinderGeometry( 0.016, 0.016, 0.2, 10 ), METAL, at( s * 0.28, 0.78, 0.05 ) );
+			pad( s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
+
+		}
+
+	}
+
+	return { dash, seat, lamps, quads };
+
+}
+
+// the alignment model's pivot ( eye space ): the centre of the dish's swing, 0.11 m over its dial on the desk
+export function scienceDishPivot() {
+
+	const S = SCIENCE_STATION, F = scienceFrame();
+	const [ x, , z ] = scienceArc( S.dish[ 0 ], 0, S.dish[ 2 ] * Math.cos( S.dish[ 1 ] * DEG_ ) );
+	return F.at( x, S.deskY + 0.11, z );
+
+}
+const DEG_ = Math.PI / 180;
+
+// The dish of the alignment model: a 0.13 m paraboloid with a thick rim, a feed on three struts and a counterweight hub, its
+// boresight along +y and its pivot at the origin ( the cockpit turns it ). And the dial's lit lamp, on +z of the pivot at the dial's
+// radius, the dial's height below it ( turned about the vertical to the azimuth ).
+export function buildScienceDish() {
+
+	const soup = new Soup();
+	const R = 0.065, D = 0.022, pts = [];
+	for ( let i = 0; i <= 8; i ++ ) { const r = R * i / 8; pts.push( new Vector2( r, - D + D * ( r / R ) ** 2 ) ); }
+	for ( let i = 8; i >= 0; i -- ) { const r = R * i / 8; pts.push( new Vector2( Math.max( 1e-4, r * 0.98 ), - D + D * ( r / R ) ** 2 - 0.006 ) ); }
+	soup.addGeometry( new LatheGeometry( pts, 28 ), [ 6, 0, 0 ] ); // the chair material's light metal: a white dish
+	soup.addGeometry( new CylinderGeometry( 0.018, 0.024, 0.03, 14 ), [ 5, 0, 0 ], new Matrix4().makeTranslation( 0, - D - 0.015, 0 ) );
+	for ( let i = 0; i < 3; i ++ ) {
+
+		const a = i / 3 * Math.PI * 2, p = new Vector3( Math.sin( a ) * R * 0.85, 0.0, Math.cos( a ) * R * 0.85 ), f = new Vector3( 0, 0.05, 0 );
+		const mid = p.clone().add( f ).multiplyScalar( 0.5 ), len = p.distanceTo( f );
+		const m = new Matrix4().lookAt( p, f, new Vector3( 0, 0, 1 ).applyAxisAngle( new Vector3( 0, 1, 0 ), a + 1.3 ) );
+		soup.addGeometry( new CylinderGeometry( 0.002, 0.002, len, 6 ).rotateX( Math.PI / 2 ), [ 6, 0, 0 ], m.setPosition( mid ) );
+
+	}
+
+	soup.addGeometry( new CylinderGeometry( 0.008, 0.006, 0.016, 10 ), [ 5, 0, 0 ], new Matrix4().makeTranslation( 0, 0.052, 0 ) );
+	// the yoke's axle across the dish's back
+	soup.addGeometry( new CylinderGeometry( 0.006, 0.006, 0.07, 10 ).rotateZ( Math.PI / 2 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( 0, - D - 0.01, 0 ) );
+	const lit = new Soup();
+	lit.box( new Vector3( 0, - 0.11 + 0.0135, 0.076 ), new Vector3( 1, 0, 0 ), UP, new Vector3( 0, 0, 1 ), 0.0045, 0.0018, 0.0045, [ 1, 0, 0 ] );
+	return { dish: soup.toGeometry(), lit: lit.toGeometry() };
 
 }

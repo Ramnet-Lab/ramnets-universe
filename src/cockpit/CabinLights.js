@@ -29,14 +29,15 @@ import { getRenderOrigin } from '../engine/render/Frame.js';
 import { Matrix4, Vector3, Vector4 } from '../engine/math/index.js';
 import { CABIN_LIGHTS, SEAT, DISC, cockpitWindows } from '../ship/ShipGeometry.js';
 import { DOORS } from '../ship/ShipDoors.js';
-import { screenQuads, ghzRackQuad, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
+import { screenQuads, ghzRackQuad, scienceQuads, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
 
 export const MAX = 32; // uniform array size and ?lights= ceiling
 export const DESKTOP_MAX = 16;
 export const SPEC_MAX = 8; // lights with a specular highlight, the strongest first
 export const PHONE_MAX = 8;
-// the screens in the order of Cockpit SCREEN_KEYS: their index in the screen colour buffer
-export const SCREEN_INDEX = { worlds: 0, nav: 1, flight: 2, galaxy: 3, clocks: 4, mars: 5, ghz: 6 };
+// the screens in the order of Cockpit SCREEN_KEYS, then the science station's: their index in the screen colour buffer
+export const SCREEN_INDEX = { worlds: 0, nav: 1, flight: 2, galaxy: 3, clocks: 4, mars: 5, ghz: 6, sci_spectrum: 7, sci_eoir: 8, sci_radio: 9, sci_target: 10 };
+const SCREEN_WORDS = 12; // rgba8 words in the colour buffer: SCREEN_INDEX's count rounded up to whole vec4u
 
 const v4 = () => Array.from( { length: MAX }, () => new Vector4() );
 const params = new UniformBlock( 'CabinLightParams', {
@@ -54,15 +55,15 @@ const params = new UniformBlock( 'CabinLightParams', {
 }, { label: 'cabinLights' } );
 const F = params.fields;
 
-// the screens' average colours: 7 rgba8 ( sRGB ) words, written by copyTextureToBuffer
+// the screens' average colours: one rgba8 ( sRGB ) word each, written by copyTextureToBuffer
 let screenBuf = null;
 function screenBuffer() {
 
 	if ( ! screenBuf ) {
 
-		screenBuf = GPU.device.createBuffer( { label: 'cabin screen colours', size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
+		screenBuf = GPU.device.createBuffer( { label: 'cabin screen colours', size: SCREEN_WORDS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
 		// before a screen is first drawn: a dim cool blue ( sRGB bytes )
-		const w = new Uint32Array( 8 ).fill( 0x00 | ( 0x30 ) | ( 0x48 << 8 ) | ( 0x60 << 16 ) | ( 0xff << 24 ) );
+		const w = new Uint32Array( SCREEN_WORDS ).fill( 0x00 | ( 0x30 ) | ( 0x48 << 8 ) | ( 0x60 << 16 ) | ( 0xff << 24 ) );
 		GPU.queue.writeBuffer( screenBuf, 0, w );
 
 	}
@@ -85,7 +86,7 @@ export const cabinLightsModule = new ShaderModule( {
 	deps: [ commonModule, surfaceModule ],
 	uniforms: params,
 	uniformName: 'cabinLights',
-	bindings: { cabinScreens: { uniformBuffer: () => screenBuffer(), wgslType: 'array<vec4u, 2>' } },
+	bindings: { cabinScreens: { uniformBuffer: () => screenBuffer(), wgslType: `array<vec4u, ${ SCREEN_WORDS / 4 }>` } },
 	code: /* wgsl */`
 struct CabinLit { diffuse: vec3f, spec: vec3f }
 fn cabinScreenColor( i: i32 ) -> vec3f {
@@ -276,19 +277,30 @@ export function cabinLightList() {
 
 	}
 
+	// the science station's task light: the light bars on its monitors' top edges, one warm strip over the desk, facing down and in
+	{
+
+		const q = scienceQuads(), l = q.sci_spectrum, r = q.sci_radio, top = ( s ) => s.center.clone().addScaledVector( s.up, s.h / 2 + 0.015 ).addScaledVector( s.normal, 0.02 );
+		const a = top( l ), b = top( r ), mid = a.clone().add( b ).multiplyScalar( 0.5 ), hull = mid.clone().add( SEAT );
+		const n = q.sci_eoir.normal.clone().setY( 0 ).normalize().setY( - 1.4 ).normalize();
+		add( { kind: 'practical', a: a.toArray(), b: b.toArray(), col: [ 1, 0.78, 0.52 ], k: 0.3, soft: 0.05, range: 1.9, n: n.toArray(), oneSided: 1, size: 0.01, box: roomBox( hull.x, hull.z ) } );
+
+	}
+
 	// the screens: a strip across the middle of each, facing out of the glass, tinted by its average colour
 	const quads = screenQuads();
 	for ( const [ name, q ] of Object.entries( quads ) ) if ( name !== 'mars' ) q.center.y -= DASH_DROP;
 	quads.ghz = ghzRackQuad( SEAT );
+	Object.assign( quads, scienceQuads() ); // the science station's monitors: smaller, so a weaker throw ( sci below )
 	for ( const [ name, q ] of Object.entries( quads ) ) {
 
 		const half = q.w * 0.35;
 		const a = q.center.clone().addScaledVector( q.right, - half ).addScaledVector( q.normal, 0.02 ), b = q.center.clone().addScaledVector( q.right, half ).addScaledVector( q.normal, 0.02 );
 		const area = q.w * q.h;
-		const hull = q.center.clone().add( SEAT );
+		const hull = q.center.clone().add( SEAT ), sci = name.startsWith( 'sci_' );
 		add( {
-			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( name === 'ghz' ? 4 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
-			range: name === 'ghz' ? 3.5 : 2.6, n: q.normal.toArray(), oneSided: 1, size: q.h / 2, box: name === 'ghz' ? roomBox( hull.x, hull.z ) : roomBox( 0, 0 ),
+			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( name === 'ghz' ? 4 : sci ? 12 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
+			range: name === 'ghz' ? 3.5 : sci ? 2.2 : 2.6, n: q.normal.toArray(), oneSided: 1, size: q.h / 2, box: name === 'ghz' || sci ? roomBox( hull.x, hull.z ) : roomBox( 0, 0 ),
 		} );
 
 	}
