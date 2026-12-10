@@ -181,5 +181,73 @@ const page = ( ws, url, extra = {} ) => ws.msg( { t: 'state', url, title: url, l
 
 }
 
+// ---- the page's sound ( LinkAudio ) on the mock relay, with a stand-in audio context and decoder
+{
+
+	const { LinkAudio } = await import( '../src/cockpit/browser/LinkAudio.js' );
+	let disc = 0, closedData = 0;
+	class N { constructor( kind ) { this.kind = kind; this.to = null; } connect( n ) { this.to = n; return n; } disconnect() { if ( this.to ) disc ++; this.to = null; } }
+	const param = ( v ) => ( { value: v, setTargetAtTime( x ) { this.value = x; } } );
+	const ctx = { state: 'running', currentTime: 5, sampleRate: 48000,
+		createGain: () => Object.assign( new N( 'gain' ), { gain: param( 1 ) } ),
+		createBiquadFilter: () => Object.assign( new N( 'filter' ), { frequency: param( 0 ), Q: param( 1 ), gain: param( 0 ), type: '' } ),
+		createStereoPanner: () => Object.assign( new N( 'pan' ), { pan: param( 0 ) } ),
+		createBuffer: ( c, n, sr ) => ( { n, sr, copyToChannel() {} } ),
+		createBufferSource: () => Object.assign( new N( 'src' ), { start( t ) { this.t = t; }, stop() { this.stopped = true; } } ) };
+	const master = new N( 'master' ), ship = { ctx, master, started: true };
+	const decoders = [];
+	class AD { constructor( { output } ) { this.output = output; this.chunks = []; decoders.push( this ); } configure( c ) { this.cfg = c; } decode( ch ) { this.chunks.push( ch ); this.output( { numberOfFrames: 960, sampleRate: 48000, copyTo() {}, close() { closedData ++; } } ); } close() { this.closed = true; } }
+	class EAC { constructor( o ) { Object.assign( this, o ); } }
+	const snd = new LinkAudio( () => ship, { AudioDecoder: AD, EncodedAudioChunk: EAC } );
+	const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode: async () => ( {} ), onAudio: ( ms, seq, o ) => snd.packet( ms, seq, o ), onReset: () => snd.reset() } );
+	const pkt = ( ws, ms, seq = 1 ) => { const b = new Uint8Array( 9 + 40 ); b[ 0 ] = 2; const v = new DataView( b.buffer ); v.setUint32( 1, seq ); v.setUint32( 5, ms ); b[ 9 ] = 0xfc; ws.onmessage( { data: b.buffer } ); };
+	r.connect( { w: 1152, h: 500 } ); let ws = MockWS.all.at( - 1 );
+	ws.msg( { t: 'ready', sid: 'a', w: 1152, h: 500, idleS: 600, audio: { codec: 'opus', sampleRate: 48000, channels: 1, frameMs: 20, on: true } } );
+	ws.sent.length = 0;
+	for ( let i = 0; i < 5; i ++ ) pkt( ws, 1000 + i * 20 );
+	await new Promise( ( f ) => setTimeout( f, 0 ) );
+	const d0 = decoders[ 0 ], srcs = [ ...snd.sources ];
+	let n = srcs[ 0 ] && srcs[ 0 ].to, path = [];
+	while ( n ) { path.push( n.kind ); if ( n === master ) break; n = n.to; }
+	check( 'audio: Opus packets decode ( 48 kHz mono, microsecond timestamps ) and reach the ship\'s master', d0 && d0.cfg.codec === 'opus' && d0.cfg.sampleRate === 48000 && d0.chunks.length === 5 && d0.chunks[ 1 ].timestamp === 1020000 && d0.chunks[ 0 ].data.length === 40 && path.at( - 1 ) === 'master', path.join( '>' ) );
+	check( 'audio: through the speaker voicing and the desk\'s level and pan', path.join( '>' ) === 'gain>filter>filter>filter>gain>pan>master' );
+	check( 'audio: scheduled on a 100 ms jitter buffer, back to back', Math.abs( srcs[ 0 ].t - 5.1 ) < 1e-9 && Math.abs( srcs[ 4 ].t - 5.18 ) < 1e-9, srcs.map( ( x ) => x.t ).join() );
+	check( 'audio: never acked, and each decoded block is released', ! ws.of( 'ack' ).length && closedData === 5 );
+	pkt( ws, 3000 );
+	check( 'audio: after a silence the schedule starts over', Math.abs( [ ...snd.sources ].at( - 1 ).t - 5.1 ) < 1e-9 );
+	// the Sound panel: the master is the ship's, so its mute and volume hold; the speaker toggle stops it and asks the relay to stop
+	snd.setOn( false ); r.setAudio( false );
+	const before = d0.chunks.length; pkt( ws, 3020 );
+	check( 'audio toggle: off stops what was scheduled, drops new packets, and the relay is asked to stop sending', snd.live === 0 && d0.chunks.length === before && ws.of( 'audio' ).at( - 1 )?.on === false );
+	r.setMode( 'standby' ); r.tick( 0.016 );
+	check( 'audio toggle: standby asks for sound only while it is on', ws.of( 'standby' ).at( - 1 )?.audio === false && ( snd.setOn( true ), r.setAudio( true ), ws.of( 'audio' ).at( - 1 )?.on === true && ws.of( 'standby' ).at( - 1 )?.audio === true ) );
+	// the gesture rule: the ship's sound not started ( Engage or a first gesture ), nothing decodes or plays
+	ship.started = false; ctx.state = 'suspended';
+	const k0 = d0.chunks.length, s0 = snd.live; pkt( ws, 4000 );
+	check( 'audio: nothing before the ship\'s sound starts ( Engage or the first gesture )', d0.chunks.length === k0 && snd.live === s0 );
+	const quiet = new LinkAudio( () => ( { ctx: { ...ctx, state: 'suspended' }, master, started: false } ), { AudioDecoder: AD, EncodedAudioChunk: EAC } ), nd = decoders.length;
+	quiet.packet( 0, 1, new Uint8Array( 4 ) );
+	check( 'audio: no decoder is even made before the gesture', decoders.length === nd && quiet.live === 0 );
+	ship.started = true; ctx.state = 'running';
+	// placed at the desk: full seated, about a quarter from the helm, a whisper across the bridge, nothing outside the ship
+	snd.place( 0.8, 0 ); const seated = snd.gain;
+	snd.place( 4.2, - 0.6 ); const helm = snd.gain, side = snd.chain.pan.pan.value;
+	snd.place( 12, 0 ); const far = snd.gain;
+	snd.place( 3, 0, 0 );
+	check( 'audio placement: full seated, quieter from the helm, still a chime across the bridge, panned to the desk\'s side, silent outside', seated === 1 && helm > 0.2 && helm < 0.5 && far >= 0.1 && far < helm && side === - 0.6 && snd.gain === 0 && snd.chain.out.gain.value === 0, `${ seated } ${ helm } ${ far } ${ side }` );
+	// a reconnect: the decoder closed, every scheduled sound stopped and disconnected; the next session decodes afresh
+	for ( let i = 0; i < 3; i ++ ) pkt( ws, 5000 + i * 20 );
+	const live = [ ...snd.sources ], dc = disc;
+	ws.msg( { t: 'end', reason: 'max-duration' } ); ws.end( 1000 );
+	r.connect( { w: 1152, h: 500 } );
+	check( 'audio teardown: a new session stops and disconnects every scheduled sound and closes the decoder', live.length === 3 && live.every( ( x ) => x.stopped && ! x.to ) && snd.live === 0 && d0.closed && disc - dc >= 3 && ! snd.dec );
+	ws = MockWS.all.at( - 1 ); ws.msg( { t: 'ready', sid: 'b', w: 1152, h: 500, idleS: 600 } );
+	pkt( ws, 0 );
+	check( 'audio teardown: the next session gets a fresh decoder and plays', decoders.length === nd + 1 && decoders.at( - 1 ) !== d0 && snd.live === 1 );
+	snd.dispose(); r.release();
+	check( 'audio dispose: the chain is let go', ! snd.chain && snd.live === 0 );
+
+}
+
 console.log( fails ? `${ fails } failure(s)` : 'all passed' );
 process.exit( fails ? 1 : 0 );
