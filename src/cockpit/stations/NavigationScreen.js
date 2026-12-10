@@ -21,10 +21,10 @@ import { missionLog } from './data.js';
 // degrees and metres about the seated eye and the operator's facing ( yaw + toward the operator's right; at nav the left is the aisle )
 export const config = {
 	panes: [
-		// the route chart fills the view ahead ( it spans about +-39 degrees ), its bottom edge a hand over the desk top
-		{ id: 'route', canvas: [ 1536, 864 ], w: 1.6, yaw: 0, elev: - 6, dist: 1.0 },
+		// the route chart fills the view ahead ( it spans about +-39 degrees ), its bottom edge clear of the projector rail in the seated view
+		{ id: 'route', canvas: [ 1536, 864 ], w: 1.6, yaw: 0, elev: - 0.5, dist: 1.0 },
 		// the log to the left, clear of the route pane's edge, turned to face the eye
-		{ id: 'log', canvas: [ 768, 960 ], w: 0.7, yaw: - 64, elev: - 6, dist: 0.9 },
+		{ id: 'log', canvas: [ 768, 960 ], w: 0.7, yaw: - 64, elev: - 2, dist: 0.9 },
 	],
 	pad: { canvas: [ 1120, 440 ], w: 0.5, reach: 0.74, x: 0, yaw: 0 },
 };
@@ -77,6 +77,27 @@ function txt( ctx, s, x, y, { size = 20, color = HK.text, weight = 400, align = 
 	ctx.fillText( max ? fit( ctx, String( s ), max ) : String( s ), x, y );
 	if ( 'letterSpacing' in ctx ) ctx.letterSpacing = '0px';
 	ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+
+}
+
+// words into at most n lines of width w ( the last one cut with an ellipsis by txt's fit )
+function wrap( ctx, s, w, f, n ) {
+
+	ctx.font = f;
+	const words = String( s ).split( /\s+/ ), out = [];
+	let line = '';
+	for ( let i = 0; i < words.length; i ++ ) {
+
+		const t = line ? line + ' ' + words[ i ] : words[ i ];
+		if ( ! line || ctx.measureText( t ).width <= w ) { line = t; continue; }
+		out.push( line );
+		if ( out.length === n - 1 ) { line = words.slice( i ).join( ' ' ); break; }
+		line = words[ i ];
+
+	}
+
+	if ( line ) out.push( line );
+	return out;
 
 }
 
@@ -286,8 +307,9 @@ class RoutePane extends HoloPane {
 		// the autopilot
 		const ay = 658;
 		this.label( ctx, 'AUTOPILOT', LX, ay, LW );
-		txt( ctx, m.autoLine, LX, ay + 40, { size: 24, weight: 600, color: m.auto ? HK.green : HK.text, max: LW } );
-		if ( m.orbitLine ) txt( ctx, m.orbitLine, LX, ay + 72, { size: 19, color: HK.amber, max: LW } );
+		const lines = wrap( ctx, m.autoLine, LW, SANS( 21, 600 ), 2 );
+		lines.forEach( ( l, i ) => txt( ctx, l, LX, ay + 36 + i * 27, { size: 21, weight: 600, color: m.auto ? HK.green : HK.text, max: LW } ) );
+		if ( m.orbitLine && lines.length < 2 ) txt( ctx, m.orbitLine, LX, ay + 66, { size: 19, color: HK.amber, max: LW } );
 
 		// the divider
 		ctx.fillStyle = HK.rule; ctx.fillRect( 556, 96, 1.5, H - 190 );
@@ -628,12 +650,21 @@ export class NavigationStation {
 
 	}
 
-	// the in-system targets: the worlds and the wormholes, by name
+	// the in-system targets: the worlds and the wormholes, by the names App.setCourse takes ( a repo's name, a wormhole's login )
 	targets() {
 
 		const w = this.app && this.app.world;
 		if ( ! w || ! w.bodies ) return [];
-		return w.bodies.filter( ( b ) => b && b.name && TARGET_KINDS.has( b.kind ) );
+		const out = [];
+		for ( const b of w.bodies ) {
+
+			if ( ! b || ! TARGET_KINDS.has( b.kind ) || b.prologue ) continue;
+			const name = b.kind === 'wormhole' ? b.login || b.name : ( b.repo && b.repo.name ) || b.name;
+			if ( name ) out.push( { name, kind: b.kind } );
+
+		}
+
+		return out;
 
 	}
 
@@ -663,10 +694,10 @@ export class NavigationStation {
 		const auto = ov && ov.autopilot, here = w ? w.login : null, dest = app && app.courseSystem || null;
 		const route = dest ? ( app.courseDirect ? [ here, dest ] : app.courseRoute || [ here, dest ] ) : [];
 		const hop = this.nextHop(), canJump = !! ( hop && app.canJump && app.canJump( hop ) );
-		const course = app && app.course || null, cb = course && w && w.bodies ? w.bodies.find( ( b ) => b && b.name === course ) : null;
+		const course = app && app.course || null, cb = course ? this.targets().find( ( b ) => b.name === course ) : null;
 		return {
 			here, dest, route, hop, canJump, direct: !! ( app && app.courseDirect ), loading: !! ( app && app.courseLoading ), transit: !! ( app && app._travel ),
-			course, courseKind: cb ? ( cb.kind === 'wormhole' ? 'wormhole' + ( cb.login ? ' to ' + cb.login : '' ) : cb.kind === 'fork' ? 'fork world' : 'world' ) : '',
+			course, courseKind: cb ? ( cb.kind === 'wormhole' ? 'wormhole to its system' : cb.kind === 'fork' ? 'fork world' : 'world' ) : '',
 			range: f ? f.dist : NaN, bearing: f ? f.bearing : NaN, closing: f ? f.closing : NaN,
 			auto: !! auto, autoLine: ov && ov.status ? ov.status : auto ? 'engaged' : 'standing by', orbitLine: f && f.flightQ && f.flightQ.orbitLine || '',
 			mode: auto ? [ 'AUTOPILOT ' + String( auto.kind || '' ).toUpperCase(), HK.green ] : app && app._travel ? [ 'IN TRANSIT', HK.violet ] : [ 'MANUAL HELM', HK.dim ],
@@ -750,18 +781,4 @@ export class NavigationStation {
 
 	}
 
-	// ---- until the crew desk framework mounts the panes: the station stands in as one screen, the route pane ( contract v0 )
-	get canvas() { return this.screens.route.canvas; }
-	get width() { return this.screens.route.width; }
-	get height() { return this.screens.route.height; }
-	get dirty() { return this.screens.route.dirty; }
-	set dirty( v ) { this.screens.route.dirty = v; }
-	draw() { this.screens.log.draw(); this.screens.pad.draw(); return this.screens.route.draw(); }
-	hit( u, v ) { return this.screens.route.hit( u, v ); }
-	hover( u, v ) { this.screens.route.hover( u, v ); }
-	wheel( dy ) { this.screens.route.wheel( dy ); }
-
 }
-
-// the old name, for stations/index.js until the framework's lands
-export { NavigationStation as NavigationScreen };

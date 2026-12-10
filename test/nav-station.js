@@ -21,7 +21,7 @@ const G = { glassNear: 0.6, glassFar: 1.19, deskFront: 0.54, deskTop: - 0.68, bu
 function fakeApp() {
 
 	const calls = [];
-	const bodies = [ { kind: 'star', name: 'sun' }, { kind: 'planet', name: 'alpha' }, { kind: 'fork', name: 'beta' }, { kind: 'wormhole', name: 'gate', login: 'octo' }, { kind: 'moon', name: 'm1' } ];
+	const bodies = [ { kind: 'star', name: 'sun' }, { kind: 'planet', repo: { name: 'alpha' } }, { kind: 'fork', repo: { name: 'beta' } }, { kind: 'wormhole', login: 'gate' }, { kind: 'wormhole', login: 'Ramnet-Lab', prologue: true }, { kind: 'moon', branch: 'm1' } ];
 	const app = {
 		calls, galaxy: { root: 'Ramnet-Lab' }, world: { login: 'here-sys', bodies }, course: null, courseSystem: null, courseRoute: null, courseDirect: false, courseLoading: false, _travel: false, jumpOk: true,
 		_ckFeed: { dist: 12.34, bearing: 27, closing: 0.012, flightQ: { orbitLine: 'orbit in 40 s' } },
@@ -80,6 +80,9 @@ function layout() {
 	check( 'layout: the pad lies on the glass top ( behind the desk front, short of the bulkhead )', P.reach - ph / 2 >= G.glassNear && P.reach + ph / 2 <= G.glassFar && Math.abs( P.x ) + P.w / 2 <= G.bay, `${ ( P.reach - ph / 2 ).toFixed( 2 ) }..${ ( P.reach + ph / 2 ).toFixed( 2 ) }` );
 	// the pad below the route pane's bottom edge in the view ( it never hides the chart )
 	const { out } = paneCorners( route ), bottom = Math.min( ...out.map( ( q ) => Math.atan2( q[ 1 ], q[ 2 ] ) ) ), padTop = Math.atan2( G.deskTop, P.reach + ph / 2 );
+	// the projector rail's lit lens ( Stations.js RAIL: 0.065 m over the top, just behind the glass ) stays under the route pane's edge
+	const rail = Math.atan2( G.deskTop + 0.065, G.glassFar + 0.02 );
+	check( 'layout: the route pane clears the projector rail in the seated view', bottom > rail + 1.5 * DEG, `${ ( bottom / DEG ).toFixed( 1 ) }° vs rail ${ ( rail / DEG ).toFixed( 1 ) }°` );
 	check( 'layout: the pad sits below the route pane in the seated view', padTop < bottom - 2 * DEG, `${ ( padTop / DEG ).toFixed( 1 ) }° vs ${ ( bottom / DEG ).toFixed( 1 ) }°` );
 
 	const st = new NavigationStation( { app: fakeApp() }, 1 ), keys = st.screens.pad.keys;
@@ -136,7 +139,7 @@ function actions() {
 
 	// in-system targets: only worlds, forks and wormholes; left / right walk and wrap; LAY IN sets the course
 	st.target();
-	check( 'targets: worlds, forks and wormholes only', st.targets().map( ( b ) => b.name ).join() === 'alpha,beta,gate' );
+	check( 'targets: worlds, forks and wormholes only, by the names setCourse takes ( no prologue throat )', st.targets().map( ( b ) => b.name ).join() === 'alpha,beta,gate' );
 	press( 'right' );
 	check( 'pad ▶: the next target', st.target().name === 'beta' );
 	press( 'right' ); press( 'right' );
