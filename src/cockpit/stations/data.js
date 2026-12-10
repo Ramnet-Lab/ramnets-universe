@@ -93,12 +93,12 @@ export function normalizeEvent( e ) {
 export const byTime = ( list ) => list.filter( ( e ) => e && e.at ).sort( ( a, b ) => b.at - a.at );
 
 // an account's events now ( never waits ): { list, at ( fetched ), status: 'ok' | 'fetching' | 'queued' | 'rate limited' | 'error' |
-// 'none' }. The first ask for a login queues its fetch
-export function events( login, { refresh = false } = {} ) {
+// 'none' }. The first ask for a login queues its fetch; peek reads the cache only ( never fetches )
+export function events( login, { refresh = false, peek = false } = {} ) {
 
 	if ( ! login ) return { list: [], at: null, status: 'none' };
 	const k = 'ev:' + login, c = cached( k, refresh ? 0 : EVENTS_TTL ), any = load()[ k ];
-	if ( ! c ) request( k, 'events', login );
+	if ( ! c && ! peek ) request( k, 'events', login );
 	const status = c ? 'ok' : pending.has( k ) ? ( busy === k ? 'fetching' : 'queued' ) : limited() ? 'rate limited' : failed.has( k ) ? 'error' : 'queued';
 	return { list: any ? byTime( any.v ) : [], at: any ? any.t : null, status };
 
