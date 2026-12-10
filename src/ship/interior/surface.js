@@ -64,7 +64,12 @@ export const PATH_GAIN = { cabin: 0.38, dash: 0.11 };
 const f = ( x ) => x.toFixed( 4 );
 
 // ---- the modules present in this folder ( a missing file simply leaves its kind on the stub )
-const found = import.meta.glob( [ './metal.js', './deck.js', './soft.js', './console.js' ], { eager: true } );
+let found = {};
+try {
+
+	found = import.meta.glob( [ './metal.js', './deck.js', './soft.js', './console.js' ], { eager: true } ); // Vite replaces this call with the modules
+
+} catch { /* plain Node ( test/ship-bridge.mjs and friends ): no modules, every kind on its stub */ }
 const MODULES = {};
 for ( const path in found ) {
 
