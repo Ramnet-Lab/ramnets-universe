@@ -8,8 +8,8 @@
 //   holo.ringAt( x, y )         // body index of the ring under a CSS pixel, -1: none ( hover and click use it: no GPU readback )
 //
 // f = { show, camera, width, height, lens: [ x, y ], bodies, rings: [ { index, x, y, r } ] ( the lensed images, TagPass ),
-//       tagged: Set of indices the planet labels already ring, selected, hover, avoid: [ [ x0, y0, x1, y1 ] ] ( no lines there ),
-//       dt, touch, glass: the cockpit ( its glassQuad ) or null }
+//       tagged: Set of indices the planet labels already ring, selected, hover, target ( the course's body, -1: none ),
+//       avoid: [ [ x0, y0, x1, y1 ] ] ( no lines there ), dt, touch, glass: the cockpit ( its glassQuad ) or null }
 //
 // In the cockpit the card is projected on the windshield glass, a combiner HUD: a fixed patch of the pane starboard of the centre
 // pane ( paneRect below; a narrow phone view, which does not see that pane, keeps the front pane's patch, Cockpit.glassQuad )
@@ -41,6 +41,15 @@ const NEAR = - 0.02;
 // orbit points this close to the camera ( M ) are left out, and up to FAR_D they are drawn fainter: an orbit passing by the eye
 // would otherwise sweep long lines across the whole view
 const NEAR_D = 6, FAR_D = 16;
+// An orbit that encloses the camera wraps the view: seen from inside, a wide ring flattens to a near-horizontal band across the
+// whole screen. The base pass fades such an orbit by how far inside it the camera sits ( d / R, d the camera's distance from the
+// orbit's centre: full at ENC_FULL and over, gone at ENC_ZERO ), and fades every segment out by its distance from the camera
+// ( full to SEG_NEAR * d, gone at SEG_FAR * d, d at least FAR_D ), so the part of a ring far behind the system goes before it
+// can join into a band. The weight is quantised to the alphas in LEVELS ( one set of paths each ); under LEVEL_MIN nothing draws.
+// The selected, hovered and course target orbits are drawn in full.
+const ENC_FULL = 0.8, ENC_ZERO = 0.35, SEG_NEAR = 1.5, SEG_FAR = 3;
+const LEVELS = [ 1, 0.6, 0.3 ], LEVEL_MIN = 0.15;
+const smooth = ( a, b, x ) => { const t = Math.min( 1, Math.max( 0, ( x - a ) / ( b - a ) ) ); return t * t * ( 3 - 2 * t ); };
 const R_MIN = 8, R_MAX = 60;
 const C = ( a ) => `rgba(120,232,255,${ a })`;
 const HALO = ( a ) => `rgba(0,12,18,${ a })`;
@@ -169,6 +178,7 @@ export class HoloHud {
 		this._scr = new Float64Array( N * 3 ); // view x, y, z ( z > 0: not drawn )
 		this._bin = new Uint8Array( N ); // 0 near ( left out ), 1 middle, 2 far
 		this._nTr = [ 0, 0, 0 ]; // segments the last _trace drew into its mid, far and dim paths
+		this._wt = new Float32Array( N ).fill( 1 ); // the base pass's fade weight of each projected point ( see ENC_FULL )
 		this._occ = new Uint8Array( N ); // 0 hidden ( behind the shadow or a body ), 1 behind the disk ( faint ), 2 clear
 		this._occl = []; this._occR = 0; // the bodies' discs as seen from the camera this frame ( see _occluders ), and the largest radius
 		this._cardRect = null;
@@ -598,9 +608,11 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 	}
 
 	// project a point set into this._scr: view x, y, z kept for the near-plane clip; this._occ says what lies in front of each point
-	_project( P, pts ) {
+	// wO: the orbit's fade weight ( 0 .. 1 ), or null for no fading ( the point weights stay 1 ); segD: the distance the segment
+	// fade scales with
+	_project( P, pts, wO = null, segD = 0 ) {
 
-		const m = P.m, s = this._scr, c = P.cam, occ = this._occ;
+		const m = P.m, s = this._scr, c = P.cam, occ = this._occ, wt = this._wt;
 		const cl = Math.hypot( c.x, c.y, c.z );
 		// a star system ( f.center, World.center ): the star's own disc hides what is behind it, nothing is dimmed by a disk
 		const star = P.center && P.center.kind === 'star';
@@ -635,6 +647,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			s[ k * 3 ] = vx; s[ k * 3 + 1 ] = vy; s[ k * 3 + 2 ] = v ? vz : 1; // a positive z never draws
 			occ[ k ] = v;
 			this._bin[ k ] = dl < NEAR_D ? 0 : dl < FAR_D ? 1 : 2;
+			wt[ k ] = wO === null ? 1 : wO * ( 1 - smooth( SEG_NEAR * segD, SEG_FAR * segD, dl ) );
 
 		}
 
@@ -642,10 +655,12 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 	// segments k0 .. k1 ( indices mod N, k1 >= k0 ) of the projected orbit into paths, clipped at the near plane, in one pass: a
 	// segment behind the disk goes to dim, a clear one to mid or far by the distance bin of its nearer end ( 1 middle, 2 far ). A
-	// null path drops its segments; the counts drawn into each come back in this._nTr [ mid, far, dim ]
-	_trace( mid, P, k0, k1, far = mid, dim = mid ) {
+	// null path drops its segments; the counts drawn into each come back in this._nTr [ mid, far, dim ]. With lv ( one
+	// { mid, far, dim, n: [ 3 counts ] } per LEVELS entry ) each segment goes to the set of its fade weight instead, and the counts
+	// add up in each set's n
+	_trace( mid, P, k0, k1, far = mid, dim = mid, lv = null ) {
 
-		const s = this._scr, bn = this._bin, oc = this._occ, cnt = this._nTr;
+		const s = this._scr, bn = this._bin, oc = this._occ, cnt = this._nTr, wt = this._wt;
 		cnt[ 0 ] = cnt[ 1 ] = cnt[ 2 ] = 0;
 		let last = null, lastB = - 1; // the path the previous segment went to, and the point it ended on ( the pen )
 		for ( let j = k0; j < k1; j ++ ) {
@@ -653,7 +668,15 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			const a = ( ( j % N ) + N ) % N, b = ( a + 1 ) % N;
 			const sb = Math.min( bn[ a ], bn[ b ] );
 			const t = sb === 0 ? - 1 : Math.min( oc[ a ], oc[ b ] ) === 1 ? 2 : sb - 1;
-			const ctx = t === 0 ? mid : t === 1 ? far : t === 2 ? dim : null;
+			let set = null;
+			if ( lv && t >= 0 ) {
+
+				const w = Math.min( wt[ a ], wt[ b ] );
+				if ( w >= LEVEL_MIN ) { let l = 0; while ( l < LEVELS.length - 1 && w < ( LEVELS[ l ] + LEVELS[ l + 1 ] ) / 2 ) l ++; set = lv[ l ]; }
+
+			}
+
+			const ctx = lv ? ( set ? ( t === 0 ? set.mid : t === 1 ? set.far : set.dim ) : null ) : t === 0 ? mid : t === 1 ? far : t === 2 ? dim : null;
 			if ( ! ctx ) { last = null; continue; }
 			let ax = s[ a * 3 ], ay = s[ a * 3 + 1 ], az = s[ a * 3 + 2 ];
 			let bx = s[ b * 3 ], by = s[ b * 3 + 1 ], bz = s[ b * 3 + 2 ];
@@ -664,6 +687,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			ctx.lineTo( P.cx + bx / - bz * P.fy, P.cy - by / - bz * P.fy );
 			last = cut ? null : ctx; lastB = b;
 			cnt[ t ] ++;
+			if ( set ) set.n[ t ] ++;
 
 		}
 
@@ -692,34 +716,52 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		// every orbit but the highlighted ones, far and near parts apart ( a dark halo under each, so it reads over the disk ), and the
 		// tails behind the planets in 4 steps from bright to the base line; the parts behind the disk in their own fainter paths.
 		// Each orbit projected once, traced into these paths. Kept faint: the orbits are a guide, the planets and the hole lead
-		const far = new Path2D(), mid = new Path2D(), dimP = new Path2D(), tailD = new Path2D();
-		const tl = [ new Path2D(), new Path2D(), new Path2D(), new Path2D() ];
+		// one set of paths per fade level ( LEVELS ): the orbit lines ( far, mid, behind the disk ) and the tail steps
+		const base = LEVELS.map( () => ( { mid: new Path2D(), far: new Path2D(), dim: new Path2D(), n: [ 0, 0, 0 ] } ) );
+		const tails = LEVELS.map( () => ( { steps: [ 0, 1, 2, 3 ].map( () => ( { mid: new Path2D(), dim: new Path2D(), n: [ 0, 0, 0 ] } ) ) } ) );
+		// per tail step, its paths of each level as _trace takes them ( the far part of a tail goes to its mid path )
+		const tailLv = [ 0, 1, 2, 3 ].map( ( step ) => tails.map( ( t ) => { const p = t.steps[ step ]; return { mid: p.mid, far: p.mid, dim: p.dim, n: p.n }; } ) );
 		const n = TAIL / 4;
-		let nDim = 0, nTailD = 0;
+		const c = P.cam, tgt = f.target ?? - 1;
 		for ( let i = 0; i < bodies.length; i ++ ) {
 
 			const b = bodies[ i ];
 			if ( ! planet( b ) ) continue;
-			this._project( P, this._orbitPts( b, i ) );
-			if ( i !== sel && i !== hov ) nDim += this._trace( mid, P, 0, N, far, dimP )[ 2 ];
+			// the planets orbit the system's centre, the world origin
+			const d = Math.hypot( c.x, c.y, c.z ), R = b.params.orbitRadius;
+			const wO = i === tgt ? null : R > d ? smooth( ENC_ZERO, ENC_FULL, d / R ) : 1;
+			if ( wO !== null && wO < LEVEL_MIN ) continue;
+			this._project( P, this._orbitPts( b, i ), wO, Math.max( d, FAR_D ) );
+			if ( i !== sel && i !== hov ) this._trace( null, P, 0, N, null, null, base );
 			if ( i === sel ) continue;
 			const k = phase( b );
-			for ( let step = 0; step < 4; step ++ ) nTailD += this._trace( tl[ step ], P, k - ( step + 1 ) * n, k - step * n, tl[ step ], tailD )[ 2 ];
+			for ( let step = 0; step < 4; step ++ ) this._trace( null, P, k - ( step + 1 ) * n, k - step * n, null, null, tailLv[ step ] );
 
 		}
 
-		for ( const [ path, k ] of [ [ far, 1 ], [ mid, 0.45 ] ] ) {
+		for ( let l = 0; l < LEVELS.length; l ++ ) {
 
-			ctx.strokeStyle = HALO( 0.12 * k ); ctx.lineWidth = 2.5; ctx.stroke( path );
-			ctx.strokeStyle = C( 0.075 * k * flick ); ctx.lineWidth = 0.8; ctx.stroke( path );
+			const L = LEVELS[ l ], B = base[ l ];
+			for ( const [ path, k, cnt ] of [ [ B.far, 1, B.n[ 1 ] ], [ B.mid, 0.45, B.n[ 0 ] ] ] ) {
+
+				if ( ! cnt ) continue;
+				ctx.strokeStyle = HALO( 0.12 * k * L ); ctx.lineWidth = 2.5; ctx.stroke( path );
+				ctx.strokeStyle = C( 0.075 * k * L * flick ); ctx.lineWidth = 0.8; ctx.stroke( path );
+
+			}
+
+			// behind the disk: a bare faint line, no halo
+			if ( B.n[ 2 ] ) { ctx.strokeStyle = C( 0.075 * DIM * L * flick ); ctx.lineWidth = 0.8; ctx.stroke( B.dim ); }
+			ctx.lineWidth = 0.9;
+			for ( let step = 0; step < 4; step ++ ) {
+
+				const p = tails[ l ].steps[ step ];
+				if ( p.n[ 0 ] + p.n[ 1 ] ) { ctx.strokeStyle = C( ( 0.28 - step * 0.055 ) * L * flick ); ctx.stroke( p.mid ); }
+				if ( p.n[ 2 ] ) { ctx.strokeStyle = C( 0.28 * DIM * L * flick ); ctx.stroke( p.dim ); }
+
+			}
 
 		}
-
-		// behind the disk: a bare faint line, no halo
-		if ( nDim ) { ctx.strokeStyle = C( 0.075 * DIM * flick ); ctx.lineWidth = 0.8; ctx.stroke( dimP ); }
-		ctx.lineWidth = 0.9;
-		for ( let step = 0; step < 4; step ++ ) { ctx.strokeStyle = C( ( 0.28 - step * 0.055 ) * flick ); ctx.stroke( tl[ step ] ); }
-		if ( nTailD ) { ctx.strokeStyle = C( 0.28 * DIM * flick ); ctx.stroke( tailD ); }
 
 		// the hovered and the selected orbit, with a soft glow ( the selected one brighter, so the pick reads ), its part behind the
 		// disk a faint bare line; the selected planet's moons too
