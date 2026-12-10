@@ -94,6 +94,7 @@ export class UI {
 </div>
  <div class="reticle" aria-hidden="true"></div>
  <div class="scinote" role="status"><b>Science station</b><span>Flight controls are off here: the autopilot keeps flying</span><span class="k"><kbd>F</kbd> Stand up</span></div>
+ <div class="apnote" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><b>Autopilot</b><span data-aptext></span></div>
  <!-- outside the fade layer: R works with the interface hidden -->
  <div class="panel confirm" data-confirm role="dialog" aria-modal="true" aria-labelledby="ru-cf-t" hidden>
   <h3 id="ru-cf-t">Reset to the start?</h3><p>The ship goes back to its starting orbit and the view to its opening pose.</p>
@@ -264,7 +265,7 @@ export class UI {
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at the science station when beside it )' ], [ [ 'Click' ], 'Chart table: press its rail buttons' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at the science station when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
 			[ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
@@ -584,6 +585,20 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this._science = on;
 		this.el.dataset.sci = on ? 'on' : 'off';
 		this._renderKeys();
+
+	}
+
+	// away from the helm ( on foot, at the science station ) while the autopilot flies: a pill at the top with its line, so the pilot
+	// knows the ship is flying itself. text: the autopilot's line, or null when it is off or the pilot is at the helm
+	setAutopilot( text ) {
+
+		const el = this._apEl || ( this._apEl = this.el.querySelector( '.apnote' ) );
+		if ( ! el ) return;
+		const t = text || '';
+		if ( t === this._apText ) return;
+		this._apText = t;
+		el.hidden = ! t;
+		el.querySelector( '[data-aptext]' ).textContent = t.replace( /^Autopilot:?\s*/i, '' );
 
 	}
 

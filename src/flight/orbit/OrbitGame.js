@@ -2,7 +2,8 @@
 // encounter, then a capture into the target's orbit, logged with the time and delta-v it took ). The heavy work ( predictions,
 // transfer searches ) runs in the orbit worker; per frame this costs a few relative-velocity evaluations.
 //
-// Keys ( ship views, in the pilot seat, never during the opening, a jump or a text field ):
+// Keys ( ship views, in the pilot seat, never during the opening, a jump or a text field; on foot the cartography table's buttons
+// and the NAV screen do the same through action() ):
 //   T          autopilot: transfer to the target ( again: cancel )
 //   N          place a maneuver node at the next periapsis / apoapsis ( again: the one after )
 //   X          delete the node
@@ -14,6 +15,10 @@
 //
 // The target is the selected body ( a click, the WORLDS screen, a NAV pick ): a planet, a fork or a moon. It stays until another is
 // selected, the system changes or the ship starts again.
+//
+// The game and its autopilot run in any ship view while flying, wherever the pilot is: seated, at the science station or walking
+// the cabin. Only the keys need the seat ( the app passes no input elsewhere ); the plan, the predicted path and the autopilot are one
+// state, worked the same from the NAV screen, the cartography table, the holo card and Mars.
 //
 // update( dt, ctx ) per frame, ctx: { active, input, timeM, spin, nose, world, selected, nameOf( index ) }.
 // After it: command ( { aim, throttle, afterburner } or null: the autopilot's ), view ( what the NAV and FLIGHT screens draw ).
@@ -128,7 +133,7 @@ export class OrbitGame {
 
 		if ( ! this.active ) {
 
-			if ( this.autopilot.cancel( ctx.reason || 'out of the pilot seat' ) ) this.say( this.autopilot.text, 'warn' );
+			if ( this.autopilot.cancel( ctx.reason || 'the orbit computer is off' ) ) this.say( this.autopilot.text, 'warn' );
 			this.command = null;
 
 		} else this._keys( dt, ctx );
@@ -183,7 +188,8 @@ export class OrbitGame {
 
 	}
 
-	// a NAV screen button or a click on the path ( Cockpit -> App._cockpitAction ): the same as the keys
+	// a NAV screen button or a click on the path ( Cockpit -> App._cockpitAction ), a cartography table button or a pick on its path
+	// ( App._holoTableAct ): the same as the keys
 	action( a ) {
 
 		if ( ! this.active ) return;

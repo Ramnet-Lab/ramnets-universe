@@ -172,6 +172,14 @@
 .ru-ui[data-walk="on"] .reticle { display: block; }
 .ru-ui .scinote { display: none; position: absolute; left: 50%; top: 22px; transform: translateX(-50%); align-items: center; gap: 14px; padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
 .ru-ui .scinote b { font-weight: 600; color: var(--ink); letter-spacing: .02em; }
+.ru-ui .apnote { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 10px; max-width: min(640px, calc(100vw - 32px)); padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid rgba(224, 160, 64, .35); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
+.ru-ui .apnote[hidden] { display: none; }
+.ru-ui .apnote b { font-weight: 600; color: var(--amber); letter-spacing: .06em; text-transform: uppercase; font-size: 11px; }
+.ru-ui .apnote span { overflow: hidden; text-overflow: ellipsis; }
+.ru-ui .apnote i { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 8px var(--amber); animation: ru-ap 1.6s ease-in-out infinite; }
+@keyframes ru-ap { 50% { opacity: .35; } }
+.ru-ui[data-sci="on"][data-camera="cockpit"] .apnote { top: 62px; }
+.ru-ui[data-zoom="on"] .apnote { opacity: 0; }
 .ru-ui .scinote kbd { font: 400 11px var(--num); color: var(--ink3); margin-right: 4px; }
 .ru-ui[data-sci="on"][data-camera="cockpit"] .scinote { display: inline-flex; }
 .ru-ui[data-sci="on"][data-zoom="on"] .scinote { opacity: .0; }
