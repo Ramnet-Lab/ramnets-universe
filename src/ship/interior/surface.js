@@ -45,7 +45,7 @@ import { SEAT } from '../ShipGeometry.js';
 // ---- routing ( which mesh and variant reaches which kind )
 //   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7
 //                1 ceiling plate                  'frame' mesh, n.y < -0.7
-//                2 structural frame or rib        ( reserved: no geometry tags it yet )
+//                2 structural frame or rib        'frame' mesh, vertex colour r = 2 ( the corridor's wall ribs )
 //                3 door or hatch                  the sliding door leaves ( cabinMaterial 'door' )
 //   deck         0 cabin floor                    'frame' mesh, n.y > 0.7 and p.y < -1.55
 //                1 cockpit floor                  dashMaterial vertex colour r = 3
@@ -64,7 +64,12 @@ export const PATH_GAIN = { cabin: 0.38, dash: 0.11 };
 const f = ( x ) => x.toFixed( 4 );
 
 // ---- the modules present in this folder ( a missing file simply leaves its kind on the stub )
-const found = import.meta.glob( [ './metal.js', './deck.js', './soft.js', './console.js' ], { eager: true } );
+let found = {};
+try {
+
+	found = import.meta.glob( [ './metal.js', './deck.js', './soft.js', './console.js' ], { eager: true } ); // Vite replaces this call with the modules
+
+} catch { /* plain Node ( test/ship-bridge.mjs and friends ): no modules, every kind on its stub */ }
 const MODULES = {};
 for ( const path in found ) {
 
@@ -160,7 +165,7 @@ fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
 	if ( mode == 4 ) { return vec3f( s.rough ); }
 	if ( mode == 5 ) { return vec3f( s.ao ); }
 	if ( mode == 6 ) { return vec3f( s.metal ); }
-	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ]; }
+	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ] * ( 0.45 + 0.55 * fract( c.variant * 0.29 + 0.5 ) ); } // shade by variant
 	if ( mode >= 100 ) { return select( vec3f( 0.02 ), s.albedo, mode - 100 == kind ); }
 	return vec3f( -1.0 );
 }
