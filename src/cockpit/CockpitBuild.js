@@ -1,6 +1,6 @@
 import { Vector3, RoundedBoxGeometry, CylinderGeometry, SphereGeometry, Matrix4 } from '../engine/index.js';
 import { Soup, basisMatrix } from './Soup.js';
-import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT } from './layout.js';
+import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT, DASH_DROP } from './layout.js';
 
 // Static geometry of the cockpit, merged per material, in ship space (the eye is the origin):
 //   frame  the windshield bezel, its inner lip and bolts        (painted metal)
@@ -11,7 +11,6 @@ import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQua
 //   lamps  amber indicator lamps                                 (emissive)
 // Vertex colour channels carry parameters: frame / dash use r as a variant id, lamps use r brightness, g phase, b blink.
 
-const DASH_DROP = 0.33; // metres the console is lowered from the mockup layout ( its top was at eye level )
 const V = ( x, y, z ) => new Vector3( x, y, z );
 const UP = V( 0, 1, 0 );
 

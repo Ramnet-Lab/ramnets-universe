@@ -5,6 +5,7 @@ import { SunShadows } from '../engine/render/Shadows.js';
 import { ShadowUniforms } from '../engine/render/wgsl/lighting.js';
 import { Scene, Vector3 } from '../engine/index.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
+import { setSpaceLightShape } from './ShipMaterials.js';
 
 const FORMATS = [ 'rgba16float', 'rgba16float', 'rgba8unorm' ];
 
@@ -27,6 +28,7 @@ const _center = { temp: 0, scale: 1, flat: true, rgb: blackbodyRGB( DISK_K_TEMP 
 export function setCenterLight( { temp = 0, scale = 1, flat = true } = {} ) {
 
 	_center.temp = temp; _center.scale = scale; _center.flat = flat;
+	setSpaceLightShape(flat);
 	_center.rgb = blackbodyRGB( temp > 0 ? temp : DISK_K_TEMP );
 
 }
