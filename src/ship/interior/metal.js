@@ -373,14 +373,19 @@ fn metal_features( o: ptr<function, MetalH>, cand: ptr<function, MetalCand>, L: 
 	let mainWall = variant == 0 && L.band == 1.0 && L.size.x > 0.6;
 	let ceil = variant == 1;
 	if ( mainWall || ceil ) {
-		let pr = hash21( L.id * vec2f( 3.1, 5.7 ) + vec2f( room * 7.0, f32( variant ) * 13.0 ) );
+		let salt = vec2f( room * 7.0, f32( variant ) * 13.0 );
+		let pr = hash21( L.id * vec2f( 3.1, 5.7 ) + salt );
 		if ( pr >= 0.18 ) { return; }
+		// never two in neighbouring plates along a wall: the left neighbour wins
+		if ( ! ceil && hash21( ( L.id - vec2f( 1.0, 0.0 ) ) * vec2f( 3.1, 5.7 ) + salt ) < 0.18 ) { return; }
+		// where on the plate and how big: hatches 300 to 450 wide, shifted up to 150 mm sideways; grilles low or high
+		let pv = vec2f( hash21( L.id * vec2f( 7.3, 1.1 ) + salt ), hash21( L.id * vec2f( 2.9, 8.3 ) + salt ) );
 		let c = L.q - L.size * 0.5;
 		if ( pr < select( 0.10, 0.08, ceil ) ) {
 			// hatch 400 x 300 ( ceiling 500 x 400 ) with 20 mm corners: a 2 mm groove 1.5 mm deep, the lid 0.8 mm down, four
 			// quarter-turn fasteners 30 mm in from its corners
-			let hs = select( vec2f( 0.20, 0.15 ), vec2f( 0.25, 0.20 ), ceil );
-			let off = select( vec2f( 0.0, 0.05 ), vec2f( 0.0 ), ceil );
+			let hs = select( vec2f( 0.15 + 0.075 * floor( pv.x * 3.0 ), 0.15 + 0.05 * step( 0.5, pv.y ) ), vec2f( 0.25, 0.20 ), ceil );
+			let off = select( vec2f( ( pv.y - 0.5 ) * 2.0 * max( L.size.x * 0.5 - hs.x - 0.08, 0.0 ), - 0.05 + 0.15 * fract( pv.x * 7.0 ) ), vec2f( 0.0 ), ceil );
 			let d = metal_rbox( c - off, hs, 0.02 );
 			let w = max( 0.001, fp );
 			let groove = exp( - d * d / ( w * w ) ) * ( 0.001 / w );
@@ -391,8 +396,8 @@ fn metal_features( o: ptr<function, MetalH>, cand: ptr<function, MetalCand>, L: 
 			metal_cand( cand, qa, 1, vec4f( 0.5, hash21( L.id + sign( c ) ), 0.5, 0.0 ) );
 		} else if ( pr < select( 0.18, 0.15, ceil ) ) {
 			// grille: 450 x 120 high on the wall ( 300 x 300 overhead ), louvres 6 mm open on a 12 mm pitch in a 10 mm raised frame
-			let hs = select( vec2f( 0.225, 0.06 ), vec2f( 0.15, 0.15 ), ceil );
-			let off = select( vec2f( 0.0, 0.40 ), vec2f( 0.0 ), ceil );
+			let hs = select( vec2f( select( 0.15, 0.225, pv.x > 0.4 ), 0.06 ), vec2f( 0.15, 0.15 ), ceil );
+			let off = select( vec2f( ( pv.y - 0.5 ) * 0.2, select( - 0.40, 0.40, pv.y > 0.35 ) ), vec2f( 0.0 ), ceil );
 			let d = metal_rbox( c - off, hs, 0.008 );
 			let frame = ( 1.0 - smoothstep( 0.0, 0.01 + fp, abs( d + 0.005 ) ) );
 			let inside = 1.0 - smoothstep( - 0.01 - fp, - 0.01 + fp, d );
@@ -498,14 +503,17 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 
 	// heights: centre and two forward differences one footprint apart ( the step doubles as the filter )
 	let e = max( fp, 0.0002 );
-	let H0 = metal_height( luv, hf, variant, room, fp );
-	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, room, fp );
-	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, room, fp );
+	// facing walls share a room and a plane coordinate: a small per-face shift of the room id gives each its own hatches,
+	// grilles and fastener hashes ( it moves the column seams by under 10 mm )
+	let roomH = room + 0.01 * ( select( 0.0, 1.0, c.n.x < 0.0 ) + select( 0.0, 2.0, c.n.z < 0.0 ) );
+	let H0 = metal_height( luv, hf, variant, roomH, fp );
+	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, roomH, fp );
+	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, roomH, fp );
 	var gx = ( Hx.h - H0.h ) / e;
 	var gy = ( Hy.h - H0.h ) / e;
 
-	let L = metal_layout( luv, hf, variant, room );
-	let pid = L.id + vec2f( room * 7.0, f32( variant ) * 13.0 );
+	let L = metal_layout( luv, hf, variant, roomH );
+	let pid = L.id + vec2f( roomH * 7.0, f32( variant ) * 13.0 );
 	let ph = vec4f( hash21( pid ), hash21( pid + 0.37 ), hash21( pid + 0.71 ), hash21( pid + 0.13 ) );
 	// each panel reads the micro tiles at its own offset
 	let mo = ph.xy * ${ METAL_MICRO_M.toFixed( 3 ) };
