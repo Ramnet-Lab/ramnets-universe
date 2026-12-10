@@ -1,6 +1,6 @@
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
-import { DISC, SEAT, CAB } from './ShipGeometry.js';
+import { DISC, SEAT, CAB, SKYLIGHT } from './ShipGeometry.js';
 import { screenQuads, DASH_DROP } from '../cockpit/layout.js';
 
 const f = n => n.toFixed(5);
@@ -41,7 +41,29 @@ fn cabinWindow(p: vec3f, ray: vec3f) -> f32 {
     let angle = atan2(hit.x,-hit.z);
     let seam = abs(fract(angle/${f(Math.PI*2/DISC.segments)}+0.5)-0.5);
     let mullion = 1.0-smoothstep(0.477,0.493,seam);
-    return height*bridge*mullion*select(0.0,1.0,disc>0.0 && t<1e4);
+    let band = height*bridge*mullion*select(0.0,1.0,disc>0.0 && t<1e4);
+    return max(band, cabinSkylight(q, ray, 1.0-smoothstep(5.65,5.8,p.z+${f(SEAT.z)})));
+}
+// The canopy skylights ( ShipGeometry SKYLIGHT ): where the ray leaves through the dome y = ceil + H ( 1 - r^2 / R^2 ),
+// the opening is the forward sector between the header and crown rings, less the seam ribs and the middle ring.
+// q: hull metres about the dome axis; the stable root keeps vertical rays exact.
+fn cabinSkylight(q: vec3f, ray: vec3f, room: f32) -> f32 {
+    let k = ${f(0.78/(DISC.cabinRadius*0.88)**2)};
+    let A = k*dot(ray.xz,ray.xz);
+    let B = 2.0*k*dot(q.xz,ray.xz)+ray.y;
+    let C = k*dot(q.xz,q.xz)+q.y-${f(CAB.ceil+0.78)};
+    let root = sqrt(max(B*B-4.0*A*C,0.0));
+    let t = -2.0*C/max(B+root,0.00001);
+    let hit = q+ray*t;
+    let r = length(hit.xz);
+    let angle = atan2(hit.x,-hit.z);
+    let w = ${f(SKYLIGHT.w)};
+    let edge = 0.012;
+    let side = 1.0-smoothstep(${f(SKYLIGHT.t)}-w/r-edge/r, ${f(SKYLIGHT.t)}-w/r+edge/r, abs(angle));
+    let seam = abs(fract(angle/${f(Math.PI*2/DISC.segments)}+0.5)-0.5)*${f(Math.PI*2/DISC.segments)}*r;
+    let ribs = smoothstep(w-edge,w+edge,${f(Math.PI*2/DISC.segments/2)}*r-seam);
+    let rows = smoothstep(${f(SKYLIGHT.rows[0])}+w-edge,${f(SKYLIGHT.rows[0])}+w+edge,r)*(1.0-smoothstep(${f(SKYLIGHT.rows[2])}-w-edge,${f(SKYLIGHT.rows[2])}-w+edge,r))*smoothstep(w-edge,w+edge,abs(r-${f(SKYLIGHT.rows[1])}));
+    return side*ribs*rows*room*select(0.0,1.0,C<0.0 && t>0.0);
 }
 fn cabinDisplayReflection(p: vec3f, R: vec3f, roughness: f32) -> vec3f {
     var glow = vec3f(0.0);

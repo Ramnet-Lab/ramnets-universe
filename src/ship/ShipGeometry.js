@@ -229,21 +229,82 @@ const DOME_R = DISC.cabinRadius*0.88;
 const domeY = r => CAB.ceil+0.78*(1-(r/DOME_R)**2);
 const polar = (r,t,y) => V3(r*Math.sin(t),y,DISC.z-r*Math.cos(t));
 
-// Analytic normals keep the shallow circular dome smooth under grazing light.
+// Canopy skylights: the five forward panes' sectors ( 30, 31, 0, 1, 2 ) continue up the dome as curved glass, two rows deep,
+// between a header ring just inside the roof edge and a crown ring forward of the chart table ( whose hologram is sized to the
+// solid dome over it, layout HOLO_TABLE.ceil ). Glass lies on the dome itself; ribs run
+// along every sector seam ( continuing the windshield mullions ) and round three rings, the middle one carrying the helm's
+// ceiling lamp. Both views build them here, so the hull's skylights and the bridge's are the same openings.
+// t: half the sector span ( radians, t = 0 straight ahead ), rows: ring radii from the dome axis, w: rib half width,
+// d: inner rib depth ( the rings run deeper, primary frame ), cap: the exterior raised frame.
+export const SKYLIGHT = { t: 2.5*Math.PI*2/DISC.segments, sectors: 5, rows: [5.0,8.0,10.45], w: 0.06, d: 0.1, cap: 0.03 };
+const domeN = (t,r,s=1) => { const k=1.56*r/(DOME_R*DOME_R); return V3(k*Math.sin(t),1,-k*Math.cos(t)).normalize().multiplyScalar(s); };
+const domeP = (t,r,lift=0) => { const p=polar(r,t,domeY(r)); return lift ? p.addScaledVector(domeN(t,r),lift) : p; };
+const skyT = k => -SKYLIGHT.t + k*2*SKYLIGHT.t/SKYLIGHT.sectors;
+const wrap = t => Math.atan2(Math.sin(t),Math.cos(t));
+const inSkyAngle = t => Math.abs(wrap(t)) < SKYLIGHT.t - 1e-6;
+// a triangle with per-vertex normals, wound to face along them
+function smoothTri(mesh,a,b,c,na,nb,nc) {
+ const n=b.clone().sub(a).cross(c.clone().sub(a));if(n.lengthSq()<1e-14)return;
+ if(n.dot(na.clone().add(nb).add(nc))<0){[b,c]=[c,b];[nb,nc]=[nc,nb];}
+ for(const p of [a,b,c])mesh.p.push(p.x,p.y,p.z);
+ for(const q of [na,nb,nc])mesh.n.push(q.x,q.y,q.z);
+}
+// Analytic normals keep the shallow circular dome smooth under grazing light. Rings land on the skylight rows; the crown,
+// where the surface is nearly flat, uses half the segments ( one fan ring stitches the two, so no T-junction opens ).
+const DOME_RINGS = [0,1,2,3,4].map(j=>DOME_R*j/12).concat([5.0,6.0,7.0,8.0,8.8,9.6,10.45,DOME_R]);
 function domeSurface(mesh,inside) {
- const count=96, rings=12;
- const point=(i,j)=>{const r=DOME_R*j/rings,t=(i/count-0.5/DISC.segments)*Math.PI*2;return polar(r,t,domeY(r));};
- const normal=(i,j)=>{const r=DOME_R*j/rings,t=(i/count-0.5/DISC.segments)*Math.PI*2,k=1.56*r/(DOME_R*DOME_R);return V3(k*Math.sin(t),1,-k*Math.cos(t)).normalize().multiplyScalar(inside?-1:1);};
- const tri=(a,b,c,na,nb,nc)=>{
-  const n=b.clone().sub(a).cross(c.clone().sub(a));if(n.lengthSq()<1e-14)return;
-  if(n.dot(na)<0){[b,c]=[c,b];[nb,nc]=[nc,nb];}
-  for(const p of [a,b,c])mesh.p.push(p.x,p.y,p.z);
-  for(const n of [na,nb,nc])mesh.n.push(n.x,n.y,n.z);
+ const count=96, s=inside?-1:1;
+ const T=i=>(i/count-0.5/DISC.segments)*Math.PI*2;
+ const at=(i,j)=>[domeP(T(i),DOME_RINGS[j]),domeN(T(i),DOME_RINGS[j],s)];
+ const quad=(i0,i1,j)=>{const [a,na]=at(i0,j),[b,nb]=at(i1,j),[c,nc]=at(i1,j+1),[d,nd]=at(i0,j+1);smoothTri(mesh,a,b,c,na,nb,nc);smoothTri(mesh,a,c,d,na,nc,nd);};
+ for(let j=0;j<DOME_RINGS.length-1;j++){
+  const r0=DOME_RINGS[j],r1=DOME_RINGS[j+1];
+  if(r1<=DOME_RINGS[4]+1e-9){for(let i=0;i<count;i+=2)quad(i,i+2,j);continue;}
+  if(r0<DOME_RINGS[4]+1e-9){
+   for(let i=0;i<count;i+=2){const [a,na]=at(i,j),[b,nb]=at(i+2,j),[o0,n0]=at(i,j+1),[o1,n1]=at(i+1,j+1),[o2,n2]=at(i+2,j+1);
+    smoothTri(mesh,a,o1,o0,na,n1,n0);smoothTri(mesh,a,b,o1,na,nb,n1);smoothTri(mesh,b,o2,o1,nb,n2,n1);}
+   continue;
+  }
+  const sky=r0>=SKYLIGHT.rows[0]-1e-9&&r1<=SKYLIGHT.rows[2]+1e-9;
+  for(let i=0;i<count;i++){if(sky&&inSkyAngle((T(i)+T(i+1))/2))continue;quad(i,i+1,j);}
+ }
+}
+// Curved glass in each sector and row, inset by the rib half width; ribs fill the seams. Inside, each rib is a deep box
+// section under the glass; outside, a low raised frame over the glass edge.
+function skylights(frame,glass,inside) {
+ const {rows,w,d,cap,sectors}=SKYLIGHT, s=inside?-1:1, NU=2, NV=2;
+ for(let k=0;k<sectors;k++)for(let q=0;q<2;q++){
+  const r0=rows[q]+w,r1=rows[q+1]-w;
+  const at=(u,v)=>{const r=r0+(r1-r0)*v,t=skyT(k)+w/r+(skyT(k+1)-skyT(k)-2*w/r)*u;return [domeP(t,r),domeN(t,r,s)];};
+  for(let i=0;i<NU;i++)for(let j=0;j<NV;j++){
+   const [a,na]=at(i/NU,j/NV),[b,nb]=at((i+1)/NU,j/NV),[c,nc]=at((i+1)/NU,(j+1)/NV),[e,ne]=at(i/NU,(j+1)/NV);
+   smoothTri(glass,a,b,c,na,nb,nc);smoothTri(glass,a,c,e,na,nc,ne);
+  }
+ }
+ // rib( path ( u ) -> [ t, r ], lateral ( u, side ) -> [ t, r ], segments, depth, half width, end caps )
+ const rib=(lat,n,depth,ww,caps)=>{
+  const P=(u,side,h)=>{const [t,r]=lat(u,side*ww);return domeP(t,r,h);};
+  const lo=inside?-depth:cap, sides=[];
+  for(let i=0;i<n;i++){
+   const u0=i/n,u1=(i+1)/n,mid=P((u0+u1)/2,0,lo/2);
+   for(const side of [-1,1])frame.quad(P(u0,side,0),P(u1,side,0),P(u1,side,lo),P(u0,side,lo),mid,99);
+   const [t,r]=lat((u0+u1)/2,0);
+   frame.quad(P(u0,-1,lo),P(u1,-1,lo),P(u1,1,lo),P(u0,1,lo),{n:domeN(t,r,s)},99);
+   if(i===0)sides.push(0);if(i===n-1)sides.push(1);
+  }
+  // a closed end faces away along the rib
+  if(caps)for(const u of sides)frame.quad(P(u,-1,0),P(u,1,0),P(u,1,lo),P(u,-1,lo),P(u===0?0.5:0.5,0,lo/2),99);
  };
- for(let j=0;j<rings;j++)for(let i=0;i<count;i++){
-  const a=point(i,j),b=point(i+1,j),c=point(i+1,j+1),d=point(i,j+1);
-  const na=normal(i,j),nb=normal(i+1,j),nc=normal(i+1,j+1),nd=normal(i,j+1);
-  tri(a,b,c,na,nb,nc);tri(a,c,d,na,nc,nd);
+ const ww=inside?w:w+0.012;
+ // seams: radial ribs, two segments a row, ending inside the deeper rings
+ for(let k=0;k<=sectors;k++){
+  const t=skyT(k),ra=rows[0]-w,rb=rows[2]+w;
+  rib((u,o)=>{const r=ra+(rb-ra)*u;return [t+o/r,r];},4,d,ww,false);
+ }
+ // rings: two segments a sector, a little deeper, closed at both ends
+ for(const R of rows){
+  const ta=-SKYLIGHT.t-w/R,tb=SKYLIGHT.t+w/R;
+  rib((u,o)=>[ta+(tb-ta)*u,R+o],sectors*2,d+0.012,ww,true);
  }
 }
 const panes = WINDOW_EDGES.map( i => {
@@ -259,6 +320,21 @@ const eyeWindows = panes.map( w => ({ ...w, pts: w.pts.map( p => p.clone().sub(S
 export function cockpitWindows() {
  return eyeWindows;
 }
+// The skylight glass as eye-local loops ( each curved pane's outline, sampled along its arcs ), for the HUD's glass clip.
+// Indices start at 100, clear of the band's ring indices.
+const eyeSkylights = [];
+for(let k=0;k<SKYLIGHT.sectors;k++)for(let q=0;q<2;q++){
+ const {rows,w}=SKYLIGHT, r0=rows[q]+w, r1=rows[q+1]-w, ta=r=>skyT(k)+w/r, tb=r=>skyT(k+1)-w/r, pts=[];
+ for(let i=0;i<=4;i++)pts.push(domeP(ta(r0)+(tb(r0)-ta(r0))*i/4,r0));
+ for(let i=1;i<4;i++){const r=r0+(r1-r0)*i/4;pts.push(domeP(tb(r),r));}
+ for(let i=4;i>=0;i--)pts.push(domeP(ta(r1)+(tb(r1)-ta(r1))*i/4,r1));
+ for(let i=3;i>0;i--){const r=r0+(r1-r0)*i/4;pts.push(domeP(ta(r),r));}
+ const tm=(skyT(k)+skyT(k+1))/2, rm=(r0+r1)/2;
+ eyeSkylights.push({name:'skylight',index:100+k*2+q,sector:k,row:q,pts:pts.map(p=>p.sub(SEAT)),normal:domeN(tm,rm,-1)});
+}
+export function cockpitSkylights() {
+ return eyeSkylights;
+}
 
 function beam( m, a, b, radius = 0.035 ) {
  const axis = b.clone().sub(a).normalize();
@@ -273,7 +349,7 @@ function beam( m, a, b, radius = 0.035 ) {
 // Continuous pressure shell: floor, side sills, solid aft walls and bevelled crown. Both views
 // use this builder, so stepping to the glass never reveals a second, incompatible exterior wall.
 function shell( inside ) {
- const frame = new Mesher(), wall = new Mesher(), glass = new Mesher();
+ const frame = new Mesher(), wall = new Mesher(), glass = new Mesher(), ribs = new Mesher();
  const ref = V3(0,0.6,-2);
  const face = ( m, a,b,c,d,cell=1.5 ) => {
   const n = new Vector3().crossVectors(b.clone().sub(a),c.clone().sub(a)).normalize();
@@ -294,11 +370,12 @@ function shell( inside ) {
   frame.tess(a,b,V3(0,CAB.floor,DISC.z),{n:inside?Y:V3(0,-1,0)},1);
  }
  domeSurface(frame,inside);
+ skylights(ribs,glass,inside);
  for(const w of panes) {
   const p=w.pts;
   face(glass,...p,5);
  }
- return {frame,wall,glass};
+ return {frame,wall,glass,ribs};
 }
 
 // The lighting is authored in hull metres and reused by the material's local light falloff.
@@ -306,7 +383,8 @@ function shell( inside ) {
 export const CABIN_LIGHTS = [
  {a:[-5.8,-0.65,-7.2],b:[-5.2,-0.65,-7.5],col:[0.18,0.65,1],k:0.5,wall:true},
  {a:[5.8,-0.65,-7.2],b:[5.2,-0.65,-7.5],col:[0.18,0.65,1],k:0.5,wall:true},
- {a:[-1,2.0,-4.2],b:[1,2.0,-4.2],col:[0.45,0.7,1],k:0.6},
+ // the helm's overhead lamp hangs from the skylights' middle ring ( SKYLIGHT.rows[1] )
+ {a:[-0.9,1.863,-4.17],b:[0.9,1.863,-4.17],col:[0.45,0.7,1],k:0.6},
  {a:[0,0.2,-4.5],b:[0,0.2,-4.5],col:[0.2,0.5,1],k:0.6,glow:true},
  ...[7.5,13.5,19.5,22.5].map(z=>({a:[-0.8,1.48,z],b:[0.8,1.48,z],col:[1,0.7,0.42],k:1.1})),
  ...[-1,1].map(sx=>({a:[sx*3.0,1.4,8.5],b:[sx*3.0,1.4,12.0],col:sx<0?[1,0.65,0.35]:[0.4,0.7,1],k:1.0})),
@@ -371,7 +449,7 @@ function radialPatch(mesh,a0,a1,r0,r1,lift=0) {
 }
 
 export function buildExteriorGeometry() {
- const s=shell(false), hull=s.frame, tiles=new Mesher(), carbon=s.wall, edge=new Mesher(), metal=new Mesher(), armor=new Mesher(), practicals=new Mesher();
+ const s=shell(false), hull=s.frame, tiles=new Mesher(), carbon=s.wall, edge=new Mesher(), metal=new Mesher(), armor=s.ribs, practicals=new Mesher();
  const metals=[];
  const N=96, ang=i=>(i/N-0.5/DISC.segments)*Math.PI*2;
  // A continuous knife rim and shallow underside. Both axes have exactly the same radius.
@@ -384,8 +462,14 @@ export function buildExteriorGeometry() {
   if(k===1)beam(edge,polar(r,ang(i),y),polar(r,ang(i+1),y),0.018);
  }
  // Layered circular courses: dark reveals and shallow overlapping ceramic plates.
+ // Courses that cross the skylights stop at their edge ribs ( the 10.45 m course becomes the skylights' header frame ).
  for(const radius of [4.4,7.7,10.45])for(let i=0;i<48;i++){
-  const a=i*Math.PI/24,b=(i+1)*Math.PI/24;
+  let a=wrap(i*Math.PI/24),b=a+Math.PI/24;
+  if(radius>SKYLIGHT.rows[0]-0.2&&radius<SKYLIGHT.rows[2]+0.2){
+   const e=SKYLIGHT.t+(SKYLIGHT.w+0.02)/radius;
+   if(a>=-e&&b<=e)continue;
+   if(a<e&&b>e)a=e; else if(a<-e&&b>-e)b=-e;
+  }
   radialPatch(carbon,a,b,radius-0.09,radius+0.10,0.015);
   radialPatch(armor,a+0.007,b-0.007,radius-0.07,radius+0.07,0.045);
  }
@@ -659,7 +743,8 @@ export function buildInteriorGeometry() {
   }
  });
  holoTable(frame,wall,lights);
- const shellGeo={frame:toEye(colored(s.frame)),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
+ // the skylight ribs are structural frame ( surface kind 2 ), not ceiling plate
+ const shellGeo={frame:merge([toEye(colored(s.frame)),toEye(colored(s.ribs,[2,0,0]))]),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
  geo.cabin={frame:merge([toEye(colored(frame)),toEye(colored(ribs,[2,0,0])),geo.scienceFrame]),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
  geo.seat=merge([geo.seat,toEye(colored(upholstery))]);
