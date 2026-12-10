@@ -48,6 +48,14 @@ const NEAR_D = 6, FAR_D = 16;
 // can join into a band. The weight is quantised to the alphas in LEVELS ( one set of paths each ); under LEVEL_MIN nothing draws.
 // The selected, hovered and course target orbits are drawn in full.
 const ENC_FULL = 0.8, ENC_ZERO = 0.35, SEG_NEAR = 1.5, SEG_FAR = 3;
+// An orbit seen nearly edge-on ( the camera close to its plane ) flattens to a line too, from inside or outside it: its points
+// sit at an elevation of about h / D over the camera's horizon ( h the camera's height over the orbit's plane, D a point's
+// distance in that plane ), so the ring's vertical spread is h ( 1 / D near - 1 / D far ) radians ( D near the sideways
+// distance from inside, the nearest point from outside, at least NEAR_D ). The base pass fades the orbit by that spread ( full
+// at EDGE_FULL and over, gone at EDGE_ZERO ) when the ring is wide in the view: always from inside, from outside by its
+// angular width 2 asin( R / rho ) ( no fade under EDGE_W0, the full fade from EDGE_W1 ), so a far system seen edge-on keeps
+// its short lines
+const EDGE_ZERO = 0.09, EDGE_FULL = 0.18, EDGE_W0 = 0.5, EDGE_W1 = 1;
 const LEVELS = [ 1, 0.6, 0.3 ], LEVEL_MIN = 0.15;
 const smooth = ( a, b, x ) => { const t = Math.min( 1, Math.max( 0, ( x - a ) / ( b - a ) ) ); return t * t * ( 3 - 2 * t ); };
 const R_MIN = 8, R_MAX = 60;
@@ -540,6 +548,21 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 
 	}
 
+	// the edge-on fade of an orbit of radius R about the origin ( see EDGE_ZERO ), the camera c at distance d from the origin
+	_edge( b, c, d, R ) {
+
+		const st = Math.sin( b.params.orbitTilt || 0 ), ct = Math.cos( b.params.orbitTilt || 0 );
+		const h = Math.abs( c.y * ct + c.z * st ); // the orbit's plane has the normal ( 0, ct, st ) ( _orbitPts )
+		const rho = Math.sqrt( Math.max( 0, d * d - h * h ) );
+		const inside = rho < R;
+		const wide = inside ? 1 : smooth( EDGE_W0, EDGE_W1, 2 * Math.asin( R / rho ) );
+		if ( wide <= 0 ) return 1;
+		const near = Math.max( NEAR_D, inside ? Math.sqrt( R * R - rho * rho ) : rho - R );
+		const spread = h * ( 1 / near - 1 / ( rho + R ) );
+		return 1 - wide * ( 1 - smooth( EDGE_ZERO, EDGE_FULL, spread ) );
+
+	}
+
 	// the world points of a body's orbit into pts ( reused )
 	_orbitPts( b, i, parent ) {
 
@@ -732,7 +755,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			const d = Math.hypot( c.x, c.y, c.z ), R = b.params.orbitRadius;
 			const worm = b.kind === 'wormhole';
 			// a wormhole's ring: subtler than a planet's orbit ( half the weight ), no tail
-			const wO = i === tgt ? null : ( R > d ? smooth( ENC_ZERO, ENC_FULL, d / R ) : 1 ) * ( worm ? 0.5 : 1 );
+			const wO = i === tgt ? null : ( R > d ? smooth( ENC_ZERO, ENC_FULL, d / R ) : 1 ) * this._edge( b, c, d, R ) * ( worm ? 0.5 : 1 );
 			if ( wO !== null && wO < LEVEL_MIN ) continue;
 			this._project( P, this._orbitPts( b, i ), wO, Math.max( d, FAR_D ) );
 			if ( i !== sel && i !== hov ) this._trace( null, P, 0, N, null, null, base );

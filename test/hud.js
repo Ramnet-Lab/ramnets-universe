@@ -158,6 +158,29 @@ async function explore() {
 
 		const plain = draw( - 1 ), sel = wide >= 0 ? draw( wide ) : null;
 		check( 'explore: from inside the home system no orbit draws a band across the view', plain.worst < 0.5, `widest row ${ ( plain.worst * 100 ).toFixed( 0 ) } % of the width at y ${ plain.worstY }` );
+		// the home system's orbit order follows the live repo list ( loadHome sorts by the last push ), so the tilt each orbit gets
+		// changes from day to day: sweep the tilts of the three orbits nearest the camera ( 25, 42, 68 M: outside it, just around
+		// it, well around it ) through their whole range, the camera falling into each one's plane on the way, and no tilt may
+		// draw a band ( an orbit seen edge-on is a line across the view )
+		let edge = { worst: 0, at: '' };
+		for ( const bi of [ 1, 2, 3 ] ) {
+
+			const b = bodies[ bi ];
+			if ( ! b || ! b.params || ! ( b.params.orbitRadius > 0 ) ) continue;
+			const t0 = b.params.orbitTilt;
+			for ( let t = - 0.35; t <= 0.351; t += 0.0125 ) {
+
+				b.params.orbitTilt = t;
+				const r = draw( - 1 );
+				if ( r.worst > edge.worst ) edge = { worst: r.worst, at: `orbit ${ bi } ( r ${ b.params.orbitRadius.toFixed( 0 ) } M ) tilt ${ t.toFixed( 3 ) }, y ${ r.worstY }` };
+
+			}
+
+			b.params.orbitTilt = t0;
+
+		}
+
+		check( 'explore: an orbit seen edge-on from the home system draws no band either, whatever its tilt', edge.worst < 0.5, `widest row ${ ( edge.worst * 100 ).toFixed( 0 ) } % of the width at ${ edge.at }` );
 		check( 'explore: a selected orbit the camera sits well inside is still drawn', sel && sel.total > plain.total + 500, sel ? `planet ${ wide } ( r ${ bodies[ wide ].params.orbitRadius.toFixed( 0 ) } M ): ${ sel.total } lit px vs ${ plain.total } without it` : 'no planet with r 100 .. 200 M' );
 
 	}
