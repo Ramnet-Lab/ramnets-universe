@@ -23,6 +23,7 @@ import { fit, ago } from './ui.js';
 import { Screen } from '../screens/theme.js';
 import { K, SANS, MONO, rr, paneField, paneFrame, KeyPad } from '../holo/index.js';
 import { events, limited, onData } from './data.js';
+import { wing } from '../layout.js';
 
 // ------------------------------------------------------------------------------------------------ the shared state
 
@@ -676,11 +677,13 @@ export class CommsPad extends KeyPad {
 // the desk's arrangement for the crew desk framework ( Stations.js ): degrees and metres from the seated eye, yaw + to the operator's
 // right; the feed first, the main pane the seat faces. The feed spans about +-41 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-62; the pad
 // is a real keyboard's width on the glass top, toed in to face the eye
+const FEED = { id: 'feed', canvas: [ 1536, 800 ], w: 1.4, yaw: 0, elev: - 3, dist: 0.95 };
+// the channels and the scope folded in either side of the feed, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
-		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 3, dist: 0.95 },
-		{ id: 'channels', canvas: [ 640, 800 ], w: 0.55, yaw: - 62, elev: - 3, dist: 0.95 },
-		{ id: 'scope', canvas: [ 640, 800 ], w: 0.55, yaw: 62, elev: - 3, dist: 0.95 },
+		FEED,
+		wing( FEED, { id: 'channels', canvas: [ 640, 800 ], w: 0.55, side: - 1, fold: 25, lift: 0.06 } ),
+		wing( FEED, { id: 'scope', canvas: [ 640, 800 ], w: 0.55, side: 1, fold: 25, lift: 0.06 } ),
 	],
 	pad: { canvas: PAD, w: 0.8, reach: 0.74, x: 0, yaw: 0 },
 };

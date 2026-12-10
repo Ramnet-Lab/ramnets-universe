@@ -18,14 +18,15 @@
 import { Screen, font as mono, fit } from '../screens/theme.js';
 import { KeyPad, K, SANS, rr, paneField, paneFrame } from '../holo/index.js';
 import { missionLog } from './data.js';
+import { wing } from '../layout.js';
 
 // degrees and metres about the seated eye and the operator's facing ( yaw + toward the operator's right; at nav the left is the aisle )
+const ROUTE = { id: 'route', canvas: [ 1536, 864 ], w: 1.45, yaw: 0, elev: - 0.5, dist: 1.0 };
+// the route chart ahead, the mission log folded in beside it on the left, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
-		// the route chart fills the view ahead ( it spans about +-39 degrees ), its bottom edge clear of the projector rail in the seated view
-		{ id: 'route', canvas: [ 1536, 864 ], w: 1.6, yaw: 0, elev: - 0.5, dist: 1.0 },
-		// the log to the left, clear of the route pane's edge, turned to face the eye
-		{ id: 'log', canvas: [ 768, 960 ], w: 0.7, yaw: - 64, elev: - 2, dist: 0.9 },
+		ROUTE,
+		wing( ROUTE, { id: 'log', canvas: [ 768, 960 ], w: 0.55, side: - 1, fold: 25 } ),
 	],
 	pad: { canvas: [ 1120, 440 ], w: 0.5, reach: 0.74, x: 0, yaw: 0 },
 };

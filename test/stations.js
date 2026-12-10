@@ -8,7 +8,7 @@
 //             from the helm; F there sits at it, facing its screen; the flight keys are off; the screen repaints; a click works it and
 //             the lens zooms onto it; the screens work the app ( auto warp, the comms tabs, survey selects a world, archive steps
 //             through them ); the mission log holds the system; F stands up behind the stool on open floor
-import { STATIONS, stationPose, stationQuads } from '../src/cockpit/layout.js';
+import { STATIONS, stationPose, stationQuads, paneQuad, HOLO_BROWSER, browserFrame, browserQuads } from '../src/cockpit/layout.js';
 import { buildStations, stationObstacles, checkConfig, deskPath, deskDepth, glassBack } from '../src/cockpit/Stations.js';
 import * as STATION_MODULES from './stations-modules.js';
 import { CABIN_WALK, SEAT } from '../src/ship/ShipGeometry.js';
@@ -56,6 +56,17 @@ async function run() {
 			check( 'layout: every station config keeps the desk clearances', ! bad.length, bad.join( '; ' ) || `${ seen.join( ',' ) || 'no configs yet' }` );
 			const nominal = S.list.map( ( st ) => checkConfig( st, { panes: [ { ...S.pane, ...st.pane, id: 'main' } ] } ) ).flat();
 			check( 'layout: the nominal pane keeps them at every position', ! nominal.length, nominal.join( '; ' ) );
+			// the side panes: a shallow arc over the desk ( the user's ask ): every station's wings turn at most 30 degrees from its main pane
+			// and stand over the desk, and the rule catches the old layout ( a wing at 63 degrees, out past the desk's front )
+			const turns = S.list.flatMap( ( st ) => ( STATION_MODULES[ st.key ]?.config?.panes || [] ).slice( 1 ).map( ( p ) => Math.abs( ( p.face ?? p.yaw ) - ( STATION_MODULES[ st.key ].config.panes[ 0 ].face ?? 0 ) ) ) );
+			check( 'layout: every side pane turns 30 degrees or less from its main pane', turns.length >= 8 && turns.every( ( t ) => t <= 30 ), turns.map( ( t ) => t.toFixed( 0 ) ).join( ',' ) );
+			// crisp from the seat: every crew pane's canvas px per degree at least the browser pane's ( the user's reference desk )
+			const pxd = ( eye, q, cw ) => { const a = q.center.clone().addScaledVector( q.right, - q.w / 2 ).sub( eye ).normalize(), b = q.center.clone().addScaledVector( q.right, q.w / 2 ).sub( eye ).normalize(); return cw / ( Math.acos( a.dot( b ) ) * 180 / Math.PI ); };
+			const B = HOLO_BROWSER, browserPxd = pxd( browserFrame().at( B.eye.x, B.eye.y, B.eye.z ), browserQuads().web_pane, B.canvas.pane[ 0 ] );
+			const crisp = S.list.flatMap( ( st ) => ( STATION_MODULES[ st.key ]?.config?.panes || [] ).map( ( p ) => [ st.key + '_' + p.id, pxd( stationPose( st ).eye, paneQuad( stationPose( st ), p ), p.canvas[ 0 ] ) ] ) );
+			check( 'layout: every crew pane is at least as crisp from the seat as the browser pane ( px per degree )', crisp.length >= 10 && crisp.every( ( [ , v ] ) => v >= browserPxd ), `browser ${ browserPxd.toFixed( 1 ) }; ${ crisp.map( ( [ k, v ] ) => k + ' ' + v.toFixed( 1 ) ).join( ', ' ) }` );
+			const old = checkConfig( S.list[ 0 ], { panes: [ { ...S.pane, id: 'main' }, { id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 63, elev: - 3, dist: 0.85 } ] } );
+			check( 'layout: the clearance check refuses a side pane at a radical angle, out past the desk', old.some( ( b ) => /turned 63/.test( b ) ) && old.some( ( b ) => /not over the desk/.test( b ) ), old.join( '; ' ) );
 
 		}
 

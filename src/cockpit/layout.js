@@ -420,19 +420,35 @@ export function stationPose( st ) {
 }
 
 // a projected pane about a position's eye ( hull metres, or any frame the pose is in ): yaw ( degrees, + to the operator's right ), elev
-// ( degrees, its centre over eye level ), dist ( m, eye to centre ), w ( m ), canvas [ w, h ] px, tilt ( degrees laid back, optional ).
-// Upright and facing the eye: { center, right, up, normal, w, h }
+// ( degrees, its centre over eye level ), dist ( m, eye to centre ), w ( m ), canvas [ w, h ] px, tilt ( degrees laid back, optional ),
+// face ( degrees, optional: the way it faces, + turned to the operator's right; by default straight at the eye, face = yaw ).
+// Upright: { center, right, up, normal, w, h }
 export function paneQuad( pose, p ) {
 
-	const y = ( p.yaw || 0 ) * DEG, e = ( p.elev || 0 ) * DEG, t = ( p.tilt || 0 ) * DEG, Y = new Vector3( 0, 1, 0 );
+	const y = ( p.yaw || 0 ) * DEG, e = ( p.elev || 0 ) * DEG, t = ( p.tilt || 0 ) * DEG, yf = ( p.face ?? p.yaw ?? 0 ) * DEG, Y = new Vector3( 0, 1, 0 );
 	const f = pose.forward, r = pose.right;
-	const dir = f.clone().multiplyScalar( Math.cos( y ) * Math.cos( e ) ).addScaledVector( r, Math.sin( y ) * Math.cos( e ) ).addScaledVector( Y, Math.sin( e ) );
-	const center = pose.eye.clone().addScaledVector( dir, p.dist );
-	const right = r.clone().multiplyScalar( Math.cos( y ) ).addScaledVector( f, - Math.sin( y ) );
-	const n0 = dir.clone().negate(), u0 = new Vector3().crossVectors( n0, right );
+	const at = ( a ) => f.clone().multiplyScalar( Math.cos( a ) * Math.cos( e ) ).addScaledVector( r, Math.sin( a ) * Math.cos( e ) ).addScaledVector( Y, Math.sin( e ) );
+	const center = pose.eye.clone().addScaledVector( at( y ), p.dist );
+	const right = r.clone().multiplyScalar( Math.cos( yf ) ).addScaledVector( f, - Math.sin( yf ) );
+	const n0 = at( yf ).negate(), u0 = new Vector3().crossVectors( n0, right );
 	const normal = n0.clone().multiplyScalar( Math.cos( t ) ).addScaledVector( u0, Math.sin( t ) );
 	const up = u0.clone().multiplyScalar( Math.cos( t ) ).addScaledVector( n0, - Math.sin( t ) );
 	return { center, right, up, normal, w: p.w, h: p.w * p.canvas[ 1 ] / p.canvas[ 0 ] };
+
+}
+
+// a wing pane hinged on a main pane's side edge, over the desk, folded toward the operator by fold degrees ( the browser desk's shallow
+// arc ): side +1 the operator's right, -1 the left; gap ( m ) at the hinge; lift ( m ) raises it. Returns a pane for paneQuad ( yaw,
+// elev, dist, face, w, canvas ), so station configs stay plain panes
+export function wing( main, { id, canvas, w, side, fold = 25, gap = 0.02, lift = 0 } ) {
+
+	const ym = ( main.face ?? main.yaw ?? 0 ) * DEG, e = ( main.elev || 0 ) * DEG, cy = ( main.yaw || 0 ) * DEG, hd = main.dist * Math.cos( e );
+	const face = ym + side * fold * DEG;
+	// plan coordinates ( forward, right ) about the eye: the main pane's centre, its hinge, the wing's centre
+	const rm = [ - Math.sin( ym ), Math.cos( ym ) ], rw = [ - Math.sin( face ), Math.cos( face ) ], k = side * ( main.w / 2 + gap ), kw = side * w / 2;
+	const F = hd * Math.cos( cy ) + rm[ 0 ] * k + rw[ 0 ] * kw, L = hd * Math.sin( cy ) + rm[ 1 ] * k + rw[ 1 ] * kw;
+	const h = Math.hypot( F, L ), yv = main.dist * Math.sin( e ) + lift;
+	return { id, canvas, w, yaw: Math.atan2( L, F ) / DEG, elev: Math.atan2( yv, h ) / DEG, dist: Math.hypot( h, yv ), face: face / DEG, wing: side, fold };
 
 }
 

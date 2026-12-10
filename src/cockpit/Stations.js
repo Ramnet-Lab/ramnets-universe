@@ -312,7 +312,7 @@ export function deskPoint( st, u, d, y ) {
 }
 // the eye's distance behind the desk's front edge ( m )
 export const eyeToFront = ( st ) => st.kind === 'wall' ? S.desk.front - S.stool.z : S.stool.inboard;
-const LENS_HALF = 0.82, POD = 0.9;
+const LENS_HALF = 1.15, POD = 1.22; // the lens line under the whole arc of panes, the pods at its ends
 
 // a position's projector: a lit lens line along the rail's sloped face over its bay, and an emitter pod at each end on the rail's top
 function projector( m, led, st ) {
@@ -329,12 +329,19 @@ function projector( m, led, st ) {
 
 	}
 
-	for ( const u of [ - POD, POD ] ) {
+}
+
+// the projector's emitter pods on the rail's top, one under each pane ( u: m along the desk, + the operator's right ), as the science
+// station's bar has: placed once the stations' configs are known ( CrewStations._mount )
+function pods( m, led, st, us ) {
+
+	const s = stationMix( st ), T = topAt( s ), r0 = deskDepth( s ) - RAIL.back - RAIL.depth;
+	for ( const u of us ) {
 
 		const c = deskPoint( st, u, r0 + 0.1, T + RAIL.h );
-		m.pal = STEEL; m.cyl( c, 0.034, 0.03, 0.028, 14 );
-		m.pal = GLASS; m.cyl( c.clone().setY( c.y + 0.028 ), 0.021, 0.019, 0.006, 12 );
-		led.pal = L_CYAN; const y = c.y + 0.0345, k = 0.007;
+		m.pal = STEEL; m.cyl( c, 0.05, 0.044, 0.036, 16 );
+		m.pal = GLASS; m.cyl( c.clone().setY( c.y + 0.036 ), 0.032, 0.028, 0.008, 14 );
+		led.pal = L_CYAN; const y = c.y + 0.0445, k = 0.013;
 		led.quad( V( c.x - k, y, c.z - k ), V( c.x + k, y, c.z - k ), V( c.x + k, y, c.z + k ), V( c.x - k, y, c.z + k ), { n: V( 0, 1, 0 ) } );
 
 	}
@@ -474,6 +481,15 @@ export function buildStations() {
 
 }
 
+// the pods under every station's panes: [ [ st, [ u, ... ] ], ... ] -> { desk, leds } geometries ( eye frame )
+export function buildPods( list ) {
+
+	const m = new Mesher(), led = new Mesher();
+	for ( const [ st, us ] of list ) pods( m, led, st, us );
+	return { desk: m.geometry(), leds: led.geometry(), triangles: m.triangles + led.triangles };
+
+}
+
 // ---- a station's config ( src/cockpit/stations/*: its panes and pad ) against its position: what breaks the desk's clearances ( [] when
 // none ). Panes inside the bay, their lower edge over the desk top, short of the desk's back, not over each other; the pad on the glass
 export function checkConfig( st, config ) {
@@ -489,6 +505,11 @@ export function checkConfig( st, config ) {
 		if ( c.some( ( v ) => Math.abs( lat( v ) ) > S.bay ) ) bad.push( `${ p.id }: outside the bay ( +-${ S.bay } m )` );
 		if ( c.some( ( v ) => v.y < top + 0.08 ) ) bad.push( `${ p.id }: lower edge ${ ( Math.min( ...c.map( ( v ) => v.y ) ) - top ).toFixed( 3 ) } m over the desk ( >= 0.08 )` );
 		if ( c.some( ( v ) => fwd( v ) > back - 0.05 ) ) bad.push( `${ p.id }: past the desk's back` );
+		// over the desk: its whole footprint between the desk's front edge and its back
+		if ( c.some( ( v ) => fwd( v ) < front ) ) bad.push( `${ p.id }: not over the desk ( ${ Math.min( ...c.map( fwd ) ).toFixed( 2 ) } m ahead, the front is ${ front.toFixed( 2 ) } )` );
+		// a shallow arc: a side pane turns at most 30 degrees from the main one ( the first ), as the browser desk's do
+		const main = config.panes[ 0 ], turn = Math.abs( ( p.face ?? p.yaw ?? 0 ) - ( main.face ?? main.yaw ?? 0 ) );
+		if ( turn > 30 + 1e-6 ) bad.push( `${ p.id }: turned ${ turn.toFixed( 0 ) } deg from ${ main.id } ( <= 30 )` );
 		// seen from the seat, the lower edge stays clear above the rail's lit lens line ( a degree ), so the line never cuts the pane
 		const lens = deskPoint( st, 0, deskDepth( s ) - RAIL.back - RAIL.depth + 0.02, topAt( s ) + 0.043 ), el = ( v ) => Math.atan2( v.y - pose.eye.y, Math.max( 1e-6, fwd( v ) ) ) / DEG;
 		if ( Math.abs( q.right.dot( pose.right ) ) > 0.7 && Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ) < el( lens ) + 1 ) bad.push( `${ p.id }: lower edge ( ${ Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ).toFixed( 1 ) } deg ) not clear of the projector's lens line ( ${ el( lens ).toFixed( 1 ) } deg )` );
@@ -678,7 +699,7 @@ export class CrewStations {
 			this.kit = kit;
 			const deck = this.deck = new mod.StationDeck( this.app );
 			const c = this.cockpit, seat = new Vector3( ...S.seat ), eyeFrame = ( q ) => ( { ...q, center: q.center.clone().sub( seat ) } );
-			const added = [], pads = [];
+			const added = [], pads = [], podList = [];
 			for ( const st of S.list ) {
 
 				const station = deck.stations[ st.key ];
@@ -687,6 +708,8 @@ export class CrewStations {
 				if ( bad.length ) console.warn( `crew station ${ st.key }: ${ bad.join( '; ' ) }` );
 				const surfaces = ( cfg.panes || [] ).map( ( p ) => [ p.id, paneQuad( pose, p ), 0 ] );
 				if ( cfg.pad && station.screens.pad ) { const q = padQuad( pose, cfg.pad ); surfaces.push( [ 'pad', q, 1 ] ); pads.push( eyeFrame( q ) ); }
+				const us = [];
+				podList.push( [ st, us ] );
 				const lens = ( u ) => deskPoint( st, u, deskDepth( stationMix( st ) ) - RAIL.back - RAIL.depth + 0.02, topAt( stationMix( st ) ) + 0.043 ).sub( seat );
 				for ( const [ id, q, kind ] of surfaces ) {
 
@@ -695,22 +718,26 @@ export class CrewStations {
 					const k = 'crew_' + st.key + '_' + id;
 					c.screens[ k ] = s;
 					c.quads[ k ] = eyeFrame( q );
-					c._addScreen( k, ( name, tex ) => kit.holoMaterial( name, tex, { desk: kind === 1 } ) );
+					c._addScreen( k, ( name, tex ) => kit.holoMaterial( name, tex, { desk: kind === 1, deep: kind === 1 ? 0.35 : 1 } ) );
 					s.dirty = true;
 					added.push( c.meshes[ k ] );
 					if ( kind === 1 ) continue;
 					// the scrim: near opaque at the wall positions, where the sunlit white bulkhead stands behind the panes ( the browser's has space )
 					const eq = c.quads[ k ], scrim = c.ship.addInterior( k + '_scrim', new Mesh( kit.scrimGeometry( eq ), kit.scrimMaterial( { dark: st.kind === 'wall' ? 0.97 : 0.85 } ) ) );
 					scrim.castShadow = false; this.holo.push( scrim );
-					// the beam: from the lens line under a pane that faces the seat ( as wide as the pane ), else from the pod on its side
-					const half = Math.min( LENS_HALF, q.w / 2 ), side = Math.sign( ( cfg.panes.find( ( p ) => p.id === id ).yaw ) || 0 );
-					const ab = Math.abs( q.right.dot( pose.right ) ) > 0.7 ? [ lens( - half ), lens( half ) ] : [ lens( side * POD - 0.06 ), lens( side * POD + 0.06 ) ];
-					added.push( c.ship.addInterior( k + '_beam', new Mesh( kit.beamGeometry( ab[ 0 ], ab[ 1 ], eq ), kit.beamMaterial() ) ) );
+					// the beam: from the lens line under the pane's own span ( the panes face the seat in a shallow arc )
+					const lat = [ - 1, 1 ].map( ( k ) => q.center.clone().addScaledVector( q.right, k * q.w / 2 ).sub( pose.eye ).dot( pose.right ) );
+					const cl = ( u ) => Math.max( - LENS_HALF, Math.min( LENS_HALF, u ) ), ab = [ lens( cl( Math.min( ...lat ) ) ), lens( cl( Math.max( ...lat ) ) ) ];
+					us.push( Math.max( - POD, Math.min( POD, ( lat[ 0 ] + lat[ 1 ] ) / 2 ) ) );
+					added.push( c.ship.addInterior( k + '_beam', new Mesh( kit.beamGeometry( ab[ 0 ], ab[ 1 ], eq ), kit.beamMaterial( { gain: 6 } ) ) ) );
 
 				}
 
 			}
 
+			const pg = buildPods( podList );
+			c.ship.addInterior( 'crew_pods', new Mesh( pg.desk, cabinMaterial( 'props' ) ) );
+			c.ship.addInterior( 'crew_pod_leds', new Mesh( pg.leds, propLedMaterial() ) );
 			pads.slice( 0, MAX_PADS ).forEach( ( q, i ) => {
 
 				const g = this.glass.material;

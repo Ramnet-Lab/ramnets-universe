@@ -15,14 +15,17 @@ import { rateLimited } from '../../science/RepoData.js';
 import { SurveyModel } from './survey/model.js';
 import { ScanPane, TargetPane, AnomalyPane } from './survey/panes.js';
 import { ScanPad } from './survey/pad.js';
+import { wing } from '../layout.js';
 
 // degrees and metres about the seated eye and the operator's facing ( yaw + right ): the centre pane fills the view from the chair
 // like the holo browser's ( 40 degree half angle ), the wings a head turn either side, clear of it. pad: flat on the glass desk top, reach its centre's distance ahead of the eye
+const SCAN = { id: 'scan', canvas: [ 1536, 800 ], w: 1.4, yaw: 0, elev: - 3, dist: 0.95, tilt: 0 };
+// the target and the anomalies folded in either side of the plot, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
-		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.55, yaw: 0, elev: - 3, dist: 0.95, tilt: 0 },
-		{ id: 'target', canvas: [ 768, 864 ], w: 0.62, yaw: 64, elev: - 6, dist: 0.85, tilt: 0 },
-		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.62, yaw: - 64, elev: - 6, dist: 0.85, tilt: 0 },
+		SCAN,
+		wing( SCAN, { id: 'target', canvas: [ 768, 864 ], w: 0.55, side: 1, fold: 25, lift: 0.03 } ),
+		wing( SCAN, { id: 'anomalies', canvas: [ 768, 864 ], w: 0.55, side: - 1, fold: 25, lift: 0.03 } ),
 	],
 	pad: { canvas: [ 1120, 400 ], w: 0.66, reach: 0.7, x: 0, yaw: 0 },
 };

@@ -53,7 +53,7 @@ const DEG = Math.PI / 180;
 	}
 	check( 'layout: three panes inside the bay, short of the bulkhead, 8 cm or more over the desk top', config.panes.length === 3 && ! bad.length, bad.join( '; ' ) );
 	const main = geo.find( ( g ) => g.p.yaw === 0 ), wings = geo.filter( ( g ) => g.p.yaw !== 0 );
-	check( 'layout: the wings clear the centre pane as seen from the seat', wings.length === 2 && wings.every( ( g ) => Math.abs( g.p.yaw ) - g.half > main.half + 1 ), wings.map( ( g ) => ( Math.abs( g.p.yaw ) - g.half - main.half ).toFixed( 1 ) ).join( ',' ) );
+	check( 'layout: the wings clear the centre pane as seen from the seat', wings.length === 2 && wings.every( ( g ) => Math.abs( g.p.yaw ) - g.half > main.half + 0.5 ), wings.map( ( g ) => ( Math.abs( g.p.yaw ) - g.half - main.half ).toFixed( 1 ) ).join( ',' ) );
 	check( 'layout: the wings mirror each other and sit within the head turn ( 70 degrees )', wings[ 0 ].p.yaw === - wings[ 1 ].p.yaw && wings.every( ( g ) => Math.abs( g.p.yaw ) <= 70 ) );
 	// readable from the seat: the smallest lettering ( 12 layout px ) at least 0.11 degrees tall, about a 6 px glyph on a 1080 p view
 	const minDeg = Math.min( ...geo.map( ( g ) => Math.atan( 12 * g.p.w / g.p.canvas[ 0 ] / g.p.dist ) / DEG ) );
