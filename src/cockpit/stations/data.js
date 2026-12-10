@@ -89,6 +89,9 @@ export function normalizeEvent( e ) {
 
 }
 
+// newest first by the event's own time ( created_at ): the API pages by event id, which is not quite time order
+export const byTime = ( list ) => list.filter( ( e ) => e && e.at ).sort( ( a, b ) => b.at - a.at );
+
 // an account's events now ( never waits ): { list, at ( fetched ), status: 'ok' | 'fetching' | 'queued' | 'rate limited' | 'error' |
 // 'none' }. The first ask for a login queues its fetch
 export function events( login, { refresh = false } = {} ) {
@@ -97,7 +100,7 @@ export function events( login, { refresh = false } = {} ) {
 	const k = 'ev:' + login, c = cached( k, refresh ? 0 : EVENTS_TTL ), any = load()[ k ];
 	if ( ! c ) request( k, 'events', login );
 	const status = c ? 'ok' : pending.has( k ) ? ( busy === k ? 'fetching' : 'queued' ) : limited() ? 'rate limited' : failed.has( k ) ? 'error' : 'queued';
-	return { list: any ? any.v : [], at: any ? any.t : null, status };
+	return { list: any ? byTime( any.v ) : [], at: any ? any.t : null, status };
 
 }
 
@@ -164,7 +167,7 @@ async function run( kind, arg ) {
 
 		const j = await getJSON( `https://api.github.com/users/${ encodeURIComponent( arg ) }/events/public?per_page=40` );
 		if ( ! Array.isArray( j ) ) throw new Error( 'bad payload' );
-		return j.map( normalizeEvent ).filter( ( e ) => e.at );
+		return byTime( j.map( normalizeEvent ) );
 
 	}
 
