@@ -311,7 +311,7 @@ let bakeStats = { bytes: 0, ms: 0, maps: [] };
 // phones ( coarse pointer ) bake every map at half size ( a quarter of the memory ); ?surfFull=1 overrides
 const HALF = typeof window !== 'undefined' && !! window.matchMedia?.( '(pointer: coarse)' ).matches && ! params.has( 'surfFull' );
 
-function bakeMap( kind, map, half = HALF ) {
+function bakeMap( kind, map, half = HALF, track = true ) {
 
 	const width = half ? Math.max( 64, map.width >> 1 ) : map.width, height = half ? Math.max( 64, map.height >> 1 ) : map.height;
 	const srgb = map.label.startsWith( 'alb' );
@@ -328,6 +328,7 @@ function bakeMap( kind, map, half = HALF ) {
 	generateMipmaps( tex, enc );
 	GPU.queue.submit( [ enc.finish() ] );
 	const bytes = Math.round( width * height * 4 * 4 / 3 );
+	if ( ! track ) return tex; // harness copies are not the app's memory
 	bakeStats.bytes += bytes;
 	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );
 	return tex;
@@ -370,11 +371,11 @@ export function bakeSurfaces() {
 
 }
 
-// for harnesses: bake every map of a module object now ( returns { key: Texture } )
+// for harnesses: bake every map of a module object now ( returns { key: Texture } ), outside the app's memory report
 export function bakeKind( mod ) {
 
 	const out = {};
-	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false );
+	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false, false );
 	return out;
 
 }
@@ -387,6 +388,8 @@ export function surfaceReport() {
 		maps: bakeStats.maps.slice(),
 		bytes: bakeStats.bytes,
 		mib: + ( bakeStats.bytes / 1048576 ).toFixed( 2 ),
+		phoneMib: + ( KINDS.flatMap( ( k ) => surfModule( k )?.maps || [] ).reduce( ( t, m ) => t + Math.max( 64, m.width >> 1 ) * Math.max( 64, m.height >> 1 ) * 16 / 3, 0 ) / 1048576 ).toFixed( 2 ),
+		desktopMib: + ( KINDS.flatMap( ( k ) => surfModule( k )?.maps || [] ).reduce( ( t, m ) => t + m.width * m.height * 16 / 3, 0 ) / 1048576 ).toFixed( 2 ),
 		bakeRecordMs: + bakeStats.ms.toFixed( 2 ),
 		debug: dbgParam,
 	};

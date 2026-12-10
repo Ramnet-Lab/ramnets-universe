@@ -351,9 +351,12 @@ export function cabinMaterial( kind ) {
 	let fresnel = f0 + ( 1.0 - f0 ) * pow( 1.0 - max( dot( n, V ), 0.0 ), 5.0 );
 	let outside = cabinWindow( p, R );
 	let reflection = ( shCelestial( rot * R, rough ) * outside + cabinDisplayReflection( p, R, rough ) ) * fresnel * ${ seat ? '0.08' : quilt ? '0.06' : '0.7' } * contact * mix( 1.0, ao, 0.7 );
+	// metals reflect the lit cabin round them: the fill as an ambient specular, by the same path gain as the diffuse, so bare metal
+	// is not black between the lamps' highlights ( dielectrics keep today's balance: the term scales with metalness )
+	let ambientSpec = fill * fresnel * metal * ${ PATH_GAIN.cabin.toFixed( 4 ) } * ( 1.0 - 0.4 * rough ) * ao * contact;
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
-	s.emissive = ( alb * ( fill + acc + direct ) + spec * ${ seat ? '0.2' : quilt ? '0.15' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	s.emissive = ( alb * ( fill + acc + direct ) + ambientSpec + spec * ${ seat ? '0.2' : quilt ? '0.15' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
 	${ SURF_DEBUG ? `{ let dbg = sxDebug( ${ SURF_DEBUG }, c, sf, n, kindId ); if ( dbg.x >= 0.0 ) { s.emissive = dbg * 0.35 / max( 1.0, frame.exposure * frame.exposure ); } }` : '' }
 `,
 	} );
