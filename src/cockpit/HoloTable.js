@@ -201,7 +201,7 @@ class LabelAtlas {
 
 		this.canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas( ATLAS_W, ROW * ROWS ) : Object.assign( document.createElement( 'canvas' ), { width: ATLAS_W, height: ROW * ROWS } );
 		this.ctx = this.canvas.getContext( '2d' );
-		this.texture = new Texture( { label: 'holo table labels', width: ATLAS_W, height: ROW * ROWS, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'linearClamp' } );
+		this.texture = new Texture( { label: 'holo table labels', width: ATLAS_W, height: ROW * ROWS, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'anisoClamp' } );
 		this.texture.getGPU();
 		this.rows = new Map(); // text|style -> { u0, u1, v0, v1, aspect }
 		this.key = '';

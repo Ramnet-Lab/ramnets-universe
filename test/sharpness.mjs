@@ -117,6 +117,20 @@ try {
 		};
 
 		await shot( 'seated' );
+		if ( process.env.CARD ) {
+
+			// the planet card on the windshield glass ( DOM mapped by a CSS matrix3d, not drawn by the GPU )
+			await page.evaluate( () => { const b = __app.world.bodies.filter( ( x ) => x.kind === 'planet' ); __app.selectByName( b[ Math.min( 3, b.length - 1 ) ].repo.name ); } );
+			await page.waitForTimeout( 2500 );
+			const r = await page.evaluate( () => { const e = __app.holo.card.getBoundingClientRect(); return { card: [ e.left + 4, e.top + 4, e.right - 4, e.bottom - 4 ] }; } );
+			const png = await page.screenshot();
+			writeFileSync( `${ out }/sharp_card_s${ sc }.png`, png );
+			const m = await measure( page, png, r, DPR );
+			rows.push( { scale: sc, view: 'card', ...m } );
+			console.log( `card: ${ JSON.stringify( m ) } ${ out }/sharp_card_s${ sc }.png` );
+			await page.keyboard.press( 'Escape' );
+
+		}
 		// standing behind the helm, looking at the nav screen
 		await page.evaluate( () => {
 
