@@ -164,14 +164,18 @@ export function deskPath( sx ) {
 // the desk's depth at mix s: deeper through the corner, so its back reaches into the angle of the bulkhead and the glass
 export const deskDepth = ( s ) => S.desk.aftDepth + ( S.desk.sideDepth - S.desk.aftDepth ) * s + 0.55 * Math.sin( Math.PI * s );
 
+// the backsplash over the desk's back edge along the bulkhead ( a solid wall: nothing to keep under the sill ), easing out through the
+// corner before the glass ( never quite zero, so the profile keeps its faces )
+const splash = ( s ) => 0.004 + S.desk.splash * Math.max( 0, 1 - s / 0.4 ) ** 2;
+
 function profile( s ) {
 
 	const D = S.desk, T = D.aftTop + ( D.sideTop - D.aftTop ) * s, B = deskDepth( s );
-	const spine = 0.1 - 0.04 * s;
+	const spine = 0.1 - 0.04 * s, up = splash( s );
 	return [
 		[ 0.13, 0, RUBBER ], [ 0.13, 0.09, GRAPHITE ], [ 0.04, 0.09, GRAPHITE ], [ 0, 0.14, WHITE ], [ 0, T - 0.1, STEEL ],
 		[ - 0.03, T - 0.075, STEEL ], [ - 0.03, T - 0.03, STEEL ], [ - 0.008, T, GRAPHITE ], [ B - 0.2, T, GRAPHITE ],
-		[ B - 0.15, T + spine, TEAL ], [ B - 0.02, T + spine, GRAPHITE ], [ B, T + spine - 0.02, GRAPHITE ],
+		[ B - 0.15, T + spine, TEAL ], [ B - 0.07, T + spine, GRAPHITE ], [ B - 0.07, T + spine + up, WHITE ], [ B, T + spine + up, GRAPHITE ],
 	];
 
 }
@@ -179,6 +183,7 @@ function profile( s ) {
 // the keyline under the nosing and the toe kick wash: [ d, y0, y1 ] at mix s, emitters
 const KEYLINE = ( s ) => { const T = S.desk.aftTop + ( S.desk.sideTop - S.desk.aftTop ) * s; return [ - 0.031, T - 0.07, T - 0.058 ]; };
 const KICK = [ 0.125, 0.01, 0.035 ];
+const SPLASH = ( s ) => { const D = S.desk, T = D.aftTop + ( D.sideTop - D.aftTop ) * s, y = T + 0.1 - 0.04 * s + splash( s ); return [ deskDepth( s ) - 0.071, y - 0.035, y - 0.02 ]; };
 
 function sweep( m, led, path ) {
 
@@ -201,9 +206,10 @@ function sweep( m, led, path ) {
 		}
 
 		// the emitters: the keyline faces the room and a little down, the wash faces the room at the floor
-		for ( const [ band, col ] of [ [ KEYLINE, L_CYAN ], [ () => KICK, L_AMBER ] ] ) {
+		for ( const [ band, col ] of [ [ KEYLINE, L_CYAN ], [ () => KICK, L_AMBER ], [ SPLASH, L_CYAN ] ] ) {
 
 			const [ da, y0a, y1a ] = band( A.q.s ), [ db, y0b, y1b ] = band( B.q.s );
+			if ( band === SPLASH && A.q.s >= 0.4 ) continue; // the backsplash's strip ends with it
 			led.pal = col;
 			led.quad( at( A.q, da, y0a ), at( B.q, db, y0b ), at( B.q, db, y1b ), at( A.q, da, y1a ), { n: A.q.n.clone().negate() } );
 
@@ -290,6 +296,22 @@ function housing( m, led, st, pose ) {
 	const top = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.03 ).addScaledVector( q.normal, 0.004 );
 	led.quad( top.clone().addScaledVector( q.right, - q.w * 0.4 ), top.clone().addScaledVector( q.right, q.w * 0.4 ), top.clone().addScaledVector( q.right, q.w * 0.4 ).addScaledVector( q.up, - 0.012 ), top.clone().addScaledVector( q.right, - q.w * 0.4 ).addScaledVector( q.up, - 0.012 ), { n: q.normal } );
 	if ( st.kind === 'wall' ) {
+
+		// the position's console tower: a graphite panel on the bulkhead framing the screen, steel-edged, lit up both sides
+		const tw = q.w / 2 + 0.16, tc = V( st.x, q.center.y + 0.02, S.wall - 0.02 ), th = Math.min( q.h / 2 + 0.11, F + 1.92 - tc.y ), tb = F + S.desk.aftTop + 0.1;
+		const t0 = Math.min( tc.y - th, tb ), tcy = ( tc.y + th + t0 ) / 2, thh = ( tc.y + th - t0 ) / 2;
+		m.pal = GRAPHITE;
+		m.obox( V( st.x, tcy, S.wall - 0.02 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), tw, thh, 0.02 );
+		m.pal = STEEL;
+		for ( const s of [ - 1, 1 ] ) m.obox( V( st.x + s * ( tw + 0.012 ), tcy, S.wall - 0.03 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), 0.014, thh + 0.012, 0.03 );
+		m.obox( V( st.x, tcy + thh + 0.008, S.wall - 0.03 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), tw + 0.026, 0.008, 0.03 );
+		led.pal = L_CYAN;
+		for ( const s of [ - 1, 1 ] ) {
+
+			const x = st.x + s * ( tw - 0.03 ), z = S.wall - 0.041;
+			led.quad( V( x - 0.006, t0 + 0.06, z ), V( x + 0.006, t0 + 0.06, z ), V( x + 0.006, tcy + thh - 0.04, z ), V( x - 0.006, tcy + thh - 0.04, z ), { n: V( 0, 0, - 1 ) } );
+
+		}
 
 		m.pal = STEEL;
 		for ( const s of [ - 1, 1 ] ) {

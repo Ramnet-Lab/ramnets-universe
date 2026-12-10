@@ -272,10 +272,10 @@ export function scienceSeat() {
 // The seated or standing eye is eyeH over the floor; the head rests pitched down by pitch ( degrees ).
 export const STATIONS = {
 	seat: [ 0, 0.71, - 3.4 ], floor: - 0.95, wall: 5.74, centre: [ 0, 3.8 ], // ShipGeometry SEAT, CAB.floor, the bulkhead, DISC ( test/stations checks )
-	desk: { x0: 2.1, front: 4.98, r: 11.2, fillet: 1.4, endDeg: 70, aftTop: 0.98, aftDepth: 0.76, sideTop: 0.7, sideDepth: 1.0 },
+	desk: { x0: 2.1, front: 4.84, r: 11.2, fillet: 1.4, endDeg: 70, aftTop: 0.98, aftDepth: 0.9, splash: 0.4, sideTop: 0.7, sideDepth: 1.0 },
 	eyeH: 1.66, nearR: 3.4, sitR: 1.25,
 	canvas: [ 720, 400 ],
-	wallScreen: { w: 1.0, y: 1.42, tilt: 9, gap: 0.1 }, // width, centre over the floor, laid back ( degrees ), off the bulkhead
+	wallScreen: { w: 1.4, y: 1.45, tilt: 9, gap: 0.1 }, // width, centre over the floor, laid back ( degrees ), off the bulkhead
 	stool: { z: 4.3, r: 0.27 }, // the crew stool's swivel ( z ) and footprint radius
 	glassScreen: { w: 0.8, y: 0.82, tilt: 28, inset: 0.32 }, // width, centre over the floor, laid back from flat ( degrees ), behind the desk edge
 	stand: 0.5, // m: a glass position's eye stands this far inboard of the desk edge

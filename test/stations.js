@@ -13,7 +13,7 @@ import { buildStations, stationObstacles } from '../src/cockpit/Stations.js';
 import { CABIN_WALK, SEAT } from '../src/ship/ShipGeometry.js';
 import { PROP_OBSTACLES } from '../src/ship/BridgeProps.js';
 import { cabinLightList } from '../src/cockpit/CabinLights.js';
-import { normalizeEvent, spdxOf, events, setFetch, onData, _resetForTests } from '../src/cockpit/stations/data.js';
+import { normalizeEvent, byTime, spdxOf, events, setFetch, onData, _resetForTests } from '../src/cockpit/stations/data.js';
 
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -76,6 +76,11 @@ async function run() {
 		check( 'data: a merged pull request says merged', r.kind === 'pr' && r.text === 'merged #7 Add', r.text );
 		check( 'data: licence files match their SPDX ids', spdxOf( 'MIT License\n\nPermission is hereby granted, free of charge' ) === 'MIT' && spdxOf( 'Apache License\nVersion 2.0, January 2004' ) === 'Apache-2.0' && spdxOf( 'GNU GENERAL PUBLIC LICENSE\n   Version 3' ) === 'GPL-3.0' && spdxOf( 'my own terms' ) === 'custom', '' );
 
+		const t = ( h ) => new Date( Date.UTC( 2026, 0, 2, h ) ).toISOString();
+		const mix = [ 3, 9, 1, 12, 5 ].map( ( h ) => ( { type: 'PushEvent', repo: { name: 'a/b' }, created_at: t( h ), payload: { ref: 'refs/heads/main', size: 1 } } ) );
+		const sorted = byTime( mix.map( normalizeEvent ) ).map( ( e ) => new Date( e.at ).getUTCHours() );
+		check( 'data: signals come newest first by the event\'s created_at', sorted.join() === '12,9,5,3,1', sorted.join() );
+
 		_resetForTests();
 		const calls = [];
 		let open = 0, maxOpen = 0;
@@ -84,7 +89,7 @@ async function run() {
 
 			calls.push( url ); open ++; maxOpen = Math.max( maxOpen, open );
 			await wait( 30 ); open --;
-			return { ok: true, status: 200, headers: hdr( url.includes( 'bob' ) ? 3 : 50 ), json: async () => [ { type: 'WatchEvent', repo: { name: 'x/y' }, created_at: '2026-01-01T00:00:00Z', payload: {} } ] };
+			return { ok: true, status: 200, headers: hdr( url.includes( 'bob' ) ? 3 : 50 ), json: async () => [ { type: 'WatchEvent', repo: { name: 'x/y' }, created_at: '2026-01-01T00:00:00Z', payload: {} }, { type: 'ForkEvent', repo: { name: 'x/y' }, created_at: '2026-01-03T00:00:00Z', payload: {} } ] };
 
 		} );
 		let done = 0;
@@ -92,7 +97,7 @@ async function run() {
 		events( 'ann' ); events( 'bob' ); events( 'ann' );
 		await until( () => done >= 2, 3000 );
 		const a = events( 'ann' );
-		check( 'data: events fetch one account at a time, once each, and cache', calls.length === 2 && maxOpen === 1 && a.status === 'ok' && a.list.length === 1 && a.list[ 0 ].kind === 'star' && /ru-stations-v1/.test( Object.keys( localStorage ).join( ',' ) ), `${ calls.length } calls, ${ maxOpen } at once, ${ a.status }` );
+		check( 'data: events fetch one account at a time, once each, and cache', calls.length === 2 && maxOpen === 1 && a.status === 'ok' && a.list.length === 2 && a.list[ 0 ].kind === 'fork' && a.list[ 1 ].kind === 'star' && /ru-stations-v1/.test( Object.keys( localStorage ).join( ',' ) ), `${ calls.length } calls, ${ maxOpen } at once, ${ a.status }` );
 		events( 'cid' );
 		await wait( 200 );
 		check( 'data: a spent rate limit stops further asks ( the last few calls are left to the app )', calls.length === 2 && events( 'cid' ).status === 'rate limited', `${ calls.length } calls, ${ events( 'cid' ).status }` );
@@ -102,6 +107,13 @@ async function run() {
 	}
 
 	// ---- app ----
+	// the home account's signals cached out of time order ( as the API can page them ), so COMMS has rows to order without the network
+	{
+
+		const ev = [ 5, 20, 1, 14, 9 ].map( ( h ) => normalizeEvent( { type: 'PushEvent', repo: { name: 'Ramnet-Lab/x' }, created_at: new Date( Date.UTC( 2026, 0, 3, h ) ).toISOString(), payload: { ref: 'refs/heads/main', size: 1 } } ) );
+		localStorage.setItem( 'ru-stations-v1', JSON.stringify( { 'ev:Ramnet-Lab': { v: ev, t: Date.now() } } ) );
+
+	}
 	const fr = document.createElement( 'iframe' );
 	fr.src = '/?prologue=0&mode=cockpit';
 	document.body.appendChild( fr );
@@ -196,6 +208,12 @@ async function run() {
 		const r1 = press( d.eng, 'warp' );
 		check( 'app: ENGINEERING switches auto warp', app.autoWarp === ! aw && r1.op === 'autowarp', `${ aw } -> ${ app.autoWarp }` );
 		app.autoWarp = aw;
+		{
+
+			const rows = ( d.comms.dirty = true, d.comms.draw(), d.comms.rows.filter( ( r ) => r.id.startsWith( 'ev:' ) ).map( ( r ) => r.data.at ) );
+			check( 'app: COMMS lists its signals newest first', rows.length >= 5 && rows.every( ( v, i ) => ! i || v <= rows[ i - 1 ] ), `${ rows.length } rows` );
+
+		}
 		press( d.comms, 'tab:release' );
 		check( 'app: COMMS filters by kind', d.comms.tab === 'release', d.comms.tab );
 		d.comms.tab = 'all';
