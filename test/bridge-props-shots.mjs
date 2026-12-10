@@ -27,6 +27,15 @@ const VIEWS = {
 	stbd: { walk: true, feet: [ 1.6, - 1.66, 4.4 ], target: [ 9, - 0.6, 8 ] },
 	fore: { walk: true, feet: [ - 2.8, - 1.66, 7.6 ], target: [ 0, - 0.6, - 6 ] },
 	up: { walk: true, feet: [ - 1.5, - 1.66, 4.0 ], target: [ - 5, 2.6, 8.5 ] },
+	// the rooms aft of the bridge ( hull z = eye z - 3.4 )
+	corridor: { walk: true, feet: [ 0, - 1.66, 9.9 ], target: [ 0, - 0.6, 20.4 ] },
+	crew_fwd: { walk: true, feet: [ - 2.0, - 1.66, 16.6 ], target: [ - 3.5, - 0.6, 9.6 ] },
+	crew_aft: { walk: true, feet: [ - 2.0, - 1.66, 10.0 ], target: [ - 3.5, - 0.6, 16.9 ] },
+	sys_fwd: { walk: true, feet: [ 2.0, - 1.66, 16.2 ], target: [ 3.0, - 0.6, 9.6 ] },
+	sys_aft: { walk: true, feet: [ 2.0, - 1.66, 10.0 ], target: [ 3.0, - 0.6, 16.9 ] },
+	eng_port: { walk: true, feet: [ 0.6, - 1.66, 22.8 ], target: [ - 3.5, - 0.6, 22.6 ] },
+	eng_stbd: { walk: true, feet: [ - 0.6, - 1.66, 22.8 ], target: [ 3.5, - 0.6, 22.6 ] },
+	aft_room: { walk: true, feet: [ 0, - 1.66, 24.9 ], target: [ - 2.5, - 0.7, 26.8 ] },
 	chase: { chase: true, ship: [ 0, 4, 34 ], system: 'torvalds' },
 };
 const gpuErrors = [];
