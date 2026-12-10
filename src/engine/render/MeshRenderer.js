@@ -345,7 +345,8 @@ export class MeshRenderer {
 
 		if ( material.__pkFrame !== GPU.frame ) {
 
-			material.__pk = material.pipelineKey() + '|' + SceneLighting.version;
+			const base = material.pipelineKey(); // the same string object while nothing changed: no concatenation then
+			if ( base !== material.__pkBase || SceneLighting.version !== material.__pkLight ) { material.__pk = base + '|' + SceneLighting.version; material.__pkBase = base; material.__pkLight = SceneLighting.version; }
 			material.__pkFrame = GPU.frame;
 
 		}

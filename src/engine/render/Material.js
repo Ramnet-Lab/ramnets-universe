@@ -48,6 +48,9 @@ const BUILTIN_UNIFORMS = {
 	alphaTest: [ 'f32', 0 ],
 };
 
+// the fields pipelineKey() reads ( its cache's check )
+const PK_FIELDS = [ 'id', 'version', 'side', 'transparent', 'blending', 'depthWrite', 'depthTest', 'depthCompare', 'colorWrite', 'topology', 'alphaTest', 'underwaterLighting', 'appliesHillShadow', 'localLightsCheap', 'receiveShadows', 'depthBias', 'depthBiasSlopeScale', 'vertexColors' ];
+
 export class Material {
 
 	constructor( o = {} ) {
@@ -159,9 +162,16 @@ export class Material {
 	}
 
 	// the state that selects a pipeline (besides geometry layout and pass)
+	// ( asked per frame by every draw: the string is rebuilt only when one of its fields changed, so a steady frame makes no garbage )
 	pipelineKey() {
 
-		return `${ this.id }.${ this.version }.${ this.side }.${ this.transparent }.${ typeof this.blending === 'string' ? this.blending : JSON.stringify( this.blending ) }.${ this.depthWrite }.${ this.depthTest }.${ this.depthCompare }.${ this.colorWrite }.${ this.topology }.${ this.alphaTest > 0 }.${ this.underwaterLighting }.${ this.appliesHillShadow }.${ this.localLightsCheap }.${ this.receiveShadows }.${ this.depthBias }.${ this.depthBiasSlopeScale }.${ this.vertexColors }`;
+		const k = this._pkFields || ( this._pkFields = [] );
+		const f = PK_FIELDS;
+		let same = k.length === f.length && typeof this.blending === 'string';
+		for ( let i = 0; same && i < f.length; i ++ ) if ( k[ i ] !== this[ f[ i ] ] ) same = false;
+		if ( same ) return this._pk;
+		for ( let i = 0; i < f.length; i ++ ) k[ i ] = this[ f[ i ] ];
+		return ( this._pk = `${ this.id }.${ this.version }.${ this.side }.${ this.transparent }.${ typeof this.blending === 'string' ? this.blending : JSON.stringify( this.blending ) }.${ this.depthWrite }.${ this.depthTest }.${ this.depthCompare }.${ this.colorWrite }.${ this.topology }.${ this.alphaTest > 0 }.${ this.underwaterLighting }.${ this.appliesHillShadow }.${ this.localLightsCheap }.${ this.receiveShadows }.${ this.depthBias }.${ this.depthBiasSlopeScale }.${ this.vertexColors }` );
 
 	}
 
