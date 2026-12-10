@@ -4,6 +4,7 @@ import { commonModule } from '../engine/render/wgsl/common.js';
 import { Color } from '../engine/math/index.js';
 import { WINDOW, WIND_R, MARS } from './layout.js';
 import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
+import { surfaceCoreModule, surfKindModule, surfTextures, PATH_GAIN, SURF_DEBUG } from '../ship/interior/surface.js';
 
 // Cockpit-only materials (Tidewater PBR surface snippets, like src/ship/ShipMaterials.js). Everything reads the
 // ship-space position `vL` (metres, the eye is the origin) so patterns stay glued to the cabin.
@@ -126,54 +127,36 @@ export function dashMaterial() {
 
 	return lit( 'cockpit dash', {
 		roughness: 0.75, metalness: 0,
+		modules: [ cabinModule, surfaceCoreModule, surfKindModule( 'console' ), surfKindModule( 'deck' ) ],
+		textures: { ...surfTextures( 'console' ), ...surfTextures( 'deck' ) },
 		surface: PRE + /* wgsl */`
 	cpSun *= 0.18; // shaded helm and chair, with practical/screen bounce retained
+	// the look comes from the surface modules ( src/ship/interior/surface.js ): the floor ( r = 3 ) is deck 1, the rest console
 	let variant = in.color.r;
-	// Filter sub-millimetre finish by the pixel footprint. Unfiltered grain
-	// sparkles across the seated console and becomes worse on a phone.
-	let footprint = max( length( dpdx( p ) ), length( dpdy( p ) ) );
-	let grainVis = 1.0 - smoothstep( 0.0007, 0.003, footprint );
-	let grain = mx_noise_float3( p * 520.0 ) * grainVis;
-	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 ) * grainVis;
-	var alb = vec3f( 0.0072, 0.0076, 0.0090 ) * ( 0.94 + 0.07 * grain + 0.05 * weave );
-	var rough = 0.8 + 0.06 * grain;
-	var metal = 0.0;
 	let isTrim = step( 0.5, variant ) * step( variant, 1.5 );
-	let isKnob = step( 1.5, variant ) * step( variant, 2.5 );
 	let isFloor = step( 2.5, variant ) * step( variant, 3.5 );
 	let isSeat = step( 3.5, variant ) * step( variant, 4.5 );
 	let isPanel = step( 4.5, variant ) * step( variant, 5.5 );
 	let isMetal = step( 5.5, variant );
-	alb = mix( alb, vec3f( 0.016, 0.0165, 0.019 ) * ( 0.96 + 0.06 * grain ), isTrim );
-	rough = mix( rough, 0.42 + 0.05 * grain, isTrim );
-	alb = mix( alb, vec3f( 0.004, 0.0045, 0.0055 ), isKnob );
-	rough = mix( rough, 0.32 + 0.1 * grain, isKnob );
-	// floor: ribbed deck plate
-	let rib = smoothstep( 0.2, 0.5, abs( fract( p.x * 14.0 ) - 0.5 ) ) * 0.6 + smoothstep( 0.2, 0.5, abs( fract( p.z * 14.0 ) - 0.5 ) ) * 0.4;
-	alb = mix( alb, vec3f( 0.006, 0.0062, 0.007 ) * ( 0.6 + 0.8 * rib ), isFloor );
-	rough = mix( rough, 0.55 + 0.25 * rib, isFloor );
-	// seat: matte dark upholstery ( about #1d1f22 .. #2a2c30 ), a fine weave, almost no sheen; the panel and seams a step darker
-	let nap = 0.5 + 0.5 * sin( p.x * 900.0 ) * sin( p.z * 900.0 ) * grainVis;
-	let seatAlb = vec3f( 0.0200, 0.0182, 0.0170 ) * ( 0.9 + 0.12 * grain + 0.06 * nap );
-	alb = mix( alb, seatAlb, isSeat );
-	alb = mix( alb, vec3f( 0.0055, 0.0058, 0.0066 ) * ( 0.9 + 0.1 * grain ), isPanel );
-	rough = mix( rough, 0.94, max( isSeat, isPanel ) );
-	// worn metal: brushed grey with bright rubbed patches
-	let rub = sat( ( mx_noise_float3( p * 90.0 + 3.0 ) * 0.5 + 0.5 ) * 1.3 - 0.3 );
-	alb = mix( alb, vec3f( 0.055, 0.060, 0.065 ) * ( 0.7 + 0.5 * rub ), isMetal );
-	rough = mix( rough, 0.46 - 0.2 * rub, isMetal );
-	metal = isKnob * 0.9 + isMetal * 0.6;
-	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ) * grainVis, mx_noise_float3( p * 520.0 + 4.0 ) * grainVis ) * 0.03 * ( 1.0 - isKnob ) );
-	s.normal = rot * nl;
+	let c = sxCtx( p, ln, select( variant, 1.0, isFloor > 0.5 ) );
+	var sf: Surf;
+	var kindId = 3;
+	if ( isFloor > 0.5 ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_console( c ); }
+	let N = sxNormal( c, sf );
+	let metal = sat( sf.metal );
+	let alb = sf.albedo * ${ PATH_GAIN.dash.toFixed( 4 ) } * sat( sf.ao );
+	s.normal = rot * N;
 	s.albedo = alb;
-	s.roughness = clamp( rough, 0.2, 1.0 );
+	s.roughness = clamp( sf.rough, 0.04, 1.0 );
 	s.metalness = metal;
+	s.ao = sat( sf.ao );
 	s.emissive = vec3f( 0.0 );
-` + post( 8, 0.06, 0.8, 'isMetal * 0.6', '1.0 - 0.9 * isSeat - 0.6 * isPanel - 0.75 * isMetal', 0.1 ) + /* wgsl */`
+` + post( 8, 0.06, 0.8, 'metal', '1.0 - 0.9 * isSeat - 0.6 * isPanel - 0.75 * isMetal', 0.1 ) + /* wgsl */`
 	// the lip and the seat edge catch the disk light: a warm grazing rim where the window sees them
 	let rimT = ( isTrim + 0.15 * isSeat ) * cpSun * pow( sat( dot( ln, Ls ) ), 1.5 );
 	let grazing = pow( 1.0 - sat( dot( s.normal, in.V ) ), 2.0 );
 	s.emissive += frame.sunColor * rimT * ( 0.12 + 0.5 * grazing );
+	${ SURF_DEBUG ? `{ let dbg = sxDebug( ${ SURF_DEBUG }, c, sf, N, kindId ); if ( dbg.x >= 0.0 ) { s.albedo = vec3f( 0.0 ); s.emissive = dbg * 0.35; } }` : '' }
 `,
 		defines: { MATERIAL_SUN_MODULATION: 1 },
 	} );
