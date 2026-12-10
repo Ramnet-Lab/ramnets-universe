@@ -1,0 +1,518 @@
+// Metal panels of the Asterline 07 interior: bulkheads, walls, ceiling plates, frames and the sliding doors.
+//
+// Surface kind `metal_panel` for the surface system in ./surface.js. Variants ( core routes them ):
+//   0  painted wall / bulkhead      1  ceiling plate      2  frame or rib, bare brushed steel      3  door or hatch, brushed
+//
+// Two layers, so the walls hold up at 0.5 m and still read cleanly across a room:
+//
+//   analytic, in surf_metal_panel: the panel layout ( seams on a real grid: a brushed steel kick plate to 0.30 m, the main
+//     panel to 1.40 m, upper panels every 0.80 m; columns 0.90 m ), domed rivets ( 6 mm, 32 mm pitch ) in rows 16 mm off the
+//     horizontal seams, countersunk screws ( 8 mm, Phillips / hex / torx, a few turned out or missing ) 22 mm off the
+//     vertical seams and in the corners, paint chips that crowd seams and fasteners, grime in the cavities, rust streaks
+//     under fasteners in the working rooms.  Everything small fades by the pixel footprint to its mean, so it never sparkles.
+//
+//   baked, repeating ( GPU fullscreen passes, once, mipmapped; about 16.8 MiB with mips ):
+//     micro_n  0.5 m tile, 1024²  pit slope ( rg ), pit cavity ( b ), chip-shape noise ( a )                 0.49 mm a texel
+//     micro_m  0.5 m tile, 1024²  brushed streaks ( r ), scratch lines ( g ), fingerprints / smears ( b ), corrosion specks ( a )
+//     macro    4 m tile,  1024²   paint tone drift ( r ), grime blotches ( g ), vertical drip streaks ( b ), wear field ( a )
+//   Each panel reads the micro tiles at its own offset, so a repeat never lines up across a seam.
+//
+// Units: metres throughout.  Height h is metres out of the surface; the normal is nT = normalize( -dh/du, -dh/dv, 1 ).
+
+export const METAL_MICRO_M = 0.5;
+export const METAL_MACRO_M = 4.0;
+const MICRO_GRAD = 1.0; // slope ( m/m ) to channel: 0.5 + slope * MICRO_GRAD
+
+// ---- shared bake helpers: periodic value noise on a `per` lattice across the 0..1 tile
+const BAKE_COMMON = /* wgsl */`
+fn metal_lat( c: vec2i, per: vec2i ) -> f32 {
+	let w = vec2u( u32( ( ( c.x % per.x ) + per.x ) % per.x ), u32( ( ( c.y % per.y ) + per.y ) % per.y ) );
+	return hashU( w.x * 7919u + 13u, w.y * 104729u + 7u );
+}
+// value noise, -1..1, period 1 in uv with per.x by per.y cells
+fn metal_pn( uv: vec2f, per: vec2i ) -> f32 {
+	let q = uv * vec2f( per );
+	let i = vec2i( floor( q ) );
+	let u = fract( q );
+	let s = u * u * ( 3.0 - 2.0 * u );
+	return mix( mix( metal_lat( i, per ), metal_lat( i + vec2i( 1, 0 ), per ), s.x ),
+		mix( metal_lat( i + vec2i( 0, 1 ), per ), metal_lat( i + vec2i( 1, 1 ), per ), s.x ), s.y ) * 2.0 - 1.0;
+}
+fn metal_fbm( uv: vec2f, base: i32 ) -> f32 {
+	let b = vec2i( base );
+	return metal_pn( uv, b ) * 0.5 + metal_pn( uv + 0.31, b * 2 ) * 0.27 + metal_pn( uv + 0.57, b * 4 ) * 0.15 + metal_pn( uv + 0.83, b * 8 ) * 0.08;
+}
+// hash of a wrapped lattice cell
+fn metal_cellH( c: vec2i, per: i32, salt: u32 ) -> vec4f {
+	let w = vec2u( u32( ( ( c.x % per ) + per ) % per ), u32( ( ( c.y % per ) + per ) % per ) );
+	let a = ( w.x * 73856093u ) ^ ( w.y * 19349663u ) ^ salt;
+	return vec4f( hashU( a, 1u ), hashU( a, 2u ), hashU( a, 3u ), hashU( a, 4u ) );
+}
+`;
+
+// micro_n: pitting. Pits are small craters ( 0.15 to 0.6 mm radius, up to 0.12 mm deep ) on a 1.25 mm cell lattice, gathered
+// into clusters by low-frequency noise so most of a panel is clean and a few patches are peppered.
+const MICRO_N = BAKE_COMMON + /* wgsl */`
+const METAL_PIT_PER: i32 = 400;
+fn metal_pitCluster( uv: vec2f ) -> f32 {
+	return smoothstep( 0.05, 0.55, metal_fbm( uv, 3 ) * 0.8 + metal_pn( uv, vec2i( 24 ) ) * 0.35 );
+}
+fn metal_pitH( uv: vec2f ) -> f32 {
+	let q = uv * f32( METAL_PIT_PER );
+	let i = vec2i( floor( q ) );
+	var h = 0.0;
+	let cl = metal_pitCluster( uv );
+	for ( var y = -1; y <= 1; y ++ ) {
+		for ( var x = -1; x <= 1; x ++ ) {
+			let c = i + vec2i( x, y );
+			let r = metal_cellH( c, METAL_PIT_PER, 0x51u );
+			let keep = step( r.z, 0.04 + 0.5 * cl );
+			let centre = vec2f( c ) + 0.2 + 0.6 * r.xy;
+			let rad = ( 0.15 + 0.45 * r.w * r.w ) / ( 0.5 / f32( METAL_PIT_PER ) * 1000.0 ); // mm to cells ( a cell is 1.25 mm )
+			let d = length( q - centre ) / rad;
+			// crater: a bowl with a faint raised lip
+			let bowl = - ( 1.0 - d * d ) * step( d, 1.0 );
+			let lip = 0.18 * exp( - ( d - 1.1 ) * ( d - 1.1 ) / 0.04 );
+			h += keep * ( bowl + lip ) * ( 0.04 + 0.08 * r.w ) * 0.001;
+		}
+	}
+	return h;
+}
+fn bake_metal_panel_micro_n( uv: vec2f, m: f32 ) -> vec4f {
+	let e = 1.0 / 1024.0;
+	let hx = ( metal_pitH( uv + vec2f( e * 0.5, 0.0 ) ) - metal_pitH( uv - vec2f( e * 0.5, 0.0 ) ) ) / ( e * m );
+	let hy = ( metal_pitH( uv + vec2f( 0.0, e * 0.5 ) ) - metal_pitH( uv - vec2f( 0.0, e * 0.5 ) ) ) / ( e * m );
+	let h = metal_pitH( uv );
+	let cav = sat( - h / 0.00008 );
+	// chip shapes: ragged fbm from about 2 mm to 30 mm
+	let chip = 0.5 + 0.5 * ( metal_fbm( uv, 16 ) * 0.45 + metal_fbm( uv + 0.5, 64 ) * 0.55 );
+	return vec4f( sat( 0.5 + hx * ${ MICRO_GRAD.toFixed( 3 ) } ), sat( 0.5 + hy * ${ MICRO_GRAD.toFixed( 3 ) } ), cav, sat( chip ) );
+}
+`;
+
+// micro_m: brushed grain, scratches, fingerprints and smears, corrosion specks
+const MICRO_M = BAKE_COMMON + /* wgsl */`
+// thin straight scratches: one segment per 31 mm cell, mostly near horizontal, each 10 to 60 mm long
+fn metal_scratch( uv: vec2f ) -> f32 {
+	let per = 16;
+	let q = uv * f32( per );
+	let i = vec2i( floor( q ) );
+	var s = 0.0;
+	for ( var y = -1; y <= 1; y ++ ) {
+		for ( var x = -1; x <= 1; x ++ ) {
+			let c = i + vec2i( x, y );
+			let r = metal_cellH( c, per, 0x9au );
+			if ( r.w > 0.45 ) { continue; }
+			let a = ( r.z - 0.5 ) * select( 0.5, 3.1, r.w < 0.1 );
+			let dir = vec2f( cos( a ), sin( a ) );
+			let len = 0.3 + 1.6 * r.y * r.y;
+			let o = vec2f( c ) + r.xy;
+			let t = clamp( dot( q - o, dir ), - len, len );
+			let d = length( q - o - dir * t ) * ( 31.25 ); // to mm
+			let taper = 1.0 - abs( t ) / len;
+			s = max( s, exp( - d * d / 0.03 ) * taper * ( 0.4 + 0.6 * r.x ) );
+		}
+	}
+	return s;
+}
+// oval prints about 11 x 15 mm with a mottled ridge pattern, scattered sparsely; plus broad greasy smears
+fn metal_prints( uv: vec2f ) -> f32 {
+	let per = 14;
+	let q = uv * f32( per );
+	let i = vec2i( floor( q ) );
+	var s = 0.0;
+	for ( var y = -1; y <= 1; y ++ ) {
+		for ( var x = -1; x <= 1; x ++ ) {
+			let c = i + vec2i( x, y );
+			let r = metal_cellH( c, per, 0x3cu );
+			if ( r.w > 0.4 ) { continue; }
+			let o = vec2f( c ) + 0.25 + 0.5 * r.xy;
+			let a = r.z * 6.283;
+			let l = rotate2( ( q - o ) * 35.7, a ); // to mm ( a cell is 35.7 mm )
+			let d = length( l / vec2f( 5.5, 7.5 ) );
+			let ridge = 0.65 + 0.35 * sin( length( l / vec2f( 1.0, 1.35 ) ) * 12.0 + r.w * 20.0 );
+			s = max( s, ( 1.0 - smoothstep( 0.6, 1.0, d ) ) * ridge );
+		}
+	}
+	let smear = smoothstep( 0.15, 0.6, metal_fbm( uv * vec2f( 1.0, 1.0 ) + 0.2, 4 ) );
+	return max( s, smear * 0.6 );
+}
+fn metal_specks( uv: vec2f ) -> f32 {
+	let per = 220;
+	let q = uv * f32( per );
+	let i = vec2i( floor( q ) );
+	let cl = smoothstep( 0.1, 0.6, metal_fbm( uv + 0.7, 4 ) );
+	var s = 0.0;
+	for ( var y = -1; y <= 1; y ++ ) {
+		for ( var x = -1; x <= 1; x ++ ) {
+			let c = i + vec2i( x, y );
+			let r = metal_cellH( c, per, 0x77u );
+			if ( r.z > 0.03 + 0.35 * cl ) { continue; }
+			let o = vec2f( c ) + 0.2 + 0.6 * r.xy;
+			let rad = ( 0.3 + 1.3 * r.w * r.w ) / 2.27; // mm to cells ( a cell is 2.27 mm )
+			let d = length( q - o ) / rad;
+			s = max( s, ( 1.0 - smoothstep( 0.5, 1.0, d ) ) * ( 0.5 + 0.5 * r.w ) );
+		}
+	}
+	return s;
+}
+fn bake_metal_panel_micro_m( uv: vec2f, m: f32 ) -> vec4f {
+	// brushing runs along u: long streaks, a fine and a coarse band
+	let b = 0.5 + 0.30 * metal_pn( uv, vec2i( 6, 900 ) ) + 0.15 * metal_pn( uv + 0.3, vec2i( 2, 260 ) ) + 0.05 * metal_pn( uv, vec2i( 24, 1024 ) );
+	return vec4f( sat( b ), sat( metal_scratch( uv ) ), sat( metal_prints( uv ) ), sat( metal_specks( uv ) ) );
+}
+`;
+
+// macro: low-frequency life over 4 m: paint tone drift, grime blotches, drip streaks, the wear field that places chips
+const MACRO = BAKE_COMMON + /* wgsl */`
+fn bake_metal_panel_macro( uv: vec2f, m: f32 ) -> vec4f {
+	let tone = 0.5 + 0.5 * metal_fbm( uv, 3 );
+	let grime = smoothstep( -0.1, 0.6, metal_fbm( uv + 0.41, 5 ) * 0.8 + metal_pn( uv, vec2i( 40 ) ) * 0.25 );
+	// drips run down v ( walls: up is +v, so the streaks hang from features above )
+	let drip = smoothstep( 0.2, 0.8, 0.5 + 0.5 * metal_pn( uv, vec2i( 90, 3 ) ) ) * smoothstep( -0.2, 0.5, metal_pn( uv + 0.13, vec2i( 7, 5 ) ) );
+	let wear = 0.5 + 0.5 * ( metal_fbm( uv + 0.77, 6 ) * 0.7 + metal_pn( uv, vec2i( 64 ) ) * 0.3 );
+	return vec4f( sat( tone ), sat( grime ), sat( drip ), sat( wear ) );
+}
+`;
+
+// ---- the surface function ( runs in non-uniform control flow: only sxTex / sxTexUV, no derivatives )
+const SURF = /* wgsl */`
+const METAL_FLOOR_Y: f32 = -1.66;
+const METAL_BARE: f32 = 0.35;
+
+struct MetalLay { d: vec2f /* signed distance ( u, v ) to the nearest vertical / horizontal seam, metres */, id: vec2f, band: f32 }
+
+// panel layout by variant. uv: metres on the face; hf: height above the floor ( walls: v and hf run together )
+fn metal_layout( uv: vec2f, hf: f32, variant: i32, room: f32 ) -> MetalLay {
+	var o: MetalLay;
+	if ( variant == 1 ) {
+		// ceiling plates 1.2 x 0.6 m
+		let cell = vec2f( 1.2, 0.6 );
+		let q = uv / cell;
+		let k = floor( q + 0.5 );
+		o.d = ( q - k ) * cell;
+		o.id = k;
+		o.band = 9.0;
+		return o;
+	}
+	if ( variant == 3 ) {
+		let cell = vec2f( 0.42, 0.65 );
+		let q = uv / cell;
+		let k = floor( q + 0.5 );
+		o.d = ( q - k ) * cell;
+		o.id = k;
+		o.band = 8.0;
+		return o;
+	}
+	// walls: columns 0.9 m ( offset per room so rooms do not share a seam line ), bands by height above the floor
+	let w = 0.9;
+	let off = fract( room * 0.37 ) * w;
+	let ku = floor( ( uv.x + off ) / w + 0.5 );
+	o.d.x = uv.x + off - ku * w;
+	var dv = hf - 0.30;
+	var band = select( 0.0, 1.0, hf > 0.30 );
+	if ( abs( hf - 1.40 ) < abs( dv ) ) { dv = hf - 1.40; }
+	if ( hf > 1.0 ) {
+		let t = ( hf - 1.40 ) / 0.8;
+		let k = floor( t + 0.5 );
+		let d2 = ( t - k ) * 0.8;
+		if ( abs( d2 ) < abs( dv ) ) { dv = d2; }
+	}
+	if ( hf > 1.40 ) { band = 2.0 + floor( ( hf - 1.40 ) / 0.8 ); }
+	o.d.y = dv;
+	o.id = vec2f( ku, band );
+	o.band = band;
+	return o;
+}
+
+struct MetalF { h: f32, cav: f32, bare: f32, hole: f32, near: f32, below: f32, head: f32 }
+
+// one fastener. l: offset from its centre ( metres, u / v ); kind 0 rivet, 1 screw; r: its hash; fp: footprint
+fn metal_fastener( l: vec2f, kind: i32, r: vec4f, fp: f32 ) -> MetalF {
+	var o: MetalF;
+	let rr = length( l );
+	let R = select( 0.003, 0.004, kind == 1 );
+	o.near = 1.0 - smoothstep( R, R + 0.006, rr );
+	// rust drip hangs below ( -v ) a fastener: narrow, fading over 60 mm
+	let dn = - l.y;
+	o.below = step( 0.0, dn ) * exp( - l.x * l.x / ( 0.0012 * 0.0012 * ( 1.0 + dn * 120.0 ) ) ) * exp( - dn / 0.05 ) * step( R * 0.6, dn );
+	if ( rr > R + 0.0012 + fp ) { return o; }
+	let aa = max( fp, 0.0001 );
+	let fadeS = 1.0 - smoothstep( 0.0004, 0.0016, fp ); // sub-mm recess detail
+	let fadeM = 1.0 - smoothstep( 0.0015, 0.005, fp );  // the head itself
+	if ( kind == 0 ) {
+		// domed universal rivet, 6 mm across, 0.9 mm tall
+		let t = sat( rr / R );
+		o.h = 0.0009 * sqrt( max( 1.0 - t * t, 0.0 ) ) * fadeM;
+		o.cav = ( 1.0 - smoothstep( 0.0, aa * 1.5, abs( rr - R ) ) ) * 0.6 * fadeM;
+		return o;
+	}
+	// countersunk screw, 8 mm head; r.x picks the drive, r.y the angle, r.z turned out / missing, r.w > 0.5: painted over
+	let missing = r.z < 0.04;
+	let turned = r.z > 0.93;
+	let head = 1.0 - smoothstep( R - aa, R + aa, rr );
+	let gap = ( 1.0 - smoothstep( 0.0, max( 0.0003, aa ), abs( rr - R ) ) ) * select( 1.0, 1.8, turned );
+	o.cav = gap * 0.8 * fadeM;
+	o.h = - 0.0003 * gap * fadeM;
+	if ( missing ) {
+		// bare countersink cone round a 3.5 mm tapped hole
+		let cone = - 0.0015 * ( 1.0 - rr / R ) * head;
+		let bore = 1.0 - smoothstep( 0.00175 - aa, 0.00175 + aa, rr );
+		o.h = ( cone - 0.003 * bore ) * fadeM;
+		o.cav = max( o.cav, bore ) * fadeM + head * 0.35 * fadeM;
+		o.hole = bore * fadeM;
+		o.bare = head;
+		o.head = head;
+		return o;
+	}
+	// a turned screw cracks its paint: always bare
+	o.bare = head * select( step( r.w, 0.5 ), 1.0, turned );
+	o.head = head;
+	o.h += select( 0.00004, 0.0006, turned ) * head * fadeM;
+	let q = rotate2( l, r.y * 6.2832 ) * 1000.0; // millimetres, rotated with the drive
+	var rec = 0.0;
+	if ( r.x < 0.45 ) {
+		// Phillips: two tapered slots, 0.9 mm wide, 2.6 mm arms, a cone to the centre
+		let a = abs( q );
+		let arm = min( max( a.x - 2.6, a.y - 0.45 * ( 1.0 - a.x / 3.4 ) ), max( a.y - 2.6, a.x - 0.45 * ( 1.0 - a.y / 3.4 ) ) );
+		rec = ( 1.0 - smoothstep( - 0.08, 0.08, arm ) ) * ( 1.0 - length( q ) / 3.0 );
+	} else if ( r.x < 0.75 ) {
+		// hex socket, 3 mm across flats
+		let a = abs( q );
+		let hx = max( a.x * 0.866 + a.y * 0.5, a.y );
+		rec = ( 1.0 - smoothstep( 1.45, 1.6, hx ) ) * 0.9;
+	} else {
+		// torx: six rounded lobes
+		let ang = atan2( q.y, q.x );
+		let rad = 1.45 * ( 1.0 + 0.2 * cos( 6.0 * ang ) );
+		rec = ( 1.0 - smoothstep( rad - 0.1, rad + 0.1, length( q ) ) ) * 0.9;
+	}
+	o.h -= 0.0012 * rec * fadeS;
+	o.cav = max( o.cav, rec * fadeS );
+	return o;
+}
+
+struct MetalH { h: f32, cav: f32, bare: f32, hole: f32, near: f32, below: f32, seam: f32, rivet: f32, head: f32 }
+
+// height field and its masks at one point: seam grooves plus the three nearest fasteners
+fn metal_height( uv: vec2f, hf: f32, variant: i32, room: f32, fp: f32 ) -> MetalH {
+	var o: MetalH;
+	let L = metal_layout( uv, hf, variant, room );
+	let ad = abs( L.d );
+	// seam: a 2.5 mm groove 1.5 mm deep between panels with rolled 2 mm edges; widened to the footprint, keeping its area
+	let hw = 0.00125;
+	let w = max( hw, fp );
+	let ds = min( ad.x, ad.y );
+	let g = exp( - ds * ds / ( w * w ) ) * ( hw / w );
+	let roll = exp( - ds * ds / ( 0.003 * 0.003 + fp * fp ) );
+	o.h = - 0.0015 * g - 0.0002 * roll;
+	o.seam = g;
+	o.cav = g;
+	// rows of fasteners. H rows run along horizontal seams ( lines of constant v ), V rows along vertical seams.
+	var kindH = 0; var offH = 0.016; var pitH = 0.032;
+	var kindV = 1; var offV = 0.022; var pitV = 0.15;
+	if ( variant == 1 ) { kindH = 1; offH = 0.02; pitH = 0.2; kindV = 1; offV = 0.02; pitV = 0.2; }
+	if ( variant == 3 ) { kindH = 1; offH = 0.018; pitH = 0.105; kindV = 1; offV = 0.018; pitV = 0.13; }
+	if ( variant == 2 ) { kindH = 0; offH = 0.016; pitH = 0.04; kindV = 0; offV = 0.016; pitV = 0.04; }
+	// share of screw heads painted over with their panel ( r.w > 0.5 ): bulkheads most, ceilings nearly all, bare doors none
+	let paintBias = select( select( 1.54, 3.3, variant == 1 ), 0.0, variant >= 2 );
+	let su = select( - 1.0, 1.0, L.d.x >= 0.0 );
+	let sv = select( - 1.0, 1.0, L.d.y >= 0.0 );
+	var fs: array<MetalF, 3>;
+	// H row
+	{
+		let ly = L.d.y - sv * offH;
+		let ph = uv.x / pitH + 0.5;
+		let k = floor( ph + 0.5 );
+		let lx = ( ph - k ) * pitH;
+		let r = vec4f( hash21( vec2f( k, L.id.y * 2.0 + sv ) ), hash21( vec2f( k + 0.5, L.id.y ) ), hash21( vec2f( k + 0.25, L.id.y * 3.0 + sv ) ), hash21( vec2f( k * 1.3, L.id.y + sv * 0.5 ) ) * paintBias );
+		fs[ 0 ] = metal_fastener( vec2f( lx, ly ), kindH, r, fp );
+		let keep = step( 0.04, ad.x );
+		fs[ 0 ].h *= keep; fs[ 0 ].cav *= keep; fs[ 0 ].bare *= keep; fs[ 0 ].hole *= keep; fs[ 0 ].near *= keep; fs[ 0 ].below *= keep;
+		if ( kindH == 0 ) { o.rivet = max( o.rivet, keep * ( 1.0 - smoothstep( 0.0025, 0.0032, length( vec2f( lx, ly ) ) ) ) ); }
+	}
+	// V row
+	{
+		let lx = L.d.x - su * offV;
+		let pv = uv.y / pitV + 0.5;
+		let k = floor( pv + 0.5 );
+		let ly = ( pv - k ) * pitV;
+		let r = vec4f( hash21( vec2f( L.id.x * 2.0 + su, k ) ), hash21( vec2f( L.id.x, k + 0.5 ) ), hash21( vec2f( L.id.x * 3.0 + su, k + 0.25 ) ), hash21( vec2f( L.id.x + su * 0.5, k * 1.3 ) ) * paintBias );
+		fs[ 1 ] = metal_fastener( vec2f( lx, ly ), kindV, r, fp );
+		let keep = step( 0.05, ad.y );
+		fs[ 1 ].h *= keep; fs[ 1 ].cav *= keep; fs[ 1 ].bare *= keep; fs[ 1 ].hole *= keep; fs[ 1 ].near *= keep; fs[ 1 ].below *= keep;
+		if ( kindV == 0 ) { o.rivet = max( o.rivet, keep * ( 1.0 - smoothstep( 0.0025, 0.0032, length( vec2f( lx, ly ) ) ) ) ); }
+	}
+	// corner screw
+	{
+		let l = L.d - vec2f( su, sv ) * vec2f( offV, offH ) * 1.2;
+		let r = vec4f( hash21( L.id * 1.7 + vec2f( su, sv ) ), hash21( L.id + vec2f( su * 0.3, sv * 0.7 ) ), hash21( L.id * 2.3 + vec2f( sv, su ) ), hash21( L.id * 0.7 + vec2f( su, - sv ) ) * paintBias );
+		fs[ 2 ] = metal_fastener( l, select( 1, 0, variant == 2 ), r, fp );
+	}
+	for ( var i = 0; i < 3; i ++ ) {
+		o.h += fs[ i ].h;
+		o.cav = max( o.cav, fs[ i ].cav );
+		o.bare = max( o.bare, fs[ i ].bare );
+		o.hole = max( o.hole, fs[ i ].hole );
+		o.near = max( o.near, fs[ i ].near );
+		o.below = max( o.below, fs[ i ].below );
+		o.head = max( o.head, fs[ i ].head );
+	}
+	return o;
+}
+
+fn surf_metal_panel( c: SurfCtx ) -> Surf {
+	var s: Surf;
+	let variant = i32( c.variant + 0.5 );
+	let room = c.room;
+	let hf = c.p.y - METAL_FLOOR_Y;
+	let fp = max( c.footprint, 0.00005 );
+	let uv = c.uv;
+	// walls lay out in ( u, height above floor ) so the bands sit at real heights in every room
+	let lv = select( uv.y, hf, variant == 0 || variant == 2 );
+	let luv = vec2f( uv.x, lv );
+
+	// heights: centre and two forward differences one footprint apart ( the step doubles as the filter )
+	let e = max( fp, 0.0002 );
+	let H0 = metal_height( luv, hf, variant, room, fp );
+	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, room, fp );
+	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + e, variant, room, fp );
+	var gx = ( Hx.h - H0.h ) / e;
+	var gy = ( Hy.h - H0.h ) / e;
+
+	let L = metal_layout( luv, hf, variant, room );
+	let pid = L.id + vec2f( room * 7.0, f32( variant ) * 13.0 );
+	let ph = vec4f( hash21( pid ), hash21( pid + 0.37 ), hash21( pid + 0.71 ), hash21( pid + 0.13 ) );
+	// each panel reads the micro tiles at its own offset
+	let mo = ph.xy * ${ METAL_MICRO_M.toFixed( 3 ) };
+	let mn = sxTexUV( t_metal_panel_micro_n, luv + mo, c, ${ METAL_MICRO_M.toFixed( 3 ) } );
+	let mm = sxTexUV( t_metal_panel_micro_m, luv + mo, c, ${ METAL_MICRO_M.toFixed( 3 ) } );
+	let ma = sxTexUV( t_metal_panel_macro, luv, c, ${ METAL_MACRO_M.toFixed( 3 ) } );
+
+	// how hard each room works its metal: the bridge is kept, engineering and aft are worked
+	// bridge 0.3, corridor and crew 0.45, systems and stores 0.55, engineering and aft 0.75
+	let roomWear = select( select( select( 0.45, 0.75, room > 5.5 ), 0.55, room > 2.5 && room < 5.5 ), 0.3, room < 0.5 );
+	let roomDirt = roomWear * select( 1.0, 0.4, variant == 3 ); // doors get wiped
+	let kick = variant == 0 && hf < 0.30;
+	let bareBase = variant >= 2 || kick;
+
+	// paint colour: one blue-grey language aboard, lighter upper bands, a warmer grey in the working rooms
+	var paint = vec3f( 0.30, 0.33, 0.35 );
+	if ( variant == 1 ) { paint = vec3f( 0.24, 0.25, 0.26 ); }
+	if ( variant == 0 && L.band >= 2.0 ) { paint = vec3f( 0.34, 0.36, 0.375 ); }
+	paint = mix( paint, vec3f( 0.31, 0.32, 0.31 ), select( 0.0, 0.6, room > 5.5 ) );
+	paint *= 0.94 + 0.12 * ph.z + 0.10 * ( ma.r - 0.5 );
+	// Bare metal: the cabin path has no ambient specular ( only the lamps' highlights and window / screen reflections ),
+	// so a full metal = 1 reads near black between highlights. Bare surfaces use METAL_BARE: a light albedo carries the
+	// diffuse look of brushed steel under the room's soft light, the metallic share keeps the tinted highlight.
+	let steel = vec3f( 0.50, 0.51, 0.52 ) * ( 0.92 + 0.12 * mm.r );
+
+	// chips: ragged micro shapes gated by the wear field, crowding seams, panel edges and fasteners
+	let ds = min( abs( L.d.x ), abs( L.d.y ) );
+	let edge = exp( - ds / 0.010 ) + 0.7 * H0.near;
+	// shapes from the micro noise ( 2 to 30 mm ), how many from the room, the macro wear field and the nearness of an edge
+	let field = 0.5 + ( mn.a - 0.5 ) * 2.0; // not clamped: a saturated field would beat every threshold
+	let thr = 0.985 - roomWear * ( 0.015 + 0.5 * edge ) * ( 0.4 + 1.2 * ma.a ) - 0.02 * ph.w;
+	let fpChip = sat( fp / 0.002 ); // soften the chip edge as the pixel grows
+	let chip = smoothstep( thr, thr + 0.02 + 0.05 * fpChip, field ) * select( 1.0, 0.0, bareBase );
+	let primer = ( smoothstep( thr - 0.035, thr, field ) - chip ) * select( 1.0, 0.0, bareBase );
+
+	var alb: vec3f;
+	var rough: f32;
+	var metal: f32;
+	if ( bareBase ) {
+		// brushed steel: streaks along u, a doors-and-frames sheen; kick plates scuffed harder
+		alb = steel;
+		metal = METAL_BARE;
+		rough = 0.30 + 0.10 * ( 1.0 - mm.r ) + select( 0.0, 0.08, kick ) + 0.06 * ph.z;
+	} else {
+		alb = paint;
+		metal = 0.0;
+		rough = 0.46 + 0.06 * ph.z;
+		// rivets wear through their paint on the dome
+		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 );
+		// the broken paint edge: a thin dark lip where the coat lifts, then the grey primer inside it
+		let lip = ( smoothstep( thr - 0.012, thr, field ) - chip ) * ( 1.0 - fpChip );
+		alb = mix( alb, vec3f( 0.36, 0.37, 0.36 ), primer * 0.6 );
+		alb *= 1.0 - 0.35 * lip;
+		rough = mix( rough, 0.6, primer );
+		let bare = max( chip, domeWear );
+		// under the paint: an aluminium skin, scuffed dull
+		alb = mix( alb, vec3f( 0.62, 0.63, 0.64 ), bare );
+		metal = mix( metal, METAL_BARE, bare );
+		rough = mix( rough, 0.42, bare );
+	}
+	// screws: stainless on the walls, black oxide overhead, painted-over heads on the bridge
+	// screw heads: painted over ( a shade darker, a little glossier from the brush ) or bare stainless
+	let painted = sat( H0.head - H0.bare ) * select( 1.0, 0.0, bareBase );
+	alb = mix( alb, alb * 0.9, painted );
+	rough = mix( rough, rough - 0.06, painted );
+	let scr = H0.bare;
+	alb = mix( alb, vec3f( 0.55, 0.55, 0.56 ), scr );
+	metal = mix( metal, METAL_BARE, scr );
+	rough = mix( rough, 0.34, scr );
+
+	// brushed and micro relief: pits show fully on bare metal, softened under paint
+	let pit = vec2f( mn.r - 0.5, mn.g - 0.5 ) / ${ MICRO_GRAD.toFixed( 3 ) };
+	let pitAmt = mix( 0.35, 1.0, metal ) * ( 0.5 + 0.5 * roomWear );
+	gx += pit.x * pitAmt;
+	gy += pit.y * pitAmt;
+	if ( metal > 0.2 ) {
+		// brushing roughens across the grain: a faint slope from the streak tone
+		alb *= 0.96 + 0.08 * mm.r;
+	}
+
+	// scratches: bright on bare, lighter paint on paint
+	let scratch = mm.g * ( 0.25 + 0.75 * roomWear ) * select( 0.6, 1.0, bareBase || hf < 1.2 );
+	alb = mix( alb, select( paint * 1.25, steel * 1.15, metal > 0.2 ), scratch * 0.5 );
+	rough = mix( rough, select( 0.32, 0.22, metal > 0.2 ), scratch * 0.6 );
+
+	// corrosion specks: oxide brown, in the working rooms and low down
+	let low = 1.0 - smoothstep( 0.2, 0.9, hf );
+	// clustered by the grime field, crowding the low band and the panel edges
+	let speckAmt = sat( 0.05 + 0.8 * roomWear * ( 0.3 + low ) * ( 0.3 + ma.g ) ) * ( 0.25 + 0.5 * mn.b + 0.8 * edge );
+	let speck = smoothstep( 0.35, 0.8, mm.a ) * sat( speckAmt ) * select( 1.0, 0.35, metal > 0.2 );
+	alb = mix( alb, alb * vec3f( 0.45, 0.33, 0.25 ), speck );
+	rough = mix( rough, 0.8, speck );
+
+	// rust streaks under fasteners, engineering and aft mostly
+	let drip = H0.below * roomWear * roomWear * ( 0.3 + 0.7 * ma.b ) * select( 1.0, 0.0, variant == 1 );
+	alb = mix( alb, vec3f( 0.20, 0.11, 0.06 ), drip * 0.45 );
+
+	// grime: blotches, darker toward the floor and in every cavity; drips hang below horizontal seams
+	let below = sat( - L.d.y / 0.05 ) * exp( - max( - L.d.y, 0.0 ) / 0.04 ) * select( 1.0, 0.0, variant == 1 );
+	var grime = ma.g * 0.22 * roomDirt + low * 0.3 * roomDirt + below * 0.25 * ma.b * roomDirt;
+	grime += H0.cav * 0.7 + mn.b * 0.4;
+	grime += exp( - ds / 0.006 ) * 0.3 * roomDirt;
+	grime = sat( grime );
+	alb = mix( alb, alb * vec3f( 0.38, 0.36, 0.33 ), grime );
+	rough = mix( rough, 0.8, grime * 0.6 );
+	metal = mix( metal, metal * 0.7, grime * 0.5 );
+
+	// hands: prints and smears around hand height ( 0.8 to 1.6 m ), doors near the leading edge everywhere they get pushed
+	let hand = smoothstep( 0.7, 0.95, hf ) * ( 1.0 - smoothstep( 1.45, 1.75, hf ) );
+	let prints = mm.b * hand * select( 0.45, 1.0, variant == 3 ) * ( 0.4 + 0.6 * roomWear );
+	rough = mix( rough, select( rough - 0.14, rough + 0.12, metal > 0.2 ), prints );
+	alb *= 1.0 - 0.06 * prints;
+
+	// holes are dark
+	alb *= 1.0 - 0.85 * H0.hole;
+
+	s.albedo = clamp( alb, vec3f( 0.0 ), vec3f( 1.0 ) );
+	s.rough = clamp( rough, 0.12, 0.95 );
+	s.metal = sat( metal );
+	s.nT = normalize( vec3f( - gx, - gy, 1.0 ) );
+	s.ao = sat( 1.0 - 0.85 * H0.cav - 0.35 * mn.b * pitAmt - 0.9 * H0.hole );
+	return s;
+}
+`;
+
+export default {
+	kind: 'metal_panel',
+	maps: [
+		{ label: 'micro_n', width: 1024, height: 1024, metres: METAL_MICRO_M, wgsl: MICRO_N },
+		{ label: 'micro_m', width: 1024, height: 1024, metres: METAL_MICRO_M, wgsl: MICRO_M },
+		{ label: 'macro', width: 1024, height: 1024, metres: METAL_MACRO_M, wgsl: MACRO },
+	],
+	wgsl: SURF,
+};
