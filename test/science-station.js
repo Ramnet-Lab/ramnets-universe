@@ -101,7 +101,7 @@ async function run() {
 
 	}
 	await until( () => c.science, 20000 );
-	check( 'app: approaching the station builds the deck and mounts its four screens', c.science && SCIENCE_KEYS.every( ( k ) => c.meshes[ 'sci_' + k ] && c.tex[ 'sci_' + k ] ) && app.post.screens.items.length === items0 + 4 + c.keys.filter( ( k ) => k.startsWith( 'crew_' ) ).length, // ( the crew stations' screens mount on the first stand-up too )
+	check( 'app: approaching the station builds the deck and mounts its four screens', c.science && SCIENCE_KEYS.every( ( k ) => c.meshes[ 'sci_' + k ] && c.tex[ 'sci_' + k ] ) && app.post.screens.items.length === items0 + 4, // ( the crew stations' panes go to the hologram overlay, not this one )
 		`${ c.science && ( c.science.standby ? 'standby deck' : 'ScienceDeck' ) }, overlay ${ items0 } -> ${ app.post.screens.items.length }` );
 	check( 'app: on foot near the station its screens run', c.scienceNear && ( c.science.active === true || app._sciActive ), String( c.scienceNear ) );
 
