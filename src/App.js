@@ -666,6 +666,7 @@ export class App {
 		if ( this.cockpit ) return this.cockpit;
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
+		this.post.addCockpitScreens( this.cockpit ); // the screens again at output resolution, after the upscale: crisp lettering
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
