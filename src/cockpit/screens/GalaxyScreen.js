@@ -11,7 +11,7 @@ export class GalaxyScreen extends Screen {
 
 		super( 600, 344 );
 		this.hot = false;
-		this.g = { systems: 1577, followed: 17, system: '', wormholes: NaN, loading: false };
+		this.g = { systems: 0, followed: 0, system: '', wormholes: NaN, loading: true }; // until the feed's first update ( CockpitFeed._galaxy )
 
 	}
 

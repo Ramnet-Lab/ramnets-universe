@@ -261,7 +261,7 @@ export class CockpitFeed {
 		let wh = 0;
 		const bodies = app.world.bodies;
 		for ( let i = 0; i < bodies.length; i ++ ) if ( bodies[ i ].kind === 'wormhole' && ! bodies[ i ].prologue ) wh ++;
-		screen.setGalaxy( { systems: g.total || ( accounts ? accounts.size : 0 ), followed: this.followed, system: app.world.login || '', wormholes: wh, loading: g.full === false } );
+		screen.setGalaxy( { systems: g.total || ( accounts ? accounts.size : 0 ), followed: this.followed, system: app.world.login || '', wormholes: wh, loading: g.full === false || !! g.charting } );
 
 	}
 

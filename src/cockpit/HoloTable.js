@@ -1084,7 +1084,7 @@ export class HoloTable {
 
 		// the readouts: the layer and what it shows
 		const sysName = ( app.world.login || '' ).toUpperCase();
-		const head = sys ? ( opening ? null : sysName ) : this.g && app.galaxy.full ? `GALAXY  ${ fmtN( this.stats.galaxy ) } SYSTEMS` : this.gFailed ? 'GALAXY CHART DID NOT LOAD' : `CHARTING ${ fmtN( knownSystems( app.galaxy ) ) } SYSTEMS`;
+		const head = sys ? ( opening ? null : sysName ) : this.g && app.galaxy.full && ! app.galaxy.charting ? `GALAXY  ${ fmtN( this.stats.galaxy ) } SYSTEMS` : this.gFailed ? 'GALAXY CHART DID NOT LOAD' : `CHARTING ${ fmtN( knownSystems( app.galaxy ) ) } SYSTEMS`;
 		if ( head ) want.push( [ head, 'wide' ] );
 
 		// the anomalies list ( app.anomalies ), floating over the fore end of the table: each row JUMP and TARGET

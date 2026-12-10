@@ -245,13 +245,19 @@ function communitiesOf( accounts ) {
 const systemsKey = ( g ) => SYSTEMS_KEY + ( g && g.site ? '-site' : '' );
 
 // The count the chart announces while it loads: the last live count this browser saw, else the slice's own total.
+// Embedded in the site it is never below what the site is known to hold: the host's own count ( ramnet:galaxy, siteCount ),
+// the last site count stored here, or the total so far
 export function knownSystems( g ) {
 
 	let n = 0;
 	try { n = Number( localStorage.getItem( systemsKey( g ) ) ) || 0; } catch { /* storage blocked */ }
+	if ( g && g.site ) return Math.max( n, g.total || 0, g.siteCount || 0 );
 	return n > 0 ? n : g.total;
 
 }
+
+const RETRY_MS = 10000; // the first retry of a failed site graph; each later one waits twice as long, up to RETRY_MAX_MS
+const RETRY_MAX_MS = 300000;
 
 // The small boot slice as a galaxy with the same interface as indexGraph; full is false until ensureFull() resolves.
 export function indexSlice( slice, { site = false } = {} ) {
@@ -266,9 +272,15 @@ export function indexSlice( slice, { site = false } = {} ) {
 	let fullRepos = new Set();
 	let pending = null;
 	let queue = Promise.resolve();
+	let retryTimer = null;
+	let retries = 0;
+	let warned = false;
 
 	g.full = false;
 	g.site = site;
+	g.siteCount = 0; // the host page's own count of its graph.json ( ramnet:galaxy ), when it has told us
+	g.charting = site; // embedded: true until the site's own graph is in, whatever stands in for it meanwhile
+	g.siteError = null; // why the site graph last failed to load
 	g.total = ( slice.totals && slice.totals.systems ) || g.accounts.size;
 	if ( site ) g.total = knownSystems( g ); // the site's last count this browser saw, until its graph is in
 	g.onFull = ( cb ) => { if ( g.full ) cb(); else once.push( cb ); };
@@ -292,16 +304,51 @@ export function indexSlice( slice, { site = false } = {} ) {
 		for ( const [ c, n ] of communitiesOf( g.accounts ) ) g.communities.set( c, n );
 		g.root = d.root || g.root;
 		g.built = d.built || g.built;
+		// a stand-in for the site's graph ( the bundled snapshot after the site graph failed ) never lowers the count shown
+		const keep = site && source !== 'site' ? knownSystems( g ) : 0;
 		g.source = source;
-		g.total = d.count; // every account in that graph.json, as the site counts them
+		g.total = Math.max( d.count, keep ); // every account in that graph.json, as the site counts them
 		g.timing = { ...d.timing, mergeMs: performance.now() - t0 };
 		const first = ! g.full;
 		g.full = true;
-		try { localStorage.setItem( systemsKey( g ), String( g.total ) ); } catch { /* storage blocked */ }
+		if ( site && source === 'site' ) { g.charting = false; g.siteError = null; clearTimeout( retryTimer ); retryTimer = null; retries = 0; }
+		// only the site's own count is kept for the site: a stand-in's would announce too few next visit
+		if ( ! site || source === 'site' ) try { localStorage.setItem( systemsKey( g ), String( g.total ) ); } catch { /* storage blocked */ }
 		if ( first ) for ( const cb of once.splice( 0 ) ) { try { cb(); } catch { /* a listener must not break the others */ } }
 		for ( const cb of always ) { try { cb(); } catch { /* as above */ } }
 
 	}
+
+	// the site graph did not load: say why once on the console ( a visitor can report it ), and try it again later, each wait
+	// twice the last. Whatever stands in meanwhile keeps the larger known count, and charting stays true
+	function siteFailed( e ) {
+
+		g.siteError = String( e && e.message || e );
+		if ( ! warned ) { warned = true; console.warn( `Ramnets Universe: the site's galaxy graph ( ${ SITE_URL } ) did not load: ${ g.siteError }. Showing the site's count and trying again.` ); }
+		if ( retryTimer || ! g.charting ) return;
+		const wait = Math.min( RETRY_MS * 2 ** retries, RETRY_MAX_MS );
+		retries ++;
+		retryTimer = setTimeout( async () => {
+
+			try { merge( await loadGraph( SITE_URL, undefined, 300000 ), 'site' ); } catch ( err ) { retryTimer = null; siteFailed( err ); }
+
+		}, wait );
+
+	}
+
+	// the host's count of its own graph.json ( ramnet:galaxy {systems} ): shown at once while the site graph is not in
+	g.setSiteCount = ( n ) => {
+
+		if ( ! site || ! Number.isFinite( n ) || n <= 0 ) return;
+		g.siteCount = n;
+		if ( g.charting ) {
+
+			g.total = Math.max( n, g.full ? g.accounts.size : 0 );
+			try { localStorage.setItem( systemsKey( g ), String( n ) ); } catch { /* storage blocked */ }
+
+		}
+
+	};
 
 	g.ensureFull = () => {
 
@@ -314,13 +361,18 @@ export function indexSlice( slice, { site = false } = {} ) {
 
 				try {
 
-					// the site graph is tens of MB: on a slow link the download alone can pass a minute, and falling back to the
-					// small bundled snapshot would shrink the galaxy to a tenth of the site's count
+					// the site graph is tens of MB: on a slow link the download alone can pass a minute. Should it fail, the
+					// bundled snapshot stands in ( a tenth of the site's galaxy ) while the site graph is tried again
 					const d = await loadGraph( url, undefined, url === SITE_URL ? 300000 : 60000 );
 					merge( d, url === SITE_URL ? 'site' : url === LIVE_URL ? 'live' : 'snapshot' );
 					return g;
 
-				} catch ( e ) { err = e; }
+				} catch ( e ) {
+
+					err = e;
+					if ( url === SITE_URL ) siteFailed( e );
+
+				}
 
 			}
 
@@ -341,9 +393,9 @@ export function indexSlice( slice, { site = false } = {} ) {
 			if ( ! g.full ) await g.ensureFull();
 			if ( built && built === g.built ) return g;
 			const d = await loadGraph( sources[ 0 ], 'no-cache' );
-			if ( d.built && d.built === g.built && d.count === g.total ) return g;
+			if ( d.built && d.built === g.built && d.count === g.total && ! g.charting ) return g;
 			while ( ! canApply() ) await new Promise( ( r ) => setTimeout( r, 250 ) );
-			merge( d, g.source );
+			merge( d, site ? 'site' : g.source );
 			return g;
 
 		};
@@ -375,7 +427,7 @@ export async function loadGalaxy( { site = false } = {} ) {
 
 	try {
 
-		json = await fetchJson( site ? SITE_URL : SNAPSHOT_URL, 12000 );
+		json = await fetchJson( site ? SITE_URL : SNAPSHOT_URL, site ? 300000 : 12000 );
 		if ( site ) source = 'site';
 
 	} catch {
