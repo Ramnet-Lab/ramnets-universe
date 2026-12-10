@@ -8,7 +8,8 @@
 //   midzoom   every screen, at two aspect ratios ( 1440 x 900 and 1920 x 900, the site's stage ): frame by frame through the zoom
 //             animation the screen's four corners stay in front of the camera's near plane, the eye stays clear of the screen's
 //             bezel, and the screen's pixels in the rendered frame carry its lettering ( the brightest at least 25 / 255 ) ( it went blank mid-move, and cut through the panel )
-//   glass     the planet card is projected on the windshield glass in the cockpit, moves with the head, stays clickable; flat in explore
+//   glass     the planet card is projected on the glass in the cockpit, wholly on the pane starboard of the centre pane ( none of it on
+//             the centre pane ), moves with the head, stays clickable; flat in explore
 //   phone     on a 390 x 844 view the zoomed screen prints at a readable scale and pans with a drag
 //   travel    during a jump no screen prints garbage; after it the worlds, nav and galaxy screens show the new system
 //   embed     the embedded cockpit ( ?embed=1 ) runs the same live screens after ramnet:resume
@@ -17,6 +18,8 @@
 //             a click from the seat zooms and selects, on the zoomed plot a click selects as a click on the planet does ( the
 //             app's selection, the worlds list, the card ) and a click on the empty plot clears it; on a phone a tap selects once
 //             zoomed and a drag still pans; embedded, a NAV click posts ramnet:selected
+import * as SHIP_GEO from '../src/ship/ShipGeometry.js';
+import { projectCabin } from '../src/hud/HoloHud.js';
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
 const wait = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
@@ -467,9 +470,18 @@ async function glass() {
 	const b0 = box();
 	const onGlass = app.holo.el.classList.contains( 'glass' ) && /matrix3d/.test( card.style.transform ) && inside( b0[ 0 ] + 8, b0[ 3 ] - 8 ) && inside( ( b0[ 0 ] + b0[ 2 ] ) / 2, b0[ 3 ] - 8 ) && app.holo.el.style.clipPath.startsWith( 'path' );
 	check( 'glass: in the cockpit the planet card is projected on the glass, its foot on the forward window', onGlass, `glass ${ app.holo.el.classList.contains( 'glass' ) }, box ${ b0.map( Math.round ) }` );
-	const mid = ( b0[ 0 ] + b0[ 2 ] ) / 2 / W.innerWidth;
-	check( 'glass: the card sits off centre to the right, clear of the centre line and short of the far edge', b0[ 0 ] > W.innerWidth / 2 && mid > 0.58 && mid < 0.74 && b0[ 2 ] < W.innerWidth - 8,
-		`card ${ b0.map( Math.round ) }, centre at ${ ( mid * 100 ).toFixed( 0 ) }% of ${ W.innerWidth }` );
+	// the card's patch lies on the pane starboard of the centre pane ( cockpitWindows index 1 ), wholly, and nowhere on the centre
+	// ( front ) pane
+	const wins = SHIP_GEO.cockpitWindows(), fov = app.camera.fov;
+	const paneOf = ( i ) => projectCabin( wins.find( ( w ) => w.index === i ).pts, ck, W.innerWidth, W.innerHeight, fov, [] );
+	const star = paneOf( 1 ), front = paneOf( 0 ), q = app.holo._quad, corners = [ 0, 2, 4, 6 ].map( ( k ) => [ q[ k ], q[ k + 1 ] ] );
+	const inPane = ( p, x, y ) => p && app.cockpit.constructor.inWindow( [ p ], x, y );
+	const onStar = corners.every( ( c ) => inPane( star, c[ 0 ], c[ 1 ] ) ) && inPane( star, ( b0[ 0 ] + b0[ 2 ] ) / 2, ( b0[ 1 ] + b0[ 3 ] ) / 2 );
+	const offFront = ! corners.some( ( c ) => inPane( front, c[ 0 ], c[ 1 ] ) ) && ! inPane( front, ( b0[ 0 ] + b0[ 2 ] ) / 2, ( b0[ 1 ] + b0[ 3 ] ) / 2 );
+	check( 'glass: the card lies wholly on the pane starboard of the centre pane, none of it on the centre pane', app.holo.pane && onStar && offFront && b0[ 2 ] < W.innerWidth - 8,
+		`pane ${ app.holo.pane }, quad ${ q.map( Math.round ) }, starboard pane ${ star && star.map( Math.round ) }, centre pane ${ front && front.map( Math.round ) }` );
+	const sw = Math.max( star[ 0 ], star[ 2 ], star[ 4 ], star[ 6 ] ) - Math.min( star[ 0 ], star[ 2 ], star[ 4 ], star[ 6 ] );
+	check( 'glass: the card fills most of that pane\'s width ( fitted to it )', ( b0[ 2 ] - b0[ 0 ] ) > 0.6 * sw, `card ${ Math.round( b0[ 2 ] - b0[ 0 ] ) } px of the pane's ${ Math.round( sw ) } px` );
 	const rects = app._cockpitRects();
 	const offDash = ! rects.some( ( r ) => r[ 0 ] < b0[ 2 ] - 8 && r[ 2 ] > b0[ 0 ] + 8 && r[ 1 ] < b0[ 3 ] - 8 && r[ 3 ] > b0[ 1 ] + 8 );
 	check( 'glass: the card keeps off the dashboard screens', offDash, `card ${ b0.map( Math.round ) }, screens ${ JSON.stringify( rects.map( ( r ) => r.map( Math.round ) ) ) }` );

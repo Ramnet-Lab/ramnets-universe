@@ -113,6 +113,7 @@ const PROLOGUE_HULL_R = 150; // M: in the opening the craft is lit as if this fa
 const PROLOGUE_SHIP_EXPOSURE = 2;
 const LABELS_KEY = 'ru.labels';
 const FORECAST_BUDGET_MS = 1; // main-thread time per frame for the escape forecast ( a full one can take 10 ms )
+const NAV_SIT_S = 0.8; // s: the glide back to the seat when the holo card's autopilot button seats a walking pilot
 const HOLO_KEY = 'ru.holo'; // the holographic HUD ( key O ), on unless switched off
 const readHolo = () => { try { return localStorage.getItem( HOLO_KEY ) !== '0'; } catch { return true; } };
 const CENTRE_RATE = 1.6; // 1/s: how fast a pick eases the view onto the planet
@@ -1080,6 +1081,7 @@ export class App {
 			onClose: () => this.selectByName( null ),
 			onNav: ( href ) => { if ( EMBED ) window.parent.postMessage( { type: 'ramnet:nav', href }, location.origin ); else location.hash = href; },
 			onFly: ( name ) => this.flyTo( name ),
+			onAuto: ( name, warp ) => this._navAuto( name, warp ),
 		} );
 		this.holo.setOn( this.holoOn );
 		this.ui.setHolo( this.holoOn );
@@ -1145,6 +1147,7 @@ export class App {
 		}
 
 		info.fly = this.mode === 'explore' && i >= 0;
+		info.nav = b && ( b.kind === 'planet' || b.kind === 'fork' ) && ! this.world.isPrologue ? { warp: !! this._warpApi() } : null;
 		this._cardName = name;
 		this._cardPhys = phys;
 		this.holo.open( info );
@@ -1709,6 +1712,7 @@ export class App {
 			const c = ck();
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
 			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) { this.input.requestLock(); return; } // on foot a click first takes the mouse back
+			if ( this._navDotClick( c, e ) ) return;
 			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
 			c.touch = e.pointerType === 'touch';
 			const [ x, y ] = this._pointerAt( c, e );
@@ -1730,6 +1734,7 @@ export class App {
 
 			const c = ck();
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
+			if ( this._navDot ) { this._navDot = false; return; } // its press worked the card
 			const [ x, y ] = this._pointerAt( c, e );
 			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
@@ -1996,6 +2001,7 @@ export class App {
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		this._orbitFrame( dt, shipMode, walking );
+		this._navFrame( dt, walking );
 		this._throttleFrame( dt, shipMode, walking );
 		this._warpFrame( shipMode, walking );
 		this.shipControl.cmd = this.thrustCmd;
@@ -2025,6 +2031,7 @@ export class App {
 
 				this._cockpitFeed( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
+				this._navSitFrame( dt );
 				this._holoTableFrame( dt );
 
 			}
@@ -2304,6 +2311,133 @@ export class App {
 		o.shipClock = f.shipClock; o.outsideClock = f.outsideClock; o.warn = f.warn; o.nearest = nearest; o.bearingDeg = bearingDeg; o.course = course; o.tide = f.state === 'stretching' ? f.tide : null; o.fpm = fpm; o.cockpit = this.mode === 'cockpit';
 		o.forecast = f.radiusM < 15 && f.state === 'flying' ? f.escapeForecast( FORECAST_BUDGET_MS ) : null;
 		return o;
+
+	}
+
+	// ------------------------------------------------------------------ the card's nav computer ( HoloHud's nav buttons )
+	//
+	// "Add to nav computer & autopilot" sets the card's planet as the orbit game's target and starts its autopilot transfer ( as T:
+	// Lambert, shooting, capture ) in real time; "Warp" does the same with the time warp's auto mode on ( coasts warped, x1 near the
+	// target and at burns: the warp is the time-warp system's own, found by _warpApi; without it the button is not shown ). Again on
+	// an engaged button: cancel. From explore the view goes to the cockpit; on foot the pilot sits back down first ( a short glide to
+	// the seat ), then it engages. Any flight key still takes the controls back ( OrbitGame._keys ).
+
+	// the time warp's auto toggle, by feature detection: app.timeWarp.setAuto( on ), else orbit.setAutoWarp( on ); null: none
+	_warpApi() {
+
+		const tw = this.timeWarp, o = this.orbit;
+		if ( tw && typeof tw.setAuto === 'function' ) return ( on ) => tw.setAuto( on );
+		if ( o && typeof o.setAutoWarp === 'function' ) return ( on ) => o.setAutoWarp( on );
+		return null;
+
+	}
+
+	// a nav button on the card of planet name ( warp: the Warp one )
+	_navAuto( name, warp ) {
+
+		const i = this._bodyIndex( name ), ap = this.orbit.autopilot, t = this.orbit.target;
+		if ( i < 0 || this._prologue || this._travel ) return;
+		const mine = ap.active && ap.kind === 'transfer' && t && t.index === i;
+		if ( mine && !! this._navWarp === !! warp ) { this._navCancel(); return; } // the engaged button: cancel
+		if ( mine ) { this._navSetWarp( warp ); return; } // the other button while engaged: the warp on or off, the transfer flies on
+		if ( this.selected !== i ) this.selectByName( name, true, { centre: false } );
+		this._navPending = { index: i, warp: !! warp, t: 0 };
+		this._navHint = null;
+		if ( this.mode === 'explore' ) this.setMode( 'cockpit' );
+		const c = this.mode === 'cockpit' ? this.cockpit : null;
+		if ( c && c.walking ) { this._navSit = { eye: c.eye.clone(), q: c.headQuat.clone(), t: 0 }; this.setWalking( false ); }
+
+	}
+
+	_navCancel() {
+
+		this._navPending = null;
+		if ( this.orbit.active ) this.orbit.action( { op: 'transfer' } ); // the engaged transfer: T's cancel ( 'Autopilot off' )
+		else this.orbit.autopilot.cancel( 'cancelled' );
+		this._navEndWarp();
+
+	}
+
+	// the auto warp for a card transfer: on for Warp, off for the plain button ( real time ); the pilot's own auto setting ( / ) is
+	// kept and put back when the transfer ends ( _navEndWarp )
+	_navSetWarp( on ) {
+
+		const set = this._warpApi();
+		if ( ! set ) { this._navWarp = false; return; }
+		if ( this._navWarpPrev === undefined ) this._navWarpPrev = !! ( this.timeWarp && this.timeWarp.auto );
+		set( !! on );
+		this._navWarp = !! on;
+
+	}
+
+	_navEndWarp() {
+
+		const set = this._warpApi();
+		if ( set && this._navWarpPrev !== undefined ) set( this._navWarpPrev );
+		this._navWarpPrev = undefined;
+		this._navWarp = false;
+
+	}
+
+	// per frame after the orbit game: a pending engage starts once the orbit game is live with the planet as its target; a transfer
+	// that ends ( arrived, cancelled, failed ) drops the warp it turned on; the card's buttons show the state
+	_navFrame( dt, walking ) {
+
+		const o = this.orbit, ap = o.autopilot, p = this._navPending;
+		if ( p ) {
+
+			p.t += dt;
+			if ( o.active && o.target && o.target.index === p.index ) {
+
+				this._navPending = null;
+				this._navSetWarp( p.warp ); // the auto warp first ( app.timeWarp.setAuto ), then the transfer
+				if ( ! ( ap.active && ap.kind === 'transfer' ) ) o.action( { op: 'transfer' } );
+				if ( ! ( ap.active && ap.kind === 'transfer' ) ) this._navEndWarp();
+
+			} else if ( p.t > 3 ) {
+
+				this._navPending = null;
+				this._navHint = { index: p.index, text: this.flight.state !== 'flying' ? 'The craft is not flying: respawn ( R ) first' : 'Take the helm ( F ) to engage the autopilot' };
+
+			}
+
+		}
+
+		const flying = ap.active && ap.kind === 'transfer';
+		if ( ! flying && this._navWarpPrev !== undefined && ! this._navPending ) this._navEndWarp();
+		if ( ! this._cardName ) return;
+		const i = this._bodyIndex( this._cardName ), mine = flying && o.target && o.target.index === i;
+		const on = mine || ( this._navPending && this._navPending.index === i ) ? ( ( mine ? this._navWarp : this._navPending.warp ) ? 'warp' : 'auto' ) : null;
+		const text = mine ? ap.text || 'Autopilot: transfer' : on ? 'Autopilot: taking the helm…' : '';
+		this.holo.setNav( { on, text, hint: this._navHint && this._navHint.index === i ? this._navHint.text : '' } );
+		// on foot, the button or link under the centre dot glows ( a click there works it, _navDotClick )
+		if ( walking && this.input.locked && this.holoShown ) this.holo.aimAt( window.innerWidth / 2, window.innerHeight / 2 ); else this.holo.aimAt( null );
+
+	}
+
+	// the glide back to the seat after the card's button seated a walking pilot ( _navAuto ): for NAV_SIT_S s after the cockpit's
+	// own head update the eye and head pose blend from where the walker stood to the seat's
+	_navSitFrame( dt ) {
+
+		const g = this._navSit, c = this.cockpit;
+		if ( ! g ) return;
+		g.t += dt / NAV_SIT_S;
+		if ( g.t >= 1 || c.walking || ! c.active ) { this._navSit = null; return; }
+		const k = g.t * g.t * ( 3 - 2 * g.t );
+		c.eye.lerpVectors( g.eye, c.eye, k );
+		const seat = c.headQuat.clone();
+		c.headQuat.copy( g.q ).slerp( seat, k );
+
+	}
+
+	// on foot under pointer lock the click goes to the canvas: a press with the centre dot on the card works the card's button or
+	// link there ( its release is swallowed ). True when it did
+	_navDotClick( c, e ) {
+
+		if ( ! c.walking || ! this.input.locked || e.button !== 0 || ! this.holoShown ) return false;
+		if ( ! this.holo.clickAt( window.innerWidth / 2, window.innerHeight / 2 ) ) return false;
+		this._navDot = true;
+		return true;
 
 	}
 

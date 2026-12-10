@@ -1,7 +1,8 @@
 // The holographic science HUD: a projection over the system, drawn in a 2D canvas over the 3D view each frame, plus two DOM
 // pieces: a small popup for the planet under the pointer and the holo card of the selected planet.
 //
-//   const holo = new HoloHud( { root, onSelect, onClose, onNav, onFly } );
+//   const holo = new HoloHud( { root, onSelect, onClose, onNav, onFly, onAuto } );  onAuto( name, warp ): a nav computer button
+//   holo.setNav( state )        // those buttons' state ( engaged, the autopilot's line ); clickAt / aimAt: the centre dot on foot
 //   holo.frame( f );            // every frame ( f below ), cheap: one canvas, a handful of strokes
 //   holo.open( info );          // the card for the selection ( see _cardHtml for the info shape ), holo.close() hides it
 //   holo.ringAt( x, y )         // body index of the ring under a CSS pixel, -1: none ( hover and click use it: no GPU readback )
@@ -10,7 +11,8 @@
 //       tagged: Set of indices the planet labels already ring, selected, hover, avoid: [ [ x0, y0, x1, y1 ] ] ( no lines there ),
 //       dt, touch, glass: the cockpit ( its glassQuad ) or null }
 //
-// In the cockpit the card is projected on the windshield glass, a combiner HUD: a fixed patch of the glass ( Cockpit.glassQuad )
+// In the cockpit the card is projected on the windshield glass, a combiner HUD: a fixed patch of the pane starboard of the centre
+// pane ( paneRect below; a narrow phone view, which does not see that pane, keeps the front pane's patch, Cockpit.glassQuad )
 // carries the card's DOM, mapped with a CSS matrix3d every frame, so it stays crisp, keeps its links clickable ( the browser hit
 // tests the transformed box ) and moves with the glass when the head turns. The layer is clipped to the cabin's windows
 // ( f.clip: one CSS px loop per window, Cockpit.windowPolygon ) and the card's own patch.
@@ -21,6 +23,9 @@
 // the planet's real image; the orbit lines are unlensed. The part of an orbit behind the hole's shadow or behind a planet or
 // moon is left out, and the part behind the hole's bright disk is drawn faint ( see _project ).
 import './holo.css';
+import { Vector3, Quaternion, Euler } from '../engine/index.js';
+import { cockpitWindows, COCKPIT_EYE } from '../ship/ShipGeometry.js';
+import { cockpitView, DEG } from '../cockpit/layout.js';
 
 const N = 128; // points per orbit
 const COS = new Float64Array( N ), SIN = new Float64Array( N );
@@ -45,6 +50,86 @@ const safeColor = ( c ) => typeof c === 'string' && /^(#[0-9a-f]{3,8}|rgba?\([\d
 
 // the CSS matrix3d that maps a w x h box ( origin top left ) onto the quad q = [ x0, y0 .. x3, y3 ] ( tl, tr, br, bl ): the
 // square-to-quad homography, scaled to the box
+// ------------------------------------------------------------------ the card's pane in the cockpit
+// PANE_CARD: ShipGeometry.cockpitWindows index 1, the pane starboard of the front ( centre ) pane; the card keeps PANE_MARGIN m
+// inside its edges and is at most PANE_CARD_W m wide
+const PANE_CARD = 1, PANE_MARGIN = 0.1, PANE_CARD_W = 2.4;
+const _v = new Vector3(), _d = new Vector3(), _q = new Quaternion(), _e = new Euler( 0, 0, 0, 'YXZ' );
+let _paneKey = '', _paneRect = null;
+
+// cabin points ( cockpitWindows' frame ) to CSS px for the cockpit ck's head pose and eye at this fov, or ( ck null ) from the seat
+// looking ahead at the seat's fov, into out; null when one is behind the eye
+export function projectCabin( pts, ck, w, h, fov, out = [] ) {
+
+	if ( ! ck ) fov = cockpitView( w / h ).fov;
+	const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
+	if ( ck ) _q.copy( ck.headQuat ).invert(); else _q.setFromEuler( _e.set( cockpitView( w / h ).pitch, 0, 0 ) ).invert();
+	const eye = ck ? ck.eye : COCKPIT_EYE;
+	out.length = 0;
+	for ( const p of pts ) {
+
+		_v.copy( p ).sub( eye ).applyQuaternion( _q );
+		if ( _v.z > - 0.05 ) return null;
+		out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
+
+	}
+
+	return out;
+
+}
+
+// the card's patch on the pane: the largest rect of aspect r ( height / width ) that keeps PANE_MARGIN inside the pane's edges,
+// at most PANE_CARD_W wide, centred where the pane's middle is seen from the seat ( a w x h view, the seat's fov: a zoom does not
+// move it ), as four cabin points ( top left, top right, bottom right, bottom left as seen from the seat ). Cached per r and view
+export function paneRect( r, w, h, index = PANE_CARD ) {
+
+	const key = index + ':' + r.toFixed( 3 ) + ':' + w + 'x' + h;
+	if ( _paneKey === key ) return _paneRect;
+	const win = cockpitWindows().find( ( x ) => x.index === index );
+	if ( ! win ) return null;
+	const [ a, b, , d ] = win.pts; // a, b along the sill ( inboard, outboard ), d above a
+	const U = b.clone().sub( a ).normalize(), N = win.normal.clone().normalize();
+	const V = new Vector3().crossVectors( N, U );
+	if ( V.dot( d.clone().sub( a ) ) < 0 ) V.negate(); // up the pane
+	// the pane's middle as seen from the seat: the sight line through its projected corners' mean, met with the pane's plane
+	const c0 = new Vector3();
+	for ( const p of win.pts ) c0.add( p );
+	c0.multiplyScalar( 0.25 );
+	const seen = projectCabin( win.pts, null, w, h, 0 ), view = cockpitView( w / h );
+	if ( seen ) {
+
+		const th = Math.tan( view.fov * DEG / 2 ), sx = ( seen[ 0 ] + seen[ 2 ] + seen[ 4 ] + seen[ 6 ] ) / 4, sy = ( seen[ 1 ] + seen[ 3 ] + seen[ 5 ] + seen[ 7 ] ) / 4;
+		_d.set( ( sx / w * 2 - 1 ) * th * w / h, ( 1 - sy / h * 2 ) * th, - 1 ).applyQuaternion( _q.setFromEuler( _e.set( view.pitch, 0, 0 ) ) );
+		const t = _v.copy( c0 ).sub( COCKPIT_EYE ).dot( N ) / _d.dot( N );
+		if ( t > 0 ) c0.copy( _d ).multiplyScalar( t ).add( COCKPIT_EYE );
+
+	}
+
+	const loop = win.pts.map( ( p ) => [ p.clone().sub( c0 ).dot( U ), p.clone().sub( c0 ).dot( V ) ] );
+	let area = 0;
+	for ( let i = 0; i < 4; i ++ ) { const p = loop[ i ], q = loop[ ( i + 1 ) % 4 ]; area += p[ 0 ] * q[ 1 ] - q[ 0 ] * p[ 1 ]; }
+	// every edge's inward distance at least PANE_MARGIN ( the loop is convex, either winding )
+	const inside = ( x, y ) => loop.every( ( p, i ) => {
+
+		const q = loop[ ( i + 1 ) % 4 ], ex = q[ 0 ] - p[ 0 ], ey = q[ 1 ] - p[ 1 ];
+		return Math.sign( area ) * ( ex * ( y - p[ 1 ] ) - ey * ( x - p[ 0 ] ) ) / Math.hypot( ex, ey ) >= PANE_MARGIN;
+
+	} );
+	let lo = 0, hi = PANE_CARD_W / 2;
+	for ( let i = 0; i < 24; i ++ ) {
+
+		const hw = ( lo + hi ) / 2, hh = hw * r;
+		if ( inside( - hw, - hh ) && inside( hw, - hh ) && inside( hw, hh ) && inside( - hw, hh ) ) lo = hw; else hi = hw;
+
+	}
+
+	const P = ( u, v ) => c0.clone().addScaledVector( U, u ).addScaledVector( V, v );
+	_paneKey = key;
+	_paneRect = [ P( - lo, lo * r ), P( lo, lo * r ), P( lo, - lo * r ), P( - lo, - lo * r ) ];
+	return _paneRect;
+
+}
+
 function quadMatrix( w, h, q ) {
 
 	const [ x0, y0, x1, y1, x2, y2, x3, y3 ] = q;
@@ -59,9 +144,10 @@ function quadMatrix( w, h, q ) {
 
 export class HoloHud {
 
-	constructor( { root, onSelect = () => {}, onClose = () => {}, onNav = () => {}, onFly = null } = {} ) {
+	constructor( { root, onSelect = () => {}, onClose = () => {}, onNav = () => {}, onFly = null, onAuto = null } = {} ) {
 
-		this.cb = { onSelect, onClose, onNav, onFly };
+		this.cb = { onSelect, onClose, onNav, onFly, onAuto };
+		this._navKey = '';
 		this.on = true;
 		this.visible = false;
 		this.info = null; // the open card
@@ -125,6 +211,8 @@ export class HoloHud {
 		this.card.classList.add( 'in' );
 		this.card.classList.toggle( 'classified', !! info.classified );
 		this._cardRect = null;
+		this._navKey = '';
+		this._aim = null;
 
 	}
 
@@ -141,6 +229,7 @@ export class HoloHud {
 		const a = e.target.closest( 'a, button' );
 		if ( ! a ) return;
 		if ( a.dataset.act === 'close' ) { e.preventDefault(); this.cb.onClose(); return; }
+		if ( a.dataset.act === 'auto' || a.dataset.act === 'warp' ) { e.preventDefault(); if ( this.cb.onAuto && this.info ) this.cb.onAuto( this.info.name, a.dataset.act === 'warp' ); return; }
 		if ( a.dataset.act === 'fly' ) { e.preventDefault(); if ( this.cb.onFly && this.info ) this.cb.onFly( this.info.name ); return; }
 		const href = a.getAttribute( 'href' );
 		if ( href && href[ 0 ] === '#' ) { e.preventDefault(); this.cb.onNav( href ); }
@@ -148,7 +237,7 @@ export class HoloHud {
 	}
 
 	// info = { name, kicker, sub, color, status, classified, desc, stack: [ ], branches: [ ], links: [ { label, href } ],
-	//          science: { r, v, clock } | null, fly: bool }
+	//          science: { r, v, clock } | null, fly: bool, nav: { warp: bool } | null ( the nav computer's buttons; warp: the Warp one too ) }
 	_cardHtml( i ) {
 
 		const acc = safeColor( i.color );
@@ -181,13 +270,66 @@ ${ br.length ? `<div class="hc-br"><span class="hc-lbl">Branches</span>${ br.map
 
 		} ).join( '' );
 		const fly = i.fly ? '<button type="button" data-act="fly">Fly to</button>' : '';
+		const nav = i.nav ? `<div class="hc-acts"><button type="button" class="hc-auto" data-act="auto"><span>Add to nav computer &amp; autopilot</span></button>${ i.nav.warp ? '<button type="button" class="hc-warp" data-act="warp"><span>Warp</span></button>' : '' }<div class="hc-nst" hidden></div></div>` : '';
 		return `<span class="hc-c tl"></span><span class="hc-c tr"></span><span class="hc-c bl"></span><span class="hc-c br"></span><div class="hc-scan"></div>
 <header><span class="hc-k">${ esc( i.kicker || 'Planet' ) }${ i.status ? ` <b class="hc-st">${ esc( i.status ) }</b>` : '' }</span><button type="button" class="hc-x" data-act="close" aria-label="Close">×</button></header>
 <h3${ acc ? ` style="--acc:${ acc }"` : '' }>${ acc ? '<i class="hc-sw"></i>' : '' }${ esc( i.name ) }</h3>
 ${ i.sub ? `<div class="hc-sub">${ esc( i.sub ) }</div>` : '' }
 ${ body }
 ${ sci }
+${ nav }
 ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
+
+	}
+
+	// the nav buttons' state: s = { on: 'auto' | 'warp' | null ( the autopilot flies a transfer to this card's planet, warped or
+	// not ), text: the autopilot's line, hint: a line under the buttons ( e.g. why it cannot engage ) }. Cheap: only a change
+	// touches the DOM
+	setNav( s ) {
+
+		const key = s ? `${ s.on }|${ s.text || '' }|${ s.hint || '' }` : '';
+		if ( key === this._navKey || this.card.hidden ) return;
+		this._navKey = key;
+		const auto = this.card.querySelector( '.hc-auto' ), warp = this.card.querySelector( '.hc-warp' ), st = this.card.querySelector( '.hc-nst' );
+		if ( ! auto ) return;
+		const on = s && s.on;
+		auto.classList.toggle( 'on', on === 'auto' );
+		auto.firstChild.textContent = on === 'auto' ? 'Autopilot engaged · cancel' : 'Add to nav computer & autopilot';
+		if ( warp ) { warp.classList.toggle( 'on', on === 'warp' ); warp.firstChild.textContent = on === 'warp' ? 'Warp engaged · cancel' : 'Warp'; }
+		const line = s ? ( on ? s.text : s.hint ) || '' : '';
+		st.hidden = ! line;
+		st.textContent = line;
+
+	}
+
+	// a click at a CSS px point on the card's buttons or links ( the centre dot on foot, under pointer lock: the browser sends the
+	// click to the canvas ). True when it hit one
+	clickAt( x, y ) {
+
+		const a = this._hitAt( x, y );
+		if ( ! a ) return false;
+		a.click();
+		return true;
+
+	}
+
+	// the button or link under the centre dot glows ( on foot ); null: none
+	aimAt( x, y ) {
+
+		const a = x == null ? null : this._hitAt( x, y );
+		if ( a === this._aim ) return;
+		if ( this._aim ) this._aim.classList.remove( 'aim' );
+		this._aim = a;
+		if ( a ) a.classList.add( 'aim' );
+
+	}
+
+	_hitAt( x, y ) {
+
+		if ( this.card.hidden || ! this.visible || typeof document.elementFromPoint !== 'function' ) return null;
+		const el = document.elementFromPoint( x, y );
+		const a = el && this.card.contains( el ) ? el.closest( 'a, button' ) : null;
+		return a;
 
 	}
 
@@ -324,22 +466,29 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		let q = null;
 		if ( ! this.card.hidden ) {
 
-			// the card's place as seen from the seat looking ahead: off centre to the right, its left edge just right of the centre
-			// line so the middle of the view stays clear ( centre near 65% of the width ), its foot on the lower part of the forward
-			// window band, so it reads against the sky over the dash and above Mars, who docks under the sill. A phone keeps it
-			// readable at the right of the band. Laid on the front pane's plane by glassQuad, a combiner plate that may reach
-			// across the mullion onto the next starboard pane.
-			const W = f.width, H = f.height, phone = W < 768;
-			const cw = phone ? Math.min( 300, W - 24 ) : Math.min( 344, W / 2 - 60 );
+			// The card's place: the window pane just starboard of the centre pane ( Cockpit.paneRect ), centred on it and sized to fit it,
+			// so the centre pane stays clear. Laid on that pane's plane, it is seen in perspective and moves with the glass when the head
+			// turns or the pilot walks. When that pane is off the view from the seat ( a narrow phone view ), the card falls back to the
+			// right of the forward band, laid on the front pane's plane by glassQuad.
+			const W = f.width, H = f.height, phone = W < 768, fov = f.camera.fov;
+			const cw = phone ? Math.min( 300, W - 24 ) : this.pane === false ? Math.min( 344, W / 2 - 60 ) : 390; // wide on the pane: a shorter card fits the pane's height larger
 			if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
 			const ch = this.card.offsetHeight || 300;
-			const band = f.glass.glassBand ? f.glass.glassBand( W, H, f.camera.fov ) : [ 0, 0, W, H * 0.46 ];
-			// the patch fits the band's height ( scaled down when the card is taller ), so the card stays on the glass
-			const bh = band[ 3 ] - band[ 1 ], foot = band[ 3 ] - 0.04 * bh, top = Math.max( phone ? 136 : 56, band[ 1 ] + 0.03 * bh );
-			const k = Math.min( 1, Math.max( 0.6, ( foot - top ) / ch ) ), pw = cw * k, ph = ch * k;
-			const x = phone ? W - pw - 12 : Math.min( W - pw - 24, W / 2 + Math.max( 24, W * 0.03 ) );
-			const y = Math.max( top, foot - ph );
-			q = f.glass.glassQuad( x, y, pw, ph, W, H, f.camera.fov, this._quad );
+			const rect = paneRect( ch / cw, W, H );
+			const seen = rect && projectCabin( rect, null, W, H, fov, this._seat || ( this._seat = [] ) );
+			const fits = seen && Math.min( seen[ 0 ], seen[ 6 ] ) > 4 && Math.max( seen[ 2 ], seen[ 4 ] ) < W - 4 && Math.min( seen[ 1 ], seen[ 3 ] ) > 4 && Math.max( seen[ 5 ], seen[ 7 ] ) < H - 4;
+			this.pane = !! fits;
+			if ( fits ) q = projectCabin( rect, f.glass, W, H, fov, this._quad );
+			else {
+
+				const band = f.glass.glassBand ? f.glass.glassBand( W, H, fov ) : [ 0, 0, W, H * 0.46 ];
+				const bh = band[ 3 ] - band[ 1 ], foot = band[ 3 ] - 0.04 * bh, top = Math.max( phone ? 136 : 56, band[ 1 ] + 0.03 * bh );
+				const k = Math.min( 1, Math.max( 0.6, ( foot - top ) / ch ) ), pw = cw * k, ph = ch * k;
+				const x = phone ? W - pw - 12 : Math.min( W - pw - 24, W / 2 + Math.max( 24, W * 0.03 ) );
+				q = f.glass.glassQuad( x, Math.max( top, foot - ph ), pw, ph, W, H, fov, this._quad );
+
+			}
+
 			if ( ! q ) { this.card.style.visibility = 'hidden'; this._cardRect = [ 0, 0, 0, 0 ]; } else {
 
 				this.card.style.visibility = '';
