@@ -101,6 +101,28 @@ try {
 	console.log( 'node:', JSON.stringify( await state( page ) ) );
 	await shot( page, 'hn_8_node_planned' );
 
+	// the galaxy course on the table's galaxy layer: the longest wormhole route to a system, laid as the app's course
+	const course = await page.evaluate( async () => {
+
+		const a = __app, ht = a.holoTable;
+		a._holoTableAct( { type: 'orbit', op: 'del' } );
+		ht.press( 'layer', a );
+		await a.galaxy.ensureFull();
+		await new Promise( ( r ) => setTimeout( r, 1500 ) );
+		const { routeTo } = await import( '/src/data/route.js' );
+		let best = null;
+		for ( const l of ht.g ? ht.g.logins : [] ) { const r = routeTo( a.galaxy, a.world.login, l ); if ( r && r.length <= 5 && ( ! best || r.length > best.length ) ) best = r; }
+		const dest = best ? best[ best.length - 1 ] : null;
+		ht.gSel = dest; ht.setCenter( true, 'galaxy' );
+		await new Promise( ( r ) => setTimeout( r, 300 ) ); // the buttons' state follows the pick next frame
+		a._holoTableAct( ht.press( 'course', a ) );
+		await new Promise( ( r ) => setTimeout( r, 2500 ) );
+		return { dest, route: a.courseRoute, hops: ht.stats.courseHops, labels: ht.stats.labels.filter( ( l ) => /COURSE|^\d/.test( l ) ) };
+
+	} );
+	console.log( 'course:', JSON.stringify( course ) );
+	await shot( page, 'hn_9_galaxy_course' );
+
 	// cost: frame time and triangles, with the table in view
 	const perf = await page.evaluate( async () => {
 

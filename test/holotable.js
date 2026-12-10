@@ -14,6 +14,8 @@
 //   grab      a drag pans, Shift or the right button lifts, Alt turns and tilts, the wheel zooms about the pointer; a let-go drag
 //             glides; the view centre can't leave the volume; GRAB lights while held; Z held under the locked pointer moves
 //             the hologram instead of the head; the galaxy's view the same
+//   course    on the galaxy layer COURSE lays the app's galaxy course to the picked system and the table draws its route ( and a
+//             tag on the destination ); NEXT JUMP applies with it; CLEAR clears it
 //   galaxy    the GALAXY layer loads the whole graph and shows every system; a click picks one; JUMP travels there ( the galaxy
 //             chart's travel ) and the table drills back into the system it arrives at
 //   anomalies the button is dimmed while app.anomalies is missing; with it, the list's JUMP calls app.anomalies.jump
@@ -547,6 +549,17 @@ async function main() {
 	await button( 'layer' );
 	ht.gSel = dest;
 	await frames( W, 3 );
+	// the galaxy course: COURSE lays it to the picked system ( the app's one course, which the galaxy screen shows too ), the table
+	// draws its route with a tag on the destination, NEXT JUMP applies; COURSE again ( now CLEAR ) clears it
+	res.course = await button( 'course' );
+	await until( () => app.courseSystem === dest && ! app.courseLoading, 15000 );
+	await frames( W, 6 );
+	const cLabel = ht.stats.labels.find( ( l ) => l.startsWith( 'COURSE  ' + dest ) );
+	check( 'course: COURSE lays the galaxy course to the picked system and the table draws its route', ok( res.course ) && app.courseSystem === dest && app.galaxyState().course === dest && ht.stats.courseHops >= 1 && !! cLabel && ht.btn.get( 'course' ).label === 'CLEAR', `${ JSON.stringify( res.course ) } course ${ app.courseSystem }, route ${ JSON.stringify( app.courseRoute ) }, hops drawn ${ ht.stats.courseHops }, tag ${ cLabel }, button ${ ht.btn.get( 'course' ).label }` );
+	check( 'course: NEXT JUMP applies while the course is laid', ht.btn.get( 'courseNext' ).on === app.galaxyState().canJump, `on ${ ht.btn.get( 'courseNext' ).on }, can jump ${ app.galaxyState().canJump }` );
+	res.clear = await button( 'course' );
+	await frames( W, 4 );
+	check( 'course: CLEAR clears it and the route goes', ok( res.clear ) && ! app.courseSystem && ht.stats.courseHops === 0 && ! ht.stats.labels.some( ( l ) => l.startsWith( 'COURSE  ' ) ), `course ${ app.courseSystem }, hops ${ ht.stats.courseHops }` );
 	res.jump = await button( 'jump' );
 	const arrived = await until( () => app.world.login === dest && ! app._travel && ht.layer === 'system' && ! ht.charting, 120000 );
 	check( 'galaxy: JUMP travels to the picked system and the table drills back into it', ok( res.jump ) && arrived, `${ JSON.stringify( res.jump ) } world ${ app.world.login } want ${ dest }, layer ${ ht.layer }, travelling ${ !! app._travel }` );
