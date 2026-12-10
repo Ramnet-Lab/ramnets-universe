@@ -190,16 +190,16 @@ export class CockpitFeed {
 
 		}
 
-		// the planets and forks, mutated in place; setBodies only when one moved
+		// the planets, forks and wormholes, mutated in place; setBodies only when one moved
 		const list = this.navList, pos = this.navPos, bodies = app.world.bodies;
 		let n = 0, moved = false;
 		for ( let i = 0; i < bodies.length; i ++ ) {
 
 			const b = bodies[ i ];
-			if ( b.kind !== 'planet' && b.kind !== 'fork' ) continue;
-			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0, fork: false, index: - 1, sub: '' } );
+			if ( b.kind !== 'planet' && b.kind !== 'fork' && ( b.kind !== 'wormhole' || b.prologue ) ) continue; // wormholes too: NAV picks them
+			const e = list[ n ] || ( list[ n ] = { name: '', angle: 0, r: 0, fork: false, worm: false, index: - 1, sub: '' } );
 			const name = app._bodyName( b );
-			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.index = i; e.sub = app._popSub( b ); moved = true; }
+			if ( e.name !== name || e.index !== i ) { e.name = name; e.fork = b.kind === 'fork'; e.worm = b.kind === 'wormhole'; e.index = i; e.sub = app._popSub( b ); moved = true; }
 			e.angle = Math.atan2( b.position.z, b.position.x );
 			e.r = Math.hypot( b.position.x, b.position.z );
 			const rb = plotRadius( e.r, nav.rOut ) * NAV_S;

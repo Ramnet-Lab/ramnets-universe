@@ -4,13 +4,15 @@
 
 const MOON_RATE = 0.5; // World.js
 
-// a plain descriptor of world.bodies[ i ] ( null for one the orbit game cannot target: wormholes, the opening's bodies )
+// a plain descriptor of world.bodies[ i ] ( null for one the orbit game cannot target: the opening's bodies ). A wormhole holds still
+// on its ring ( World._place: no orbital rate ), so its descriptor is `still`: the autopilot's aim point is then the throat itself
 export function bodyDesc( world, i, name = '' ) {
 
 	const b = world.bodies[ i ];
-	if ( ! b || b.prologue || b.fixed || b.kind === 'wormhole' ) return null;
+	if ( ! b || b.prologue || b.fixed ) return null;
 	const p = b.params;
 	const d = { index: i, kind: b.kind, name, radius: b.radius, orbitRadius: p.orbitRadius, orbitPhase: p.orbitPhase, orbitTilt: p.orbitTilt, login: world.login };
+	if ( b.kind === 'wormhole' ) { d.still = true; d.to = b.login; }
 	if ( b.kind === 'moon' ) {
 
 		const parent = bodyDesc( world, b.parent );
@@ -38,7 +40,7 @@ export function bodyPositionAt( d, t, spin, out = [ 0, 0, 0 ] ) {
 
 	}
 
-	const omega = 1 / ( Math.pow( d.orbitRadius, 1.5 ) + spin );
+	const omega = d.still ? 0 : 1 / ( Math.pow( d.orbitRadius, 1.5 ) + spin );
 	const th = d.orbitPhase + omega * t;
 	const x = d.orbitRadius * Math.cos( th ), zp = - d.orbitRadius * Math.sin( th );
 	out[ 0 ] = x;

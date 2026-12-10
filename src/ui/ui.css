@@ -216,6 +216,33 @@
 .ru-ui .chart .res button.sel span { color: var(--ink2); }
 .ru-ui .chart .res .none { font: 400 13px/30px var(--body); color: var(--ink3); }
 .ru-ui .chart .card { width: 360px; }
+/* the find panel's tabs: Accounts | Gravitational anomalies */
+.ru-ui .chart .find .tabs { display: flex; gap: 4px; margin: -4px 0 12px; border-bottom: 1px solid var(--hair); }
+.ru-ui .chart .find .tabs button { flex: 0 0 auto; height: 30px; padding: 0 8px; font: 600 13px/1 var(--body); color: var(--ink3); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
+.ru-ui .chart .find .tabs button:hover { color: var(--ink2); }
+.ru-ui .chart .find .tabs button.on { color: var(--ink); border-bottom-color: var(--amber); }
+.ru-ui .chart .anom-head { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font: 400 12px/24px var(--num); color: var(--ink3); }
+.ru-ui .chart .anom-head button { font: 600 12px/24px var(--body); color: var(--ink2); padding: 0 6px; border: 1px solid var(--hair); border-radius: 999px; cursor: pointer; }
+.ru-ui .chart .anom-head button:hover { color: var(--ink); }
+.ru-ui .chart .anom-list { margin-top: 6px; max-height: calc(100vh - 330px); min-height: 120px; overflow-y: auto; scrollbar-width: thin; margin-right: -8px; padding-right: 8px; }
+.ru-ui .chart .an-g { font: 600 11px/26px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); margin-top: 6px; }
+.ru-ui .chart .anom-list .none { font: 400 13px/28px var(--body); color: var(--ink3); }
+.ru-ui .chart .an-row { display: flex; align-items: center; gap: 8px; height: 32px; border-top: 1px solid var(--row-line); cursor: pointer; font: 400 14px/1 var(--body); }
+.ru-ui .chart .an-row:hover, .ru-ui .chart .an-row.sel { background: var(--sel); margin: 0 -8px; padding: 0 8px; }
+.ru-ui .chart .an-ic { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; }
+.ru-ui .chart .an-ic.hole { background: #050505; border: 1px solid rgba(255, 190, 120, .85); }
+.ru-ui .chart .an-ic.wormhole { border: 1.5px solid var(--amber); box-shadow: inset 0 0 0 2px rgba(6, 7, 8, .9); background: rgba(160, 200, 255, .5); }
+.ru-ui .chart .an-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.ru-ui .chart .an-n small { font: 400 11px var(--body); color: var(--amber); margin-left: 6px; }
+.ru-ui .chart .an-m { flex: 0 0 auto; font: 400 12px var(--num); color: var(--ink3); }
+.ru-ui .chart .an-bar { flex: 0 0 44px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.ru-ui .chart .an-bar i { display: block; height: 100%; background: rgba(255, 190, 120, .75); }
+.ru-ui .chart .an-row.home .an-bar i { background: var(--amber); }
+.ru-ui .chart .an-row button { flex: 0 0 auto; height: 22px; padding: 0 9px; border: 1px solid var(--hair); border-radius: 999px; font: 600 12px/1 var(--body); color: var(--ink2); cursor: pointer; }
+.ru-ui .chart .an-row button:hover { color: var(--ink); background: rgba(255, 255, 255, .06); }
+.ru-ui .chart .an-row button.jump { border-color: var(--amber); color: var(--amber); }
+.ru-ui .chart .an-row button.jump:hover { background: var(--amber); color: var(--on-amber); }
+.ru-ui .chart .an-row button:disabled { opacity: .35; cursor: default; background: none; color: var(--ink3); border-color: var(--hair); }
 .ru-ui .chart .loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 12px; font: 400 14px/1 var(--body); color: var(--ink2); letter-spacing: .04em; pointer-events: none; text-shadow: 0 0 8px rgba(0, 0, 0, .8); }
 .ru-ui .chart .loading button { pointer-events: auto; height: 30px; padding: 0 14px; border: 1px solid var(--hair); border-radius: 999px; color: var(--ink); background: var(--panel); }
 .ru-ui .legend { position: absolute; left: 32px; bottom: 30px; display: flex; gap: 28px; font: 400 13px/1 var(--body); color: var(--ink2); align-items: center; }
@@ -267,6 +294,7 @@
 	.ru-ui[data-holo="on"].has-sel .sheet .list header, .ru-ui[data-holo="on"].has-sel .sheet .list .search, .ru-ui[data-holo="on"].has-sel .sheet .list .seg { display: flex; }
 	.ru-ui[data-holo="on"].has-sel .sheet .list { margin-top: 0; }
 	.ru-ui .chart .find { left: 14px; right: 14px; top: 96px; width: auto; }
+	.ru-ui .chart .anom-list { max-height: 34vh; }
 	.ru-ui .chart .reads { display: none; }
 	.ru-ui .chart .card { right: 14px; left: 14px; top: auto; bottom: 60px; width: auto; }
 	.ru-ui .legend { left: 14px; bottom: 16px; gap: 16px; font-size: 12px; }

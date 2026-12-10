@@ -35,6 +35,7 @@ import { TagPass } from './render/TagPass.js';
 import { kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
 import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
+import { centerOf, isHoleLogin } from './data/seed.js';
 import { warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
 
 // GPU frame time the adaptive quality aims for (ms). Every step re-creates the internal targets, so it is calm:
@@ -246,6 +247,9 @@ export class App {
 		this._fovBase = null;
 		this._wormBlock = '';
 		this._jumps = []; // Mars lines for the jumps made, kept across a feed refresh
+		// the gravitational anomalies ( this system's wormholes, the galaxy's black holes ): the galaxy chart's tab, the WORLDS screen's
+		// ANOMALIES tab and the holo chart table read them here. See anomaliesList
+		this.anomalies = { list: () => this.anomaliesList(), jump: ( login ) => this.anomalyJump( login ), target: ( name ) => this.anomalyTarget( name ), canJump: ( login ) => this.canJump( login ) };
 
 	}
 
@@ -776,6 +780,8 @@ export class App {
 			case 'orbit': this.orbit.action( a ); break;
 			case 'throttle': this.setThrottle( a.level ); break;
 			case 'marsTalk': if ( this.marsChat ) this.marsChat.open(); break;
+			case 'jump': this.anomalyJump( a.login ); break;
+			case 'target': this.anomalyTarget( a.name ); break;
 
 		}
 
@@ -893,6 +899,7 @@ export class App {
 	_cockpitFeed( dt ) {
 
 		( this._ckFeed || ( this._ckFeed = new CockpitFeed( this ) ) ).update( dt );
+		this._anomalyFeed( dt );
 
 	}
 
@@ -908,7 +915,7 @@ export class App {
 
 		}
 
-		this.ui = new UI( { root, home, galaxy, input: this.input, callbacks: {
+		const ui = this.ui = new UI( { root, home, galaxy, input: this.input, callbacks: {
 			onSelect: ( name ) => this.selectByName( name ),
 			onFly: ( name ) => this.flyTo( name ),
 			onSpin: ( a ) => this.setSpin( a ),
@@ -927,6 +934,7 @@ export class App {
 			onVolume: ( v ) => this._onVolume( v ),
 			onThemeChange: () => {}, // the scene does not change with the theme
 		} } );
+		if ( ui.chart && ui.chart.setAnomalies ) ui.chart.setAnomalies( this.anomalies );
 
 	}
 
@@ -1010,9 +1018,12 @@ export class App {
 
 	}
 
+	// a planet or fork by repo name, else a wormhole of this system by the login it leads to ( a wormhole's name is that login )
 	_bodyIndex( name ) {
 
-		return this.world.bodies.findIndex( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' ) && b.repo.name === name );
+		const bs = this.world.bodies;
+		const i = bs.findIndex( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' ) && b.repo.name === name );
+		return i >= 0 || ! name ? i : bs.findIndex( ( b ) => b.kind === 'wormhole' && ! b.prologue && b.login === name );
 
 	}
 
@@ -1039,7 +1050,8 @@ export class App {
 		const had = this.selected >= 0 || !! this._cardName;
 		this.selected = i;
 		this.world.focus( i );
-		if ( EMBED && ! fromHost && i >= 0 && ! this.world.isPrologue ) {
+		const worm = i >= 0 && this.world.bodies[ i ].kind === 'wormhole';
+		if ( EMBED && ! fromHost && i >= 0 && ! worm && ! this.world.isPrologue ) {
 
 			// the host lights its station: its own data for a project it lists, else a plain card from this repo's GitHub data. In
 			// another account's system full ( owner/name ) and owner let it link the repo on GitHub
@@ -1063,7 +1075,7 @@ export class App {
 		}
 
 		const r = this.world.bodies[ i ].params.orbitRadius, a = kerrParams.get( 'spin' );
-		const phys = { orbitRadius: r, clockRate: circularClockRate( r, a ), orbitalSpeed: zamoOrbitalSpeed( r, a ) };
+		const phys = worm ? null : { orbitRadius: r, clockRate: circularClockRate( r, a ), orbitalSpeed: zamoOrbitalSpeed( r, a ) };
 		this.ui.select( name, phys );
 		if ( this.holoOn ) this._openCard( name, i, phys );
 		if ( opts.centre !== false ) this._centreOn( i );
@@ -1081,6 +1093,7 @@ export class App {
 			onNav: ( href ) => { if ( EMBED ) window.parent.postMessage( { type: 'ramnet:nav', href }, location.origin ); else location.hash = href; },
 			onFly: ( name ) => this.flyTo( name ),
 			onAuto: ( name, warp ) => this._navAuto( name, warp ),
+			onJump: ( login ) => this.anomalyJump( login ),
 		} );
 		this.holo.setOn( this.holoOn );
 		this.ui.setHolo( this.holoOn );
@@ -1090,7 +1103,7 @@ export class App {
 
 			const out = this._rings;
 			out.length = 0;
-			for ( const t of tags ) { const b = ctx.bodies[ t.index ]; if ( b && ( b.kind === 'planet' || b.kind === 'fork' ) ) out.push( t ); }
+			for ( const t of tags ) { const b = ctx.bodies[ t.index ]; if ( b && ( b.kind === 'planet' || b.kind === 'fork' || ( b.kind === 'wormhole' && ! b.prologue ) ) ) out.push( t ); }
 			return dec( tags, ctx );
 
 		};
@@ -1128,7 +1141,8 @@ export class App {
 		const full = br.full || `${ login }/${ name }`;
 		const strs = ( a ) => Array.isArray( a ) ? a.filter( ( x ) => typeof x === 'string' || typeof x === 'number' ).map( String ) : [];
 		let info;
-		if ( p ) {
+		if ( b && b.kind === 'wormhole' ) info = this._wormholeCard( b );
+		else if ( p ) {
 
 			const cls = !! p.classified;
 			info = { name: typeof p.name === 'string' && p.name ? p.name : name, kicker: cls ? 'Project / restricted' : 'Project', status: typeof p.status === 'string' ? p.status : '', sub: cls ? `${ HOME } / ${ '\u2588'.repeat( 8 ) }` : `${ full }${ r.language ? ' · ' + r.language : '' }`,
@@ -1146,7 +1160,7 @@ export class App {
 		}
 
 		info.fly = this.mode === 'explore' && i >= 0;
-		info.nav = b && ( b.kind === 'planet' || b.kind === 'fork' ) && ! this.world.isPrologue ? { warp: !! this._warpApi() } : null;
+		info.nav = b && ( b.kind === 'planet' || b.kind === 'fork' || b.kind === 'wormhole' ) && ! this.world.isPrologue ? { warp: !! this._warpApi() } : null;
 		this._cardName = name;
 		this._cardPhys = phys;
 		this.holo.open( info );
@@ -1784,7 +1798,7 @@ export class App {
 		}
 
 		const b = this.world.bodies[ i ];
-		return b && ( b.kind === 'planet' || b.kind === 'fork' ) && ! b.prologue ? i : - 1;
+		return b && ( b.kind === 'planet' || b.kind === 'fork' || b.kind === 'wormhole' ) && ! b.prologue ? i : - 1;
 
 	}
 
@@ -1830,7 +1844,7 @@ export class App {
 			const hb = id >= 0 ? this.world.bodies[ id ] : null;
 			this._pickHover = this._hoverXY ? ( hb && hb.kind === 'moon' ? hb.parent : id ) : - 1;
 			const pb = this.world.bodies[ this._pickHover ];
-			this.engine.canvas.style.cursor = this.hoverId >= 0 || ( pb && pb.kind !== 'wormhole' && ! pb.prologue ) ? 'pointer' : '';
+			this.engine.canvas.style.cursor = this.hoverId >= 0 || ( pb && ! pb.prologue ) ? 'pointer' : '';
 
 		} );
 
@@ -2156,7 +2170,7 @@ export class App {
 		if ( nav && nav.index !== this.selected && this.world.bodies[ nav.index ] ) { this.holo.hoverPopup( { index: nav.index, name: nav.name, sub: nav.sub, x: nav.x, y: nav.y, r: 6, free: true }, false ); return; }
 		const pi = this._touchPop >= 0 ? this._touchPop : this.hoverId;
 		const b = this.world.bodies[ pi ];
-		const g = b && pi !== this.selected && ( b.kind === 'planet' || b.kind === 'fork' ) ? this._rings.find( ( t ) => t.index === pi ) : null;
+		const g = b && pi !== this.selected && ( b.kind === 'planet' || b.kind === 'fork' || b.kind === 'wormhole' ) ? this._rings.find( ( t ) => t.index === pi ) : null;
 		if ( g ) this.holo.hoverPopup( { index: pi, name: this._bodyName( b ), sub: this._popSub( b ), x: g.x, y: g.y, r: Math.min( 60, Math.max( 8, g.r ) ) }, this._touchPop >= 0 );
 		else this.holo.hoverPopup( null );
 
@@ -2165,6 +2179,7 @@ export class App {
 	// the hover popup's second line for a planet or fork: kind, language, orbit ( the holo HUD's and the NAV plot's )
 	_popSub( b ) {
 
+		if ( b.kind === 'wormhole' ) { const c = this._destOf( b.login ); return [ 'wormhole', c.centre, c.planets ? c.planets + ' planets' : '' ].filter( Boolean ).join( ' · ' ); }
 		const r = b.repo || {};
 		const lang = this.world.login === HOME ? ( this.ui.byName.get( r.name ) || {} ).language || r.lang : r.lang || r.language;
 		return [ b.kind === 'fork' ? 'fork' : 'planet', lang, 'r ' + b.params.orbitRadius.toFixed( 1 ) + ' M' ].filter( Boolean ).join( ' · ' );
@@ -2434,6 +2449,124 @@ export class App {
 		if ( ! this.holo.clickAt( window.innerWidth / 2, window.innerHeight / 2 ) ) return false;
 		this._navDot = true;
 		return true;
+
+	}
+
+	// ------------------------------------------------------------------ gravitational anomalies
+	//
+	// Wormholes ( this system's, each a throat to another account ) and black holes ( the stable 5 % of systems with a hole at the
+	// centre, seed.js isHoleLogin, the home system included ). A jump goes straight through travel( login ): the wormhole transit, no
+	// flight, from anywhere, except during the opening or a jump already under way.
+
+	// the system behind a login: its centre ( seed.js centerOf, as World builds it ) and what the galaxy knows of the account
+	_destOf( login ) {
+
+		const a = this.galaxy && this.galaxy.accounts ? this.galaxy.accounts.get( login ) : null;
+		const c = centerOf( login, a, null );
+		const centre = c.kind === 'hole' ? 'Black hole' : `${ c.temp < 4000 ? 'Red' : c.temp < 5500 ? 'Orange' : c.temp < 7500 ? 'Yellow-white' : 'Blue-white' } star`;
+		const planets = a ? ( a.top || [] ).length + ( a.own || [] ).length : 0;
+		return { kind: c.kind, centre, size: c.size, fw: c.fw, dp: c.dp, planets, extentM: c.kind === 'hole' ? c.diskOut : c.radius, known: !! a };
+
+	}
+
+	// [ { kind: 'wormhole' | 'hole', login, name, size, fw, centre, planets, here, home, distanceM? } ]: this system's wormholes ( nearest
+	// first, distanceM from the craft, or the camera in explore ), then every black-hole system the galaxy knows, largest first. size is
+	// the centre's 0..1 scale from the account's followers ( seed.js centerOf ); name is what select / target take ( the login )
+	anomaliesList() {
+
+		const eye = this.mode === 'explore' ? this.camera.position : this.ship.position;
+		const worms = [];
+		if ( ! this.world.isPrologue ) for ( const b of this.world.bodies ) {
+
+			if ( b.kind !== 'wormhole' || b.prologue ) continue;
+			const d = this._destOf( b.login );
+			worms.push( { kind: 'wormhole', login: b.login, name: b.login, size: d.size, fw: d.fw, centre: d.centre, planets: d.planets, here: false, home: b.login === HOME, distanceM: b.position.distanceTo( eye ) } );
+
+		}
+
+		worms.sort( ( a, b ) => a.distanceM - b.distanceM );
+		const g = this.galaxy, key = ( g && g.accounts ? g.accounts.size : 0 ) + ':' + ( g && g.full ? 1 : 0 );
+		if ( ! this._holes || this._holes.key !== key ) {
+
+			const list = [];
+			const logins = g && g.accounts ? [ ...g.accounts.keys() ] : [];
+			if ( ! logins.includes( HOME ) ) logins.push( HOME );
+			for ( const l of logins ) if ( isHoleLogin( l ) ) {
+
+				const d = this._destOf( l );
+				list.push( { kind: 'hole', login: l, name: l, size: d.size, fw: d.fw, centre: d.centre, planets: d.planets, home: l === HOME } );
+
+			}
+
+			list.sort( ( a, b ) => b.size - a.size || a.login.localeCompare( b.login ) );
+			this._holes = { key, list };
+
+		}
+
+		const here = this.world.login;
+		return worms.concat( this._holes.list.map( ( h ) => h.login === here ? { ...h, here: true } : h ) );
+
+	}
+
+	// a jump can start now: not during the opening, nor during a jump, and not to the system the craft is in
+	canJump( login ) {
+
+		return !! login && this.revealed && ! this._prologue && ! this.world.isPrologue && ! this._travel && login !== this.world.login;
+
+	}
+
+	// the instant jump: the wormhole transit to login's system ( travel ), with no flight to a throat. False when it cannot start
+	anomalyJump( login ) {
+
+		if ( ! this.canJump( login ) ) return false;
+		this._navPending = null;
+		return this.travel( login );
+
+	}
+
+	// a wormhole of this system as the target: selected ( card, orbit game target ) and the course laid in on the NAV screen
+	anomalyTarget( name ) {
+
+		const i = name && ! this.world.isPrologue && ! this._travel ? this._bodyIndex( name ) : - 1;
+		if ( i < 0 ) return false;
+		this.selectByName( name );
+		this.setCourse( name );
+		return true;
+
+	}
+
+	// the holo card of a wormhole: where it leads ( name stays the login, the selection's name; title is the heading )
+	_wormholeCard( b ) {
+
+		const d = this._destOf( b.login ), fmt = ( n ) => ( n || 0 ).toLocaleString( 'en-US' );
+		const ext = d.extentM > 0 ? d.extentM.toFixed( d.extentM < 10 ? 1 : 0 ) : '';
+		return {
+			name: b.login, title: `Wormhole to ${ b.login }`, kicker: 'Wormhole', status: d.kind === 'hole' ? 'black hole beyond' : '',
+			sub: `${ this.world.login } to ${ b.login }`,
+			desc: `A throat through to ${ b.login }'s system${ d.known ? '' : ', still uncharted' }. Fly into it, let the autopilot take you, or jump now.`,
+			stack: [], branches: [], science: null,
+			dest: [ { label: 'Centre', value: d.centre }, { label: 'Planets', value: d.known ? fmt( d.planets ) : '?' }, { label: 'Followers', value: fmt( d.fw ) },
+				ext ? { label: d.kind === 'hole' ? 'Disk' : 'Radius', value: ext, unit: 'M' } : null, { label: 'Deployed', value: d.dp == null ? '?' : fmt( d.dp ) } ].filter( Boolean ),
+			links: [ { label: 'Account on GitHub', href: 'https://github.com/' + encodeURIComponent( b.login ) } ],
+			jump: true,
+		};
+
+	}
+
+	// the WORLDS screen's ANOMALIES tab: the list when it changes ( system, galaxy, the jump state ), the distances twice a second
+	_anomalyFeed( dt ) {
+
+		const w = this.cockpit && this.cockpit.screens.worlds;
+		if ( ! w || ! w.setAnomalies ) return;
+		const g = this.galaxy;
+		const key = this.world.login + '|' + ( g && g.accounts ? g.accounts.size : 0 ) + '|' + ( this._prologue || this.world.isPrologue ? 'P' : this._travel ? 'T' : this.revealed ? '' : 'R' );
+		this._anomT = ( this._anomT || 0 ) + dt;
+		if ( key === this._anomKey && ( w.tab !== 'anomalies' || this._anomT < 0.5 ) ) return;
+		this._anomKey = key;
+		this._anomT = 0;
+		w.setAnomalies( this.anomaliesList(), { locked: !! this._prologue || this.world.isPrologue || !! this._travel || ! this.revealed } );
+		const b = this.selected >= 0 ? this.world.bodies[ this.selected ] : null;
+		if ( b && b.kind === 'wormhole' ) w.selectAnomaly( b.login );
 
 	}
 

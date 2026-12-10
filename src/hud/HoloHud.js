@@ -144,9 +144,9 @@ function quadMatrix( w, h, q ) {
 
 export class HoloHud {
 
-	constructor( { root, onSelect = () => {}, onClose = () => {}, onNav = () => {}, onFly = null, onAuto = null } = {} ) {
+	constructor( { root, onSelect = () => {}, onClose = () => {}, onNav = () => {}, onFly = null, onAuto = null, onJump = null } = {} ) {
 
-		this.cb = { onSelect, onClose, onNav, onFly, onAuto };
+		this.cb = { onSelect, onClose, onNav, onFly, onAuto, onJump };
 		this._navKey = '';
 		this.on = true;
 		this.visible = false;
@@ -230,6 +230,7 @@ export class HoloHud {
 		if ( ! a ) return;
 		if ( a.dataset.act === 'close' ) { e.preventDefault(); this.cb.onClose(); return; }
 		if ( a.dataset.act === 'auto' || a.dataset.act === 'warp' ) { e.preventDefault(); if ( this.cb.onAuto && this.info ) this.cb.onAuto( this.info.name, a.dataset.act === 'warp' ); return; }
+		if ( a.dataset.act === 'jump' ) { e.preventDefault(); if ( this.cb.onJump && this.info ) this.cb.onJump( this.info.name ); return; }
 		if ( a.dataset.act === 'fly' ) { e.preventDefault(); if ( this.cb.onFly && this.info ) this.cb.onFly( this.info.name ); return; }
 		const href = a.getAttribute( 'href' );
 		if ( href && href[ 0 ] === '#' ) { e.preventDefault(); this.cb.onNav( href ); }
@@ -237,7 +238,9 @@ export class HoloHud {
 	}
 
 	// info = { name, kicker, sub, color, status, classified, desc, stack: [ ], branches: [ ], links: [ { label, href } ],
-	//          science: { r, v, clock } | null, fly: bool, nav: { warp: bool } | null ( the nav computer's buttons; warp: the Warp one too ) }
+	//          science: { r, v, clock } | null, fly: bool, nav: { warp: bool } | null ( the nav computer's buttons; warp: the Warp one too ),
+	//          a wormhole's card also: title ( the heading; name stays the selection's name ), dest: [ { label, value, unit } ] ( the
+	//          system on the other side ), jump: bool ( a Jump now button ) }
 	_cardHtml( i ) {
 
 		const acc = safeColor( i.color );
@@ -246,6 +249,7 @@ export class HoloHud {
 <div><dt>Orbit</dt><dd>${ i.science.r.toFixed( 1 ) }<small>M</small></dd></div>
 <div><dt>Speed</dt><dd>${ i.science.v.toFixed( 2 ) }<small>c</small></dd></div>
 <div><dt>Clock</dt><dd>${ i.science.clock.toFixed( 3 ) }</dd></div></dl>` : '';
+		const dest = i.dest && i.dest.length ? `<dl class="hc-sci hc-dest">${ i.dest.map( ( d ) => `<div><dt>${ esc( d.label ) }</dt><dd>${ esc( d.value ) }${ d.unit ? `<small>${ esc( d.unit ) }</small>` : '' }</dd></div>` ).join( '' ) }</dl>` : '';
 		let body;
 		if ( i.classified ) {
 
@@ -269,14 +273,14 @@ ${ br.length ? `<div class="hc-br"><span class="hc-lbl">Branches</span>${ br.map
 			return h[ 0 ] === '#' ? `<a href="${ esc( h ) }" data-nav>${ esc( l.label || 'More' ) }</a>` : `<a href="${ esc( h ) }" target="_blank" rel="noopener">${ esc( l.label || 'Open' ) }${ /[→↗›»]\s*$/.test( l.label || '' ) ? '' : '<span aria-hidden="true"> ↗</span>' }</a>`;
 
 		} ).join( '' );
-		const fly = i.fly ? '<button type="button" data-act="fly">Fly to</button>' : '';
+		const fly = ( i.fly ? '<button type="button" data-act="fly">Fly to</button>' : '' ) + ( i.jump ? '<button type="button" data-act="jump">Jump now</button>' : '' );
 		const nav = i.nav ? `<div class="hc-acts"><button type="button" class="hc-auto" data-act="auto"><span>Add to nav computer &amp; autopilot</span></button>${ i.nav.warp ? '<button type="button" class="hc-warp" data-act="warp"><span>Warp</span></button>' : '' }<div class="hc-nst" hidden></div></div>` : '';
 		return `<span class="hc-c tl"></span><span class="hc-c tr"></span><span class="hc-c bl"></span><span class="hc-c br"></span><div class="hc-scan"></div>
 <header><span class="hc-k">${ esc( i.kicker || 'Planet' ) }${ i.status ? ` <b class="hc-st">${ esc( i.status ) }</b>` : '' }</span><button type="button" class="hc-x" data-act="close" aria-label="Close">×</button></header>
-<h3${ acc ? ` style="--acc:${ acc }"` : '' }>${ acc ? '<i class="hc-sw"></i>' : '' }${ esc( i.name ) }</h3>
+<h3${ acc ? ` style="--acc:${ acc }"` : '' }>${ acc ? '<i class="hc-sw"></i>' : '' }${ esc( i.title || i.name ) }</h3>
 ${ i.sub ? `<div class="hc-sub">${ esc( i.sub ) }</div>` : '' }
 ${ body }
-${ sci }
+${ sci }${ dest }
 ${ nav }
 ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 

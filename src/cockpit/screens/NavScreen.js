@@ -103,7 +103,7 @@ export class NavScreen extends Screen {
 		const O = this.orbit;
 		if ( O ) { pts( O.path ); pts( O.plan ); if ( O.target ) { pts( O.target.orbit ); pts( O.target.pos ); } }
 		if ( this.ship && Number.isFinite( this.ship.r ) ) m = Math.max( m, this.ship.r );
-		if ( ! O || ! O.path ) for ( const b of this.bodies ) if ( Number.isFinite( b.r ) ) m = Math.max( m, b.r );
+		if ( ! O || ! O.path ) for ( const b of this.bodies ) if ( Number.isFinite( b.r ) && ! b.worm ) m = Math.max( m, b.r ); // the wormhole ring is far out: framed only as a target
 		this.setScale( m > 0 ? m * 1.08 : R_OUT, now );
 
 	}
@@ -386,6 +386,15 @@ export class NavScreen extends Screen {
 			ctx.globalAlpha = b.r > ro * OUT_K ? 0.45 : 1;
 			if ( this.course && b.name && b.name === this.course ) target = [ x, y ];
 			if ( this.selected && b.name && b.name === this.selected ) sel = [ x, y ];
+			if ( b.worm ) {
+
+				// a wormhole: an open amber ring with a dark throat ( pickable like a planet; the jump is in the throat )
+				ctx.strokeStyle = C.amber; ctx.lineWidth = 0.8;
+				ctx.beginPath(); ctx.arc( x, y, 2.4, 0, Math.PI * 2 ); ctx.stroke();
+				continue;
+
+			}
+
 			ctx.fillStyle = b.fork ? C.ring : C.dim;
 			ctx.beginPath(); ctx.arc( x, y, 2, 0, Math.PI * 2 ); ctx.fill();
 
