@@ -296,20 +296,31 @@ export const doorMaterial = () => cabinMaterial('door');
 
 // Interior surfaces come from the surface modules ( src/ship/interior/surface.js: the contract and the routing table ).
 // kind 'panel' is the frame mesh: floor ( deck ), walls and bulkheads ( metal_panel 0 ), ceiling ( metal_panel 1 );
-// 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the insulated walls ( soft 8 ); 'seat' the upholstery ( soft, colour r ).
+// 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the wall mesh ( soft 8 in the crew lounge and behind the aft benches,
+// metal_panel 0 elsewhere ); 'seat' the upholstery ( soft, colour r ).
 export function cabinMaterial( kind ) {
 
 	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door', panel = ! ( quilt || seat || door );
-	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : [ 'soft' ];
+	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : quilt ? [ 'soft', 'metal_panel' ] : [ 'soft' ];
 	const textures = Object.assign( {}, ...kinds.map( surfTextures ) );
-	const variant = seat ? 'in.color.r' : quilt ? '8.0' : door ? '3.0' : 'select( select( 0.0, 1.0, baseNormal.y < -0.7 ), 2.0, in.color.r > 1.5 )';
+	const variant = seat ? 'in.color.r' : quilt ? '0.0' : door ? '3.0' : 'select( select( 0.0, 1.0, baseNormal.y < -0.7 ), 2.0, in.color.r > 1.5 )';
 	const pick = panel ? /* wgsl */`
 	let isFloor = baseNormal.y > 0.7 && p.y < -1.55;
 	var sf: Surf;
 	var kindId = 0;
-	if ( isFloor ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_metal_panel( c ); }` : /* wgsl */`
+	if ( isFloor ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_metal_panel( c ); }
+	let softGain = 0.0;` : quilt ? /* wgsl */`
+	// the wall mesh: quilted insulation only in the crew lounge and as a padded band behind the aft benches, plated bulkhead
+	// ( metal_panel 0 ) everywhere else
+	let bench = abs( c.hull.x ) > 4.3 && c.hull.z > 21.55 && c.hull.z < 23.05 && c.hull.y > -0.5 && c.hull.y < 0.42;
+	let padded = c.room == 2.0 || bench;
+	var sf: Surf;
+	var kindId = 0;
+	if ( padded ) { var cs = c; cs.variant = 8.0; sf = surf_soft( cs ); kindId = 2; } else { sf = surf_metal_panel( c ); }
+	let softGain = select( 0.0, 1.0, padded );` : /* wgsl */`
 	let sf = surf_${ kinds[ 0 ] }( c );
-	let kindId = ${ KINDS.indexOf( kinds[ 0 ] ) };`;
+	let kindId = ${ KINDS.indexOf( kinds[ 0 ] ) };
+	let softGain = ${ seat ? '1.0' : '0.0' };`;
 	return new Material( {
 		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: true,
 		uniforms: door ? { doorOpenA: [ 'vec4f', [ 0, 0, 0, 0 ] ], doorOpenB: [ 'vec4f', [ 0, 0, 0, 0 ] ] } : {},
@@ -350,13 +361,13 @@ export function cabinMaterial( kind ) {
 	let R = reflect( - V, n );
 	let fresnel = f0 + ( 1.0 - f0 ) * pow( 1.0 - max( dot( n, V ), 0.0 ), 5.0 );
 	let outside = cabinWindow( p, R );
-	let reflection = ( shCelestial( rot * R, rough ) * outside + cabinDisplayReflection( p, R, rough ) ) * fresnel * ${ seat ? '0.08' : quilt ? '0.06' : '0.7' } * contact * mix( 1.0, ao, 0.7 );
+	let reflection = ( shCelestial( rot * R, rough ) * outside + cabinDisplayReflection( p, R, rough ) ) * fresnel * ${ seat ? '0.08' : quilt ? 'mix( 0.7, 0.06, softGain )' : '0.7' } * contact * mix( 1.0, ao, 0.7 );
 	// metals reflect the lit cabin round them: the fill as an ambient specular, by the same path gain as the diffuse, so bare metal
 	// is not black between the lamps' highlights ( dielectrics keep today's balance: the term scales with metalness )
 	let ambientSpec = fill * fresnel * metal * ${ PATH_GAIN.cabin.toFixed( 4 ) } * ( 1.0 - 0.4 * rough ) * ao * contact;
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
-	s.emissive = ( alb * ( fill + acc + direct ) + ambientSpec + spec * ${ seat ? '0.2' : quilt ? '0.15' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	s.emissive = ( alb * ( fill + acc + direct ) + ambientSpec + spec * ${ seat ? '0.2' : quilt ? 'mix( 1.0, 0.15, softGain )' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
 	${ SURF_DEBUG ? `{ let dbg = sxDebug( ${ SURF_DEBUG }, c, sf, n, kindId ); if ( dbg.x >= 0.0 ) { s.emissive = dbg * 0.35 / max( 1.0, frame.exposure * frame.exposure ); } }` : '' }
 `,
 	} );
