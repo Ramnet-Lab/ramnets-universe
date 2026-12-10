@@ -21,12 +21,12 @@ import { missionLog } from './data.js';
 import { wing } from '../layout.js';
 
 // degrees and metres about the seated eye and the operator's facing ( yaw + toward the operator's right; at nav the left is the aisle )
-const ROUTE = { id: 'route', canvas: [ 1536, 864 ], w: 1.45, yaw: 0, elev: - 0.5, dist: 1.0 };
+const ROUTE = { id: 'route', canvas: [ 1536, 864 ], w: 1.3, yaw: 0, elev: - 0.5, dist: 0.9 };
 // the route chart ahead, the mission log folded in beside it on the left, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
 		ROUTE,
-		wing( ROUTE, { id: 'log', canvas: [ 768, 960 ], w: 0.55, side: - 1, fold: 25 } ),
+		wing( ROUTE, { id: 'log', canvas: [ 512, 600 ], w: 0.66, side: - 1, fold: 25, lift: 0.11 } ),
 	],
 	pad: { canvas: [ 1120, 440 ], w: 0.5, reach: 0.74, x: 0, yaw: 0 },
 };
@@ -45,7 +45,7 @@ export const ago = ( t, now = Date.now() ) => {
 
 };
 
-const LOG_ROWS = 11;
+export const LOG_ROWS = 5; // the log pane's rows a page ( 512 x 600: under the header, over the footer )
 const TARGET_KINDS = new Set( [ 'planet', 'fork', 'wormhole' ] );
 
 // the real keys a seated navigator uses, to the pad's actions
@@ -433,7 +433,7 @@ class LogPane extends HoloPane {
 		const fy = H - 92;
 		ctx.fillStyle = HK.rule; ctx.fillRect( 20, fy - 12, W - 40, 1.5 );
 		const sel = log[ st.cursor ];
-		this.button( ctx, 'plot', X, fy, 280, 56, sel && sel.login !== m.here ? 'PLOT ⏎' : 'PLOT', { disabled: ! sel || sel.login === m.here, size: 20 } );
+		this.button( ctx, 'plot', X, fy, 220, 56, sel && sel.login !== m.here ? 'PLOT ⏎' : 'PLOT', { disabled: ! sel || sel.login === m.here, size: 20 } );
 		this.button( ctx, 'pgup', W - 30 - 190, fy, 56, 56, '◀', { disabled: page <= 0, size: 20 } );
 		txt( ctx, `${ page + 1 }/${ pages }`, W - 30 - 100, fy + 29, { size: 20, color: HK.text, align: 'center', base: 'middle', mono: true } );
 		this.button( ctx, 'pgdn', W - 30 - 56, fy, 56, 56, '▶', { disabled: page >= pages - 1, size: 20 } );

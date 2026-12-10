@@ -37,7 +37,8 @@ async function run() {
 			if ( ! q ) { bad.push( p.id + ' none' ); continue; }
 			if ( Math.abs( q.w - want.w ) > 1e-6 || Math.abs( q.h - want.h ) > 1e-6 ) bad.push( p.id + ' size' );
 			const to = c.crew.poses.survey.eye.clone().sub( want.center ).normalize();
-			if ( to.dot( want.normal ) < 0.97 ) bad.push( p.id + ' facing ' + to.dot( want.normal ).toFixed( 2 ) );
+			// a hinged side pane turns up to 30 degrees off the line to the eye ( checkConfig )
+			if ( to.dot( want.normal ) < Math.cos( 30 * Math.PI / 180 ) - 1e-9 ) bad.push( p.id + ' facing ' + to.dot( want.normal ).toFixed( 2 ) );
 			void eye;
 
 		}

@@ -3,6 +3,8 @@
 // search, paging, lock and open, and the repaint budget. ?preview shows the four canvases laid out for a look ( window.__ready ).
 import { CommsStation, config, BANDS, FEED_ROWS } from '../src/cockpit/stations/CommsScreen.js';
 import { setFetch, _resetForTests, events } from '../src/cockpit/stations/data.js';
+import { paneQuad } from '../src/cockpit/layout.js';
+import { Vector3 } from '../src/engine/index.js';
 
 const checks = [];
 window.__checks = checks;
@@ -57,20 +59,20 @@ try {
 
 		const ids = config.panes.map( ( p ) => p.id ).join( ',' );
 		check( 'layout: three panes ( the feed first, channels, scope ) and a pad, each with its screen', ids === 'feed,channels,scope' && [ 'channels', 'feed', 'scope', 'pad' ].every( ( k ) => S[ k ] && S[ k ].canvas ), ids );
-		// a pane's azimuth range over its four corners: it faces the eye, so below eye level its top corners spread wider
+		// a pane's azimuth range over its four corners, as the framework mounts it ( layout.js paneQuad: a side pane hinged on the feed
+		// faces its own way ), about an eye at the origin looking down +z with +x on its right
+		const POSE = { eye: new Vector3(), forward: new Vector3( 0, 0, 1 ), right: new Vector3( 1, 0, 0 ) };
 		const span = ( p ) => {
 
-			const a = p.yaw * Math.PI / 180, e = p.elev * Math.PI / 180, h = p.w * p.canvas[ 1 ] / p.canvas[ 0 ];
-			const d = [ Math.sin( a ) * Math.cos( e ), Math.sin( e ), Math.cos( a ) * Math.cos( e ) ], r = [ Math.cos( a ), 0, - Math.sin( a ) ];
-			const u = [ d[ 1 ] * r[ 2 ] - d[ 2 ] * r[ 1 ], d[ 2 ] * r[ 0 ] - d[ 0 ] * r[ 2 ], d[ 0 ] * r[ 1 ] - d[ 1 ] * r[ 0 ] ];
-			const az = [];
-			for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) { const q = [ 0, 1, 2 ].map( ( i ) => d[ i ] * p.dist + r[ i ] * sx * p.w / 2 + u[ i ] * sy * h / 2 ); az.push( Math.atan2( q[ 0 ], q[ 2 ] ) * 180 / Math.PI ); }
+			const q = paneQuad( POSE, p ), az = [];
+			for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) { const c = q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 ); az.push( Math.atan2( c.x, c.z ) * 180 / Math.PI ); }
 			return [ Math.min( ...az ), Math.max( ...az ) ];
 
 		};
 		const sp = config.panes.map( span );
 		const gaps = [ sp[ 0 ][ 0 ] - sp[ 1 ][ 1 ], sp[ 2 ][ 0 ] - sp[ 0 ][ 1 ] ];
-		check( 'layout: the wings clear the feed by 2 degrees or more ( corner azimuths )', gaps.every( ( g ) => g >= 2 ), gaps.map( ( g ) => g.toFixed( 1 ) ).join( ' ' ) );
+		// hinged wings meet the feed at the hinge: no more overlap than the framework's checkConfig allows ( 0.5 degrees )
+		check( 'layout: the wings clear the feed ( corner azimuths, overlap 0.5 degrees at most )', gaps.every( ( g ) => g >= - 0.5 ), gaps.map( ( g ) => g.toFixed( 1 ) ).join( ' ' ) );
 		const DESK = - 0.68, BULK = 1.44, BAY = 1.3;
 		const bad = [];
 		for ( const p of config.panes ) {
