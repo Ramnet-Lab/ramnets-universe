@@ -832,6 +832,108 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 		// a star system: straight rays ( a star's lensing is far below a pixel ), no disk, the star as an emissive sphere
 		this.starKernel = new ComputeKernel( kernelOpts( 'trace star', starMain ) );
 
+		// ---- the screen trace in two parts ( the environment probe's capture keeps the single kernel above )
+		// The march is register bound, and the shading of a surface or a wormhole's far sky after the loop counts toward the
+		// whole kernel's registers. So the screen kernel ( 'lean' ) marches only: a pixel whose ray ends on a surface or a
+		// portal leaves a record ( what it hit, the transmittance in front, the light gathered so far ) and the 'shade' kernel
+		// finishes it with the same code, the same arithmetic in the same order: the picture is identical. The records hold a
+		// quarter of the pixels; past that a pixel goes on a list that the single kernel ( 'retrace' ) traces again in full.
+		const SHADE = `	if ( endKind == HIT_SURFACE ) {
+		acc += endT * bodyShade( endId, endP, normalize( endP - bodies[ 2u * endId ].xyz ), endV );
+	} else if ( endKind == HIT_PORTAL ) {
+		let dxPix = pxAng * length( bodies[ 2u * endId ].xyz - C ) / bodyThroat( endId );
+		acc += endT * trPortalSky( endId, endV, endB, endP, gCam, dxPix );
+	}
+`;
+		const STORE = `	if ( ! covered ) {
+		textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+	}`;
+		const HEAD = `fn main( @builtin( global_invocation_id ) gid: vec3u ) {
+	let size = textureDimensions( trColor );
+	if ( gid.x >= size.x || gid.y >= size.y ) { return; }
+	let px = vec2i( gid.xy );`;
+		const DEFER_DECL = /* wgsl */`
+struct TrRec { pk: u32, kind: u32, id: u32, endB: f32, endP: vec3f, endT: f32, endV: vec3f, pad: f32, acc: vec3f, pad2: f32 };
+fn trDefer( px: vec2i, kind: u32, id: u32, endT: f32, endP: vec3f, endV: vec3f, endB: f32, acc: vec3f ) {
+	let pk = u32( px.x ) | ( u32( px.y ) << 16u );
+	let k = atomicAdd( &trCount[ 0 ], 1u );
+	if ( k < arrayLength( &trRec ) ) {
+		trRec[ k ] = TrRec( pk, kind, id, endB, endP, endT, endV, 0.0, acc, 0.0 );
+	} else {
+		trRetrace[ atomicAdd( &trCount[ 1 ], 1u ) ] = pk;
+	}
+}
+`;
+		const leanMain = DEFER_DECL + holeMain.replace( SHADE, '' ).replace( STORE, /* wgsl */`	if ( ! covered ) {
+		if ( endKind == HIT_NONE ) {
+			textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+		} else {
+			trDefer( px, endKind, endId, endT, endP, endV, endB, acc );
+		}
+	}` );
+		const retraceMain = holeMain.replace( /\t\/\/ COVER\{[\s\S]*?\/\/ \}COVER\n/, '\tlet covered = false;\n' ).replace( HEAD, /* wgsl */`fn main( @builtin( global_invocation_id ) gidL: vec3u ) {
+	if ( gidL.x >= trArgs[ 7 ] ) { return; }
+	let pk = trRetrace[ gidL.x ];
+	let gid = vec3u( pk & 0xffffu, pk >> 16u, 0u );
+	let size = textureDimensions( trColor );
+	let px = vec2i( gid.xy );` );
+		const SETUP = holeMain.slice( holeMain.indexOf( '\tlet uv = ( vec2f( gid.xy ) + 0.5 ) / vec2f( size );' ), holeMain.indexOf( '\tlet pxAng = length( viewRay( uv + vec2f( 1.0 / f32( size.x ), 0.0 ) ) - nView );\n' ) + 82 );
+		const shadeMain = DEFER_DECL.slice( 0, DEFER_DECL.indexOf( 'fn trDefer' ) ) + /* wgsl */`
+@compute @workgroup_size( WG_X, WG_Y, 1 )
+fn main( @builtin( global_invocation_id ) gidL: vec3u ) {
+	if ( gidL.x >= trArgs[ 3 ] ) { return; }
+	let R = trRec[ gidL.x ];
+	let gid = vec3u( R.pk & 0xffffu, R.pk >> 16u, 0u );
+	let size = textureDimensions( trColor );
+	let px = vec2i( gid.xy );
+${ SETUP }
+	let endKind = R.kind; let endId = R.id; let endT = R.endT; let endP = R.endP; let endV = R.endV; let endB = R.endB;
+	var acc = R.acc;
+${ SHADE }
+	textureStore( trColor, px, vec4f( max( acc, vec3f( 0.0 ) ) * traceParams.fade, 1.0 ) );
+}
+`;
+		const argsMain = DEFER_DECL.slice( 0, DEFER_DECL.indexOf( 'fn trDefer' ) ) + /* wgsl */`
+@compute @workgroup_size( 1, 1, 1 )
+fn main() {
+	let n = min( atomicLoad( &trCount[ 0 ] ), arrayLength( &trRecN ) );
+	let m = atomicLoad( &trCount[ 1 ] );
+	trArgsW[ 0 ] = ( n + 63u ) / 64u; trArgsW[ 1 ] = 1u; trArgsW[ 2 ] = 1u; trArgsW[ 3 ] = n;
+	trArgsW[ 4 ] = ( m + 63u ) / 64u; trArgsW[ 5 ] = 1u; trArgsW[ 6 ] = 1u; trArgsW[ 7 ] = m;
+	atomicStore( &trCount[ 0 ], 0u );
+	atomicStore( &trCount[ 1 ], 0u );
+}
+`;
+		this.trCount = new StorageBuffer( { label: 'trace defer count', count: 2, type: 'atomic<u32>' } );
+		this.trArgs = new StorageBuffer( { label: 'trace defer args', count: 8, type: 'u32', usage: [ 'indirect' ] } );
+		this._deferSize = 0;
+		this._deferCap = 0;
+		this._deferWant = 0;
+		this._ensureDefer( 1, 1 );
+		this.deferReadback = new Readback( { byteLength: 32, label: 'trace defer counts' } );
+		this.deferReadback.onData = ( data ) => {
+
+			const a = new Uint32Array( data );
+			if ( a[ 7 ] > 0 ) this._deferWant = Math.ceil( ( a[ 3 ] + a[ 7 ] ) * 1.25 ); // overflowed: room for that and more
+
+		};
+		const rec = { trRec: { storage: () => this.trRec, access: 'read' }, trArgs: { storage: this.trArgs, access: 'read' } };
+		const lean = kernelOpts( 'trace', leanMain );
+		Object.assign( lean.bindings, { trCount: { storage: this.trCount, access: 'read_write' }, trRec: { storage: () => this.trRec, access: 'read_write' }, trRetrace: { storage: () => this.trRetrace, access: 'read_write' } } );
+		this.leanKernel = new ComputeKernel( lean );
+		const shade = kernelOpts( 'trace shade', shadeMain );
+		shade.workgroupSize = [ 64, 1, 1 ];
+		Object.assign( shade.bindings, rec );
+		this.shadeKernel = new ComputeKernel( shade );
+		const retrace = kernelOpts( 'trace retrace', retraceMain );
+		retrace.workgroupSize = [ 64, 1, 1 ];
+		Object.assign( retrace.bindings, { trArgs: { storage: this.trArgs, access: 'read' }, trRetrace: { storage: () => this.trRetrace, access: 'read' } } );
+		this.retraceKernel = new ComputeKernel( retrace );
+		this.argsKernel = new ComputeKernel( {
+			label: 'trace defer args', workgroupSize: [ 1, 1, 1 ], code: argsMain,
+			bindings: { trCount: { storage: this.trCount, access: 'read_write' }, trArgsW: { storage: this.trArgs, access: 'read_write' }, trRecN: { storage: () => this.trRec, access: 'read' } },
+		} );
+
 		const depthCopy = ( label, depthCompare ) => new FullscreenPass( {
 			label,
 			colorFormats: [],
@@ -1023,6 +1125,29 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 	// record the trace for an internal resolution of width x height (the color / velocity / depth
 	// textures already have that size: SpacePost.beginFrame sized them)
 	// covered: the scene depth target already holds the cabin's opaque surfaces ( cleared to 0 elsewhere ): their pixels are not traced
+	// The deferred-shading records start at a quarter of the pixels; a frame that overflows them ( a planet filling the view )
+	// is still exact ( its overflow is traced again in full ) and the read-back count grows them for the next frames. The
+	// retrace list holds every pixel, at worst.
+	_ensureDefer( width, height ) {
+
+		const n = width * height;
+		if ( n > this._deferSize ) {
+
+			this._deferSize = n;
+			this.trRetrace = new StorageBuffer( { label: 'trace retrace list', count: n, type: 'u32' } );
+
+		}
+
+		const cap = Math.min( n, Math.max( Math.ceil( n / 4 ), this._deferWant ) );
+		if ( cap > this._deferCap ) {
+
+			this._deferCap = cap;
+			this.trRec = new StorageBuffer( { label: 'trace defer records', count: cap, type: 'TrRec', stride: 64 } );
+
+		}
+
+	}
+
 	render( width, height, { covered = false } = {} ) {
 
 		this.depthStore.resize( width, height );
@@ -1053,8 +1178,17 @@ fn envRay( face: u32, uv: vec2f ) -> vec3f {
 
 		}
 		P.set( 'covered', covered ? 1 : 0 );
-		const kernel = F.starMode.value ? this.starKernel : this.kernel;
-		kernel.dispatch( kernel.groups( width, height ) );
+		if ( F.starMode.value ) this.starKernel.dispatch( this.starKernel.groups( width, height ) );
+		else {
+
+			this._ensureDefer( width, height );
+			this.leanKernel.dispatch( this.leanKernel.groups( width, height ) );
+			this.argsKernel.dispatch( 1 );
+			this.shadeKernel.dispatch( [ 1 ], { indirect: { buffer: this.trArgs, offset: 0 } } );
+			this.retraceKernel.dispatch( [ 1 ], { indirect: { buffer: this.trArgs, offset: 16 } } );
+			this.deferReadback.request( this.trArgs );
+
+		}
 		( covered ? this.depthCopyUnder : this.depthCopy ).render( { colorViews: [], depthView: this.depth.view( { dimension: '2d', mipLevelCount: 1 } ) } );
 		if ( this._pickWaiting.length && ! this._pickInflight.length && this.pickReadback.request( this.pickBuffer ) ) {
 
