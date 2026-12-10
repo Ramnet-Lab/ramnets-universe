@@ -7,7 +7,7 @@ import { adapt } from './exposure.js';
 // that go with them, the shared exposure gain, and the real keyboard while seated. One per station.
 //
 //   const st = new HoloStation( app, { name: 'browser', prefix: 'web_', seat } )   seat: Cockpit.addSeat's spec ( eye space )
-//   st.mount( { pane: { screen, quad }, keys: { screen, quad, desk: true } }, { act, beams: { pane: [ a, b ] } } )
+//   st.mount( { pane: { screen, quad }, keys: { screen, quad, desk: true } }, { act, beams: { pane: [ a, b ] }, wake } ) ( wake: a function, true when the panes must update with nobody near )
 //       each screen becomes cockpit screen prefix + key on its quad, as a hologram ( desk: light on the desk top, no scan band ); a
 //       pane ( not desk ) gets a scrim behind it, and a beam from a projector bar's ends [ a, b ] when beams names it. act( action,
 //       key ): what a click on any of them returned ( inside the click ). Screens run only while near ( after a first picture )
@@ -41,13 +41,13 @@ export class HoloStation {
 	get near() { return this.cockpit.seatNear( this.name ); }
 	get seated() { return this.app.mode === 'cockpit' && this.cockpit.seatedAt( this.name ); }
 
-	mount( screens, { act = null, beams = {} } = {} ) {
+	mount( screens, { act = null, beams = {}, wake = null } = {} ) {
 
 		const c = this.cockpit, quads = {}, mats = {};
 		for ( const n in screens ) quads[ this.prefix + n ] = screens[ n ].quad;
 		const keys = c.mountHolo( this.prefix, Object.fromEntries( Object.entries( screens ).map( ( [ n, s ] ) => [ n, s.screen ] ) ), quads,
 			( k, tex ) => ( mats[ k ] = holoMaterial( k, tex, { desk: !! screens[ k.slice( this.prefix.length ) ].desk } ) ),
-			{ near: () => this.near, act } );
+			{ near: wake ? () => this.near || wake() : () => this.near, act } );
 		const holo = [];
 		for ( const k of keys ) {
 

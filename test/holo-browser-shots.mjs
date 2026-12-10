@@ -1,5 +1,6 @@
 // Review screenshots of the holo browser desk ( port of the helm ): the pilot's forward view, the pilot's head turned to port,
-// walking up to it, seated at it, typing, the live page, the CyberWatch tab, the Quantum Link timed out. The relay is mocked by
+// the standby screen before the first picture, walking up to it, seated at it, typing, the live page, the CyberWatch tab, the link
+// coming back after an end ( the last picture dimmed under the strip ), the card after several failures, and the link back. The relay is mocked by
 // Playwright ( a stand-in page's JPEG as its frame ): no network.
 // OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ),
 // RELAY=ws://localhost:8790/: a real relay ( holo-relay's npm start ) in place of the mock.
@@ -31,12 +32,19 @@ try {
 			<div style="flex:1"><h3 style="margin:0 0 8px">About</h3><p style="color:#59636e">A universe you fly through, made from GitHub data.</p><p>★ 12 stars · 2 forks</p></div></div></body>` );
 		const jpeg = await p2.screenshot( { type: 'jpeg', quality: 80 } );
 		await p2.close();
+		// a connection answers at once, or while globalThis.__relayHeld waits for __relayStart() ( the standby screen, the reconnect strip )
+		globalThis.__relayHeld = true;
 		await page.routeWebSocket( /relay\.test/, ( ws ) => {
 
 			const frame = () => { const b = Buffer.alloc( 5 + jpeg.length ); b[ 0 ] = 1; b.writeUInt32BE( 1, 1 ); jpeg.copy( b, 5 ); ws.send( b ); };
-			ws.send( JSON.stringify( { t: 'ready', sid: 'mock0001', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } ) );
-			ws.send( JSON.stringify( { t: 'state', url: 'https://github.com/Ramnet-Lab/ramnets-universe', title: 'Ramnet-Lab/ramnets-universe', loading: false, canGoBack: true, canGoForward: false } ) );
-			frame();
+			const start = () => {
+
+				ws.send( JSON.stringify( { t: 'ready', sid: 'mock0001', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } ) );
+				ws.send( JSON.stringify( { t: 'state', url: 'https://github.com/Ramnet-Lab/ramnets-universe', title: 'Ramnet-Lab/ramnets-universe', loading: false, canGoBack: true, canGoForward: false } ) );
+				frame();
+
+			};
+			if ( globalThis.__relayHeld ) globalThis.__relayStart = () => { globalThis.__relayHeld = false; start(); }; else start();
 			ws.onMessage( ( m ) => {
 
 				// a nav: the page's address follows ( the stand-in frame stays )
@@ -67,7 +75,9 @@ try {
 
 	}, [ feet, target ] );
 	await page.evaluate( () => { __app.setWalking( true ); } );
-	await look( [ - 0.9, - 1.66, 2.6 ], [ - 3.6, - 0.6, - 0.4 ] ); await shot( 'walk_approach', 3000 );
+	await look( [ - 0.9, - 1.66, 2.6 ], [ - 3.6, - 0.6, - 0.4 ] ); await shot( 'walk_standby', 3000 ); // aboard, before the first picture
+	if ( globalThis.__relayStart ) globalThis.__relayStart();
+	await shot( 'walk_approach', 3000 );
 	await look( [ - 1.2, - 1.66, - 1.5 ], [ - 3.6, - 0.5, - 0.2 ] ); await shot( 'walk_side' );
 	await look( [ 0.5, - 1.66, 3.5 ], [ - 4, - 0.6, 3.5 ] ); await shot( 'walk_aft_port' );
 	await look( [ - 2.6, - 1.66, 1.6 ], [ - 3.8, - 0.4, - 0.6 ] ); await shot( 'walk_behind' );
@@ -89,8 +99,14 @@ try {
 	await page.evaluate( () => __app.holoBrowser.pane.selectTab( 0 ) );
 	await page.evaluate( () => __app.cockpit.zoomTo( 'web_pane' ) ); await shot( 'zoom_live', 2500 );
 	await page.evaluate( () => __app.cockpit.zoomTo( null ) );
-	if ( ! process.env.RELAY ) await globalThis.__relayEnd(); // the mock relay times the link out
-	await shot( 'seated_timed_out', 2000 );
+	if ( ! process.env.RELAY ) { globalThis.__relayHeld = true; await globalThis.__relayEnd(); } // the mock relay ends the link, and holds the next
+	await shot( 'seated_reconnecting', 4000 );
+	// as after several failed attempts: this one drops too, and the card waits for the next ( Re-enable tries now )
+	await page.evaluate( () => { const R = __app.holoBrowser.relay; R.fails = 3; R._gen ++; R._closed( 1006 ); } );
+	await shot( 'seated_card', 1500 );
+	if ( globalThis.__relayStart ) globalThis.__relayStart();
+	await page.evaluate( () => __app.holoBrowser.relay.retryNow() );
+	await shot( 'seated_back', 2000 );
 	await page.evaluate( () => __app.cockpit.zoomTo( null ) );
 	await page.waitForTimeout( 1500 );
 	console.log( 'screens ms', await page.evaluate( () => __app.cockpit.ms.toFixed( 3 ) ), 'tris', await page.evaluate( () => __app.holoBrowser.triangles ), 'relay', await page.evaluate( () => __app.holoBrowser.relay.state ) );

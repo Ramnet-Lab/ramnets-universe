@@ -14,9 +14,10 @@ import { linkCard } from './linkCard.js';
 // Switching tabs navigates the session to the tab's last page. The GitHub tab follows the system the ship is in ( setLogin ): it moves
 // to the new account's page when it is still on the old one ( or unused ), else it offers a chip, Go to <login>, and leaves the page be.
 //
-// The link opens the first time the operator works the pane ( seated, or zoomed in ). Whenever it is not running ( timed out, offline,
-// busy ) a card says so with one button, Re-enable, which opens a new session ( a click, or Enter on either keyboard ). It never
-// reconnects by itself: the relay allows a few new sessions an hour.
+// The link stays up while the visitor is aboard ( HoloBrowser holds it: standby away from the desk, active at it ) and comes back by
+// itself after any end or drop. There is always something on the pane: while it comes back, the last picture stays up, dimmed, under a
+// strip that says so; before the first picture, a standby screen. Only after several failed attempts in a row does the full card show,
+// with Re-enable ( a click, or Enter on either keyboard ) to try at once; the retries go on behind it either way.
 //
 // Input arrives as ( u, v ) hits and hovers from the cockpit's picking, wheel steps, and keys ( key(): the desk keyboard and, while the
 // operator sits at the desk, the real keyboard ). Opening the live page in a real browser tab comes back from hit() as { open: url }:
@@ -49,7 +50,9 @@ export class BrowserScreen extends Screen {
 		this.hoverAt = null;
 		this.t = 0;
 		this.blink = 0;
-		this.tries = 0;
+		this.away = false; // nobody near the desk ( HoloBrowser ): no animation, just the pictures as they come
+		this._first = null; // where the next session opens, when the operator asked for a page while the link was down
+		this._retryS = - 1;
 		this.chromeHits = [];
 		if ( typeof document !== 'undefined' && document.fonts ) document.fonts.load( SANS( 18 ) ).then( () => { this.dirty = true; } ).catch( () => {} );
 
@@ -60,27 +63,38 @@ export class BrowserScreen extends Screen {
 	// the relay's viewport: the page area's aspect at a size that streams quickly and reads well on the pane
 	get liveSize() { return [ 1152, Math.round( 1152 * ( BOT - TOP ) / W ) ]; }
 
-	// the card offers Re-enable: the link is closed after a try
-	get canEnable() { const R = this.relay; return R.available && ! R.open && this.tries > 0; }
+	// Re-enable can try at once: the link is down
+	get canEnable() { const R = this.relay; return R.available && ! R.open; }
 
-	// open a session ( only on the operator's own action, or the first time the pane is worked )
-	enable( first = this.tab.url ) {
+	// the page a new session opens on ( HoloBrowser's hold asks each attempt )
+	firstUrl() { const f = this._first || this.tab.url; this._first = null; return f; }
+
+	// try now ( Re-enable ): the held link's next attempt at once, or a one-off session when nothing holds it
+	enable( first ) {
 
 		const R = this.relay;
 		if ( ! R.available || R.open ) return;
-		const [ w, h ] = this.liveSize;
-		this.tries ++;
-		R.connect( { w, h, first } );
+		if ( first ) this._first = first;
+		if ( R.keep ) R.retryNow();
+		else { const [ w, h ] = this.liveSize; R.connect( { w, h, first: this.firstUrl() } ); }
 		this.dirty = true;
 
 	}
 
-	// the pane is worked ( seated, zoomed, clicked ): the first time, the link opens
-	use() { if ( this.tries === 0 ) this.enable(); }
+	// what the page area shows: 'page' ( the live picture ), 'dim' ( the last picture while the link comes back ), 'standby' ( no
+	// picture yet ), or 'card' ( no relay, several failed attempts, or a one-off link that ended )
+	get view() {
+
+		const R = this.relay;
+		if ( R.live && R.frame && ! R.stale ) return 'page';
+		if ( ! R.available || R.fails >= 3 || ( ! R.keep && ! R.open && R.state !== 'off' ) ) return 'card';
+		return R.frame ? 'dim' : 'standby';
+
+	}
 
 	_relayChanged( what ) {
 
-		if ( what === 'frame' ) { this._markPart( [ 0, TOP, W, BOT - TOP ] ); return; }
+		if ( what === 'frame' && this.view === this._viewPainted ) { this._markPart( [ 0, TOP, W, BOT - TOP ] ); return; } // a new picture
 		// the tab keeps its page ( a page of the other tab's site is a page still on its way out: a tab was just switched )
 		const R = this.relay, t = this.tab;
 		if ( what === 'page' && R.live && R.page.url && t.site.test( site( R.page.url ) ) ) {
@@ -272,7 +286,7 @@ export class BrowserScreen extends Screen {
 		this.addr.focus = false;
 		const p = this._liveAt( x, y );
 		if ( p && this.relay.live ) this.relay.click( p[ 0 ], p[ 1 ] );
-		else this.use();
+		else if ( this.canEnable ) this.enable();
 		this.dirty = true;
 		return { web: true };
 
@@ -302,9 +316,10 @@ export class BrowserScreen extends Screen {
 		if ( this.addr.focus && Math.floor( this.blink * 2 ) !== b0 ) this.dirty = true;
 		const R = this.relay;
 		// the loading sweep, 8 steps a second: only its strip changes ( dirtyRect: the cockpit uploads just that, where it can )
-		if ( this._busy && Math.floor( this.t * 8 ) !== Math.floor( ( this.t - dt ) * 8 ) ) this._markPart( [ 0, TOP - 3, W, 3 ] );
-		if ( this.direct ) this.use(); // sitting down ( or zooming in ) opens the link the first time
-		R.tick( dt );
+		if ( this._busy && ! this.away && Math.floor( this.t * 8 ) !== Math.floor( ( this.t - dt ) * 8 ) ) this._markPart( [ 0, TOP - 3, W, 3 ] );
+		// the countdown to the next attempt, once a second
+		const rs = R.keep && ! R.open && ! this.away ? Math.ceil( R.retryIn ) : - 1;
+		if ( rs !== this._retryS ) { this._retryS = rs; this.dirty = true; }
 
 	}
 
@@ -316,6 +331,7 @@ export class BrowserScreen extends Screen {
 		this._part = null;
 		paneField( ctx, W, H );
 		this.chromeHits = [];
+		this._viewPainted = this.view;
 		this._paintPage( ctx );
 		this._paintTabs( ctx );
 		this._paintBar( ctx );
@@ -351,7 +367,7 @@ export class BrowserScreen extends Screen {
 			ctx.beginPath(); ctx.moveTo( x, TAB_H ); ctx.lineTo( x + 8, 8 ); ctx.lineTo( x + tw - 14, 8 ); ctx.lineTo( x + tw - 6, TAB_H ); ctx.closePath(); ctx.fill();
 			if ( on ) { ctx.fillStyle = R.live ? K.accent : K.amber; ctx.fillRect( x + 10, 8, tw - 26, 3 ); }
 			ctx.font = SANS( 18, on ? 600 : 400 ); ctx.fillStyle = on ? K.bright : K.dim;
-			const title = ! on ? t.label : R.live && R.frame ? R.page.title || hostOf( R.page.url ) : linkCard( R )[ 0 ];
+			const v = this.view, title = ! on ? t.label : v === 'page' || ( v === 'dim' && R.page.url ) ? R.page.title || hostOf( R.page.url ) : linkCard( R )[ 0 ];
 			ctx.fillText( fit( ctx, '◈  ' + title, tw - 40 ), x + 22, 34 );
 			this.chromeHits.push( { x, y: 6, w: tw - 10, h: TAB_H - 6, key, act: { fn: () => this.selectTab( i ) }, tip: t.label } );
 
@@ -427,8 +443,8 @@ export class BrowserScreen extends Screen {
 	// The relay asks for dark pages ( prefers-color-scheme: dark ), so this is the fallback for what stays light: raw text, images
 	_paintPage( ctx ) {
 
-		const R = this.relay, ph = BOT - TOP;
-		if ( R.frame && R.live ) {
+		const R = this.relay, ph = BOT - TOP, v = this.view;
+		if ( R.frame && ( v === 'page' || v === 'dim' ) ) {
 
 			if ( this._lumFor !== R.frame ) { this._lumFor = R.frame; this._invert = lightFrame( R.frame ); }
 			ctx.save();
@@ -440,21 +456,66 @@ export class BrowserScreen extends Screen {
 			ctx.globalCompositeOperation = 'multiply';
 			ctx.fillStyle = 'rgb(150,225,255)';
 			ctx.fillRect( 0, TOP, W, ph );
+			// dimmed while the link comes back: less light ( the pane is additive: dark is see-through )
+			if ( v === 'dim' ) { ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = 'rgba(2,14,24,0.62)'; ctx.fillRect( 0, TOP, W, ph ); }
 			ctx.restore();
 
 		}
-		if ( R.live && R.frame ) return;
+		if ( v === 'page' ) return;
+		if ( v === 'dim' ) { this._paintStrip( ctx ); return; }
+		if ( v === 'standby' ) { this._paintStandby( ctx ); return; }
 		// the card
 		const cx = W / 2, cy = TOP + ph / 2, [ head, sub ] = linkCard( R ), btn = this.canEnable;
-		const top = cy - ( btn ? 120 : 80 ), ch = btn ? 240 : 160;
+		const top = cy - ( btn ? 124 : 88 ), ch = btn ? 248 : 176;
 		ctx.fillStyle = 'rgba(14,58,84,0.6)'; rr( ctx, cx - 430, top, 860, ch, 14 ); ctx.fill();
 		ctx.strokeStyle = K.ruleHi; ctx.lineWidth = 1.5; ctx.stroke();
 		ctx.fillStyle = btn ? K.amber : K.accent; ctx.fillRect( cx - 400, top + 14, 800, 3 );
 		ctx.textAlign = 'center';
 		ctx.font = SANS( 34, 600 ); ctx.fillStyle = K.bright; ctx.fillText( head, cx, top + 72 );
-		ctx.font = SANS( 20 ); ctx.fillStyle = K.dim; ctx.fillText( fit( ctx, sub, 800 ), cx, top + 110 );
+		ctx.font = SANS( 20 ); ctx.fillStyle = K.dim; ctx.fillText( fit( ctx, sub + this._retryText( ' · ' ), 800 ), cx, top + 122 );
 		ctx.textAlign = 'left';
-		if ( btn ) this._button( ctx, cx - 140, top + 148, 280, 56, 'Re-enable', { fn: () => this.enable() }, { size: 22, key: 'link:enable', tip: 'Open a new Quantum Link ( Enter )' } );
+		if ( btn ) this._button( ctx, cx - 140, top + 160, 280, 56, 'Re-enable', { fn: () => this.enable() }, { size: 22, key: 'link:enable', tip: 'Try the Quantum Link now ( Enter )' } );
+
+	}
+
+	// ' · retrying in 12 s' while a held link waits for its next attempt
+	_retryText( sep ) { const R = this.relay; return R.keep && ! R.open && R.available ? `${ sep }retrying in ${ Math.max( 1, Math.ceil( R.retryIn ) ) } s` : ''; }
+
+	// what the link is doing while it comes back ( the strip, the standby screen )
+	_comingBack( again ) {
+
+		const R = this.relay;
+		if ( R.state === 'queued' ) return R.queue ? `Quantum Link queued · number ${ R.queue.position } of ${ R.queue.of } in line` : 'Quantum Link queued';
+		if ( R.keep && ! R.open ) return ( again ? 'Re-establishing' : 'Establishing' ) + ' Quantum Link' + this._retryText( ' · ' );
+		return ( again ? 'Re-establishing' : 'Establishing' ) + ' Quantum Link…';
+
+	}
+
+	// over the dimmed last picture: a strip along the page area's top, with Re-enable while it waits to retry
+	_paintStrip( ctx ) {
+
+		const y = TOP + 14, h = 44, w = 760, x = ( W - w ) / 2;
+		ctx.fillStyle = 'rgba(14,58,84,0.7)'; rr( ctx, x, y, w, h, h / 2 ); ctx.fill();
+		ctx.strokeStyle = K.rule; ctx.lineWidth = 1.5; ctx.stroke();
+		ctx.font = SANS( 19, 600 ); ctx.fillStyle = K.bright; ctx.textBaseline = 'middle';
+		const btn = this.canEnable;
+		ctx.fillText( fit( ctx, '◈  ' + this._comingBack( true ), w - ( btn ? 210 : 40 ) ), x + 22, y + h / 2 + 1 );
+		ctx.textBaseline = 'alphabetic';
+		if ( btn ) this._button( ctx, x + w - 170, y + 6, 160, h - 12, 'Re-enable', { fn: () => this.enable() }, { size: 17, key: 'link:enable', tip: 'Try the Quantum Link now ( Enter )' } );
+
+	}
+
+	// before the first picture: the link's mark, rings round a diamond, and what it is doing
+	_paintStandby( ctx ) {
+
+		const cx = W / 2, cy = TOP + ( BOT - TOP ) / 2 - 20;
+		ctx.lineWidth = 1.5;
+		for ( const [ r, a ] of [ [ 54, 0.55 ], [ 92, 0.32 ], [ 136, 0.16 ] ] ) { ctx.strokeStyle = `rgba(120,220,255,${ a })`; ctx.beginPath(); ctx.arc( cx, cy - 40, r, 0, Math.PI * 2 ); ctx.stroke(); }
+		ctx.fillStyle = K.accent; ctx.beginPath(); ctx.moveTo( cx, cy - 62 ); ctx.lineTo( cx + 22, cy - 40 ); ctx.lineTo( cx, cy - 18 ); ctx.lineTo( cx - 22, cy - 40 ); ctx.closePath(); ctx.fill();
+		ctx.textAlign = 'center';
+		ctx.font = SANS( 30, 600 ); ctx.fillStyle = K.bright; ctx.fillText( 'Q U A N T U M     L I N K', cx, cy + 140 );
+		ctx.font = SANS( 19 ); ctx.fillStyle = K.dim; ctx.fillText( fit( ctx, this._comingBack( false ), 900 ), cx, cy + 178 );
+		ctx.textAlign = 'left';
 
 	}
 
@@ -467,11 +528,11 @@ export class BrowserScreen extends Screen {
 		const bl = R.blocked && Date.now() - R.blocked.at < 5000 ? R.blocked : null;
 		let s, col = K.dim;
 		if ( bl ) { s = ( BLOCK_TEXT[ bl.reason ] || 'Not available here' ) + ( bl.url ? ': ' + bl.url : '' ); col = K.amber; }
-		else if ( R.live && R.idleLeft < 30 ) { s = `Still there? The Quantum Link times out in ${ Math.ceil( R.idleLeft ) } s without input`; col = K.amber; }
+		else if ( R.live && this.direct && R.mode === 'standby' ) s = 'Quantum Link on standby · touch the page to wake it';
 		else if ( R.error && R.error.code === 'navigation' && R.live ) { s = 'The page did not load'; col = K.amber; }
 		else if ( this.hoverStatus ) { s = this.hoverStatus; col = K.link; }
 		else if ( R.live ) s = 'Click, scroll and type into the page · Ctrl L the address · Esc stands up';
-		else s = this.canEnable ? 'Enter or the button re-enables the link · Esc stands up' : 'Esc stands up';
+		else s = this.canEnable ? 'Enter or Re-enable tries the link now · Esc stands up' : 'Esc stands up';
 		ctx.font = MONO( 14 ); ctx.textBaseline = 'middle'; ctx.fillStyle = col;
 		ctx.fillText( fit( ctx, s, W - 520 ), 16, y );
 		ctx.textAlign = 'right'; ctx.fillStyle = K.dim;
