@@ -10,6 +10,7 @@ try {
 	const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
 	const errors = [];
 	page.on( 'pageerror', e => errors.push( e.message ) );
+	page.on('console',m=>{if(/WebGPU:|WGSL error|pipeline.*failed/i.test(m.text())) errors.push(m.text());});
 	await page.goto( `http://127.0.0.1:${ port }/?prologue=0&mode=cockpit${process.env.METRICS_SCALE==='auto'?'':'&scale=1'}` );
 	await page.waitForFunction( () => window.__app?.cockpit && __app.engine.frame > 100, null, { timeout: 90000 } );
 	await page.evaluate( () => {
@@ -22,7 +23,7 @@ try {
 		};
 	} );
 	const result = {};
-	for ( const mode of [ 'cockpit', 'chase' ] ) for ( const radius of [ 40, 1500 ] ) {
+	for ( const mode of [ 'cockpit', 'chase' ] ) for ( const radius of [ 40, 1500, 100000 ] ) {
 		await page.evaluate( ( { mode, radius } ) => {
 			const a = __app;
 			a.setMode( mode ); a.flight.setPose( { world: [ 0, 0, radius ], observer: 'static' } );
@@ -53,8 +54,8 @@ try {
 		assert( sample.matrixDrift < 1e-7, `${ mode } ${ radius }: static geometry does not jitter` );
 		result[ `${ mode }_${ radius }` ] = sample;
 	}
-	for ( const mode of [ 'cockpit', 'chase' ] ) {
-		const near = result[ `${ mode }_40` ].matrix, far = result[ `${ mode }_1500` ].matrix;
+	for ( const mode of [ 'cockpit', 'chase' ] ) for(const radius of [1500,100000]) {
+		const near = result[ `${ mode }_40` ].matrix, far = result[ `${ mode }_${radius}` ].matrix;
 		assert( near.every( ( v, i ) => Math.abs( v - far[ i ] ) < 1e-7 ), `${ mode }: near/far uploads agree` );
 	}
     if(process.env.TRACE_BASELINE){
@@ -72,7 +73,7 @@ try {
 	assert.deepEqual( errors, [] );
 	for ( const v of Object.values( result ) ) delete v.matrix;
 	console.log( JSON.stringify( result, null, 2 ) );
-	console.log( 'PASS: finite origin-relative uploads; no static matrix drift at 40 M or 1500 M' );
+	console.log( 'PASS: finite origin-relative uploads; no static matrix drift at 40, 1500 or 100000 M' );
 } finally {
 	await browser.close(); await server.close();
 }

@@ -113,7 +113,7 @@ try {
 			if ( v.mode === 'explore' && ! v.vel ) { const P = s.position.clone(); window.__pin = setInterval( () => { s.position.copy( P ); s.velocity.set( 0, 0, 0 ); }, 4 ); }
 
 		}, v );
-		if(process.env.CLEAN)await page.evaluate(()=>{__app.ui.setHidden(true);__app.ui.setKeys(false,false);});
+		if(process.env.CLEAN)await page.evaluate(()=>{__app.ui.setHidden(true);__app.ui.setKeys(false,false);__app.setHolo(false);});
 		await page.waitForTimeout( 1800 );
 		if ( process.env.PERF ) {
 
@@ -175,7 +175,7 @@ try {
 
 		const out = `${ PREFIX }${ name }.png`;
 		await page.screenshot( { path: out, timeout: 60000 } );
-		console.log( 'saved', out, await page.evaluate( () => JSON.stringify( { frame: __app.engine.frame, scale: __app.renderScale, pos: __app.ship.position.toArray().map( ( x ) => +x.toFixed( 3 ) ) } ) ) );
+		console.log( 'saved', out, await page.evaluate( () => JSON.stringify( { frame: __app.engine.frame, scale: __app.renderScale, center: __app.world.center.kind, pos: __app.ship.position.toArray().map( ( x ) => +x.toFixed( 3 ) ) } ) ) );
 
 	}
 

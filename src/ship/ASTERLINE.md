@@ -2,7 +2,7 @@
 
 Asterline is an original observation ship with a 25.6 m circular saucer, a shallow ceramic dome, two tangent engine bodies and an inhabited aft spine. The two engine axes sit at X = ±12.35 m and their exits extend to Z = 24.6 m. The nose remains at Z = -9 m, giving a 33.6 m overall length. Swept roots blend the propulsion bodies into the saucer and aft hull. Dark radiator recesses, layered cowls, a raised command spine, sensor island, folded landing gear, running lights and orange practical strips give the exterior depth and scale.
 
-The 24.9 m circular bridge has twenty-five planar panoramic window facets. The pilot chair and freestanding helm retain all six screen IDs, physical sizes, resolutions and zoom targets. Mars remains in its starboard service bay. The bow promenade remains accessible around either side of the helm.
+The 24.9 m circular bridge has twenty-five planar panoramic window facets. The pilot chair and freestanding helm retain all six screen IDs, physical sizes, resolutions and zoom targets. Mars docks beside the starboard helm, 1.7 m from the pilot, below the window sill. The bow promenade remains accessible around either side of the helm.
 
 Behind the bridge, a central corridor connects a port crew lounge, a starboard systems room, an engineering vestibule and an aft common room. All floors are step-free. Five automatic sliding doors open from either approach, hold while a person occupies the threshold and close after departure. Their actual opening fraction controls collision. Every leaf shares one mesh and one material draw; movement happens in local coordinates in the vertex shader.
 
@@ -10,13 +10,17 @@ Behind the bridge, a central corridor connects a port crew lounge, a starboard s
 
 All assets are original and procedural. The exterior uses 2048×2048 albedo/roughness and height-gradient/AO maps, plus repeating heat-shield maps. Neutral ceramic panels have staggered radial joints, panel-to-panel roughness variation, fine wear and localized engine soot. Brushed metal, dark radiator surfaces, heat-tinted bells and animated exhaust provide contrasting finishes. The coated panoramic glass uses a shallow parallax deck treatment and subdued blue interior light.
 
-The cabin uses acoustic panel perforations, brushed door leaves, upholstered seating and finer floor seams. Warm aft fixtures and cool bridge light use local attenuation and specular highlights. Analytic contact occlusion grounds furniture without additional shadow passes. Exterior shadows continue through the existing renderer. These are efficient realtime materials, not an offline path-traced render.
+The cabin uses acoustic panel perforations, brushed door leaves, upholstered seating and fine floor seams. Pixel-footprint filtering keeps ceramic and cabin micro-normal detail stable. Warm aft fixtures and cool bridge lights have soft attenuation and moving specular highlights. Room masks stop practical light leaking through bulkheads; the ceiling has a satin finish and the deck stays glossy. The console, Mars and displays compensate for the opening’s exposure lift so the interior remains readable. Analytic contact occlusion grounds furniture without additional shadow passes. The hull and exterior glass explicitly enable the renderer’s clearcoat lighting branch.
+
+The deck and interior glass reflect the shared sky and six luminous display rectangles. The screen reflections use filtered luminance proxies, not duplicated live screen textures. A tapered window-envelope test gates exterior light and reflections; visible glass and HUD clipping retain the exact faceted geometry. Disk reflections include a broad band; star systems use the stellar lobe and their blackbody color. These are inexpensive lighting approximations, not full scene reflections or path-traced interiors. A 1024×1024 original markings atlas adds room labels, service stencils and door warnings.
 
 ## Integration contracts
 
 - Hull geometry stays in local metres. The seat offset converts it into eye-centred ship coordinates. The engine's floating render origin handles GPU model uploads.
 - `shell()` and `cockpitWindows()` share twenty-five planar openings and cached normals. `Cockpit.glassQuad()` continues to intersect the tilted front pane.
 - Screen IDs, dimensions, phone framing and 30 cm lens zoom are unchanged. CPU tests trace the full zoom path against opaque furniture.
+- `HOLO_TABLE.base` is at eye-local (0, -1.66, 3.3), leaving a 3.2 × 2.2 m rectangle and 0.6 m surrounding walkways for the separate chart-table upgrade. The existing table and export remain functional.
+- `GHZ_RACK` sits on the forward systems-room cabinet at hull X=3.327, Z=8.0, facing the aisle. Its screen dimensions and interactions are unchanged.
 - `CABIN_WALK` combines the circular head-clearance boundary with the aft extension. Static wall and furniture boxes include shoulder clearance; `ShipDoors` supplies moving threshold collision.
 - `Cockpit.js` changes are limited to the floor extension, door collision and the door update hook. Picking, screen content and flight code are untouched.
 - The flight model retains its reference length and dimensionless stretch progression. `ShipMaterials` maps that progression and proportional slide to the longer visual hull span, keeping the visible engine tails at the deformation anchor. Flight readouts remain based on the existing reference model.
@@ -27,10 +31,15 @@ The cabin uses acoustic panel perforations, brushed door leaves, upholstered sea
 | --- | ---: | ---: |
 | Previous circular dish | 16,558 / 13 | 19,064 / 12 |
 | Tangent engines and aft deck | 19,714 / 13 | 21,614 / 13 |
+| Merged integrations before realism pass | 19,714 / 13 | 21,898 / 13 |
+| Reflections, markings and current integrations | 19,722 / 13 | 21,912 / 13 |
 
-Counts include markings and the combined Mars geometry, which the live cockpit replaces with animated slabs. The one additional interior draw renders all ten sliding leaves. The exterior remains below 20,000 triangles; the expanded inhabited deck uses a 23,000-triangle regression budget. The final live cockpit submits 21,640 triangles in 24 draws; chase submits 42,902–61,978 triangles in 29–37 draws, including shadows and exhaust.
+Counts include markings and the combined Mars geometry, which the live cockpit replaces with animated slabs. Materials add no draw calls. The current texture allocation, including mipmaps and the markings atlas, is approximately 58.7 MiB. Live submissions also include screens, the GHZ rack, hologram meshes, shadows and exhaust.
 
-On the development M2 Max at 1440×900, repeated full-resolution measurements were 59.2–60.2 fps across cockpit/chase at 40 M and 1500 M. Adaptive mode held 59.9–60.2 fps at scale 1. An earlier run during other GPU activity fell to 42–45 fps near the hole; these are local measurements rather than a guarantee under concurrent workloads. Near/far origin-relative matrices match, with zero measured static drift. The larger chase offset remains below 0.3 world units in the GPU upload.
+At 1440×900, the final adaptive run measured 16.6–16.7 ms median presentation intervals (59.9–60.2 fps), at scale 1 in the cockpit and 0.5 in chase. The full-resolution repeat measured 16.7 ms in the cockpit at all three distances, 31.3 ms in chase at 40 M, and 16.6 ms in chase at 1500/100000 M. Another full-resolution run ranged from 16.6 to 26.7 ms. The shared GPU was variable; even a tracer-only near-hole sample with ship rendering disabled took 22.5 ms. Fixed full resolution therefore does not reliably hold 60 fps near the hole under this load.
+
+Cockpit submissions were 28 draws and 28,866–29,854 triangles, including the changing hologram. Chase submissions were 29–37 draws and 42,910–61,986 triangles, including shadow cascades and exhaust. All three distances produced matching origin-relative model uploads with zero static matrix drift. The merged baseline under concurrent GPU load measured 16.7–17.4 ms in cockpit and 23.2–34.3 ms in chase; these are not controlled measurements of material cost.
+
 
 Run `node test/ship-bridge.mjs` for geometry, silhouette bounds, window planarity, walking clearance and screen sightlines. `node test/ship-corridors.mjs` traverses every room and returns to the seat, then verifies door collision, both approach directions, hold-open behaviour and delayed closure. `test/ship-metrics.mjs` measures actual renderer submissions, presentation cadence and near/far GPU matrix stability.
 
@@ -38,11 +47,15 @@ Build and integration command:
 
 ```sh
 npx vite build
-TEST_PORT=5381 timeout 1200 node test/run.mjs flight physics host prologue travel galaxy-sync hud screens cockpit-live trace ui
+RESULT_MS=300000 TEST_PORT=5471 timeout 2400 node test/run.mjs flight physics host prologue travel galaxy-sync hud screens cockpit-live trace ui orbit holotable ghzrack mars-chat
+node test/ship-bridge.mjs
+node test/ship-corridors.mjs
+node test/orbits.mjs
+node test/suns.mjs
 ```
 
 Screenshot scripts include the top silhouette, front quarter, rear engines, near/far chase, desktop/phone seating, every screen zoom, front promenade, opening, door open/closed, corridor, crew room, systems room, engineering and aft common. Corridor screenshots use the real walking collision and door controller. `CLEAN=1` hides the ship screenshot legend; `QS='&scale=1'` captures full-resolution cockpit views.
 
-The final build and all 357 requested integration checks passed. All twelve real-click desktop/phone zooms completed. The extended deck traversal, five-door safety checks and plunge/return review also passed.
+The production build and all 516 requested integration checks passed. The plain Node geometry, corridor/door, orbit and sun checks passed. All twelve real-click desktop/phone zoom screenshots completed, with the 12 cm near plane retained. The GHZ test now checks the relocated cabinet and walks through the two real automatic doors; the ship test additionally verifies the rectangular table reservation. Screen and flight expectations were not changed in this pass.
 
-Artifacts for this revision are in `/tmp/asterline-tangent/`; final check logs use `/tmp/asterline-tangent-*-final.log`. Geometry expectations changed for the actual new engine positions, larger envelope, twenty-five panes and expanded interior budget. The flight suite replaces its old equality between the engine exit and the shorter flight reference with checks of actual shader endpoints, proportional slide and reset history. No integration assertion was weakened.
+Review artifacts are in `/tmp/ship-real-final/`; logs are `/tmp/ship-real-*-final.log` and `/tmp/ship-real-checks.log`. One parallel screenshot run timed out during readback on the loaded GPU; final capture runs are serialized.

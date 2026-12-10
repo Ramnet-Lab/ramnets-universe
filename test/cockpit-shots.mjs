@@ -176,10 +176,12 @@ try {
 
 	}
 	// The actual far-out opening, not a manually placed ship against the normal system.
-	if ( ! only.length || only.includes( 'desktop' ) ) {
+	if ( ! only.length || only.includes( 'desktop' ) || only.includes('opening') ) {
 		const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+		page.setDefaultTimeout(90000);
 		await page.goto( `http://127.0.0.1:${ PORT }/?mode=cockpit&embed=1&scale=1` );
 		await page.waitForFunction( () => window.__app?.cockpit && __app.engine.frame > 70, null, { timeout: 90000 } );
+		if(process.env.CLEAN) await page.evaluate(()=>__app.ui.setKeys(false,false));
 		await page.screenshot( { path: `${ out }/ck_opening.png` } );
 		await page.close();
 	}
