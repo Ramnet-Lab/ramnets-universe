@@ -295,6 +295,7 @@ function frameRect( soup, q, border, height, col, pad = 0.0 ) {
 function buildDash( quads ) {
 
 	const dash = new Soup(), seat = new Soup();
+	dash.panel = true; // flat faces carry their own coordinates for the console surface ( SurfCtx.panel )
 	const TRIM = [ 1, 0, 0 ], BODY = [ 0, 0, 0 ], KNOB = [ 2, 0, 0 ];
 
 	// Complete pilot chair, authored in eye space. Rounded cushions sit on an independent

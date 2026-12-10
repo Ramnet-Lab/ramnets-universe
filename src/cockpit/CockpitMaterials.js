@@ -138,7 +138,7 @@ export function dashMaterial() {
 	let isSeat = step( 3.5, variant ) * step( variant, 4.5 );
 	let isPanel = step( 4.5, variant ) * step( variant, 5.5 );
 	let isMetal = step( 5.5, variant );
-	let c = sxCtx( p, ln, select( variant, 1.0, isFloor > 0.5 ) );
+	let c = sxPanel( sxCtx( p, ln, select( variant, 1.0, isFloor > 0.5 ) ), vec4f( in.uv, in.color.g, in.color.b ) ); // panel: face coords from CockpitBuild
 	var sf: Surf;
 	var kindId = 3;
 	if ( isFloor > 0.5 ) { sf = surf_deck( c ); kindId = 1; } else { sf = surf_console( c ); }

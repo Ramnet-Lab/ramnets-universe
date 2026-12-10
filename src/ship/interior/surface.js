@@ -37,6 +37,11 @@ import { SEAT } from '../ShipGeometry.js';
 //                 normalize( t * nT.x + b * nT.y + n * nT.z ), so encode nT = normalize( -dh/du, -dh/dv, 1 ) and the
 //                 sign is right on every face ( the frame is left-handed on some faces: do not flip anything )
 //   curv          curvature estimate of the interpolated normal, 1/m ( 0 on flat faces; bevels, piping, rounded edges )
+//   panel         ( u, v, w, h ) metres: position on a flat console face from one of its corners, and the face size; w = 0
+//                 when the surface carries none ( curved lofts, cylinders, every cabin path surface ). Dash only, via sxPanel
+//   panelU/panelV unit directions of +u / +v in the c.t / c.b / c.n frame ( zero when w = 0 ); not assumed right-handed:
+//                 a slope ( du, dv ) in panel space is nT.xy = ( du * dot( panelU, t ) + dv * dot( panelV, t ),
+//                 du * dot( panelU, b ) + dv * dot( panelV, b ) )
 //   hull          hull-frame position ( layout.js numbers: floor y -0.95, hand height y 0.0 .. 0.6 )
 // Surf: albedo ( linear, physically plausible: painted grey 0.25-0.45, dark rubber 0.04; metals use metal = 1 and
 //   albedo as F0 ), rough, metal, nT ( tangent space, z out ), ao ( cavity, 0..1 ). Core scales albedo per lighting
@@ -93,7 +98,7 @@ const FORCE_STUB = params.get( 'surf' ) === 'stub';
 export const surfModule = ( kind ) => FORCE_STUB ? null : MODULES[ kind ] || null;
 
 // ?surf=<kind>|uv|normal|albedo|rough|ao: debug view, decoded by surfDebug ( 0 off )
-const DEBUG_MODES = { off: 0, uv: 1, normal: 2, albedo: 3, rough: 4, ao: 5, metal: 6, kind: 7 };
+const DEBUG_MODES = { off: 0, uv: 1, normal: 2, albedo: 3, rough: 4, ao: 5, metal: 6, kind: 7, panel: 8, panelaxes: 9 };
 const dbgParam = params.get( 'surf' ) || 'off';
 export const SURF_DEBUG = DEBUG_MODES[ dbgParam ] ?? ( KINDS.includes( dbgParam ) ? 100 + KINDS.indexOf( dbgParam ) : 0 );
 
@@ -102,7 +107,7 @@ export const surfaceCoreModule = new ShaderModule( {
 	name: 'surfaceCore',
 	deps: [ commonModule ],
 	code: /* wgsl */`
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32 }
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f }
 struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
 const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
 fn sxRoom( h: vec3f ) -> f32 {
@@ -130,6 +135,25 @@ fn sxCtx( p: vec3f, n: vec3f, variant: f32 ) -> SurfCtx {
 	c.hull = p + SX_SEAT;
 	c.room = sxRoom( c.hull + n * 0.1 ); // a hand's breadth off the face: a wall belongs to the room it faces
 	c.curv = length( fwidth( n ) ) / max( c.footprint, 1e-5 );
+	return c;
+}
+// call in uniform control flow, after sxCtx: attaches a flat face's own coordinates ( u, v, w, h in metres from one
+// corner; w = 0 means none ) and its +u / +v directions, solved from the derivatives of panel.xy against the core uv
+fn sxPanel( c0: SurfCtx, panel: vec4f ) -> SurfCtx {
+	var c = c0;
+	let du = vec2f( dpdx( panel.x ), dpdy( panel.x ) );
+	let dv = vec2f( dpdx( panel.y ), dpdy( panel.y ) );
+	let det = c.duvdx.x * c.duvdy.y - c.duvdx.y * c.duvdy.x;
+	let ok = panel.z > 0.0 && abs( det ) > 1e-14;
+	let inv = 1.0 / select( 1.0, det, ok );
+	// gradient of a scalar in core uv space: [ duvdx; duvdy ] g = ( d/dx, d/dy )
+	let gu = vec2f( du.x * c.duvdy.y - du.y * c.duvdx.y, du.y * c.duvdx.x - du.x * c.duvdy.x ) * inv;
+	let gv = vec2f( dv.x * c.duvdy.y - dv.y * c.duvdx.y, dv.y * c.duvdx.x - dv.x * c.duvdy.x ) * inv;
+	let U = c.t * gu.x + c.b * gu.y;
+	let Vv = c.b * gv.y + c.t * gv.x;
+	c.panel = select( vec4f( 0.0 ), panel, ok );
+	c.panelU = select( vec3f( 0.0 ), normalize( U - c.n * dot( U, c.n ) + vec3f( 1e-9 ) ), ok && dot( U, U ) > 1e-12 );
+	c.panelV = select( vec3f( 0.0 ), normalize( Vv - c.n * dot( Vv, c.n ) + vec3f( 1e-9 ) ), ok && dot( Vv, Vv ) > 1e-12 );
 	return c;
 }
 fn sxTexUV( t: texture_2d<f32>, uv: vec2f, c: SurfCtx, metres: f32 ) -> vec4f {
@@ -168,6 +192,20 @@ fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
 	if ( mode == 5 ) { return vec3f( s.ao ); }
 	if ( mode == 6 ) { return vec3f( s.metal ); }
 	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ] * ( 0.45 + 0.55 * fract( c.variant * 0.29 + 0.5 ) ); } // shade by variant
+	// panel: 5 cm checker in face coordinates, red toward +u, green toward +v ( dark grey where none ); a 12 mm corner ring
+	if ( mode == 8 ) {
+		if ( c.panel.z <= 0.0 ) { return vec3f( 0.03 ); }
+		let ch = select( 0.55, 1.0, ( i32( floor( c.panel.x / 0.05 ) ) + i32( floor( c.panel.y / 0.05 ) ) ) % 2 == 0 );
+		let e = min( c.panel.xy, c.panel.zw - c.panel.xy );
+		let ring = select( 0.0, 1.0, length( e - 0.012 ) < 0.004 );
+		return mix( vec3f( clamp( c.panel.x / c.panel.z, 0.0, 1.0 ), clamp( c.panel.y / c.panel.w, 0.0, 1.0 ), 0.15 ) * ch, vec3f( 1.0 ), ring );
+	}
+	// panelaxes: +u direction as colour ( flat per face when the solve is right ), its handedness against n in the stripes
+	if ( mode == 9 ) {
+		if ( c.panel.z <= 0.0 ) { return vec3f( 0.03 ); }
+		let hand = dot( cross( c.panelU, c.panelV ), c.n );
+		return ( c.panelU * 0.5 + 0.5 ) * select( 0.6, 1.0, hand > 0.0 || fract( c.panel.x / 0.02 ) < 0.5 );
+	}
 	if ( mode >= 100 ) { return select( vec3f( 0.02 ), s.albedo, mode - 100 == kind ); }
 	return vec3f( -1.0 );
 }
