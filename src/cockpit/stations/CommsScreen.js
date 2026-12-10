@@ -375,11 +375,11 @@ export class FeedPane extends HoloPane {
 			const [ g, gc, word ] = kindOf( e.kind ), mid = y + ( rh - 6 ) / 2;
 			put( ctx, g, x0 + 36, mid + 1, SANS( 30, 700 ), gc, 'center', 'middle' );
 			ctx.letterSpacing = '1px';
-			put( ctx, word.toUpperCase(), x0 + 66, mid + 1, MONO( 13, 600 ), gc, 'left', 'middle' );
+			put( ctx, word.toUpperCase(), x0 + 64, mid + 1, MONO( 14, 700 ), gc, 'left', 'middle' );
 			ctx.letterSpacing = '0px';
 			const world = here.has( e.name );
 			ctx.font = SANS( 24, 600 );
-			put( ctx, fit( ctx, e.name, 300 ), x0 + 170, mid + 1, SANS( 24, 600 ), world ? HK.cyan : HK.text, 'left', 'middle' );
+			put( ctx, fit( ctx, e.name, 300 ), x0 + 170, mid + 1, SANS( 24, 600 ), on ? HK.bright : world ? '#b4f4ff' : HK.text, 'left', 'middle' );
 			if ( world ) { ctx.fillStyle = HK.cyan; ctx.beginPath(); ctx.arc( x0 + 156, mid, 5, 0, Math.PI * 2 ); ctx.fill(); }
 			ctx.font = SANS( 24, 400 );
 			put( ctx, fit( ctx, e.text, rw - 170 - 320 - 200 ), x0 + 490, mid + 1, SANS( 24, 400 ), HK.bright, 'left', 'middle' );
@@ -553,7 +553,7 @@ export class CommsPad extends Screen {
 		K( 'ch-', 'CH ◀', 24, 318, 124, 56, () => m.step( - 1 ), { code: 'ArrowLeft' } );
 		K( 'ch+', 'CH ▶', 160, 318, 124, 56, () => m.step( 1 ), { code: 'ArrowRight' } );
 		// the bands: two rows of three
-		BANDS.forEach( ( [ id, label ], i ) => K( 'band:' + id, label, 312 + ( i % 3 ) * 104, 26 + Math.floor( i / 3 ) * 66, 96, 56, () => m.setBand( id ), { band: id, size: 15 } ) );
+		BANDS.forEach( ( [ id, label ], i ) => K( 'band:' + id, label, 312 + ( i % 3 ) * 104, 26 + Math.floor( i / 3 ) * 66, 96, 56, () => m.setBand( id ), { band: id, size: 18 } ) );
 		// cursor and pages
 		K( 'up', '▲', 364, 158, 96, 56, () => m.move( - 1 ), { code: 'ArrowUp' } );
 		K( 'pgup', 'PG ▲', 312, 158, 48, 56, () => m.turn( - 1 ), { code: 'PageUp', size: 12 } );
@@ -566,7 +566,7 @@ export class CommsPad extends Screen {
 		K( 'clr', 'CLEAR', 520, 220, 96, 56, () => m.erase( true ), { code: 'Delete', size: 14 } );
 		// the search keyboard: digits, letters and the marks repository names carry
 		const x0 = 646, u = 50, g = 5, R = ( r ) => x0 + r * 18;
-		QW.forEach( ( row, r ) => row.forEach( ( c, i ) => K( 'k:' + c, c, R( r ) + i * ( u + g ), 26 + r * 66, u, 56, () => m.type( c ), { code: /\d/.test( c ) ? 'Digit' + c : 'Key' + c.toUpperCase(), size: 22 } ) ) );
+		QW.forEach( ( row, r ) => row.forEach( ( c, i ) => K( 'k:' + c, c, R( r ) + i * ( u + g ), 26 + r * 66, u, 56, () => m.type( c ), { code: /\d/.test( c ) ? 'Digit' + c : 'Key' + c.toUpperCase(), size: 26 } ) ) );
 		K( 'bksp', '⌫', R( 0 ) + 10 * ( u + g ), 26, 1256 - ( R( 0 ) + 10 * ( u + g ) ), 56, () => m.erase(), { code: 'Backspace', size: 22 } );
 		K( 'k:_', '_', R( 2 ) + 9 * ( u + g ), 158, u, 56, () => m.type( '_' ), { code: 'Minus', size: 22 } );
 		[ [ '-', 'Minus' ], [ '.', 'Period' ], [ '/', 'Slash' ] ].forEach( ( [ c, code ], i ) => K( 'k:' + c, c, R( 3 ) + ( 7 + i ) * ( u + g ), 224, u, 56, () => m.type( c ), { code, size: 22 } ) );
@@ -685,9 +685,9 @@ export class CommsPad extends Screen {
 // is a real keyboard's width on the glass top, toed in to face the eye
 export const config = {
 	panes: [
-		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 8, dist: 0.95 },
-		{ id: 'channels', canvas: [ 640, 800 ], w: 0.55, yaw: - 62, elev: - 8, dist: 0.95 },
-		{ id: 'scope', canvas: [ 640, 800 ], w: 0.55, yaw: 62, elev: - 8, dist: 0.95 },
+		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 3, dist: 0.95 },
+		{ id: 'channels', canvas: [ 640, 800 ], w: 0.55, yaw: - 62, elev: - 3, dist: 0.95 },
+		{ id: 'scope', canvas: [ 640, 800 ], w: 0.55, yaw: 62, elev: - 3, dist: 0.95 },
 	],
 	pad: { canvas: PAD, w: 0.8, reach: 0.74, x: 0, yaw: 0 },
 };
