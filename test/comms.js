@@ -117,7 +117,7 @@ try {
 
 	// a click at a hit region's centre ( u, v )
 	const clickAt = ( s, key ) => { s.draw(); const h = s.hits.find( ( q ) => q.key === key ); if ( ! h ) return { missing: key }; return s.hit( ( h.x + h.w / 2 ) / s.width, ( h.y + h.h / 2 ) / s.height ); };
-	const padKey = ( id ) => { const k = S.pad.keys.find( ( q ) => q.id === id ); return S.pad.hit( ( k.x + k.w / 2 ) / S.pad.width, ( k.y + k.h / 2 ) / S.pad.height ); };
+	const padKey = ( id ) => { const k = S.pad.byId.get( id ); return S.pad.hit( ( k.x + k.w / 2 ) / S.pad.width, ( k.y + k.h / 2 ) / S.pad.height ); };
 
 	// ---- the feed's own controls
 	for ( const [ id ] of BANDS ) { const a = clickAt( S.feed, 'band:' + id ); check( `feed: the ${ id } band button filters`, a && a.op === 'tab' && m.band === id && m.view().list.every( ( e ) => id === 'all' || e.kind === id || ( id === 'issue' && e.kind === 'comment' ) || ( id === 'pr' && e.kind === 'review' ) ), m.band ); }
@@ -157,41 +157,44 @@ try {
 
 	}
 
-	// ---- every pad key
+	// ---- every pad key ( a holo kit KeyPad )
 	{
 
-		const results = [];
+		const keys = S.pad.items.filter( ( it ) => it.type === 'key' ), results = [];
 		const want = {
-			'ch+': () => m.login === 'mars-base', 'ch-': () => m.login === 'vega',
-			down: () => m.cursor === 1, up: () => m.cursor === 0, pgdn: () => m.page === 1, pgup: () => m.page === 0,
-			'band+': () => m.band === 'push', scan: () => true, lock: () => true, open: () => true, clr: () => m.query === '',
-			bksp: () => true, space: () => true, enter: () => true,
+			CH_NEXT: () => m.login === 'mars-base', CH_PREV: () => m.login === 'vega',
+			ArrowDown: () => m.cursor === 1, ArrowUp: () => m.cursor === 0, PageDown: () => m.page === 1, PageUp: () => m.page === 0,
+			Tab: () => m.band === 'push', SCAN: () => true, LOCK: () => selected.length === 1, Enter: () => selected.length === 1, OPEN: () => true, Delete: () => m.query === '',
+			Backspace: () => true, Space: () => true,
 		};
-		m.tune( 'Ramnet-Lab' ); m.setBand( 'all' );
-		for ( const k of S.pad.keys ) {
+		for ( const k of keys ) {
 
-			if ( ! k.id.startsWith( 'k:' ) ) { m.tune( 'Ramnet-Lab' ); m.setBand( 'all' ); }
+			if ( ! /^(Key|Digit)|^(Minus|Period|Slash|Underscore)$/.test( k.id ) ) { m.tune( 'Ramnet-Lab' ); m.setBand( 'all' ); m.erase( true ); }
+			selected.length = 0;
 			const before = m.query;
 			const a = padKey( k.id );
-			let ok = a && a.pad;
-			if ( k.id.startsWith( 'band:' ) ) ok = ok && m.band === k.band;
-			else if ( k.id.startsWith( 'k:' ) ) ok = ok && m.query === ( before + k.label ).slice( 0, 40 );
+			let ok = a && a.holo;
+			if ( k.band ) ok = ok && m.band === k.band && a.op === 'tab';
+			else if ( /^(Key|Digit)|^(Minus|Period|Slash|Underscore)$/.test( k.id ) ) ok = ok && m.query === ( before + k.label ).slice( 0, 40 ) && a.op === 'search';
 			else if ( want[ k.id ] ) ok = ok && want[ k.id ]();
-			if ( k.id === 'open' ) ok = ok && ( a.open ? /^https:\/\/github\.com\//.test( a.open ) : a.op === 'none' );
+			else ok = false;
+			if ( k.id === 'OPEN' ) ok = ok && /^https:\/\/github\.com\//.test( a.open );
 			if ( ! ok ) results.push( k.id + ' ' + JSON.stringify( a ) );
 
 		}
 
-		check( `pad: every key works ( ${ S.pad.keys.length } keys )`, ! results.length, results.join( '; ' ) );
-		check( 'pad: a tap on bare desk answers ( never zooms )', S.pad.hit( 0.999, 0.999 ).pad );
+		check( `pad: every key works ( ${ keys.length } keys )`, keys.length >= 50 && ! results.length, results.join( '; ' ) );
+		check( 'pad: a tap on bare desk answers ( never zooms )', S.pad.hit( 0.999, 0.999 ).holo );
 		m.erase( true ); m.tune( 'Ramnet-Lab' );
-		const d = S.pad.dial, src = m.sources();
-		const a = S.pad.hit( d.x / S.pad.width, ( d.y - d.r * 0.78 ) / S.pad.height ); // slot 1 at the top
-		const ang = 2 / src.length * Math.PI * 2, b = S.pad.hit( ( d.x + Math.sin( ang ) * d.r * 0.78 ) / S.pad.width, ( d.y - Math.cos( ang ) * d.r * 0.78 ) / S.pad.height );
-		check( 'pad: the tuner dial\'s slots tune their channels', a.op === 'source' && b.op === 'source' && m.login === src[ 2 ].login, `${ a.login } ${ b.login }` );
+		const d = S.pad.byId.get( 'TUNE' ), src = m.sources();
+		const up = S.pad.hit( ( d.x + d.r * 0.5 ) / S.pad.width, d.y / S.pad.height ), dn = S.pad.hit( ( d.x - d.r * 0.5 ) / S.pad.width, d.y / S.pad.height ), dn2 = S.pad.hit( ( d.x - d.r * 0.5 ) / S.pad.width, d.y / S.pad.height );
+		check( 'pad: the tuner dial steps the channels and wraps', up.op === 'source' && up.login === src[ 1 ].login && dn.login === 'Ramnet-Lab' && dn2.login === src[ src.length - 1 ].login, `${ up.login } ${ dn.login } ${ dn2.login }` );
 		m.tune( 'Ramnet-Lab' );
-		S.pad.light( 'KeyQ' ); S.pad.draw(); frame( 0.1 );
-		check( 'pad: a real key lights its desk key, which fades', S.pad.lit.has( 'k:q' ) && S.pad.dirty && ( frame( 0.5 ), ! S.pad.lit.size ) );
+		S.pad.hover( d.x / S.pad.width, d.y / S.pad.height ); S.pad.wheel( - 1 );
+		check( 'pad: the wheel over the dial tunes', m.login === src[ 1 ].login, m.login );
+		m.tune( 'Ramnet-Lab' ); S.pad.hover( - 1, - 1 );
+		S.pad.draw(); S.pad.light( 'KeyQ' ); frame( 0.1 );
+		check( 'pad: a real key lights its desk key, which fades', S.pad.lit.has( 'KeyQ' ) && S.pad.dirty && ( frame( 0.5 ), ! S.pad.lit.size ) );
 
 	}
 
@@ -230,15 +233,16 @@ try {
 
 		for ( const s of Object.values( S ) ) s.draw();
 		const n = { feed: 0, channels: 0, scope: 0, pad: 0 };
-		let ms = 0;
+		let ms = 0, wave = 0, full = 0;
 		for ( let f = 0; f < 60; f ++ ) {
 
 			frame( 1 / 60 );
-			for ( const [ key, s ] of Object.entries( S ) ) { const t0 = performance.now(); if ( s.draw() ) { n[ key ] ++; ms += performance.now() - t0; } }
+			for ( const [ key, s ] of Object.entries( S ) ) { const t0 = performance.now(); if ( s.draw() ) { n[ key ] ++; ms += performance.now() - t0; if ( key === 'scope' ) { if ( s.dirtyRect ) wave ++; else full ++; } } }
 
 		}
 
 		check( 'cost: idle for a second, the feed and channels repaint at most twice, the scope about 15 times, the pad never', n.feed <= 2 && n.channels <= 2 && n.scope <= 16 && n.pad === 0, JSON.stringify( n ) );
+		check( 'cost: the scope\'s carrier ticks upload only its strip ( dirtyRect ), a full picture once a second', wave >= 12 && full <= 2, `${ wave } strip, ${ full } full` );
 		check( 'cost: a second of idle repaints under 60 ms of canvas time', ms < 60, ms.toFixed( 1 ) + ' ms' );
 
 	}

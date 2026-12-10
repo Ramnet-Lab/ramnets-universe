@@ -19,8 +19,9 @@
 // Repaint cost: nothing paints while the station sleeps ( setActive ). Awake, a pane repaints only when the model changes, data
 // arrives, or once a second for the ages; the scope's carrier wave runs at 15 Hz; the pad only while a key's glow fades.
 
-import { font, fit, ago } from './ui.js';
+import { fit, ago } from './ui.js';
 import { Screen } from '../screens/theme.js';
+import { K, SANS, MONO, rr, paneField, paneFrame, KeyPad } from '../holo/index.js';
 import { events, limited, onData } from './data.js';
 
 // ------------------------------------------------------------------------------------------------ the shared state
@@ -55,7 +56,7 @@ export class CommsModel {
 
 	get app() { return this.deck && this.deck.app; }
 
-	touch() { this.rev ++; for ( const v of this.views ) v.dirty = true; }
+	touch() { this.rev ++; for ( const v of this.views ) { v.dirty = true; v._waveOnly = false; } }
 
 	// the sources: this system's account, its wormholes' accounts, the home account's follows ( known to the galaxy ), at most 12
 	sources() {
@@ -206,23 +207,10 @@ export class CommsModel {
 
 }
 
-// ------------------------------------------------------------------------------------------------ the hologram look ( the browser's )
+// ------------------------------------------------------------------------------------------------ the hologram look ( the holo kit's )
 
-const HK = {
-	field: 'rgba(14,58,84,0.42)', chrome: 'rgba(24,86,120,0.62)', box: 'rgba(40,120,160,0.30)', boxHi: 'rgba(60,160,210,0.42)', on: 'rgba(40,128,170,0.78)',
-	rule: 'rgba(110,210,255,0.30)', ruleHi: 'rgba(140,225,255,0.6)', row: 'rgba(30,96,130,0.30)', rowHi: 'rgba(60,160,210,0.36)', sel: 'rgba(255,193,99,0.16)',
-	text: '#d4f2ff', bright: '#f2fcff', dim: '#7fb2c9', accent: '#8ff0ff', amber: '#ffc163', green: '#66e39a', red: '#ff8686', cyan: '#7fe3ff',
-};
-const SANS = ( size, w = 400 ) => `${ w } ${ size }px Barlow, "Helvetica Neue", Arial, sans-serif`;
-const MONO = ( size, w = 400 ) => font( size, w );
-
-function rr( ctx, x, y, w, h, r ) {
-
-	ctx.beginPath();
-	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
-	ctx.closePath();
-
-}
+// the kit's palette, plus the feed's rows, the selection's amber wash and the cyan of a world in this system
+const HK = { ...K, on: K.tabOn, row: 'rgba(30,96,130,0.30)', rowHi: 'rgba(60,160,210,0.36)', sel: 'rgba(255,193,99,0.16)', cyan: '#7fe3ff' };
 
 function put( ctx, s, x, y, f, color, align = 'left', base = 'alphabetic' ) {
 
@@ -275,13 +263,9 @@ class HoloPane extends Screen {
 
 		const W = this.width, Hh = this.height;
 		this.hits = [];
-		ctx.fillStyle = HK.field;
-		ctx.fillRect( 0, 0, W, Hh );
+		paneField( ctx, W, Hh );
 		this.body( ctx, W, Hh );
-		ctx.strokeStyle = HK.ruleHi; ctx.lineWidth = 2;
-		ctx.strokeRect( 1, 1, W - 2, Hh - 2 );
-		ctx.fillStyle = HK.accent;
-		for ( const [ x, y, sx, sy ] of [ [ 0, 0, 1, 1 ], [ W, 0, - 1, 1 ], [ 0, Hh, 1, - 1 ], [ W, Hh, - 1, - 1 ] ] ) { ctx.fillRect( x, y, sx * 34, sy * 4 ); ctx.fillRect( x, y, sx * 4, sy * 34 ); }
+		paneFrame( ctx, W, Hh );
 
 	}
 
@@ -448,11 +432,28 @@ export class ChannelPane extends HoloPane {
 
 export class ScopePane extends HoloPane {
 
-	constructor( model, res ) { super( model, 640, 800, res ); this.hz = 15; this.t = 0; }
+	constructor( model, res ) { super( model, 640, 800, res ); this.hz = 15; this.t = 0; this._ticks = 0; this._waveOnly = false; }
 
-	update( dt ) { if ( this.active ) this.t += dt; super.update( dt ); }
+	// the carrier ticks 15 times a second and changes only its strip ( dirtyRect ); the rest repaints once a second or on a change
+	update( dt ) {
+
+		if ( ! this.active ) return;
+		this.t += dt;
+		this._acc += dt;
+		if ( this._acc < 1 / this.hz ) return;
+		this._acc = 0;
+		this._ticks ++;
+		if ( ! this.dirty ) this._waveOnly = this._ticks % this.hz !== 0;
+		this.dirty = true;
+
+	}
+
+	hover( u, v ) { super.hover( u, v ); if ( this.dirty ) this._waveOnly = false; }
 
 	body( ctx, W ) {
+
+		this.dirtyRect = this._waveOnly ? [ 20, 90, W - 40, 120 ] : null;
+		this._waveOnly = false;
 
 		const m = this.model, v = m.view(), act = m.activity( v.ev.list ), total = act.reduce( ( s, a ) => s + a.n, 0 );
 		this.strip( ctx, W, 'SCOPE', `${ total } in ${ DAYS } days` );
@@ -535,144 +536,120 @@ export class ScopePane extends HoloPane {
 // ------------------------------------------------------------------------------------------------ the desk pad: tuner and search keys
 
 export const PAD = [ 1280, 400 ];
-const QW = [ '1234567890'.split( '' ), 'qwertyuiop'.split( '' ), 'asdfghjkl'.split( '' ), 'zxcvbnm'.split( '' ) ];
 
-export class CommsPad extends Screen {
+// the pad's items ( a holo kit KeyPad ): ids are the real keys' codes where one matches ( so the real keyboard lights them ), else the
+// pad's own. TUNE is the channel dial ( 1..channels, wraps; a tap on its left or right half steps down or up, the wheel steps )
+function padItems() {
+
+	const it = [], key = ( id, label, x, y, w, h, more = {} ) => it.push( { type: 'key', id, label, x, y, w, h, ...more } );
+	it.push( { type: 'text', text: 'TUNER', x: 24, y: 30, size: 13, align: 'left' } );
+	it.push( { type: 'dial', id: 'TUNE', label: '', x: 154, y: 168, r: 112, min: 1, max: 2, step: 1, value: 1, wrap: true } );
+	key( 'CH_PREV', 'CH ◀', 24, 318, 124, 56 );
+	key( 'CH_NEXT', 'CH ▶', 160, 318, 124, 56 );
+	it.push( { type: 'text', text: 'BAND', x: 312, y: 18, size: 13, align: 'left' } );
+	BANDS.forEach( ( [ id, label ], i ) => key( 'BAND_' + id, label, 312 + ( i % 3 ) * 104, 26 + Math.floor( i / 3 ) * 66, 96, 56, { band: id } ) );
+	key( 'PageUp', 'PG ▲', 312, 158, 48, 56 );
+	key( 'ArrowUp', '▲', 364, 158, 96, 56 );
+	key( 'PageDown', 'PG ▼', 464, 158, 48, 56 );
+	key( 'ArrowDown', '▼', 364, 220, 96, 56 );
+	key( 'Tab', 'BAND ▶', 520, 158, 96, 56 );
+	key( 'Delete', 'CLEAR', 520, 220, 96, 56 );
+	key( 'SCAN', '⟳ SCAN', 312, 318, 96, 56 );
+	key( 'LOCK', 'LOCK', 416, 318, 96, 56, { primary: true } );
+	key( 'OPEN', 'OPEN ↗', 520, 318, 96, 56 );
+	// the search keys: digits, letters and the marks repository names carry
+	it.push( { type: 'text', text: 'SEARCH', x: 646, y: 18, size: 13, align: 'left' } );
+	const x0 = 646, u = 50, g = 5, R = ( r ) => x0 + r * 18;
+	[ '1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm' ].forEach( ( row, r ) => row.split( '' ).forEach( ( c, i ) => key( /\d/.test( c ) ? 'Digit' + c : 'Key' + c.toUpperCase(), c, R( r ) + i * ( u + g ), 26 + r * 66, u, 56 ) ) );
+	key( 'Backspace', '⌫', R( 0 ) + 10 * ( u + g ), 26, 1256 - ( R( 0 ) + 10 * ( u + g ) ), 56 );
+	key( 'Underscore', '_', R( 2 ) + 9 * ( u + g ), 158, u, 56, { emit: { key: '_' } } );
+	[ [ 'Minus', '-' ], [ 'Period', '.' ], [ 'Slash', '/' ] ].forEach( ( [ id, c ], i ) => key( id, c, R( 3 ) + ( 7 + i ) * ( u + g ), 224, u, 56 ) );
+	key( 'Space', '', R( 3 ), 290, 7 * ( u + g ) - g, 56 );
+	key( 'Enter', 'ENTER', R( 3 ) + 7 * ( u + g ), 290, 1256 - ( R( 3 ) + 7 * ( u + g ) ), 56 );
+	return it;
+
+}
+
+export class CommsPad extends KeyPad {
 
 	constructor( model, res ) {
 
-		super( PAD[ 0 ], PAD[ 1 ], res );
+		super( { width: PAD[ 0 ], height: PAD[ 1 ], items: padItems(), res, legend: 'SEARCH' } );
 		this.model = model;
 		model.views.push( this );
-		this.keys = [];
-		this.lit = new Map(); // id -> seconds of glow left
-		this.hoverId = null;
-		const K = ( id, label, x, y, w, h, act, opts = {} ) => this.keys.push( { id, label, x, y, w, h, act, ...opts } );
+		this._last = null;
 		const m = model;
-		// the tuner: the dial at the left ( its ring taps tune, see _dial ), CH keys under it
-		K( 'ch-', 'CH ◀', 24, 318, 124, 56, () => m.step( - 1 ), { code: 'ArrowLeft' } );
-		K( 'ch+', 'CH ▶', 160, 318, 124, 56, () => m.step( 1 ), { code: 'ArrowRight' } );
-		// the bands: two rows of three
-		BANDS.forEach( ( [ id, label ], i ) => K( 'band:' + id, label, 312 + ( i % 3 ) * 104, 26 + Math.floor( i / 3 ) * 66, 96, 56, () => m.setBand( id ), { band: id, size: 18 } ) );
-		// cursor and pages
-		K( 'up', '▲', 364, 158, 96, 56, () => m.move( - 1 ), { code: 'ArrowUp' } );
-		K( 'pgup', 'PG ▲', 312, 158, 48, 56, () => m.turn( - 1 ), { code: 'PageUp', size: 12 } );
-		K( 'pgdn', 'PG ▼', 464, 158, 48, 56, () => m.turn( 1 ), { code: 'PageDown', size: 12 } );
-		K( 'down', '▼', 364, 220, 96, 56, () => m.move( 1 ), { code: 'ArrowDown' } );
-		K( 'scan', '⟳ SCAN', 312, 318, 96, 56, () => m.refresh(), { size: 15 } );
-		K( 'lock', 'LOCK', 416, 318, 96, 56, () => m.lock(), { code: 'Enter', size: 16, primary: true } );
-		K( 'open', 'OPEN ↗', 520, 318, 96, 56, () => m.open(), { size: 15 } );
-		K( 'band+', 'BAND ▶', 520, 158, 96, 56, () => m.stepBand( 1 ), { code: 'Tab', size: 14 } );
-		K( 'clr', 'CLEAR', 520, 220, 96, 56, () => m.erase( true ), { code: 'Delete', size: 14 } );
-		// the search keyboard: digits, letters and the marks repository names carry
-		const x0 = 646, u = 50, g = 5, R = ( r ) => x0 + r * 18;
-		QW.forEach( ( row, r ) => row.forEach( ( c, i ) => K( 'k:' + c, c, R( r ) + i * ( u + g ), 26 + r * 66, u, 56, () => m.type( c ), { code: /\d/.test( c ) ? 'Digit' + c : 'Key' + c.toUpperCase(), size: 26 } ) ) );
-		K( 'bksp', '⌫', R( 0 ) + 10 * ( u + g ), 26, 1256 - ( R( 0 ) + 10 * ( u + g ) ), 56, () => m.erase(), { code: 'Backspace', size: 22 } );
-		K( 'k:_', '_', R( 2 ) + 9 * ( u + g ), 158, u, 56, () => m.type( '_' ), { code: 'Minus', size: 22 } );
-		[ [ '-', 'Minus' ], [ '.', 'Period' ], [ '/', 'Slash' ] ].forEach( ( [ c, code ], i ) => K( 'k:' + c, c, R( 3 ) + ( 7 + i ) * ( u + g ), 224, u, 56, () => m.type( c ), { code, size: 22 } ) );
-		K( 'space', 'SEARCH', R( 3 ), 290, 7 * ( u + g ) - g, 56, () => m.type( ' ' ), { code: 'Space', size: 13 } );
-		K( 'enter', 'ENTER', R( 3 ) + 7 * ( u + g ), 290, 1256 - ( R( 3 ) + 7 * ( u + g ) ), 56, () => m.lock(), { code: 'Enter', size: 15 } );
+		const own = {
+			CH_PREV: () => m.step( - 1 ), CH_NEXT: () => m.step( 1 ), SCAN: () => m.refresh(), LOCK: () => m.lock(), OPEN: () => m.open(),
+			PageUp: () => m.turn( - 1 ), PageDown: () => m.turn( 1 ), ArrowUp: () => m.move( - 1 ), ArrowDown: () => m.move( 1 ),
+			Tab: () => m.stepBand( 1 ), Delete: () => m.erase( true ), Enter: () => m.lock(),
+		};
+		this.onKey = ( e ) => {
+
+			const it = this.byId.get( e.id );
+			this._last = it && it.band ? m.setBand( it.band ) : own[ e.id ] ? own[ e.id ]() : m.key( e );
+
+		};
+		this.onChange = ( id, v ) => { if ( id === 'TUNE' ) { const s = m.sources()[ v - 1 ]; this._last = s ? m.tune( s.login ) : null; } };
 
 	}
 
-	// the dial: centre, radius ( the tuner ring )
-	get dial() { return { x: 154, y: 162, r: 128 }; }
-
-	light( code ) { for ( const k of this.keys ) if ( k.code === code || k.id === code ) { this.lit.set( k.id, 0.35 ); this.dirty = true; } }
-
-	update( dt ) {
-
-		if ( ! this.lit.size ) return;
-		for ( const [ c, v ] of this.lit ) { const n = v - dt; if ( n <= 0 ) this.lit.delete( c ); else this.lit.set( c, n ); }
-		this.dirty = true;
-
-	}
-
-	_keyAt( x, y ) { for ( const k of this.keys ) if ( x >= k.x - 2 && x <= k.x + k.w + 2 && y >= k.y - 3 && y <= k.y + k.h + 3 ) return k; return null; }
-
-	// the channel slot on the dial's ring under ( x, y ), or -1
-	_slotAt( x, y ) {
-
-		const d = this.dial, n = this.model.sources().length, r = Math.hypot( x - d.x, y - d.y );
-		if ( ! n || r < d.r * 0.55 || r > d.r + 14 ) return - 1;
-		const a = ( Math.atan2( x - d.x, - ( y - d.y ) ) / ( Math.PI * 2 ) + 1 ) % 1; // 0 at the top, clockwise
-		return Math.round( a * n ) % n;
-
-	}
-
-	hover( u, v ) {
-
-		const x = u * this.width, y = v * this.height, k = u >= 0 ? this._keyAt( x, y ) : null;
-		const s = ! k && u >= 0 ? this._slotAt( x, y ) : - 1, id = k ? k.id : s >= 0 ? 'slot:' + s : null;
-		if ( id !== this.hoverId ) { this.hoverId = id; this.dirty = true; }
-
-	}
-
-	// a tap: always answers, so a tap on the desk never zooms the view
+	// a tap: the kit's answer ( never null: a tap on the desk never zooms ) with what it did ( { op, open? } )
 	hit( u, v ) {
 
-		const x = u * this.width, y = v * this.height, k = this._keyAt( x, y );
-		this.dirty = true;
-		if ( k ) { this.lit.set( k.id, 0.35 ); return { pad: true, ...( k.act() || {} ) }; }
-		const s = this._slotAt( x, y );
-		if ( s >= 0 ) { this.lit.set( 'slot:' + s, 0.35 ); return { pad: true, ...this.model.tune( this.model.sources()[ s ].login ) }; }
-		return { pad: true };
+		this._sync();
+		this._last = null;
+		const r = super.hit( u, v );
+		return { ...r, ...( this._last || {} ) };
 
 	}
+
+	wheel( dy ) { this._sync(); super.wheel( dy ); }
 
 	key( e ) { return this.model.key( e ); }
 
-	paint( ctx ) {
+	// the dial follows the channels: one stop each, at the tuned one
+	_sync() {
 
-		const W = this.width, Hh = this.height, m = this.model;
-		ctx.fillStyle = 'rgba(20,80,110,0.16)'; ctx.fillRect( 0, 0, W, Hh );
-		ctx.strokeStyle = 'rgba(120,220,255,0.45)'; ctx.lineWidth = 2; ctx.strokeRect( 8, 8, W - 16, Hh - 16 );
-		ctx.strokeStyle = 'rgba(120,220,255,0.25)'; ctx.beginPath(); ctx.moveTo( 296, 20 ); ctx.lineTo( 296, Hh - 20 ); ctx.moveTo( 632, 20 ); ctx.lineTo( 632, Hh - 20 ); ctx.stroke();
+		const src = this.model.sources(), d = this.byId.get( 'TUNE' ), i = Math.max( 0, src.findIndex( ( s ) => s.login === this.model.login ) );
+		d.max = Math.max( 2, src.length + 1 );
+		d.value = src.length ? i + 1 : 1;
+		d.label = this.model.login || 'no channel';
 
-		// the dial: a ring of channel slots, the tuned one lit, a needle at it
-		const d = this.dial, src = m.sources(), n = src.length, on = Math.max( 0, src.findIndex( ( s ) => s.login === m.login ) );
-		ctx.strokeStyle = 'rgba(110,205,245,0.55)'; ctx.lineWidth = 2;
-		ctx.beginPath(); ctx.arc( d.x, d.y, d.r, 0, Math.PI * 2 ); ctx.stroke();
-		ctx.beginPath(); ctx.arc( d.x, d.y, d.r * 0.55, 0, Math.PI * 2 ); ctx.stroke();
-		for ( let i = 0; i < 60; i ++ ) { const a = i / 60 * Math.PI * 2, r0 = d.r - ( i % 5 ? 6 : 12 ); ctx.beginPath(); ctx.moveTo( d.x + Math.sin( a ) * r0, d.y - Math.cos( a ) * r0 ); ctx.lineTo( d.x + Math.sin( a ) * d.r, d.y - Math.cos( a ) * d.r ); ctx.strokeStyle = 'rgba(110,205,245,0.35)'; ctx.lineWidth = 1.5; ctx.stroke(); }
-		src.forEach( ( s, i ) => {
+	}
 
-			const a = i / n * Math.PI * 2, r = d.r * 0.78, x = d.x + Math.sin( a ) * r, y = d.y - Math.cos( a ) * r;
-			const sel = i === on, hov = this.hoverId === 'slot:' + i, glow = ( this.lit.get( 'slot:' + i ) || 0 ) / 0.35;
-			ctx.fillStyle = sel ? 'rgba(255,193,99,0.55)' : `rgba(60,170,220,${ 0.25 + ( hov ? 0.25 : 0 ) + glow * 0.5 })`;
-			ctx.beginPath(); ctx.arc( x, y, 15, 0, Math.PI * 2 ); ctx.fill();
-			ctx.strokeStyle = sel ? '#ffc163' : 'rgba(160,235,255,0.8)'; ctx.lineWidth = 2; ctx.stroke();
-			put( ctx, String( i + 1 ), x, y + 1, MONO( 13, 600 ), sel ? '#fff4dc' : '#bdeeff', 'center', 'middle' );
+	paint( ctx ) { this._sync(); super.paint( ctx ); }
 
-		} );
-		if ( n ) {
+	// the band in use stays lit amber; the dial gets a stop per channel; LOCK is the primary key
+	paintItem( ctx, it ) {
 
-			const a = on / n * Math.PI * 2;
-			ctx.strokeStyle = '#ffc163'; ctx.lineWidth = 3;
-			ctx.beginPath(); ctx.moveTo( d.x + Math.sin( a ) * d.r * 0.55, d.y - Math.cos( a ) * d.r * 0.55 ); ctx.lineTo( d.x + Math.sin( a ) * d.r * 0.68, d.y - Math.cos( a ) * d.r * 0.68 ); ctx.stroke();
+		if ( it.band && it.band === this.model.band ) {
+
+			ctx.fillStyle = 'rgba(255,193,99,0.30)'; rr( ctx, it.x, it.y, it.w, it.h, 9 ); ctx.fill();
+			ctx.strokeStyle = '#ffc163'; ctx.lineWidth = 2; ctx.stroke();
+			ctx.font = MONO( 17, 600 ); ctx.fillStyle = '#fff4dc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+			ctx.fillText( it.label, it.x + it.w / 2, it.y + it.h / 2 + 2 );
+			return;
 
 		}
 
-		put( ctx, n ? `CH ${ String( on + 1 ).padStart( 2, '0' ) }` : 'NO CH', d.x, d.y - 6, MONO( 20, 600 ), '#ffc163', 'center', 'middle' );
-		ctx.font = SANS( 15, 500 );
-		put( ctx, fit( ctx, m.login || '—', d.r ), d.x, d.y + 20, SANS( 15, 500 ), '#bdeeff', 'center', 'middle' );
-		put( ctx, 'TUNER', 24, 30, MONO( 12, 600 ), 'rgba(160,220,240,0.75)' );
+		super.paintItem( ctx, it );
+		if ( it.primary ) { ctx.strokeStyle = 'rgba(255,193,99,0.7)'; ctx.lineWidth = 2; rr( ctx, it.x, it.y, it.w, it.h, 9 ); ctx.stroke(); }
+		if ( it.type === 'dial' ) {
 
-		// the keys
-		for ( const k of this.keys ) {
+			const n = it.max - it.min;
+			for ( let i = 0; i < n; i ++ ) {
 
-			const glow = ( this.lit.get( k.id ) || 0 ) / 0.35, hov = this.hoverId === k.id, set = k.band && k.band === m.band;
-			ctx.fillStyle = set ? `rgba(255,193,99,${ 0.28 + 0.4 * glow })` : `rgba(${ 40 + 180 * glow },${ 140 + 110 * glow },${ 190 + 65 * glow },${ 0.12 + 0.55 * glow + ( hov ? 0.12 : 0 ) + ( k.primary ? 0.08 : 0 ) })`;
-			rr( ctx, k.x, k.y, k.w, k.h, 9 ); ctx.fill();
-			ctx.strokeStyle = set ? '#ffc163' : glow > 0 ? 'rgba(200,250,255,0.95)' : hov ? 'rgba(160,235,255,0.8)' : k.primary ? 'rgba(255,193,99,0.7)' : 'rgba(110,205,245,0.55)';
-			ctx.lineWidth = 2; ctx.stroke();
-			put( ctx, k.label, k.x + k.w / 2, k.y + k.h / 2 + 2, MONO( k.size || 17, 500 ), glow > 0 ? '#ffffff' : set ? '#fff4dc' : '#bdeeff', 'center', 'middle' );
+				const a = Math.PI * 0.75 + Math.PI * 1.5 * i / Math.max( 1, n - 1 + ( it.wrap ? 1 : 0 ) ), on = i + 1 === it.value;
+				ctx.fillStyle = on ? '#ffc163' : 'rgba(160,235,255,0.7)';
+				ctx.beginPath(); ctx.arc( it.x + Math.cos( a ) * ( it.r + 2 ), it.y + Math.sin( a ) * ( it.r + 2 ), on ? 6 : 3.5, 0, Math.PI * 2 ); ctx.fill();
+
+			}
+
+			ctx.font = MONO( 12, 500 ); ctx.fillStyle = 'rgba(160,220,240,0.7)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+			ctx.fillText( 'CH', it.x, it.y - 24 );
 
 		}
-
-		put( ctx, 'BAND', 312, 20, MONO( 12, 600 ), 'rgba(160,220,240,0.75)' );
-		put( ctx, 'SEARCH', 650, 20, MONO( 12, 600 ), 'rgba(160,220,240,0.75)' );
-		if ( m.query ) { ctx.font = MONO( 15, 500 ); put( ctx, fit( ctx, '⌕ ' + m.query, 380 ), W - 30, 20, MONO( 15, 500 ), '#ffc163', 'right' ); }
 
 	}
 
