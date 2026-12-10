@@ -224,7 +224,11 @@ struct MetalF { h: f32, cav: f32, bare: f32, hole: f32, near: f32, below: f32, h
 fn metal_fastener( l: vec2f, kind: i32, r: vec4f, fp: f32 ) -> MetalF {
 	var o: MetalF;
 	let rr = length( l );
-	let R = select( 0.003, 0.004, kind == 1 );
+	// kinds: 0 rivet 6 mm, 1 countersunk screw 8 mm, 2 structural rivet 9 mm, 3 hex bolt 10 mm on a 13 mm washer
+	var R = 0.003;
+	if ( kind == 1 ) { R = 0.004; }
+	if ( kind == 2 ) { R = 0.0045; }
+	if ( kind == 3 ) { R = 0.0065; }
 	o.near = 1.0 - smoothstep( R, R + 0.006, rr );
 	// rust drip hangs below ( -v ) a fastener: narrow, fading over 60 mm
 	let dn = - l.y;
@@ -232,12 +236,26 @@ fn metal_fastener( l: vec2f, kind: i32, r: vec4f, fp: f32 ) -> MetalF {
 	if ( rr > R + 0.0012 + fp ) { return o; }
 	let aa = max( fp, 0.0001 );
 	let fadeS = 1.0 - smoothstep( 0.0004, 0.0016, fp ); // sub-mm recess detail
-	let fadeM = 1.0 - smoothstep( 0.0015, 0.005, fp );  // the head itself
-	if ( kind == 0 ) {
-		// domed universal rivet, 6 mm across, 0.9 mm tall
+	let fadeM = 1.0 - smoothstep( R * 0.45, R * 1.5, fp );  // the head itself, kept to about two pixels across
+	if ( kind == 0 || kind == 2 ) {
+		// domed universal rivet, its height 0.3 of its radius
 		let t = sat( rr / R );
-		o.h = 0.0009 * sqrt( max( 1.0 - t * t, 0.0 ) ) * fadeM;
+		o.h = R * 0.3 * sqrt( max( 1.0 - t * t, 0.0 ) ) * fadeM;
 		o.cav = ( 1.0 - smoothstep( 0.0, aa * 1.5, abs( rr - R ) ) ) * 0.6 * fadeM;
+		return o;
+	}
+	if ( kind == 3 ) {
+		// hex bolt: a 13 mm washer 1 mm proud, a hex head 8.6 mm across flats 3.5 mm proud with a chamfered top
+		let q = rotate2( l, r.y * 1.047 );
+		let a = abs( q );
+		let hx = max( a.x * 0.866 + a.y * 0.5, a.y );
+		let washer = 1.0 - smoothstep( R - aa, R + aa, rr );
+		let hexm = 1.0 - smoothstep( 0.0043 - aa, 0.0043 + aa, hx );
+		let cham = 1.0 - smoothstep( 0.0032, 0.0043, hx ) * 0.3;
+		o.h = ( 0.001 * washer + 0.0025 * hexm * cham ) * fadeM;
+		o.cav = ( 1.0 - smoothstep( 0.0, aa * 1.5, abs( rr - R ) ) ) * 0.7 * fadeM;
+		o.head = washer;
+		o.bare = washer * step( r.w, 0.5 );
 		return o;
 	}
 	// countersunk screw, 8 mm head; r.x picks the drive, r.y the angle, r.z turned out / missing, r.w > 0.5: painted over
@@ -285,7 +303,13 @@ fn metal_fastener( l: vec2f, kind: i32, r: vec4f, fp: f32 ) -> MetalF {
 	return o;
 }
 
-struct MetalH { h: f32, cav: f32, bare: f32, hole: f32, near: f32, below: f32, seam: f32, rivet: f32, head: f32 }
+struct MetalH {
+	h: f32, cav: f32, bare: f32, hole: f32, near: f32, below: f32, seam: f32, rivet: f32, head: f32,
+	frame: f32,   // on a stiffener strip or bolt plate
+	weld: f32,    // on a weld bead
+	hatch: f32,   // inside an access hatch
+	grille: f32,  // on a vent grille ( its slots dark )
+}
 
 fn metal_acc( o: ptr<function, MetalH>, f: MetalF ) {
 	( *o ).h += f.h;
@@ -297,13 +321,108 @@ fn metal_acc( o: ptr<function, MetalH>, f: MetalF ) {
 	( *o ).head = max( ( *o ).head, f.head );
 }
 
+// is this vertical wall edge ( left or right of the panel ) a stiffener? every third column seam
+fn metal_stiffEdge( L: MetalLay, right: bool ) -> bool {
+	let k = L.id.x + select( 0.0, 1.0, right );
+	return abs( k - 3.0 * floor( k / 3.0 + 0.001 ) ) < 0.5 && L.band >= 0.0;
+}
+
+// rounded rectangle signed distance
+fn metal_rbox( p: vec2f, h: vec2f, r: f32 ) -> f32 {
+	let q = abs( p ) - h + r;
+	return length( max( q, vec2f( 0.0 ) ) ) + min( max( q.x, q.y ), 0.0 ) - r;
+}
+
+// The mid-distance structure: plate bevels, stiffener strips with bolt plates and weld beads, access hatches, vent grilles.
+// Sized to read from 1.5 to 5 m ( 3 to 40 mm features ), each filtered by the footprint.
+fn metal_features( o: ptr<function, MetalH>, cand: ptr<function, MetalCand>, L: MetalLay, uv: vec2f, hf: f32, variant: i32, room: f32, fp: f32 ) {
+	let ad = abs( L.d );
+	let ds = min( ad.x, ad.y );
+	// plates stand 1.2 mm proud on a 6 mm chamfer, so every panel edge catches a light line
+	let bev = smoothstep( 0.0, 0.006 + fp, ds );
+	( *o ).h += 0.0012 * bev;
+	if ( variant == 0 ) {
+		// vertical stiffener: a 60 mm strip centred on every third column seam, 4 mm proud with a 3 mm chamfer
+		let onStiff = ad.x < 0.04 && select( metal_stiffEdge( L, false ), metal_stiffEdge( L, true ), L.d.x < 0.0 );
+		let sv = select( 0.0, 1.0 - smoothstep( 0.027, 0.03 + fp, ad.x ), onStiff && hf > 0.30 && hf < 2.50 );
+		// horizontal bolt plates: 50 mm along the kick plate's top ( 0.30 m ) and 90 mm under the ceiling angle ( 2.50 to 2.60 m )
+		let kickD = abs( hf - 0.30 );
+		let sk = 1.0 - smoothstep( 0.022, 0.025 + fp, kickD );
+		let sc = smoothstep( 2.50 - fp, 2.503, hf );
+		let strip = max( sv, max( sk, sc ) );
+		( *o ).h += 0.003 * strip;
+		( *o ).frame = strip;
+		// hex bolts down the middle of the horizontal plates, 150 mm apart
+		if ( max( sk, sc ) > 0.0 ) {
+			let yb = select( hf - 0.30, hf - 2.55, hf > 1.5 );
+			let k = round( uv.x / 0.15 );
+			let l = vec2f( uv.x - k * 0.15, yb );
+			metal_cand( cand, l, 3, vec4f( hash21( vec2f( k, 1.0 ) ), hash21( vec2f( k, 2.0 ) ), 0.5, hash21( vec2f( k, 3.0 ) ) * 1.6 ) );
+		}
+		// fillet welds where a stiffener lands on the kick plate's bolt plate: 3 mm beads up both sides for 80 mm
+		if ( onStiff && hf > 0.32 && hf < 0.41 ) {
+			let x = ad.x - 0.0315;
+			let along = hf * 1000.0 / 4.0; // ripples every 4 mm
+			let bead = sqrt( max( 1.0 - x * x / ( 0.003 * 0.003 ), 0.0 ) ) * ( 0.85 + 0.15 * cos( fract( along ) * 6.2832 ) ) * ( 1.0 - smoothstep( 0.38, 0.41, hf ) );
+			let fade = 1.0 - smoothstep( 0.0015, 0.004, fp );
+			( *o ).h += 0.0018 * bead * fade;
+			( *o ).weld = max( ( *o ).weld, step( 0.01, bead ) * mix( 0.6, 1.0, fade ) );
+		}
+	}
+	// access hatches and vent grilles on some panels: main wall band and ceiling plates
+	let mainWall = variant == 0 && L.band == 1.0 && L.size.x > 0.6;
+	let ceil = variant == 1;
+	if ( mainWall || ceil ) {
+		let pr = hash21( L.id * vec2f( 3.1, 5.7 ) + vec2f( room * 7.0, f32( variant ) * 13.0 ) );
+		if ( pr >= 0.18 ) { return; }
+		let c = L.q - L.size * 0.5;
+		if ( pr < select( 0.10, 0.08, ceil ) ) {
+			// hatch 400 x 300 ( ceiling 500 x 400 ) with 20 mm corners: a 2 mm groove 1.5 mm deep, the lid 0.8 mm down, four
+			// quarter-turn fasteners 30 mm in from its corners
+			let hs = select( vec2f( 0.20, 0.15 ), vec2f( 0.25, 0.20 ), ceil );
+			let off = select( vec2f( 0.0, 0.05 ), vec2f( 0.0 ), ceil );
+			let d = metal_rbox( c - off, hs, 0.02 );
+			let w = max( 0.001, fp );
+			let groove = exp( - d * d / ( w * w ) ) * ( 0.001 / w );
+			( *o ).h += - 0.0015 * groove - 0.0008 * ( 1.0 - smoothstep( - fp, fp, d ) );
+			( *o ).cav = max( ( *o ).cav, groove );
+			( *o ).hatch = 1.0 - smoothstep( - fp, fp, d );
+			let qa = abs( c - off ) - ( hs - 0.03 );
+			metal_cand( cand, qa, 1, vec4f( 0.5, hash21( L.id + sign( c ) ), 0.5, 0.0 ) );
+		} else if ( pr < select( 0.18, 0.15, ceil ) ) {
+			// grille: 450 x 120 high on the wall ( 300 x 300 overhead ), louvres 6 mm open on a 12 mm pitch in a 10 mm raised frame
+			let hs = select( vec2f( 0.225, 0.06 ), vec2f( 0.15, 0.15 ), ceil );
+			let off = select( vec2f( 0.0, 0.40 ), vec2f( 0.0 ), ceil );
+			let d = metal_rbox( c - off, hs, 0.008 );
+			let frame = ( 1.0 - smoothstep( 0.0, 0.01 + fp, abs( d + 0.005 ) ) );
+			let inside = 1.0 - smoothstep( - 0.01 - fp, - 0.01 + fp, d );
+			let t = ( c.y - off.y ) / 0.012;
+			let sl = abs( fract( t ) - 0.5 ) * 0.012; // distance to a slot centre line
+			let slot = ( 1.0 - smoothstep( 0.003 - fp * 0.5, 0.003 + fp * 0.5, sl ) );
+			let slotF = mix( slot, 0.5, smoothstep( 0.003, 0.008, fp ) ) * inside; // averaged to half open when unresolved
+			( *o ).h += 0.0015 * frame - 0.004 * slotF;
+			( *o ).cav = max( ( *o ).cav, slotF );
+			( *o ).grille = max( slotF, frame * 0.4 );
+		}
+	}
+}
+
+// The fastener nearest the point: rows, bolt plates and hatches offer candidates, and only the nearest is drawn, so
+// a height sample pays for one fastener body ( fasteners never overlap ).
+struct MetalCand { l: vec2f, kind: i32, r: vec4f, d2: f32 }
+
+fn metal_cand( c: ptr<function, MetalCand>, l: vec2f, kind: i32, r: vec4f ) {
+	let d = dot( l, l );
+	if ( d < ( *c ).d2 ) { ( *c ).l = l; ( *c ).kind = kind; ( *c ).r = r; ( *c ).d2 = d; }
+}
+
 // a fastener's hash from its panel, edge and index
 fn metal_fh( id: vec2f, edge: f32, i: f32, paintBias: f32 ) -> vec4f {
 	let k = id * vec2f( 17.0, 31.0 ) + vec2f( edge * 5.0, i * 1.37 );
 	return vec4f( hash21( k ), hash21( k + 0.31 ), hash21( k + 0.67 ), hash21( k + 0.89 ) * paintBias );
 }
 
-// height field and its masks at one point: the seam groove plus the two nearest fasteners of its own panel.
+// height field and its masks at one point: the seam groove, the plate structure and the nearest fastener of its own panel.
 // Every panel edge carries a row of fasteners parallel to it at a fixed edge distance, evenly divided so the end ones
 // land on the panel corners ( screws ); the edge length sets the count, so the pitch stays within a few mm of nominal.
 fn metal_height( uv: vec2f, hf: f32, variant: i32, room: f32, fp: f32 ) -> MetalH {
@@ -320,13 +439,15 @@ fn metal_height( uv: vec2f, hf: f32, variant: i32, room: f32, fp: f32 ) -> Metal
 	o.seam = g;
 	o.cav = g;
 	// rows: H rows run along the horizontal edges, V rows along the vertical edges
-	var kindH = 0; var offH = 0.016; var pitH = 0.032;   // walls: rivets along the horizontal seams
+	var kindH = 2; var offH = 0.016; var pitH = 0.04;    // walls: 9 mm rivets along the horizontal seams
 	var kindV = 1; var offV = 0.020; var pitV = 0.15;    //        screws up the vertical seams
 	if ( variant == 1 ) { kindH = 1; offH = 0.02; pitH = 0.15; kindV = 1; offV = 0.02; pitV = 0.15; }
 	if ( variant == 3 ) { kindH = 1; offH = 0.018; pitH = 0.10; kindV = 1; offV = 0.018; pitV = 0.12; }
-	if ( variant == 2 ) { kindH = 0; offH = 0.016; pitH = 0.04; kindV = 0; offV = 0.016; pitV = 0.04; }
+	if ( variant == 2 ) { kindH = 2; offH = 0.016; pitH = 0.06; kindV = 2; offV = 0.016; pitV = 0.06; }
 	// share of screw heads painted over with their panel ( r.w > 0.5 ): bulkheads most, ceilings nearly all, bare doors none
 	let paintBias = select( select( 1.54, 3.3, variant == 1 ), 0.0, variant >= 2 );
+	var cand: MetalCand;
+	cand.d2 = 1e9;
 	// H row: along the nearer horizontal edge; corners are screws ( rivets on ribs )
 	{
 		let top = L.q.y >= L.size.y * 0.5;
@@ -337,23 +458,29 @@ fn metal_height( uv: vec2f, hf: f32, variant: i32, room: f32, fp: f32 ) -> Metal
 		let l = vec2f( L.q.x - offV - i * st, select( L.q.y - offH, L.q.y - ( L.size.y - offH ), top ) );
 		let corner = i < 0.5 || i > n - 0.5;
 		let kind = select( kindH, select( 1, 0, variant == 2 ), corner );
-		let f = metal_fastener( l, kind, metal_fh( L.id, select( 0.0, 1.0, top ), i, paintBias ), fp );
-		metal_acc( &o, f );
-		if ( kind == 0 ) { o.rivet = max( o.rivet, 1.0 - smoothstep( 0.0025, 0.0032, length( l ) ) ); }
+		// the kick plate's top edge and the wall's top edge are bolted stiffeners ( metal_features ): no rivet row there
+		let edgeHf = select( hf - L.q.y, hf + L.size.y - L.q.y, top );
+		let bolted = variant == 0 && ( abs( edgeHf - 0.30 ) < 0.01 || edgeHf > 2.45 );
+		if ( ! bolted ) { metal_cand( &cand, l, kind, metal_fh( L.id, select( 0.0, 1.0, top ), i, paintBias ) ); }
 	}
 	// V row: along the nearer vertical edge, without its two corners ( the H rows have them )
 	{
 		let right = L.q.x >= L.size.x * 0.5;
+		// a vertical stiffener every third wall seam: two rows of 9 mm structural rivets at 60 mm instead of screws
+		let stiff = variant == 0 && metal_stiffEdge( L, right );
 		let span = max( L.size.y - 2.0 * offH, 0.01 );
-		let n = max( 1.0, round( span / pitV ) );
+		let n = max( 1.0, round( span / select( pitV, 0.06, stiff ) ) );
 		let st = span / n;
 		let j = clamp( round( ( L.q.y - offH ) / st ), 1.0, n - 1.0 );
 		if ( n >= 2.0 ) {
 			let l = vec2f( select( L.q.x - offV, L.q.x - ( L.size.x - offV ), right ), L.q.y - offH - j * st );
-			let f = metal_fastener( l, kindV, metal_fh( L.id, select( 2.0, 3.0, right ), j, paintBias ), fp );
-			metal_acc( &o, f );
-			if ( kindV == 0 ) { o.rivet = max( o.rivet, 1.0 - smoothstep( 0.0025, 0.0032, length( l ) ) ); }
+			metal_cand( &cand, l, select( kindV, 2, stiff ), metal_fh( L.id, select( 2.0, 3.0, right ), j, paintBias ) );
 		}
+	}
+	metal_features( &o, &cand, L, uv, hf, variant, room, fp );
+	if ( cand.d2 < 1e8 ) {
+		metal_acc( &o, metal_fastener( cand.l, cand.kind, cand.r, fp ) );
+		if ( cand.kind == 0 || cand.kind == 2 ) { o.rivet = 1.0 - smoothstep( 0.0025, 0.0045, sqrt( cand.d2 ) ); }
 	}
 	return o;
 }
@@ -373,7 +500,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	let e = max( fp, 0.0002 );
 	let H0 = metal_height( luv, hf, variant, room, fp );
 	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, room, fp );
-	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + e, variant, room, fp );
+	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, room, fp );
 	var gx = ( Hx.h - H0.h ) / e;
 	var gy = ( Hy.h - H0.h ) / e;
 
@@ -398,7 +525,9 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	if ( variant == 1 ) { paint = vec3f( 0.24, 0.25, 0.26 ); }
 	if ( variant == 0 && L.band >= 2.0 ) { paint = vec3f( 0.34, 0.36, 0.375 ); }
 	paint = mix( paint, vec3f( 0.31, 0.32, 0.31 ), select( 0.0, 0.6, room > 5.5 ) );
-	paint *= 0.94 + 0.12 * ph.z + 0.10 * ( ma.r - 0.5 );
+	// every plate its own batch and wear: tone ±9 %, a slight hue drift, its own sheen ( set below )
+	paint *= 0.91 + 0.18 * ph.z + 0.10 * ( ma.r - 0.5 );
+	paint *= vec3f( 1.0 + 0.04 * ( ph.w - 0.5 ), 1.0, 1.0 - 0.04 * ( ph.w - 0.5 ) );
 	// bare brushed steel: albedo is F0 ( the cabin path gives metals an ambient specular from the room fill )
 	let steel = vec3f( 0.58, 0.59, 0.60 ) * ( 0.92 + 0.12 * mm.r );
 
@@ -425,11 +554,12 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 		// brushed steel: streaks along u, a doors-and-frames sheen; kick plates scuffed harder
 		alb = steel;
 		metal = METAL_BARE;
-		rough = 0.30 + 0.10 * ( 1.0 - mm.r ) + select( 0.0, 0.08, kick ) + 0.06 * ph.z;
+		rough = 0.28 + 0.10 * ( 1.0 - mm.r ) + select( 0.0, 0.08, kick ) + 0.12 * ph.z;
+		alb *= 0.92 + 0.14 * ph.y;
 	} else {
 		alb = paint;
 		metal = 0.0;
-		rough = 0.46 + 0.06 * ph.z;
+		rough = 0.36 + 0.22 * ph.y; // some plates satin, some flat
 		// rivets wear through their paint on the dome
 		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 );
 		// the broken paint edge: a thin dark lip where the coat lifts, then the dark grey-green primer
@@ -451,6 +581,39 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	alb = mix( alb, vec3f( 0.62, 0.62, 0.63 ), scr );
 	metal = mix( metal, METAL_BARE, scr );
 	rough = mix( rough, 0.34, scr );
+
+	// stiffeners and bolt plates: a darker gunmetal coat, glossier, its edges rubbed to metal
+	let fr = H0.frame * select( 1.0, 0.0, bareBase && ! kick );
+	alb = mix( alb, paint * vec3f( 0.62, 0.64, 0.66 ), fr * ( 1.0 - H0.head ) );
+	rough = mix( rough, 0.32, fr * ( 1.0 - H0.head ) );
+	// welds: heat-tinted bare steel, rough
+	alb = mix( alb, vec3f( 0.30, 0.27, 0.24 ), H0.weld );
+	metal = mix( metal, 1.0, H0.weld * 0.8 );
+	rough = mix( rough, 0.55, H0.weld );
+	// hatch lids: a fresher coat than the plate round them
+	alb = mix( alb, alb * 1.08, H0.hatch );
+	rough = mix( rough, rough - 0.05, H0.hatch );
+	// hazard stripes: 45° yellow and black on engineering and aft kick plates and round some ceiling hatches, worn at the toe
+	let hz = select( 0.0, 1.0, ( kick && room > 5.5 && ph.w > 0.45 ) || ( variant == 1 && H0.hatch > 0.0 && ph.w > 0.5 ) );
+	if ( hz > 0.0 ) {
+		// where: a 180 mm band on the kick plate; overhead a 50 mm frame round the hatch
+		let hd = metal_rbox( L.q - L.size * 0.5, vec2f( 0.25, 0.20 ), 0.02 );
+		let ceilRing = smoothstep( 0.008 - fp, 0.008 + fp, hd ) * ( 1.0 - smoothstep( 0.058 - fp, 0.058 + fp, hd ) );
+		let kickBand = smoothstep( 0.06 - fp, 0.06 + fp, hf ) * ( 1.0 - smoothstep( 0.24 - fp, 0.24 + fp, hf ) );
+		let zone = select( kickBand, ceilRing, variant == 1 );
+		let sw = ( luv.x + luv.y ) / 0.10;
+		let st = abs( fract( sw ) - 0.5 ) * 2.0;
+		let stw = fp / 0.05;
+		let yel = mix( smoothstep( 0.5 - stw, 0.5 + stw, st ), 0.5, sat( stw * 2.0 - 0.5 ) );
+		let col = mix( vec3f( 0.035, 0.035, 0.035 ), vec3f( 0.55, 0.40, 0.07 ), yel );
+		let worn = smoothstep( 0.80, 0.86, field + 0.25 * ( 1.0 - smoothstep( 0.06, 0.12, hf ) ) * select( 1.0, 0.0, variant == 1 ) + 0.3 * exp( - min( abs( L.d.x ), abs( L.d.y ) ) / 0.02 ) );
+		let m = zone * ( 1.0 - worn ) * ( 1.0 - H0.head );
+		alb = mix( alb, col, m );
+		metal = mix( metal, 0.0, m );
+		rough = mix( rough, 0.5, m );
+	}
+	// grilles: the louvre slots are dark
+	alb *= 1.0 - 0.8 * H0.grille;
 
 	// brushed and micro relief: pits show fully on bare metal, softened under paint
 	let pit = vec2f( mn.r - 0.5, mn.g - 0.5 ) / ${ MICRO_GRAD.toFixed( 3 ) };
@@ -484,6 +647,10 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	var grime = ma.g * 0.22 * roomDirt + low * 0.3 * roomDirt + below * 0.25 * ma.b * roomDirt;
 	grime += H0.cav * 0.7 + mn.b * 0.4;
 	grime += exp( - ds / 0.006 ) * 0.3 * roomDirt;
+	// toward the inside corners: the floor angle and the ceiling angle collect dirt and shadow
+	let toFloor = exp( - hf / 0.12 ) * select( 1.0, 0.0, variant == 1 );
+	let toCeil = smoothstep( 2.25, 2.60, hf ) * select( 0.0, 1.0, variant == 0 );
+	grime += ( 0.35 * toFloor + 0.2 * toCeil ) * ( 0.5 + roomDirt );
 	grime = sat( grime );
 	alb = mix( alb, alb * vec3f( 0.38, 0.36, 0.33 ), grime );
 	rough = mix( rough, 0.8, grime * 0.6 );
@@ -502,7 +669,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	s.rough = clamp( rough, 0.12, 0.95 );
 	s.metal = sat( metal );
 	s.nT = normalize( vec3f( - gx, - gy, 1.0 ) );
-	s.ao = sat( 1.0 - 0.85 * H0.cav - 0.35 * mn.b * pitAmt - 0.9 * H0.hole );
+	s.ao = sat( 1.0 - 0.85 * H0.cav - 0.35 * mn.b * pitAmt - 0.9 * H0.hole ) * ( 1.0 - 0.35 * toFloor - 0.25 * toCeil );
 	return s;
 }
 `;
