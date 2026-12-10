@@ -33,6 +33,7 @@ export class ScreenOverlay {
 		this.enabled = true;
 		this.drawn = 0; // screens drawn in the last frame
 		this.sharpen = 0.5; // unsharp amount on the canvas ( 0 = off )
+		this.timestampWrites = null; // set by a profiler
 
 	}
 
@@ -180,7 +181,9 @@ fn fragment( in: FSIn ) -> vec4f {
 
 		this.drawn = 0;
 		if ( ! this.items.length || ! this._prepare( W, H ) ) return;
-		const rp = GPU.getEncoder().beginRenderPass( { label: 'crisp screens', colorAttachments: [ { view, loadOp: 'load', storeOp: 'store' } ] } );
+		const desc = { label: 'crisp screens', colorAttachments: [ { view, loadOp: 'load', storeOp: 'store' } ] };
+		if ( this.timestampWrites ) desc.timestampWrites = this.timestampWrites;
+		const rp = GPU.getEncoder().beginRenderPass( desc );
 		for ( const it of this.items ) {
 
 			if ( ! it.on ) continue;
