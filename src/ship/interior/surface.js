@@ -1,6 +1,7 @@
 import { ShaderModule } from '../../engine/gpu/Shader.js';
 import { commonModule } from '../../engine/render/wgsl/common.js';
 import { Texture } from '../../engine/gpu/Texture.js';
+import { GPU } from '../../engine/gpu/GPU.js';
 import { FullscreenPass } from '../../engine/render/FullscreenPass.js';
 import { generateMipmaps } from '../../engine/gpu/Mipmaps.js';
 import { CABIN_ROOMS } from '../../cockpit/layout.js';
@@ -316,8 +317,11 @@ function bakeMap( kind, map, half = HALF ) {
 		label: 'surf bake ' + kind + ' ' + map.label, colorFormats: [ format ],
 		code: `${ map.wgsl }\nfn fragment( in: FSIn ) -> vec4f { return ${ fn }( in.uv, ${ Number( map.metres ).toFixed( 6 ) } ); }\n`,
 	} );
-	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ] } );
-	generateMipmaps( tex );
+	// its own encoder, submitted at once: safe even if the first bind happens while a frame's render pass is open
+	const enc = GPU.device.createCommandEncoder( { label: 'surf bake' } );
+	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ], encoder: enc } );
+	generateMipmaps( tex, enc );
+	GPU.queue.submit( [ enc.finish() ] );
 	const bytes = Math.round( width * height * 4 * 4 / 3 );
 	bakeStats.bytes += bytes;
 	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );

@@ -7,6 +7,7 @@
 //   filtered   at 4 mm and 2 cm a pixel the neighbour-to-neighbour variation of albedo and normal is no larger than that of a
 //              4 x 4 supersampled reference of the same patch ( no sparkle, no moire: detail is filtered by the footprint )
 import { GPU } from '../src/engine/gpu/GPU.js';
+import { ShaderModule } from '../src/engine/gpu/Shader.js';
 import { Texture } from '../src/engine/gpu/Texture.js';
 import { FullscreenPass } from '../src/engine/render/FullscreenPass.js';
 import { readTexture } from '../src/engine/gpu/Readback.js';
@@ -27,7 +28,7 @@ const CASES = {
 const v3 = ( a ) => `vec3f( ${ a.map( ( x ) => x.toFixed( 4 ) ).join( ', ' ) } )`;
 
 // one patch of N x N pixels, fp metres apart: rgba32float targets ( albedo, rough ), ( nT, ao ), ( metal )
-async function probe( kind, variant, face, fp, N ) {
+async function probe( kind, variant, face, fp, N, fixture = null ) {
 
 	const code = /* wgsl */`
 struct ProbeOut { @location( 0 ) a: vec4f, @location( 1 ) b: vec4f, @location( 2 ) c: vec4f }
@@ -60,9 +61,9 @@ struct ProbeOut { @location( 0 ) a: vec4f, @location( 1 ) b: vec4f, @location( 2
 }
 `;
 	const bindings = {};
-	for ( const [ k, fn ] of Object.entries( surfTextures( kind ) ) ) bindings[ k ] = { texture: fn };
+	for ( const [ k, fn ] of Object.entries( fixture ? fixture.textures : surfTextures( kind ) ) ) bindings[ k ] = { texture: fn };
 	const targets = [ 0, 1, 2 ].map( ( i ) => new Texture( { label: 'probe ' + i, width: N, height: N, format: 'rgba32float', usage: [ 'render', 'copySrc' ] } ) );
-	const pass = new FullscreenPass( { label: `probe ${ kind } ${ variant }`, modules: [ surfaceCoreModule, surfKindModule( kind ) ], bindings, code, colorFormats: targets.map( () => 'rgba32float' ) } );
+	const pass = new FullscreenPass( { label: `probe ${ kind } ${ variant }`, modules: [ surfaceCoreModule, fixture ? fixture.module : surfKindModule( kind ) ], bindings, code, colorFormats: targets.map( () => 'rgba32float' ) } );
 	pass.render( { colorViews: targets, clear: [ 0, 0, 0, 0 ] } );
 	const out = [];
 	for ( const t of targets ) out.push( new Float32Array( ( await readTexture( t ) ).data ) );
@@ -129,6 +130,28 @@ try {
 			check( `bake ${ key } tiles seamlessly`, wrap <= inner * 2.5 + 64, `edge step ${ ( wrap / ( 2 * ( W + H ) * 3 ) ).toFixed( 2 ) } vs inner ${ ( inner / ( 2 * ( W + H ) * 3 ) ).toFixed( 2 ) } ( 8-bit levels )` );
 
 		}
+
+	}
+
+	// ---- the plumbing end to end with a fixture module: a baked checker tile ( 0.1 m squares ) read back through sxTex
+	{
+
+		const FIX = {
+			kind: 'fixture',
+			maps: [ { label: 'alb', width: 256, height: 256, metres: 0.2, wgsl: `fn bake_fixture_alb( uv: vec2f, m: f32 ) -> vec4f { let q = floor( uv * 2.0 ); let k = ( q.x + q.y ) % 2.0; return vec4f( vec3f( 0.1 + 0.8 * k ), 1.0 ); }` } ],
+			wgsl: `fn surf_fixture( c: SurfCtx ) -> Surf { var s = sxSurf(); s.albedo = sxTex( t_fixture_alb, c, 0.2 ).rgb; return s; }`,
+		};
+		const tex = bakeKind( FIX );
+		const fixture = { textures: Object.fromEntries( Object.entries( tex ).map( ( [ k, t ] ) => [ k, () => t ] ) ), module: new ShaderModule( { name: 'surf_fixture', deps: [ surfaceCoreModule ], code: FIX.wgsl } ) };
+		// floor patch at 2 mm a pixel: 0.1 m squares are 50 px wide, so ( 25, 25 ) and ( 75, 75 ) share a tone and ( 75, 25 ) is the other
+		const [ A ] = await probe( 'fixture', 0, { n: [ 0, 1, 0 ], o: [ 0.2, - 1.66, 0.2 ] }, 0.002, 128, fixture );
+		const at = ( x, y ) => A[ ( y * 128 + x ) * 4 ];
+		const p = at( 25, 25 ), q = at( 75, 25 ), r = at( 75, 75 );
+		check( 'fixture: baked map sampled through sxTex at the right scale', Math.abs( p - r ) < 0.02 && Math.abs( p - q ) > 0.7 && Math.min( p, q ) > 0.08 && Math.max( p, q ) < 0.92, `( 25, 25 ) ${ p.toFixed( 3 ) }, ( 75, 25 ) ${ q.toFixed( 3 ) }, ( 75, 75 ) ${ r.toFixed( 3 ) }` );
+		const [ F ] = await probe( 'fixture', 0, { n: [ 0, 1, 0 ], o: [ 0.2, - 1.66, 0.2 ] }, 0.2, 16, fixture );
+		let mn = 1, mx = 0;
+		for ( let i = 0; i < F.length; i += 4 ) { mn = Math.min( mn, F[ i ] ); mx = Math.max( mx, F[ i ] ); }
+		check( 'fixture: far away the checker averages out ( mipmapped, filtered )', mx - mn < 0.15 && Math.abs( ( mn + mx ) / 2 - 0.5 ) < 0.1, `20 cm a pixel ( one period ): ${ mn.toFixed( 3 ) } .. ${ mx.toFixed( 3 ) }` );
 
 	}
 
