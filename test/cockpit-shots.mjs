@@ -28,6 +28,7 @@ try {
 		if ( only.length && ! only.includes( name ) ) continue;
 		const ctx = await browser.newContext( { viewport: { width: s.w, height: s.h }, colorScheme: 'dark', deviceScaleFactor: s.touch ? 2 : 1, hasTouch: !! s.touch, isMobile: !! s.touch } );
 		const page = await ctx.newPage();
+		page.setDefaultTimeout(90000); // screenshot readback on the shared, loaded GPU
 		page.on( 'pageerror', ( e ) => console.log( `[${ name } exception] ${ e.message }` ) );
 		page.on( 'console', ( m ) => { if (/WebGPU:|WGSL error|pipeline.*failed/i.test(m.text())) gpuErrors.push(m.text()); if ( m.type() === 'error' ) console.log( `[${ name } error] ${ m.text() }` ); } );
 		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ EXTRA }` );

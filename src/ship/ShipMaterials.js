@@ -166,6 +166,7 @@ export function hullMaterial( tex, armor = false ) {
 
 	return tideMaterial( {
 		name: 'ship hull', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.6, metalness: 0,
+		defines: { CLEARCOAT: 1 },
 		textures: { topAlb: tex.topAlb, topNrm: tex.topNrm },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
@@ -191,7 +192,7 @@ export function hullMaterial( tex, armor = false ) {
 	s.roughness = clamp(mix( 0.38, ta.a, up )+micro.x*0.035,0.2,0.9);
 	s.metalness = 0.32;
 	s.clearcoat = 0.32;
-	s.clearcoatRoughness = 0.24;
+	s.clearcoatRoughness = 0.14;
 	s.clearcoatNormal = s.normal;
 	s.ao = mix( 1.0 - 0.3 * panels.x, tn.z, up );
 	// Minimal residual bounce; directional environment lighting supplies the shape.
@@ -476,6 +477,7 @@ export function glassMaterial() {
 
 	return tideMaterial( {
 		name: 'ship glass', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.04, metalness: 0.5,
+		defines: { CLEARCOAT: 1 },
 		surface: /* wgsl */`
 	s.albedo = vec3f( 0.006, 0.012, 0.018 );
 	s.metalness = 0.08;
@@ -649,14 +651,14 @@ fn shCelestial( R: vec3f, roughness: f32 ) -> vec3f {
 }
 fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	// Broad cool sky bounce gives curved panels a readable reflection gradient.
-	let softKey = exp( (dot(R,SPACE_SOFT_KEY)-1.0)/(0.055+roughness*roughness*0.7) );
+	let softKey = exp( (dot(R,SPACE_SOFT_KEY)-1.0)/(0.09+roughness*roughness*0.7) );
 	let fill = SPACE_FILL * (0.25 * pow( 0.5 + 0.5 * R.y, 2.0 ) + 2.8 * softKey);
 	return shCelestial(R,roughness) + fill * frame.envIntensity;
 }
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;
 	let wrap = pow( sat( dot( N, L ) * 0.5 + 0.5 ), 2.0 );
-	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.16 + 0.48 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
+	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
 }
 `,
 	} );
