@@ -138,6 +138,20 @@ async function run() {
 		check( 'app sound: from the helm the desk is heard quieter, off to one side', hb.sound.gain > 0.1 && hb.sound.gain < 0.5 && Math.abs( hb.sound.panV ) > 0.2, `${ hb.sound.gain } ${ hb.sound.panV }` );
 		hb.__helmGain = hb.sound.gain;
 
+		// the WebAssembly fallback ( no AudioDecoder, as in Safari before 26 ): not fetched until needed, then the same tone plays
+		const opusRes = () => W.performance.getEntriesByType( 'resource' ).filter( ( e ) => /opus-decoder/.test( e.name ) ).length;
+		check( 'app sound fallback: the WebAssembly decoder is not loaded while AudioDecoder works', opusRes() === 0 && ! hb.sound.usingFallback, W.performance.getEntriesByType( 'resource' ).filter( ( e ) => /opus/i.test( e.name ) ).map( ( e ) => e.name ).join( ' ' ) );
+		hb.sound.reset(); hb.sound.AD = null;
+		send( 3000 ); // starts the fetch; these packets are dropped
+		await until( () => hb.sound.usingFallback || ! hb.sound.fallback, 10000 );
+		W.__fbState = `${ hb.sound.usingFallback } ${ !! hb.sound.fallback } ${ hb.sound._loading }`;
+		const p0 = hb.sound.played;
+		send( 6000 );
+		await until( () => hb.sound.played >= p0 + opus.length - 2, 5000 );
+		check( 'app sound fallback: with AudioDecoder gone, the WebAssembly decoder ( in a worker ) decodes the Opus tone and plays it through the ship', hb.sound.usingFallback && hb.sound.played - p0 >= opus.length - 2 && opusRes() > 0 && hb.sound.chain.ctx === a.ctx, `${ hb.sound.played - p0 } of ${ opus.length }; ${ W.__fbState }; dec ${ !! hb.sound.dec }` );
+		hb.sound.reset();
+		check( 'app sound fallback: a new session closes the fallback decoder too', ! hb.sound.dec && hb.sound.live === 0 );
+
 	} else check( 'app sound: WebCodecs is here ( AudioDecoder, AudioEncoder )', false, `${ typeof W.AudioDecoder } ${ typeof AudioEncoder }` );
 
 	// F away from the desk sits at the helm
