@@ -1,4 +1,5 @@
-import { Screen, font as mono, fit } from '../screens/theme.js';
+import { Screen, fit } from '../screens/theme.js';
+import { K as HK, SANS, MONO, rr, paneField, paneFrame } from '../holo/style.js';
 import { DOORS } from '../../ship/ShipDoors.js';
 import { WARP_LEVELS } from '../../flight/ShipFlight.js';
 
@@ -27,21 +28,8 @@ export const config = {
 
 // ------------------------------------------------------------------------------------------------------------- look
 
-const K = {
-	field: 'rgba(14,58,84,0.42)', chrome: 'rgba(24,86,120,0.62)', box: 'rgba(40,120,160,0.30)', boxHi: 'rgba(60,160,210,0.42)', boxOn: 'rgba(40,128,170,0.78)',
-	card: 'rgba(22,80,112,0.34)', rule: 'rgba(110,210,255,0.30)', ruleHi: 'rgba(140,225,255,0.6)', grid: 'rgba(110,210,255,0.14)', track: 'rgba(60,140,180,0.28)',
-	text: '#d4f2ff', bright: '#f2fcff', dim: '#7fb2c9', accent: '#8ff0ff', cyan: '#64d4ff', amber: '#ffc163', green: '#66e39a', red: '#ff8686', violet: '#c9a2ff',
-};
-const SANS = ( size, w = 400 ) => `${ w } ${ size }px Barlow, "Helvetica Neue", Arial, sans-serif`;
-const MONO = ( size, w = 400 ) => mono( size, w );
-
-function rr( ctx, x, y, w, h, r ) {
-
-	ctx.beginPath();
-	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
-	ctx.closePath();
-
-}
+// the kit's hologram palette ( src/cockpit/holo/style.js ), plus the few tones only engineering uses
+const K = { ...HK, boxOn: HK.tabOn, card: 'rgba(22,80,112,0.34)', grid: 'rgba(110,210,255,0.14)', track: 'rgba(60,140,180,0.28)', cyan: HK.link, violet: HK.purple };
 
 function txt( ctx, s, x, y, f, col, align = 'left', base = 'alphabetic' ) {
 
@@ -52,16 +40,7 @@ function txt( ctx, s, x, y, f, col, align = 'left', base = 'alphabetic' ) {
 }
 
 // the pane's field, frame and corner ticks ( the browser's )
-function field( ctx, w, h ) {
-
-	ctx.fillStyle = K.field;
-	ctx.fillRect( 0, 0, w, h );
-	ctx.strokeStyle = K.ruleHi; ctx.lineWidth = 2;
-	ctx.strokeRect( 1, 1, w - 2, h - 2 );
-	ctx.fillStyle = K.accent;
-	for ( const [ x, y, sx, sy ] of [ [ 0, 0, 1, 1 ], [ w, 0, - 1, 1 ], [ 0, h, 1, - 1 ], [ w, h, - 1, - 1 ] ] ) { ctx.fillRect( x, y, sx * 34, sy * 4 ); ctx.fillRect( x, y, sx * 4, sy * 34 ); }
-
-}
+function field( ctx, w, h ) { paneField( ctx, w, h ); paneFrame( ctx, w, h ); }
 
 function card( ctx, x, y, w, h, title, right ) {
 
