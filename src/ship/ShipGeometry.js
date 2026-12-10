@@ -715,12 +715,11 @@ export function buildInteriorGeometry() {
    ribs.box(V3(sx*1.39,-0.7,z),0.018,0.05,0.5);
   }
  }
- // Mars docking cradle beside the helm, aligned to the same basis as the animated slabs and clickable display.
- const rack=MARS.base.clone().add(SEAT), back=rack.clone().addScaledVector(MARS.normal,-0.13);
+ // Mars' dock beside the helm: two guide posts either side of him, aligned to the same basis as the animated slabs and the
+ // clickable display. Nothing spans between them: he backs out between the posts and walks in forwards ( src/mars/MarsBody.js ).
+ const rack=MARS.base.clone().add(SEAT), back=rack.clone().addScaledVector(MARS.normal,-MARS.post.back);
  const at=(x,y)=>back.clone().addScaledVector(MARS.right,x).add(V3(0,y,0));
- beam(frame,at(-0.49,0.06),at(0.49,0.06),0.06);
- beam(frame,at(-0.49,MARS.h-0.04),at(0.49,MARS.h-0.04),0.045);
- for(const x of [-0.49,0.49])beam(frame,at(x,0.05),at(x,MARS.h-0.04),0.035);
+ for(const x of [-MARS.post.x,MARS.post.x])beam(frame,at(x,0),at(x,MARS.h-0.04),MARS.post.r);
  // Port crew lounge: separate leather cushions, low table, cabinetry and reading lamps.
  frame.bevelBox(V3(-3.85,-0.65,10.0),0.42,0.3,2.4,0.09);
  // Seats and the aft benches: raked pans and reclined backs ( interior/seating.js ), cognac leather ( 0 ) on composite shells ( 5 ).

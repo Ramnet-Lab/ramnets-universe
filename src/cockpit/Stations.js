@@ -1,6 +1,5 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3, Mesh } from '../engine/index.js';
 import { Material } from '../engine/render/Material.js';
-import { readBuffer } from '../engine/gpu/Readback.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { STATIONS, stationPose, paneQuad, padQuad, GLASS_LIFT, CABIN_PRACTICALS, DEG } from './layout.js';
 import { CABIN_WALK } from '../ship/ShipGeometry.js';
@@ -529,7 +528,6 @@ export function registerStations() {
 }
 registerStations();
 
-const AE_REF = 2.0; // the auto exposure the holograms' gains are set for ( as HoloBrowser's )
 
 export class CrewStations {
 
@@ -649,21 +647,12 @@ export class CrewStations {
 
 	}
 
-	// the eye adapts to the dim cabin: hold the holograms' exposed brightness at what it is under an exposure of AE_REF ( as HoloBrowser )
+	// the eye adapts to the dim cabin: the holo kit's one shared exposure readback ( holo/exposure.js ), stepped while a crew position
+	// is near; each hologram, scrim and the glass keep their exposed brightness
 	_adapt( dt ) {
 
-		const post = this.app && this.app.post;
-		if ( ! post || ! post.exposure ) return;
-		this._aeT = ( this._aeT || 0 ) - dt;
-		if ( this._aeT <= 0 && ! this._aeBusy ) {
-
-			this._aeT = 0.25; this._aeBusy = true;
-			readBuffer( post.exposure, 4 ).then( ( b ) => { const e = new Float32Array( b )[ 0 ]; if ( e > 0 && isFinite( e ) ) this.exposure = e; } ).catch( () => {} ).finally( () => { this._aeBusy = false; } );
-
-		}
-
-		const want = Math.min( 1, AE_REF / Math.max( 1e-3, this.exposure || 1 ) );
-		this.adapt += ( want - this.adapt ) * Math.min( 1, dt * 4 );
+		if ( ! this.kit ) return;
+		this.adapt = this.kit.adapt( this.app, dt );
 		for ( const m of [ ...this.holo, this.glass ] ) if ( m && m.material.baseGain !== undefined ) m.material.set( 'gain', m.material.baseGain * this.adapt );
 
 	}
@@ -682,9 +671,11 @@ export class CrewStations {
 
 		this._loading = true;
 		// the stations, loaded once someone first stands up on the bridge: each one's panes over its desk and its pad on the glass, as
-		// holograms ( HoloBrowser's material ), drawn crisp at output resolution by the post's hologram overlay
-		Promise.all( [ import( './stations/index.js' ), import( './HoloBrowser.js' ) ] ).then( ( [ mod, hb ] ) => {
+		// holograms ( the holo kit's, src/cockpit/holo ), drawn crisp at output resolution by the post's hologram overlay; each pane with a
+		// scrim behind it ( in the scene: it darkens the bulkhead so the additive pane reads ) and a beam up from its projector
+		Promise.all( [ import( './stations/index.js' ), import( './holo/index.js' ) ] ).then( ( [ mod, kit ] ) => {
 
+			this.kit = kit;
 			const deck = this.deck = new mod.StationDeck( this.app );
 			const c = this.cockpit, seat = new Vector3( ...S.seat ), eyeFrame = ( q ) => ( { ...q, center: q.center.clone().sub( seat ) } );
 			const added = [], pads = [];
@@ -696,6 +687,7 @@ export class CrewStations {
 				if ( bad.length ) console.warn( `crew station ${ st.key }: ${ bad.join( '; ' ) }` );
 				const surfaces = ( cfg.panes || [] ).map( ( p ) => [ p.id, paneQuad( pose, p ), 0 ] );
 				if ( cfg.pad && station.screens.pad ) { const q = padQuad( pose, cfg.pad ); surfaces.push( [ 'pad', q, 1 ] ); pads.push( eyeFrame( q ) ); }
+				const lens = ( u ) => deskPoint( st, u, deskDepth( stationMix( st ) ) - RAIL.back - RAIL.depth + 0.02, topAt( stationMix( st ) ) + 0.043 ).sub( seat );
 				for ( const [ id, q, kind ] of surfaces ) {
 
 					const s = station.screens[ id ];
@@ -703,9 +695,16 @@ export class CrewStations {
 					const k = 'crew_' + st.key + '_' + id;
 					c.screens[ k ] = s;
 					c.quads[ k ] = eyeFrame( q );
-					c._addScreen( k, ( name, tex ) => hb.holoCanvasMaterial( name, tex, kind ) );
+					c._addScreen( k, ( name, tex ) => kit.holoMaterial( name, tex, { desk: kind === 1 } ) );
 					s.dirty = true;
 					added.push( c.meshes[ k ] );
+					if ( kind === 1 ) continue;
+					const eq = c.quads[ k ], scrim = c.ship.addInterior( k + '_scrim', new Mesh( kit.scrimGeometry( eq ), kit.scrimMaterial() ) );
+					scrim.castShadow = false; this.holo.push( scrim );
+					// the beam: from the lens line under a pane that faces the seat ( as wide as the pane ), else from the pod on its side
+					const half = Math.min( LENS_HALF, q.w / 2 ), side = Math.sign( ( cfg.panes.find( ( p ) => p.id === id ).yaw ) || 0 );
+					const ab = Math.abs( q.right.dot( pose.right ) ) > 0.7 ? [ lens( - half ), lens( half ) ] : [ lens( side * POD - 0.06 ), lens( side * POD + 0.06 ) ];
+					added.push( c.ship.addInterior( k + '_beam', new Mesh( kit.beamGeometry( ab[ 0 ], ab[ 1 ], eq ), kit.beamMaterial() ) ) );
 
 				}
 
@@ -718,7 +717,7 @@ export class CrewStations {
 				g.set( 'q' + i, [ q.right.x, q.right.z, 1, 0 ] );
 
 			} );
-			this.holo = added;
+			this.holo.push( ...added );
 			const post = this.app && this.app.post;
 			if ( post && post.holo && post.holo.add ) post.holo.add( added );
 
