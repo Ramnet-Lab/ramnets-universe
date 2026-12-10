@@ -11,17 +11,16 @@
 //   6  chair metal: bead-blasted satin aluminium
 //   8  quilted insulation wall panels: woven cloth, diamond quilting with tufts, welted panel edges, grime low down
 //
-// Maps ( all rgba8unorm, 1024 x 1024 with mips, 4 x 5.33 MiB = 21.3 MiB ):
+// Maps ( rgba8unorm with mips: leather 1024^2 5.33 MiB, fabric and quilt 512^2 1.33 MiB each, 8.0 MiB ):
 //   leather  0.24 m  r, g: height slope ( 0.5 + slope * 0.5 ), b: cavity, a: tone ( 0.5 neutral )
 //   fabric   0.04 m  plain weave, 80 threads each way ( 0.5 mm pitch ): same channel layout as leather
-//   quilt    0.60 m  one quilted panel: pillows, welt cord, butt groove. r, g: slope ( 0.5 + slope * 0.5 ), b: cavity, a: unused
+//   quilt    0.60 m  one quilted panel: welt cord and butt groove ( the pillows are analytic ). r, g: slope ( 0.5 + slope * 0.5 ), b: cavity, a: unused
 // The stitches, tuft dimples and perforations are drawn analytically in surf_soft, antialiased by the pixel footprint,
 // so they stay crisp at 0.3 m and fade to their mean tone at distance.
 //
 // Real scale: pebble grain 1.6 mm, creases 7 mm, thread pitch 0.5 mm, stitches 4.5 mm long and 1 mm wide, perforations
 // 1.2 mm on a 5 mm staggered grid, quilting diamonds 180 mm, welt cord 13 mm, panels 0.6 m.
 
-const RES = 1024;
 
 // The upholstered boxes of the lounge and the aft bench, hull metres ( ShipGeometry buildInteriorGeometry, upholstery
 // Mesher: bevelBox( centre, half, r ), its chamfer clamped to 0.4 x the smallest half extent ). Knowing them puts the
@@ -130,7 +129,8 @@ fn soft_fabricH( uv: vec2f ) -> soft_H {
 fn soft_quiltH( uv: vec2f ) -> soft_H {
 	// the welt and the groove only: the pillows are analytic in surf_soft ( their gentle slopes would band in 8 bits )
 	var o: soft_H;
-	let P = fract( uv ) * 0.6;
+	// the tile is centred on a panel corner ( its welts cross the middle ), so its own edges run through flat cloth
+	let P = fract( uv + 0.5 ) * 0.6;
 	let dE = min( min( P.x, 0.6 - P.x ), min( P.y, 0.6 - P.y ) );
 	let cord = sqrt( max( 0.0, 0.0065 * 0.0065 - ( dE - 0.0095 ) * ( dE - 0.0095 ) ) );
 	var h = max( 0.0025, 0.0035 + cord );
@@ -142,8 +142,8 @@ fn soft_quiltH( uv: vec2f ) -> soft_H {
 }
 `;
 
-const encode = ( fnName, grad ) => /* wgsl */`
-	let e = 1.0 / ${ RES }.0;
+const encode = ( fnName, grad, res ) => /* wgsl */`
+	let e = 1.0 / ${ res }.0;
 	let hx = ( ${ fnName }( uv + vec2f( e, 0.0 ) ).h - ${ fnName }( uv - vec2f( e, 0.0 ) ).h ) / ( 2.0 * e * m );
 	let hy = ( ${ fnName }( uv + vec2f( 0.0, e ) ).h - ${ fnName }( uv - vec2f( 0.0, e ) ).h ) / ( 2.0 * e * m );
 	let c = ${ fnName }( uv );
@@ -151,9 +151,9 @@ const encode = ( fnName, grad ) => /* wgsl */`
 `;
 
 const maps = [
-	{ label: 'leather', width: RES, height: RES, metres: 0.24, wgsl: HELPERS + `fn bake_soft_leather( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_leatherH', '0.5' ) }}` },
-	{ label: 'fabric', width: RES, height: RES, metres: 0.04, wgsl: HELPERS + `fn bake_soft_fabric( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_fabricH', '0.5' ) }}` },
-	{ label: 'quilt', width: RES, height: RES, metres: 0.6, wgsl: HELPERS + `fn bake_soft_quilt( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_quiltH', '0.5' ) }}` },
+	{ label: 'leather', width: 1024, height: 1024, metres: 0.24, wgsl: HELPERS + `fn bake_soft_leather( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_leatherH', '0.5', 1024 ) }}` },
+	{ label: 'fabric', width: 512, height: 512, metres: 0.04, wgsl: HELPERS + `fn bake_soft_fabric( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_fabricH', '0.5', 512 ) }}` },
+	{ label: 'quilt', width: 512, height: 512, metres: 0.6, wgsl: HELPERS + `fn bake_soft_quilt( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'soft_quiltH', '0.5', 512 ) }}` },
 ];
 
 const wgsl = CUSHION_WGSL + /* wgsl */`
@@ -186,7 +186,7 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 	var slope = vec2f( 0.0 );
 	if ( v > 7.5 ) {
 		// ---- quilted insulation: woven cloth over diamond-quilted panels
-		let Q = sxTex( t_soft_quilt, c, 0.6 );
+		let Q = sxTexUV( t_soft_quilt, c.uv + 0.3, c, 0.6 );
 		let F = sxTex( t_soft_fabric, c, 0.04 );
 		let cell = floor( c.uv / 0.6 );
 		let ph = hash21( cell + vec2f( 3.0, 17.0 ) );

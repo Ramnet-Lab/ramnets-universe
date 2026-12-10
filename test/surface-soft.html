@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>soft and console surface checks</title>
+</head>
+<body>
+<canvas id="c" width="320" height="200"></canvas>
+<script type="module">
+// node test/run.mjs surface-soft: the soft and console bakes and shading on the stand-alone harness
+import { createHarness } from './surface-harness-soft.mjs';
+import { runChecks } from './surface-soft-checks.mjs';
+window.__live = [];
+try {
+
+	const h = await createHarness( document.getElementById( 'c' ) );
+	window.__harness = { ...h, ready: true };
+	const checks = await runChecks( h, ( c ) => window.__live.push( c ) );
+	window.__result = { checks };
+
+} catch ( e ) {
+
+	window.__result = { checks: [ ...window.__live, { name: 'harness', pass: false, detail: String( e.message || e ) } ], error: String( e.message || e ) };
+
+}
+</script>
+</body>
+</html>

@@ -13,14 +13,13 @@
 //   6 metal  worn brushed steel: posts, stems, fittings; scratches and rubbed patches
 // ( 3, the dash floor, is routed to the deck module. )
 //
-// Maps ( rgba8unorm, 1024 x 1024 with mips, 4 x 5.33 MiB = 21.3 MiB ):
+// Maps ( rgba8unorm with mips: brushed 1024^2 5.33 MiB, the rest 512^2 1.33 MiB each, 9.3 MiB ):
 //   stipple  0.04 m  soft-touch micro stipple, 0.2 .. 0.35 mm bumps
-//   brushed  0.20 m  brushing along u ( 0.05 mm lines ) with a few cross scratches
+//   brushed  0.20 m  brushing along u ( 0.4 and 1.1 mm lines ) with a few cross scratches
 //   powder   0.12 m  orange peel, 2 .. 4 mm waves of ~15 um
 //   twill    0.03 m  2/1 twill, 0.5 mm threads
 // Channels: r, g height slope ( 0.5 + slope * gain, gain per map below ), b cavity, a tone ( 0.5 neutral ).
 
-const RES = 1024;
 
 const HELPERS = /* wgsl */`
 fn console_lat( c: vec2i, per: vec2i, seed: u32 ) -> f32 {
@@ -88,16 +87,16 @@ fn console_scratch( uv: vec2f ) -> f32 {
 			let t = clamp( dot( rel, d ), - len, len );
 			let dist = length( rel - d * t ) / f32( per ); // tile units
 			let taper = 1.0 - abs( t ) / len;
-			m = max( m, ( 1.0 - smoothstep( 0.00006, 0.0003, dist ) ) * taper * step( 0.35, h1 ) );
+			m = max( m, ( 1.0 - smoothstep( 0.0005, 0.0016, dist ) ) * taper * step( 0.35, h1 ) );
 		}
 	}
 	return m;
 }
 fn console_brushedH( uv: vec2f ) -> console_H {
 	var o: console_H;
-	let lines = console_pnoise( uv, vec2i( 3, 2048 ), 31u ) * 0.6 + console_pnoise( uv, vec2i( 7, 700 ), 32u ) * 0.4;
+	let lines = console_pnoise( uv, vec2i( 3, 512 ), 31u ) * 0.6 + console_pnoise( uv, vec2i( 7, 180 ), 32u ) * 0.4;
 	let sc = console_scratch( uv );
-	o.h = 0.000005 * lines - 0.000012 * sc;
+	o.h = 0.000004 * lines - 0.000004 * sc;
 	o.cav = 1.0 - 0.3 * sc;
 	o.tone = 0.5 + 0.22 * lines + 0.12 * console_fbm( uv, 4, 37u ) + 0.3 * sc;
 	return o;
@@ -128,8 +127,8 @@ fn console_twillH( uv: vec2f ) -> console_H {
 }
 `;
 
-const encode = ( fnName, gain ) => /* wgsl */`
-	let e = 1.0 / ${ RES }.0;
+const encode = ( fnName, gain, res ) => /* wgsl */`
+	let e = 1.0 / ${ res }.0;
 	let hx = ( ${ fnName }( uv + vec2f( e, 0.0 ) ).h - ${ fnName }( uv - vec2f( e, 0.0 ) ).h ) / ( 2.0 * e * m );
 	let hy = ( ${ fnName }( uv + vec2f( 0.0, e ) ).h - ${ fnName }( uv - vec2f( 0.0, e ) ).h ) / ( 2.0 * e * m );
 	let c = ${ fnName }( uv );
@@ -138,10 +137,10 @@ const encode = ( fnName, gain ) => /* wgsl */`
 
 // gains: slope range stored = +- 0.5 / gain
 const maps = [
-	{ label: 'stipple', width: RES, height: RES, metres: 0.04, wgsl: HELPERS + `fn bake_console_stipple( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_stippleH', '1.0' ) }}` },
-	{ label: 'brushed', width: RES, height: RES, metres: 0.2, wgsl: HELPERS + `fn bake_console_brushed( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_brushedH', '2.0' ) }}` },
-	{ label: 'powder', width: RES, height: RES, metres: 0.12, wgsl: HELPERS + `fn bake_console_powder( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_powderH', '4.0' ) }}` },
-	{ label: 'twill', width: RES, height: RES, metres: 0.03, wgsl: HELPERS + `fn bake_console_twill( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_twillH', '0.5' ) }}` },
+	{ label: 'stipple', width: 512, height: 512, metres: 0.04, wgsl: HELPERS + `fn bake_console_stipple( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_stippleH', '1.0', 512 ) }}` },
+	{ label: 'brushed', width: 1024, height: 1024, metres: 0.2, wgsl: HELPERS + `fn bake_console_brushed( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_brushedH', '2.0', 1024 ) }}` },
+	{ label: 'powder', width: 512, height: 512, metres: 0.12, wgsl: HELPERS + `fn bake_console_powder( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_powderH', '4.0', 512 ) }}` },
+	{ label: 'twill', width: 512, height: 512, metres: 0.03, wgsl: HELPERS + `fn bake_console_twill( uv: vec2f, m: f32 ) -> vec4f {${ encode( 'console_twillH', '0.5', 512 ) }}` },
 ];
 
 const wgsl = /* wgsl */`
