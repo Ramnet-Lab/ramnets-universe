@@ -574,7 +574,7 @@ export function buildBridgeProps() {
 	// livery on the bulkhead: name bars over each bay ( high, under the ceiling: from the crew seats the projected panes stand in front
 	// of the wall up to about 1.3, and an additive pane would show the lettering through ), the mission patch either side of the door,
 	// the frame number on the deck
-	label( 0, V( - 6.1, 1.5, BW - 0.004 ), 1.6, 0.16 );
+	label( 0, V( - 8.75, 1.5, BW - 0.004 ), 1.0, 0.16 ); // over the nav bay's route pane, clear of its log wing ( which reaches 1.9 on the wall from x -7.6 to -5.6 )
 	label( 0, V( 8.6, 1.5, BW - 0.004 ), 1.6, 0.16 );
 	for ( const sx of [ - 1, 1 ] ) decal( V( sx * 1.62, 0.55, BW - 0.004 ), RIGHT, FWD, 0.24, A_PATCH, 0.13 );
 	for ( const sx of [ - 1, 1 ] ) {
