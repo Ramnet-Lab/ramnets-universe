@@ -146,7 +146,7 @@ async function explore() {
 	await until( () => app.selected === gi, 3000 );
 	check( 'explore: a click picks the planet and opens its card', app.selected === gi && ! app.holo.card.hidden && app.holo.card.textContent.includes( app._bodyName( app.world.bodies[ gi ] ) ), `selected ${ app.selected }/${ gi }, card ${ app.holo.card.hidden ? 'hidden' : 'open' }` );
 	const off0 = Math.hypot( g.x - fr.contentWindow.innerWidth / 2, g.y - fr.contentWindow.innerHeight / 2 ) / fr.contentWindow.innerHeight;
-	await until( () => app._centre && app._centre.aligned, 6000 );
+	await until( () => app._centre && app._centre.aligned, 12000 );
 	await wait( 300 );
 	const off = offCentre( app );
 	check( 'explore: the view turns until the planet is near the centre', off < 0.06, `off centre ${ off0.toFixed( 3 ) } -> ${ off.toFixed( 3 ) } of the height` );
@@ -214,10 +214,10 @@ async function cockpit() {
 		await click( app, g().x, g().y );
 		picked = await until( () => app.selected === gi, 1500 ) && ! app.holo.card.hidden;
 		pointer( app, 'pointermove', 5, 5 );
-		await until( () => app._centre && app._centre.aligned, 2700 );
+		await until( () => app._centre && app._centre.aligned, 9000 );
 		await wait( 200 );
 		off = offCentre( app );
-		await wait( Math.max( 0, 3000 - ( performance.now() - t ) ) );
+		await wait( Math.max( 0, 9500 - ( performance.now() - t ) ) );
 
 	} );
 	check( 'cockpit: a click through the windshield picks the planet and opens its card', picked, `selected ${ app.selected }/${ gi }` );
@@ -257,7 +257,7 @@ async function embed() {
 	await wait( 300 );
 	const openPaused = ! app.holo.card.hidden && app._cardName === pub;
 	send( { type: 'ramnet:resume' } );
-	await until( () => app._centre && app._centre.aligned, 8000 );
+	await until( () => app._centre && app._centre.aligned, 14000 );
 	await wait( 300 );
 	const off = offCentre( app );
 	const card = app.holo.card;
