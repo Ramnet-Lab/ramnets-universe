@@ -260,12 +260,15 @@ export class UI {
 
 		}
 
-		const rows = ( this._science && v === 'cockpit' ? [
+		const rows = ( this._science && this._sciKind === 'browser' && v === 'cockpit' ? [
+			[ [ 'Type' ], 'Your keyboard or the desk keys type into the browser' ], [ [ 'Click' ], 'Follow a link or a button ( Open on github.com: a real tab )' ], [ [ 'Wheel' ], 'Scroll the page' ],
+			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Tab' ], 'Next browser tab' ], [ [ 'Esc' ], 'Stand up' ],
+		] : this._science && v === 'cockpit' ? [
 			[ [ 'Drag' ], 'Look around the station' ], [ [ 'Click' ], 'Use a science screen ( click again: zoom in )' ], [ [ 'Wheel' ], 'Zoom the spectrum, image or sky' ], [ [ 'Esc' ], 'Back out of a zoomed screen' ],
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at a crew or science station when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at a crew, science or browser desk when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
 			[ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
@@ -578,12 +581,18 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	}
 
 	// seated at the science station: its legend, and the note that the flight controls are off there ( the autopilot flies on )
-	setScience( on ) {
+	// kind: 'science', or 'browser' at the holo browser's desk ( its keys type there )
+	setScience( on, kind = 'science' ) {
 
 		on = !! on;
-		if ( on === !! this._science ) return;
+		if ( on === !! this._science && kind === this._sciKind ) return;
 		this._science = on;
+		this._sciKind = kind;
 		this.el.dataset.sci = on ? 'on' : 'off';
+		const b = this.el.querySelector( '.scinote b' );
+		if ( b ) b.textContent = kind === 'browser' ? 'Holo browser' : 'Science station';
+		const k = this.el.querySelector( '.scinote .k kbd' );
+		if ( k ) k.textContent = kind === 'browser' ? 'Esc' : 'F';
 		this._renderKeys();
 
 	}

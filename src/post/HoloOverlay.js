@@ -50,10 +50,19 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 	// meshes: the hologram's meshes ( in scene ), drawn by meshRenderer with camera
 	set( { meshes, scene, meshRenderer, camera } ) {
 
-		this.meshes = meshes;
+		this.meshes = [ ...meshes, ...( this.extra || [] ) ];
 		this.scene = scene;
 		this.meshRenderer = meshRenderer;
 		this.camera = camera;
+		this.enabled = this._enabled;
+
+	}
+
+	// more hologram meshes in the same scene ( the holo browser's pane, keys and beam ): drawn with the chart table's, kept across set()
+	add( meshes ) {
+
+		this.extra = [ ...( this.extra || [] ), ...meshes ];
+		this.meshes = [ ...this.meshes, ...meshes ];
 		this.enabled = this._enabled;
 
 	}

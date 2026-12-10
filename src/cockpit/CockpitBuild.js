@@ -848,55 +848,58 @@ export function buildScienceStation() {
 
 	}
 
-	// the swivel chair: five-spoke base on casters, gas column, shell seat, cushions, a back with a head pad, low arms. The seat
-	// rakes 3 degrees about the column's plate and the back opens to 102 degrees from it ( 15 from vertical ) about the pan's
-	// rear, carried on a J-bar spine; the head pad follows the back on its post. Each part's tilt travels in colour g, b
-	// ( angle, the station's axis yaw ) for the soft surface.
-	{
+	swivelChair( seat, M, S.yaw );
 
-		const PAD = [ 4, 0, 0 ], SHELL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
-		const D = Math.PI / 180, RAKE = 3 * D, OPEN = 12 * D, PSI = - S.yaw;
-		const T = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
-		const about = ( y, z, a ) => T( 0, y, z ).multiply( new Matrix4().makeRotationX( a ) ).multiply( T( 0, - y, - z ) );
-		const BASE = { M: M, a: 0 };
-		const PAN = { M: M.clone().multiply( T( 0, 0, - 0.05 ) ).multiply( about( 0.6, 0.05, RAKE ) ), a: RAKE }; // slid forward on its plate
-		const BACK = { M: PAN.M.clone().multiply( about( 0.74, 0.26, OPEN ) ), a: RAKE + OPEN };
-		const HEADF = { M: BACK.M.clone().multiply( T( 0, 0, - 0.05 ) ), a: BACK.a };
-		const at = ( F, x, y, z ) => F.M.clone().multiply( T( x, y, z ) );
-		const tint = ( F, c ) => [ c[ 0 ], F.a, F.a ? PSI : 0 ];
-		const pad = ( F, x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( col === PAD ? new RoundedBoxGeometry( w, h, d, 1, r ) : new BoxGeometry( w, h, d ), tint( F, col ), at( F, x, y, z ) );
-		const geo = ( F, g, col, x, y, z ) => seat.addGeometry( g, tint( F, col ), at( F, x, y, z ) );
-		for ( let i = 0; i < 5; i ++ ) {
+	return { dash, seat, lamps, quads };
 
-			const a = i / 5 * Math.PI * 2 + 0.3;
-			const m = new Matrix4().multiplyMatrices( at( BASE, 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
-			seat.addGeometry( new BoxGeometry( 0.05, 0.035, 0.34 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
-			seat.addGeometry( new SphereGeometry( 0.03, 6, 4 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
+}
 
-		}
+// the swivel chair: five-spoke base on casters, gas column, shell seat, cushions, a back with a head pad, low arms. The seat
+// rakes 3 degrees about the column's plate and the back opens to 102 degrees from it ( 15 from vertical ) about the pan's
+// rear, carried on a J-bar spine; the head pad follows the back on its post. Each part's tilt travels in colour g, b
+// ( angle, the station's axis yaw ) for the soft surface.
+// ( exported so the holo browser's desk seats its operator in the same chair ). seat: the Soup; M: the station frame's matrix; yaw: its yaw
+export function swivelChair( seat, M, yaw ) {
 
-		geo( BASE, new CylinderGeometry( 0.06, 0.07, 0.07, 6 ), SHELL, 0, 0.1, 0 );
-		geo( BASE, new CylinderGeometry( 0.032, 0.032, 0.44, 8 ), METAL, 0, 0.36, 0 );
-		geo( BASE, new CylinderGeometry( 0.12, 0.12, 0.05, 12 ), SHELL, 0, 0.6, 0 );
-		pad( PAN, 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
-		pad( PAN, 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
-		// the J-bar: a flat spine from under the pan's rear, up behind the back shell
-		pad( PAN, 0, 0.635, 0.33, 0.09, 0.03, 0.16, 0, SHELL );
-		pad( BACK, 0, 0.78, 0.39, 0.09, 0.3, 0.03, 0, SHELL );
-		pad( BACK, 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
-		pad( BACK, 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
-		pad( HEADF, 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
-		geo( BACK, new CylinderGeometry( 0.018, 0.018, 0.26, 6 ), METAL, 0, 1.3, 0.335 );
-		for ( const s of [ - 1, 1 ] ) {
+	const PAD = [ 4, 0, 0 ], SHELL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
+	const D = Math.PI / 180, RAKE = 3 * D, OPEN = 12 * D, PSI = - yaw;
+	const T = ( x, y, z ) => new Matrix4().makeTranslation( x, y, z );
+	const about = ( y, z, a ) => T( 0, y, z ).multiply( new Matrix4().makeRotationX( a ) ).multiply( T( 0, - y, - z ) );
+	const BASE = { M: M, a: 0 };
+	const PAN = { M: M.clone().multiply( T( 0, 0, - 0.05 ) ).multiply( about( 0.6, 0.05, RAKE ) ), a: RAKE }; // slid forward on its plate
+	const BACK = { M: PAN.M.clone().multiply( about( 0.74, 0.26, OPEN ) ), a: RAKE + OPEN };
+	const HEADF = { M: BACK.M.clone().multiply( T( 0, 0, - 0.05 ) ), a: BACK.a };
+	const at = ( F, x, y, z ) => F.M.clone().multiply( T( x, y, z ) );
+	const tint = ( F, c ) => [ c[ 0 ], F.a, F.a ? PSI : 0 ];
+	const pad = ( F, x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( col === PAD ? new RoundedBoxGeometry( w, h, d, 1, r ) : new BoxGeometry( w, h, d ), tint( F, col ), at( F, x, y, z ) );
+	const geo = ( F, g, col, x, y, z ) => seat.addGeometry( g, tint( F, col ), at( F, x, y, z ) );
+	for ( let i = 0; i < 5; i ++ ) {
 
-			geo( PAN, new CylinderGeometry( 0.016, 0.016, 0.2, 6 ), METAL, s * 0.28, 0.78, 0.05 );
-			pad( PAN, s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
-
-		}
+		const a = i / 5 * Math.PI * 2 + 0.3;
+		const m = new Matrix4().multiplyMatrices( at( BASE, 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
+		seat.addGeometry( new BoxGeometry( 0.05, 0.035, 0.34 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
+		seat.addGeometry( new SphereGeometry( 0.03, 6, 4 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
 
 	}
 
-	return { dash, seat, lamps, quads };
+	geo( BASE, new CylinderGeometry( 0.06, 0.07, 0.07, 6 ), SHELL, 0, 0.1, 0 );
+	geo( BASE, new CylinderGeometry( 0.032, 0.032, 0.44, 8 ), METAL, 0, 0.36, 0 );
+	geo( BASE, new CylinderGeometry( 0.12, 0.12, 0.05, 12 ), SHELL, 0, 0.6, 0 );
+	pad( PAN, 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
+	pad( PAN, 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
+	// the J-bar: a flat spine from under the pan's rear, up behind the back shell
+	pad( PAN, 0, 0.635, 0.33, 0.09, 0.03, 0.16, 0, SHELL );
+	pad( BACK, 0, 0.78, 0.39, 0.09, 0.3, 0.03, 0, SHELL );
+	pad( BACK, 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
+	pad( BACK, 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
+	pad( HEADF, 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
+	geo( BACK, new CylinderGeometry( 0.018, 0.018, 0.26, 6 ), METAL, 0, 1.3, 0.335 );
+	for ( const s of [ - 1, 1 ] ) {
+
+		geo( PAN, new CylinderGeometry( 0.016, 0.016, 0.2, 6 ), METAL, s * 0.28, 0.78, 0.05 );
+		pad( PAN, s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
+
+	}
 
 }
 

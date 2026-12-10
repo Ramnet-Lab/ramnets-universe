@@ -259,6 +259,71 @@ export function scienceSeat() {
 
 }
 
+// ---- the holo browser: a third seat, on the bridge's port side abeam of the helm, the science station's mirror ( src/cockpit/HoloBrowser.js
+// builds it ). Its own frame, as SCIENCE_STATION's: base is the floor point under the chair's swivel ( eye space ), yaw turns the
+// station's forward from the bow ( negative: toward port ); x runs to the operator's right, y up, z back, the operator faces -z. On the
+// desk lies the projected keyboard ( key legends lit on the desk top itself ); over the desk's far half floats the browser pane, a
+// hologram fed by a projector bar along the desk's back edge. Quads are [ yaw from the seated eye ( + right ), elevation of the centre,
+// horizontal distance, width ] in degrees and metres; the pane faces the eye, the keyboard lies flat on the desk. Agreed with the
+// stations and bridge-life workers: the box hull x -5.0 .. -1.8, z -4.4 .. -1.5 stays clear for it, up to 2.2 m.
+export const HOLO_BROWSER = {
+	base: new Vector3( - 3.35, - 1.66, 0.55 ), // hull ( -3.35, -0.95, -2.85 )
+	yaw: - 22 * DEG,
+	eye: new Vector3( 0, 1.66, - 0.2 ),
+	deskY: 0.8, deskIn: 0.34, deskOut: 1.16, deskSpan: 52 * DEG,
+	pitch: - 20 * DEG, // the seated head's rest: down enough that the keyboard on the desk and the whole pane are both in view
+	yawLim: 72 * DEG, pitchMin: - 55 * DEG, pitchMax: 40 * DEG,
+	sitR: 1.9, // m: F within this of the swivel ( on foot ) sits here
+	canvas: { pane: [ 1536, 960 ], keys: [ 1120, 400 ] },
+	pane: [ 0, - 7, 1.06, 1.3 ], // [ yaw, elevation ( degrees ), distance, width ]: a little below the eye, like a monitor
+	keys: [ 0, 0, 0.68, 0.58 ], // elevation unused: the keyboard lies on the desk top
+	projector: 1.1, // the projector bar's distance from the eye, along the desk's back
+};
+export const BROWSER_KEYS = [ 'pane', 'keys' ];
+
+export function browserFrame() {
+
+	const a = HOLO_BROWSER.yaw;
+	const right = new Vector3( Math.cos( a ), 0, Math.sin( a ) ), back = new Vector3( - Math.sin( a ), 0, Math.cos( a ) );
+	const up = new Vector3( 0, 1, 0 );
+	const at = ( x, y, z, out = new Vector3() ) => out.copy( HOLO_BROWSER.base ).addScaledVector( right, x ).addScaledVector( up, y ).addScaledVector( back, z );
+	return { right, up, back, at };
+
+}
+
+// the pane's and the keyboard's quads, eye space, keyed 'web_' + name
+export function browserQuads() {
+
+	const B = HOLO_BROWSER, F = browserFrame(), e = B.eye, q = {};
+	{
+
+		const [ yd, ed, r, w ] = B.pane, [ cw, ch ] = B.canvas.pane, t = yd * DEG, h = w * ch / cw;
+		const center = F.at( e.x + r * Math.sin( t ), e.y + r * Math.tan( ed * DEG ), e.z - r * Math.cos( t ) );
+		const normal = new Vector3().addScaledVector( F.right, - Math.sin( t ) ).addScaledVector( F.back, Math.cos( t ) ).normalize();
+		const right = new Vector3().crossVectors( F.up, normal ).normalize();
+		q.web_pane = { center, right, up: F.up.clone(), normal, w, h };
+
+	}
+	{
+
+		const [ yd, , r, w ] = B.keys, [ cw, ch ] = B.canvas.keys, t = yd * DEG, h = w * ch / cw;
+		const center = F.at( e.x + r * Math.sin( t ), B.deskY + 0.002, e.z - r * Math.cos( t ) );
+		const away = new Vector3().addScaledVector( F.right, Math.sin( t ) ).addScaledVector( F.back, - Math.cos( t ) ).normalize();
+		const right = new Vector3().crossVectors( away, F.up ).normalize();
+		q.web_keys = { center, right, up: away, normal: F.up.clone(), w, h };
+
+	}
+
+	return q;
+
+}
+
+export function browserSeat() {
+
+	return { eye: browserFrame().at( HOLO_BROWSER.eye.x, HOLO_BROWSER.eye.y, HOLO_BROWSER.eye.z ), yaw: - HOLO_BROWSER.yaw };
+
+}
+
 // ---- the crew stations ( src/cockpit/Stations.js builds them, src/cockpit/stations/* paints their screens ): one continuous desk round
 // the aft half of the bridge's perimeter, each side running along the aft bulkhead from the door frame, turning the corner on a fillet
 // and following the glass forward under the sill, with working positions along it. Hull metres ( ShipGeometry's frame: floor y -0.95,

@@ -27,6 +27,7 @@ import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
+import { HoloBrowser } from './cockpit/HoloBrowser.js';
 import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
@@ -530,7 +531,7 @@ export class App {
 		const r = shipMode ? f.radiusM : this.camera.position.length();
 		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - Math.max( f.rHorizon, f.rSurface ) ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
-		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) || this.atScience ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
+		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) || this.atScience || this.atBrowser ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
 		st.inside = shipMode && !! t && t.phase !== 'outside';
 		a.update( st );
@@ -689,6 +690,7 @@ export class App {
 		this.cabinLights = new CabinLights( { max: lq !== null ? Number( lq ) || 0 : phone ? PHONE_MAX : CABIN_LIGHTS_MAX, phone } );
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
+		this.holoBrowser = new HoloBrowser( this ); // the port desk's GitHub hologram ( its canvases drawn by the hologram overlay )
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
 		this.marsVoice = new MarsVoice( this.audio );
 		this.marsVoice.attach( this.cockpit.screens.mars );
@@ -1858,6 +1860,7 @@ export class App {
 			const [ x, y ] = this._pointerAt( c, e );
 			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
+			else if ( r.browser ) this.holoBrowser?.act( r.browser ); // inside the click: a new tab may open
 			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
 
 		} );
@@ -2086,12 +2089,20 @@ export class App {
 		c.setWalking( on, station );
 		if ( c.walking ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
 		this.input.consumeLook();
-		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience ); }
+		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' ); }
 		if ( this.atScience ) this._ensureScience();
 
 	}
 
 	// seated at the science station: the pilot's flight controls are off ( keys, steering, throttle ); the autopilot keeps flying
+	// seated at the holo browser's desk: the keys type there ( HoloBrowser ), the flight controls are off as at the science station
+	get atBrowser() {
+
+		const c = this.cockpit;
+		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && c.station === 'browser';
+
+	}
+
 	get atScience() {
 
 		const c = this.cockpit;
@@ -2136,7 +2147,7 @@ export class App {
 		if ( near && ! c.science ) this._ensureScience();
 		if ( this.science && near !== this._sciActive ) this.science.setActive( near );
 		this._sciActive = near;
-		if ( this.ui ) this.ui.setScience( this.atScience );
+		if ( this.ui ) this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' );
 
 	}
 
@@ -2207,7 +2218,7 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
-		const science = this.atScience || this.atCrew; // at the science station or a crew position: no flight keys, the autopilot flies on ( _orbitFrame )
+		const science = this.atScience || this.atCrew || this.atBrowser; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this._orbitFrame( dt, shipMode, walking, science );
 		this._navFrame( dt, walking );
 		this._throttleFrame( dt, shipMode, walking || science );
@@ -2239,6 +2250,7 @@ export class App {
 
 				this._cockpitFeed( dt );
 				this._scienceFrame();
+				this.holoBrowser?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				this._holoTableFrame( dt );
 
@@ -2616,7 +2628,7 @@ export class App {
 		}
 
 		// away from the helm while the autopilot flies: the HUD's pill says so ( the ship flies itself; F at the helm takes it back )
-		const away = walking || this.atScience;
+		const away = walking || this.atScience || this.atBrowser;
 		this.ui.setAutopilot( away && ap.active && this.mode === 'cockpit' ? ap.text || 'flying the plan' : null );
 		const flying = ap.active && ap.kind === 'transfer';
 		if ( ! flying && this._navWarpPrev !== undefined && ! this._navPending ) this._navEndWarp();
