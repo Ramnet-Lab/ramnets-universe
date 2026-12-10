@@ -19,10 +19,10 @@ import { WARP_LEVELS } from '../../flight/ShipFlight.js';
 
 export const config = {
 	panes: [
-		{ id: 'main', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 8, dist: 0.95, tilt: 0 },
-		{ id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 58, elev: - 8, dist: 0.85, tilt: 0 },
+		{ id: 'main', canvas: [ 1536, 800 ], w: 1.65, yaw: 0, elev: - 8, dist: 0.95, tilt: 0 },
+		{ id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 63, elev: - 8, dist: 0.85, tilt: 0 },
 	],
-	pad: { canvas: [ 1120, 400 ], w: 0.55, reach: 0.72, x: 0, yaw: 0 },
+	pad: { canvas: [ 1120, 400 ], w: 0.72, reach: 0.76, x: 0, yaw: 0 },
 };
 
 // ------------------------------------------------------------------------------------------------------------- look
@@ -563,7 +563,7 @@ export class EngPad extends HoloSurface {
 		// the warp slider's track and thumb, under its notch keys
 		ctx.fillStyle = 'rgba(40,140,190,0.14)'; rr( ctx, 772, 30, 246, 130, 9 ); ctx.fill();
 		ctx.strokeStyle = 'rgba(110,205,245,0.55)'; ctx.lineWidth = 2; ctx.stroke();
-		txt( ctx, 'TIME WARP', 895, 56, MONO( 15, 500 ), 'rgba(160,220,240,0.8)', 'center' );
+		txt( ctx, 'TIME WARP', 895, 58, MONO( 18, 600 ), 'rgba(160,220,240,0.8)', 'center' );
 		ctx.fillStyle = 'rgba(110,205,245,0.35)'; ctx.fillRect( 793, 98, 204, 4 );
 		ctx.fillStyle = K.violet; ctx.fillRect( 793, 98, 34 * lvl, 4 );
 
@@ -577,7 +577,7 @@ export class EngPad extends HoloSurface {
 				ctx.fillStyle = set ? '#f2fcff' : glow > 0 || hov ? 'rgba(200,250,255,0.9)' : 'rgba(110,205,245,0.7)';
 				ctx.beginPath(); ctx.arc( cx, 100, set ? 11 : 6, 0, Math.PI * 2 ); ctx.fill();
 				if ( set ) { ctx.strokeStyle = K.violet; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc( cx, 100, 16, 0, Math.PI * 2 ); ctx.stroke(); }
-				txt( ctx, k.label, cx, 140, MONO( 15, set ? 700 : 400 ), set ? '#ffffff' : '#bdeeff', 'center' );
+				txt( ctx, k.label, cx, 142, MONO( 15, set ? 700 : 400 ), set ? '#ffffff' : '#bdeeff', 'center' );
 				continue;
 
 			}
@@ -586,21 +586,21 @@ export class EngPad extends HoloSurface {
 			ctx.strokeStyle = glow > 0 || set ? 'rgba(200,250,255,0.95)' : hov ? 'rgba(160,235,255,0.8)' : 'rgba(110,205,245,0.55)';
 			ctx.lineWidth = set ? 3 : 2; ctx.stroke();
 			const big = k.label.length === 1;
-			txt( ctx, k.label, k.x + k.w / 2, k.y + k.h / 2 + ( k.toggle ? - 6 : 2 ), MONO( big ? 34 : k.toggle ? 24 : 20, 600 ), glow > 0 || set ? '#ffffff' : '#bdeeff', 'center', 'middle' );
-			if ( k.sub ) txt( ctx, k.sub, k.x + 14, k.y + 24, MONO( 14 ), 'rgba(160,220,240,0.75)' );
+			txt( ctx, k.label, k.x + k.w / 2, k.y + k.h / 2 + ( k.toggle ? - 6 : 2 ), MONO( big ? 40 : k.toggle ? 28 : 24, 600 ), glow > 0 || set ? '#ffffff' : '#bdeeff', 'center', 'middle' );
+			if ( k.sub ) txt( ctx, k.sub, k.x + 14, k.y + 26, MONO( 18, 500 ), 'rgba(160,220,240,0.75)' );
 			if ( k.toggle ) {
 
 				// the toggle's state lamp
 				ctx.fillStyle = set ? K.green : 'rgba(127,178,201,0.35)';
 				rr( ctx, k.x + 40, k.y + k.h - 30, k.w - 80, 10, 5 ); ctx.fill();
-				txt( ctx, set ? 'ON' : 'OFF', k.x + k.w - 16, k.y + 24, MONO( 14, 600 ), set ? K.green : 'rgba(160,220,240,0.6)', 'right' );
+				txt( ctx, set ? 'ON' : 'OFF', k.x + k.w - 16, k.y + 26, MONO( 18, 600 ), set ? K.green : 'rgba(160,220,240,0.6)', 'right' );
 
 			}
-			if ( k.trend != null ) txt( ctx, TRENDS[ k.trend ].unit || '0..1', k.x + k.w - 14, k.y + 24, MONO( 13 ), 'rgba(160,220,240,0.6)', 'right' );
+			if ( k.trend != null ) txt( ctx, TRENDS[ k.trend ].unit || '0..1', k.x + k.w - 14, k.y + 26, MONO( 15 ), 'rgba(160,220,240,0.6)', 'right' );
 
 		}
-		txt( ctx, 'TREND', 34, 186, MONO( 13, 500 ), 'rgba(150,220,245,0.7)' );
-		txt( ctx, 'ENGINEERING  ·  ASTERLINE 07  ·  SHIP SYSTEMS', PW / 2, 350, MONO( 16, 500 ), 'rgba(150,220,245,0.7)', 'center' );
+		txt( ctx, 'TREND', 34, 188, MONO( 16, 600 ), 'rgba(150,220,245,0.7)' );
+		txt( ctx, 'ENGINEERING  ·  ASTERLINE 07  ·  SHIP SYSTEMS', PW / 2, 352, MONO( 20, 500 ), 'rgba(150,220,245,0.7)', 'center' );
 
 	}
 
@@ -617,7 +617,7 @@ export class EngineeringStation {
 		this.screens = { main: new EngMainPane( this.model ), bus: new EngBusPane( this.model ), pad: new EngPad( this.model ) };
 		this.model.onChange = () => { for ( const k in this.screens ) this.screens[ k ].dirty = true; };
 		// the main pane's update() drives the model ( the panes repaint when it samples ); the pad runs its own glow
-		this.screens.main.update = ( dt ) => this.update( dt );
+		this.screens.main.update = ( dt ) => this._tick( dt );
 
 	}
 
@@ -634,8 +634,8 @@ export class EngineeringStation {
 
 	}
 
-	// every frame ( through screens.main.update ): cheap unless active
-	update( dt ) {
+	// every frame through screens.main.update ( the framework runs every screen's update ): cheap unless active
+	_tick( dt ) {
 
 		if ( ! this.model.active ) return;
 		if ( this.model.tick( dt ) ) { this.screens.main.dirty = true; this.screens.bus.dirty = true; }
@@ -652,26 +652,5 @@ export class EngineeringStation {
 		return true;
 
 	}
-
-}
-
-// the interim mount: until the crew desk framework mounts config.panes, the deck still lays screens.eng on the old quad
-export class EngineeringScreen extends EngMainPane {
-
-	constructor( deck ) {
-
-		const station = new EngineeringStation( deck );
-		super( station.model );
-		this.station = station;
-		station.screens.main = this;
-		this.update = ( dt ) => { station.update( dt ); station.screens.pad.update( dt ); };
-
-	}
-
-	setActive( on ) { this.station.setActive( on ); }
-
-	// the old crew screen's buttons ( warp, hud, labels ), for callers that still press them by id
-	button( id ) { return [ 'warp', 'hud', 'labels' ].includes( id ) ? { id } : undefined; }
-	press( b ) { return b ? this.model.toggle( b.id ) : null; }
 
 }

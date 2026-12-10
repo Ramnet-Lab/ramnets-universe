@@ -12,7 +12,7 @@ class Ctx2D {
 }
 globalThis.OffscreenCanvas = class { constructor( w, h ) { this.width = w; this.height = h; } getContext() { return new Proxy( new Ctx2D(), { get: ( t, k ) => k in t ? t[ k ] : () => { t.calls ++; }, set: ( t, k, v ) => { t[ k ] = v; return true; } } ); } };
 
-const { config, EngineeringStation, EngineeringScreen, PAD_KEYS, TRENDS, KEY_ACTIONS } = await import( '../src/cockpit/stations/EngineeringScreen.js' );
+const { config, EngineeringStation, PAD_KEYS, TRENDS, KEY_ACTIONS } = await import( '../src/cockpit/stations/EngineeringScreen.js' );
 const { WARP_LEVELS } = await import( '../src/flight/ShipFlight.js' );
 
 let fails = 0;
@@ -58,6 +58,16 @@ function mockApp() {
 	const pd = config.pad.w * config.pad.canvas[ 1 ] / config.pad.canvas[ 0 ];
 	check( 'config: the pad lies on the desk top, behind its front edge and short of the bulkhead', config.pad.reach - pd / 2 >= FRONT && config.pad.reach + pd / 2 <= WALL - 0.05, `${ config.pad.reach } ±${ pd / 2 }` );
 	check( 'config: the main pane reads from the seat ( lettering at least 18 px of a 1536 px canvas 1.5 m wide at under a metre )', config.panes[ 0 ].dist <= 1.1 && config.panes[ 0 ].canvas[ 0 ] / config.panes[ 0 ].w <= 1100 );
+
+}
+
+// ---- the crew desk framework's own clearance check at the engineering position
+{
+
+	const { checkConfig } = await import( '../src/cockpit/Stations.js' );
+	const { STATIONS } = await import( '../src/cockpit/layout.js' );
+	const bad = checkConfig( STATIONS.list.find( ( s ) => s.key === 'eng' ), config );
+	check( 'config: Stations.checkConfig finds nothing at the engineering position', ! bad.length, bad.join( '; ' ) );
 
 }
 
@@ -171,15 +181,6 @@ function mockApp() {
 	check( 'idle: waking marks every surface for a picture', Object.values( st.screens ).every( ( s ) => s.dirty ) );
 	st.screens.main.update( 0.01 );
 	check( 'idle: a sample at once on waking', st.model.hist.frame.length === 1 );
-
-}
-
-// ---- the interim mount ( the deck's screens.eng until the framework mounts the panes )
-{
-
-	const app = mockApp(), s = new EngineeringScreen( { app } );
-	s.setActive( true ); s.update( 0.6 );
-	check( 'interim: screens.eng is the main pane and drives the station', s.station.screens.main === s && s.station.model.hist.frame.length === 1 && s.draw() );
 
 }
 
