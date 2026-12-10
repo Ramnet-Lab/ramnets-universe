@@ -21,7 +21,7 @@ var<private> frame: HarnessFrame;
 const COMMON = FRAME_STUB + commonModule.code;
 
 const CONTRACT = /* wgsl */`
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32 }
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f }
 struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
 @group( 0 ) @binding( 1 ) var sAniso: sampler;
 fn sxTexUV( t: texture_2d<f32>, uv: vec2f, c: SurfCtx, metres: f32 ) -> vec4f { return textureSampleGrad( t, sAniso, uv / metres, c.duvdx / metres, c.duvdy / metres ); }
@@ -189,6 +189,21 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 	c.p = p + vec3f( 0.0, u.wall.z, 0.0 );
 	c.n = N; c.uv = uv; c.footprint = footprint; c.variant = kv.y; c.room = u.wall.w;
 	c.duvdx = duvdx; c.duvdy = duvdy; c.t = tb[ 0 ]; c.b = tb[ 1 ]; c.hull = c.p + vec3f( 0.0, 0.71, -3.4 ); c.curv = curv;
+	// panel coordinates on the flat faces of the boxes ( as core gives the dash ): metres from a corner, face size, u axis
+	if ( idx > 0 ) {
+		let an = abs( N );
+		let k = select( select( 2, 1, an.y >= an.z ), 0, an.x >= max( an.y, an.z ) );
+		if ( an[ k ] > 0.999 ) {
+			let hb = vec3f( 0.25, 0.175, 0.2 ) - u.objs[ idx - 1 ].z; // the flat part of the face, inside its rounding
+			let q = p - objCentre( idx - 1, i32( u.res.w ) );
+			let iu = ( k + 1 ) % 3; let iv = ( k + 2 ) % 3;
+			var ax = array<vec3f, 3>( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ) );
+			let U = ax[ iu ];
+			let Vv = cross( N, U );
+			c.panel = vec4f( dot( q, U ) + dot( abs( U ), hb ), dot( q, Vv ) + dot( abs( Vv ), hb ), 2.0 * dot( abs( U ), hb ), 2.0 * dot( abs( Vv ), hb ) );
+			c.panelU = U; c.panelV = Vv;
+		}
+	}
 	var s: Surf;
 	if ( kv.x < 0.5 ) { s = surf_soft( c ); } else { s = surf_console( c ); }
 	let nW = normalize( tb[ 0 ] * s.nT.x + tb[ 1 ] * s.nT.y + N * s.nT.z );
