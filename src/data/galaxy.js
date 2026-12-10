@@ -2,6 +2,8 @@
 // fallback. Embedded in ramnet-lab.github.io the site's own /graph.json is the full galaxy instead, so the counts here match
 // the site's ( every account in that file ), and galaxy.refresh() follows its new builds ( the host's ramnet:graph ).
 
+import { ghFetch } from './gh.js';
+
 const LIVE_URL = 'https://ramnet-lab.github.io/graph.json';
 const SITE_URL = '/graph.json';
 const SNAPSHOT_URL = './data/graph.json';
@@ -460,9 +462,9 @@ function rateError( res, code, message ) {
 
 }
 
-async function ghGet( url ) {
+async function ghGet( path ) {
 
-	const res = await fetch( url, { headers: { 'Accept': 'application/vnd.github+json' } } );
+	const res = await ghFetch( path, { headers: { 'Accept': 'application/vnd.github+json' } } );
 	if ( res.status === 403 || res.status === 429 ) throw rateError( res, 'rate_limited', 'GitHub rate limit reached' );
 	if ( res.status === 404 ) throw rateError( res, 'not_found', 'Account not found' );
 	if ( ! res.ok ) throw new Error( 'GitHub ' + res.status );
@@ -473,10 +475,10 @@ async function ghGet( url ) {
 export async function loadUncharted( login ) {
 
 	const name = encodeURIComponent( login );
-	const user = await ghGet( 'https://api.github.com/users/' + name );
-	const list = await ghGet( 'https://api.github.com/users/' + name + '/repos?sort=pushed&per_page=' + API_REPOS );
+	const user = await ghGet( 'users/' + name );
+	const list = await ghGet( 'users/' + name + '/repos?sort=pushed&per_page=' + API_REPOS );
 	// the accounts it follows become its wormholes ( those in the graph ) and uncharted links; a failure here costs only those
-	const following = await ghGet( 'https://api.github.com/users/' + name + '/following?per_page=' + API_FOLLOWS ).catch( () => [] );
+	const following = await ghGet( 'users/' + name + '/following?per_page=' + API_FOLLOWS ).catch( () => [] );
 
 	const account = {
 		login: user.login,

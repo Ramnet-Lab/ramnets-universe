@@ -9,6 +9,7 @@
 //   requestDetail( repo, fetch ) starts the fetches for a repo once; repoInfo returns the richer data when they land
 
 import { fnv1a } from '../data/seed.js';
+import { ghFetch } from '../data/gh.js';
 
 const KEY = 'ru-science-v1';
 const TTL = 3 * 864e5; // cache entries are kept three days
@@ -217,7 +218,8 @@ async function get( url, api ) {
 
 	if ( ! fetchFn ) throw new Error( 'no fetch' );
 	if ( api && rateLimited() ) throw new Error( 'rate limited' );
-	const res = await fetchFn( url, api ? { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' } : { credentials: 'omit' } );
+	// an API read is a path under api.github.com, by way of the relay ( gh.js ); a raw read is a full url
+	const res = api ? await ghFetch( url, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' }, fetchFn ) : await fetchFn( url, { credentials: 'omit' } );
 	if ( api && ( res.status === 403 || res.status === 429 ) ) {
 
 		const reset = Number( res.headers && res.headers.get && res.headers.get( 'x-ratelimit-reset' ) );
@@ -247,7 +249,7 @@ async function fetchDetail( repo ) {
 	// languages: byte shares
 	try {
 
-		const j = await get( `https://api.github.com/repos/${ full }/languages`, true );
+		const j = await get( `repos/${ full }/languages`, true );
 		const tot = Object.values( j ).reduce( ( a, b ) => a + b, 0 );
 		if ( tot > 0 ) d.languages = Object.entries( j ).sort( ( a, b ) => b[ 1 ] - a[ 1 ] ).slice( 0, 6 ).map( ( [ name, bytes ] ) => ( { name, share: bytes / tot, bytes, src: 'api' } ) );
 
@@ -271,7 +273,7 @@ async function fetchDetail( repo ) {
 	// releases: how many ( of the last 30 ) and how regularly
 	try {
 
-		const j = await get( `https://api.github.com/repos/${ full }/releases?per_page=30`, true );
+		const j = await get( `repos/${ full }/releases?per_page=30`, true );
 		const dates = j.map( ( r ) => Date.parse( r.published_at || r.created_at ) ).filter( Number.isFinite ).sort( ( a, b ) => b - a );
 		let cadence = null;
 		if ( dates.length >= 3 ) {

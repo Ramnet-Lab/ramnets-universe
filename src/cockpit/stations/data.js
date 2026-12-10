@@ -8,6 +8,7 @@
 // Repository detail ( languages, dependencies, releases ) comes from RepoData, not from here.
 
 import { rateLimited } from '../../science/RepoData.js';
+import { ghFetch } from '../../data/gh.js';
 
 const KEY = 'ru-stations-v1', LOG_KEY = 'ru-stations-log-v1';
 const EVENTS_TTL = 10 * 60e3, LICENSE_TTL = 3 * 864e5, FAIL_BACKOFF = 2 * 60e3;
@@ -149,10 +150,10 @@ function request( k, kind, arg ) {
 
 }
 
-async function getJSON( url ) {
+async function getJSON( path ) {
 
 	if ( limited() ) throw new Error( 'rate limited' );
-	const res = await fetchFn( url, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' } );
+	const res = await ghFetch( path, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' }, fetchFn );
 	const left = Number( res.headers && res.headers.get && res.headers.get( 'x-ratelimit-remaining' ) ), reset = Number( res.headers && res.headers.get && res.headers.get( 'x-ratelimit-reset' ) );
 	if ( res.status === 403 || res.status === 429 ) { rateUntil = reset ? reset * 1000 : Date.now() + 15 * 60e3; throw new Error( 'rate limited' ); }
 	if ( Number.isFinite( left ) && left <= 5 && reset ) rateUntil = reset * 1000; // leave the last few calls to the rest of the app
@@ -165,7 +166,7 @@ async function run( kind, arg ) {
 
 	if ( kind === 'events' ) {
 
-		const j = await getJSON( `https://api.github.com/users/${ encodeURIComponent( arg ) }/events/public?per_page=40` );
+		const j = await getJSON( `users/${ encodeURIComponent( arg ) }/events/public?per_page=40` );
 		if ( ! Array.isArray( j ) ) throw new Error( 'bad payload' );
 		return byTime( j.map( normalizeEvent ) );
 
