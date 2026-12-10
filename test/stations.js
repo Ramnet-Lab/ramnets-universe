@@ -9,7 +9,8 @@
 //             the lens zooms onto it; the screens work the app ( auto warp, the comms tabs, survey selects a world, archive steps
 //             through them ); the mission log holds the system; F stands up behind the stool on open floor
 import { STATIONS, stationPose, stationQuads } from '../src/cockpit/layout.js';
-import { buildStations, stationObstacles } from '../src/cockpit/Stations.js';
+import { buildStations, stationObstacles, checkConfig, deskPath, deskDepth, glassBack } from '../src/cockpit/Stations.js';
+import * as STATION_MODULES from './stations-modules.js';
 import { CABIN_WALK, SEAT } from '../src/ship/ShipGeometry.js';
 import { PROP_OBSTACLES } from '../src/ship/BridgeProps.js';
 import { cabinLightList } from '../src/cockpit/CabinLights.js';
@@ -34,10 +35,40 @@ async function run() {
 
 			const p = stationPose( st ), q = Q[ 'crew_' + st.key ], eye = p.eye.clone().sub( SEAT );
 			const to = eye.clone().sub( q.center ).normalize();
-			if ( Math.abs( q.w / q.h - S.canvas[ 0 ] / S.canvas[ 1 ] ) > 1e-6 || to.dot( q.normal ) < 0.9 || Math.abs( q.right.dot( q.normal ) ) > 1e-9 ) bad.push( st.key + ' ' + to.dot( q.normal ).toFixed( 2 ) );
+			if ( Math.abs( q.w / q.h - S.pane.canvas[ 0 ] / S.pane.canvas[ 1 ] ) > 1e-6 || to.dot( q.normal ) < 0.9 || Math.abs( q.right.dot( q.normal ) ) > 1e-9 ) bad.push( st.key + ' ' + to.dot( q.normal ).toFixed( 2 ) );
 
 		}
-		check( 'layout: five screens, each its canvas aspect, facing its seated eye', ! bad.length && Object.keys( Q ).length === 5, bad.join( ',' ) || Object.keys( Q ).join( ',' ) );
+		check( 'layout: five nominal panes, each its canvas aspect, facing its seated eye', ! bad.length && Object.keys( Q ).length === 5, bad.join( ',' ) || Object.keys( Q ).join( ',' ) );
+
+		// each station's config ( its own file ) keeps the desk's clearances: panes in the bay, over the desk, short of its back, apart;
+		// the pad on the glass
+		{
+
+			const bad = [], seen = [];
+			for ( const st of S.list ) {
+
+				const mod = STATION_MODULES[ st.key ];
+				if ( ! mod || ! mod.config ) continue;
+				seen.push( st.key );
+				for ( const b of checkConfig( st, mod.config ) ) bad.push( st.key + ' ' + b );
+
+			}
+			check( 'layout: every station config keeps the desk clearances', ! bad.length, bad.join( '; ' ) || `${ seen.join( ',' ) || 'no configs yet' }` );
+			const nominal = S.list.map( ( st ) => checkConfig( st, { panes: [ { ...S.pane, ...st.pane, id: 'main' } ] } ) ).flat();
+			check( 'layout: the nominal pane keeps them at every position', ! nominal.length, nominal.join( '; ' ) );
+
+		}
+
+		// the glass band runs the whole desk, both sides, inside the top: in front of the rail, behind the nosing
+		{
+
+			const g = buildStations(), uv = g.glass.getAttribute( 'uv' ).array, sides = [ - 1, 1 ].map( deskPath );
+			let ok = g.glass.getAttribute( 'position' ).count === ( sides[ 0 ].length - 1 + sides[ 1 ].length - 1 ) * 6;
+			for ( let i = 0; i < uv.length; i += 2 ) ok &&= uv[ i ] >= - 1e-6 && uv[ i + 1 ] >= - 1e-6;
+			ok &&= sides.flat().every( ( q ) => glassBack( q.s ) > 0.4 && glassBack( q.s ) < deskDepth( q.s ) - 0.2 );
+			check( 'layout: the projection glass covers the desk top the whole run', ok, `${ g.glass.getAttribute( 'position' ).count } verts` );
+
+		}
 
 		const g = buildStations(), pos = [ g.desk, g.leds ].flatMap( ( m ) => Array.from( m.getAttribute( 'position' ).array ) );
 		let maxY = - 9, minZ = 99, minAftX = 99;
@@ -122,15 +153,18 @@ async function run() {
 	const W = fr.contentWindow, c = app.cockpit;
 	app.setHolo( false );
 	const key = ( code, down ) => W.dispatchEvent( new W.KeyboardEvent( down ? 'keydown' : 'keyup', { code, bubbles: true } ) );
-	const items0 = app.post.screens.items.length;
+	const holo0 = app.post.holo.meshes.length;
 	await wait( 800 );
-	check( 'app: the desk is in the cabin, no station screens before anyone stands', app.ship.parts.crew_desk && app.ship.parts.crew_leds && ! c.keys.some( ( k ) => k.startsWith( 'crew_' ) ), c.keys.join( ',' ) );
+	check( 'app: the desk, its lights and its glass are in the cabin, no station screens before anyone stands', app.ship.parts.crew_desk && app.ship.parts.crew_leds && app.ship.parts.crew_glass && ! c.keys.some( ( k ) => k.startsWith( 'crew_' ) ), c.keys.join( ',' ) );
 
 	app.setWalking( true );
-	await until( () => c.crew.deck && c.keys.filter( ( k ) => k.startsWith( 'crew_' ) ).length === 5, 20000 );
-	check( 'app: standing up mounts the five station screens and the crisp overlay takes them', c.crew.deck && S.list.every( ( st ) => c.meshes[ 'crew_' + st.key ] && c.tex[ 'crew_' + st.key ] ) && app.post.screens.items.length === items0 + 5, `overlay ${ items0 } -> ${ app.post.screens.items.length }` );
-	await until( () => S.list.every( ( st ) => c.last[ 'crew_' + st.key ] >= 0 ), 5000 );
-	check( 'app: each screen paints a first picture, near or not', S.list.every( ( st ) => c.last[ 'crew_' + st.key ] >= 0 ), S.list.map( ( st ) => c.last[ 'crew_' + st.key ] ).join( ',' ) );
+	await until( () => c.crew.deck && c.crew.holo.length, 20000 );
+	const surf = ( k ) => { const st = c.crew.deck.stations[ k ]; return st.config.panes.map( ( p ) => 'crew_' + k + '_' + p.id ).concat( st.config.pad && st.screens.pad ? [ 'crew_' + k + '_pad' ] : [] ); };
+	const all = S.list.flatMap( ( st ) => surf( st.key ) );
+	check( 'app: standing up mounts every station\'s panes and pad as holograms, drawn by the hologram overlay', all.length >= 5 && all.every( ( k ) => c.meshes[ k ] && c.tex[ k ] && c.meshes[ k ].material.blending === 'additive' ) && app.post.holo.meshes.length === holo0 + all.length, `${ all.length } surfaces, overlay ${ holo0 } -> ${ app.post.holo.meshes.length }` );
+	await until( () => all.every( ( k ) => c.last[ k ] >= 0 ), 5000 );
+	check( 'app: each pane paints a first picture, near or not', all.every( ( k ) => c.last[ k ] >= 0 ), all.map( ( k ) => c.last[ k ] ).join( ',' ) );
+	const commsPane = surf( 'comms' )[ 0 ];
 
 	// a walker gets from the helm's stand-up spot to the comms position ( in front of its stool )
 	const pose = c.crew.poses.comms, goal = [ pose.base.x - pose.forward.x * 0.75, pose.base.z - pose.forward.z * 0.75 ];
@@ -147,15 +181,15 @@ async function run() {
 
 	}
 	await wait( 300 );
-	check( 'app: on foot there its screen runs, the far ones sleep', c.crew.isNear( 'comms' ) && c.crew.deck.screens.comms.active && ! c.crew.deck.screens.nav.active, `comms ${ c.crew.deck.screens.comms.active } nav ${ c.crew.deck.screens.nav.active }` );
+	check( 'app: on foot there its screens run, the far ones sleep', c.crew.isNear( 'comms' ) && c.crew.isNear( commsPane.slice( 5 ) ) && c.crew.deck.on.comms && ! c.crew.deck.on.nav, `comms ${ c.crew.deck.on.comms } nav ${ c.crew.deck.on.nav }` );
 
 	app.setWalking( false );
 	await wait( 400 );
 	check( 'app: F there sits at the position', c.station === 'crew:comms' && ! c.walking && c.eye.distanceTo( pose.eye ) < 1e-6 && app.atCrew, `${ c.station } ${ f3( c.eye ) }` );
 	{
 
-		const v = c.quads.crew_comms.center.clone().sub( c.eye ).normalize().applyQuaternion( c.headQuat.clone().invert() );
-		check( 'app: seated, the view faces its screen', v.z < - 0.95, `${ v.x.toFixed( 2 ) } ${ v.y.toFixed( 2 ) } ${ v.z.toFixed( 2 ) }` );
+		const v = c.quads[ commsPane ].center.clone().sub( c.eye ).normalize().applyQuaternion( c.headQuat.clone().invert() );
+		check( 'app: seated, the view faces its main pane', v.z < - 0.95, `${ v.x.toFixed( 2 ) } ${ v.y.toFixed( 2 ) } ${ v.z.toFixed( 2 ) }` );
 
 	}
 
@@ -172,28 +206,28 @@ async function run() {
 
 	{
 
-		const s = c.screens.crew_comms, paint = s.paint.bind( s );
+		const s = c.screens[ commsPane ], paint = s.paint.bind( s );
 		let n = 0;
 		s.paint = ( ctx ) => { n ++; paint( ctx ); };
 		await wait( 1500 );
 		s.paint = paint;
-		check( 'app: its screen repaints while seated', n > 0, n + ' paints' );
+		check( 'app: its pane repaints while seated', n > 0, n + ' paints' );
 
 	}
 
 	// a click on the screen's middle goes to it, and the lens zooms onto it
 	{
 
-		const s = c.screens.crew_comms, hitFn = s.hit.bind( s ), got = [];
+		const s = c.screens[ commsPane ], hitFn = s.hit.bind( s ), got = [];
 		s.hit = ( u, v, o ) => { got.push( [ u, v ] ); return hitFn( u, v, o ); };
-		const v = c.quads.crew_comms.center.clone().sub( c.eye ).applyQuaternion( c.headQuat.clone().invert() ), f = W.innerHeight / 2 / c.th;
+		const v = c.quads[ commsPane ].center.clone().sub( c.eye ).applyQuaternion( c.headQuat.clone().invert() ), f = W.innerHeight / 2 / c.th;
 		const x = W.innerWidth / 2 + v.x / - v.z * f, y = W.innerHeight / 2 - v.y / - v.z * f, w = W.innerWidth, h = W.innerHeight;
 		c.pointerMove( x, y, w, h );
 		c.pointerDown( x, y, w, h );
 		c.pointerUp( x, y, w, h );
 		await until( () => c.zoomK >= 1, 4000 );
 		s.hit = hitFn;
-		check( 'app: a click works the screen under it and zooms onto it', got.length === 1 && Math.abs( got[ 0 ][ 0 ] - 0.5 ) < 0.03 && Math.abs( got[ 0 ][ 1 ] - 0.5 ) < 0.03 && c.zoomName === 'crew_comms', `${ JSON.stringify( got[ 0 ] ) } ${ c.zoomName }` );
+		check( 'app: a click works the pane under it and zooms onto it', got.length === 1 && Math.abs( got[ 0 ][ 0 ] - 0.5 ) < 0.03 && Math.abs( got[ 0 ][ 1 ] - 0.5 ) < 0.03 && c.zoomName === commsPane, `${ JSON.stringify( got[ 0 ] ) } ${ c.zoomName }` );
 		c.escape();
 		await until( () => c.zoomName === null, 4000 );
 
@@ -202,12 +236,16 @@ async function run() {
 	// the screens work the app
 	{
 
-		const d = c.crew.deck.screens, press = ( s, id ) => s.press( s.button( id ) );
-		d.eng.draw(); d.comms.draw(); d.survey.draw(); d.archive.draw(); d.nav.draw();
+		// the stations still on one legacy screen ( each station's own suite tests its holo desk )
+		const d = Object.fromEntries( Object.entries( c.crew.deck.stations ).map( ( [ k, v ] ) => [ k, v.legacy ] ) ), press = ( s, id ) => s.press( s.button( id ) );
+		for ( const k in d ) if ( d[ k ] ) d[ k ].draw();
+		if ( d.eng ) {
 		const aw = app.autoWarp;
 		const r1 = press( d.eng, 'warp' );
 		check( 'app: ENGINEERING switches auto warp', app.autoWarp === ! aw && r1.op === 'autowarp', `${ aw } -> ${ app.autoWarp }` );
 		app.autoWarp = aw;
+		}
+		if ( d.comms ) {
 		{
 
 			const rows = ( d.comms.dirty = true, d.comms.draw(), d.comms.rows.filter( ( r ) => r.id.startsWith( 'ev:' ) ).map( ( r ) => r.data.at ) );
@@ -217,14 +255,38 @@ async function run() {
 		press( d.comms, 'tab:release' );
 		check( 'app: COMMS filters by kind', d.comms.tab === 'release', d.comms.tab );
 		d.comms.tab = 'all';
+		}
+		if ( d.survey ) {
 		const row = d.survey.rows.find( ( r ) => r.id.startsWith( 'b:' ) && r.data.b.repo );
 		const sr = row ? d.survey.pick( row ) : null;
 		check( 'app: SURVEY selects the world picked', row && app.selected === row.data.b.index && sr.op === 'select', row ? `${ row.data.name } sel ${ app.selected }` : 'no rows' );
+		}
+		if ( d.archive ) {
 		const before = d.archive.current();
 		press( d.archive, 'next' );
 		check( 'app: ARCHIVE steps to the next world ( and selects it )', d.archive.current() && d.archive.current() !== before, `${ before && before.repo.name } -> ${ d.archive.current() && d.archive.current().repo.name }` );
+		}
 		check( 'app: the mission log holds the system the ship is in', JSON.parse( W.localStorage.getItem( 'ru-stations-log-v1' ) || '[]' ).some( ( e ) => e.login === app.world.login ), app.world.login );
 		app.selectByName( null );
+
+	}
+
+	// the real keyboard while seated: the pad lights the key, the station takes it ( and the app does not see it ), Esc goes on when
+	// the station leaves it
+	{
+
+		const st = c.crew.deck.stations.comms, got = [], lit = [], key0 = st.key, pad = st.screens.pad, light0 = pad && pad.light;
+		st.key = ( e ) => { got.push( e.code ); return e.code === 'KeyQ'; };
+		if ( pad ) pad.light = ( code ) => { lit.push( code ); return light0.call( pad, code ); };
+		let reached = 0;
+		const spy = ( e ) => { if ( e.code === 'KeyQ' ) reached ++; };
+		W.addEventListener( 'keydown', spy );
+		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyQ', key: 'q', bubbles: true } ) );
+		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyZ', key: 'z', bubbles: true } ) );
+		W.removeEventListener( 'keydown', spy );
+		st.key = key0;
+		if ( pad ) pad.light = light0;
+		check( 'app: seated, the real keyboard goes to the station ( a key it takes stops there ) and lights its pad', got.join() === 'KeyQ,KeyZ' && reached === 0 && ( ! pad || lit.join() === 'KeyQ,KeyZ' ), `${ got.join() } reached ${ reached } lit ${ lit.join() }` );
 
 	}
 
