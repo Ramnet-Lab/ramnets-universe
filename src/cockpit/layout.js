@@ -341,7 +341,7 @@ export const STATIONS = {
 	desk: { x0: 2.1, front: 4.84, r: 11.2, fillet: 1.4, endDeg: 70, aftTop: 0.98, aftDepth: 0.9, splash: 0.4, sideTop: 0.7, sideDepth: 1.0 },
 	eyeH: 1.66, nearR: 3.4, sitR: 1.25,
 	canvas: [ 720, 400 ],
-	pane: { canvas: [ 1536, 800 ], w: 1.3, yaw: 0, elev: - 8, dist: 0.95 },
+	pane: { canvas: [ 1536, 800 ], w: 1.3, yaw: 0, elev: - 5, dist: 0.95 },
 	stool: { z: 4.3, r: 0.27, inboard: 0.5 }, // the crew stool's swivel ( z, wall ), footprint radius, and inboard of the glass desk's edge
 	bay: 1.3, // m either side of a position's centre its panes may reach
 	yawLim: 70, pitchMin: - 60, pitchMax: 35, // the head's turn about its rest at a station ( degrees )
@@ -350,7 +350,7 @@ export const STATIONS = {
 		{ key: 'nav', name: 'NAVIGATION', kind: 'wall', x: - 8.7, pitch: - 10 },
 		{ key: 'comms', name: 'COMMS', kind: 'wall', x: 5.6, pitch: - 10 },
 		{ key: 'survey', name: 'SURVEY', kind: 'wall', x: 8.7, pitch: - 10 },
-		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 12, eyeH: 1.22, pane: { elev: 0 } }, // seated low: the pane at eye level
+		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 12, eyeH: 1.22, pane: { elev: 2 } }, // seated low: the pane at eye level
 	],
 };
 
