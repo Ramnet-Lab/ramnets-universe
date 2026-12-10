@@ -1,4 +1,5 @@
-import { Screen, font as mono, fit } from '../screens/theme.js';
+import { Screen, fit } from '../screens/theme.js';
+import { K, TOK, SANS, MONO, rr, paneField, paneFrame } from '../holo/style.js';
 import { HOLO_BROWSER } from '../layout.js';
 import { parseAddress, routeText, routeUrl, linkRoute } from './routes.js';
 import { loadPage, num, bytes } from './pages.js';
@@ -17,15 +18,6 @@ const [ W, H ] = HOLO_BROWSER.canvas.pane;
 const TAB_H = 46, BAR_Y = TAB_H, BAR_H = 58, TOP = BAR_Y + BAR_H, STATUS_H = 30, BOT = H - STATUS_H, SB_W = 16;
 const PAD = 56, CW = W - SB_W - PAD * 2; // the content column
 
-const K = {
-	field: 'rgba(14,58,84,0.42)', chrome: 'rgba(24,86,120,0.62)', tab: 'rgba(30,104,142,0.5)', tabOn: 'rgba(40,128,170,0.78)', box: 'rgba(40,120,160,0.30)',
-	boxHi: 'rgba(60,160,210,0.42)', code: 'rgba(30,96,130,0.36)', rule: 'rgba(110,210,255,0.30)', ruleHi: 'rgba(140,225,255,0.6)',
-	text: '#d4f2ff', bright: '#f2fcff', dim: '#7fb2c9', link: '#64d4ff', accent: '#8ff0ff', amber: '#ffc163', green: '#66e39a', red: '#ff8686', purple: '#c9a2ff',
-	add: 'rgba(80,220,140,0.22)', del: 'rgba(255,110,110,0.2)',
-};
-const TOK = { com: '#6f97aa', str: '#9fe8a8', num: '#ffc98a', kw: '#ff9ed0', type: '#ffd47a', fn: '#c6b4ff', pun: '#9cc3d4', key: '#8ad6ff', head: '#8ff0ff', '': '#d4f2ff' };
-const SANS = ( size, w = 400, it = false ) => `${ it ? 'italic ' : '' }${ w } ${ size }px Barlow, "Helvetica Neue", Arial, sans-serif`;
-const MONO = ( size, w = 400 ) => mono( size, w );
 const LANG = { javascript: 'js', js: 'js', jsx: 'js', mjs: 'js', typescript: 'ts', ts: 'ts', tsx: 'ts', python: 'py', py: 'py', rust: 'rs', rs: 'rs', go: 'go', golang: 'go', c: 'c', cpp: 'cpp', 'c++': 'cpp', wgsl: 'wgsl', glsl: 'glsl', bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', ruby: 'rb', java: 'java', kotlin: 'java', json: 'json', yaml: 'yaml', yml: 'yaml', toml: 'toml', html: 'html', xml: 'html', css: 'css', md: 'md', markdown: 'md' };
 const codeLang = ( l ) => LANG[ String( l || '' ).toLowerCase() ] || '';
 
@@ -281,6 +273,10 @@ export class BrowserScreen extends Screen {
 
 	}
 
+	// any repaint asked for besides the loading sweep's own tick repaints and uploads the whole pane
+	get dirty() { return this._dirty; }
+	set dirty( v ) { this._dirty = v; if ( v && ! this._sweeping ) this._sweepOnly = false; }
+
 	update( dt ) {
 
 		this.t += dt;
@@ -288,7 +284,8 @@ export class BrowserScreen extends Screen {
 		this.blink += dt;
 		if ( this.addr.focus && Math.floor( this.blink * 2 ) !== b0 ) this.dirty = true;
 		const t = this.tab;
-		if ( t && t.loading && Math.floor( this.t * 20 ) !== Math.floor( ( this.t - dt ) * 20 ) ) this.dirty = true;
+		// the loading sweep, 8 steps a second: only its strip changes ( dirtyRect: the cockpit uploads just that, where it can )
+		if ( t && t.loading && Math.floor( this.t * 8 ) !== Math.floor( ( this.t - dt ) * 8 ) && ! this.dirty ) { this._sweeping = true; this.dirty = true; this._sweeping = false; this._sweepOnly = true; }
 		const w = this.gh.waitS;
 		if ( w !== this._wait ) { this._wait = w; this.dirty = true; }
 
@@ -300,8 +297,9 @@ export class BrowserScreen extends Screen {
 
 		const t = this.tab;
 		// the field: a faint tinted pane with a brighter frame and corner ticks
-		ctx.fillStyle = K.field;
-		ctx.fillRect( 0, 0, W, H );
+		this.dirtyRect = this._sweepOnly ? [ 0, TOP - 3, W, 3 ] : null;
+		this._sweepOnly = false;
+		paneField( ctx, W, H );
 		if ( t && t.page && this._layFor !== t.page ) { this.lay = this._layout( ctx, t.page ); this._layFor = t.page; }
 		if ( t && ! t.page ) this.lay = null;
 		this.chromeHits = [];
@@ -309,11 +307,7 @@ export class BrowserScreen extends Screen {
 		this._paintTabs( ctx );
 		this._paintBar( ctx, t );
 		this._paintStatus( ctx, t );
-		ctx.strokeStyle = K.ruleHi;
-		ctx.lineWidth = 2;
-		ctx.strokeRect( 1, 1, W - 2, H - 2 );
-		ctx.fillStyle = K.accent;
-		for ( const [ x, y, sx, sy ] of [ [ 0, 0, 1, 1 ], [ W, 0, - 1, 1 ], [ 0, H, 1, - 1 ], [ W, H, - 1, - 1 ] ] ) { ctx.fillRect( x, y, sx * 34, sy * 4 ); ctx.fillRect( x, y, sx * 4, sy * 34 ); }
+		paneFrame( ctx, W, H );
 
 	}
 
@@ -499,14 +493,6 @@ export class BrowserScreen extends Screen {
 
 // ------------------------------------------------------------------------------------------------------ the layout machinery
 
-function rr( ctx, x, y, w, h, r ) {
-
-	r = Math.min( r, w / 2, h / 2 );
-	ctx.beginPath();
-	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
-	ctx.closePath();
-
-}
 
 function drawCmd( ctx, c, hoverKey ) {
 
