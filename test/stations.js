@@ -219,7 +219,7 @@ async function run() {
 	{
 
 		const s = c.screens[ commsPane ], hitFn = s.hit.bind( s ), got = [];
-		s.hit = ( u, v, o ) => { got.push( [ u, v ] ); return hitFn( u, v, o ); };
+		s.hit = ( u, v ) => { got.push( [ u, v ] ); return null; }; // the framework's part: the click reaches the pane at its uv; an empty answer zooms
 		const v = c.quads[ commsPane ].center.clone().sub( c.eye ).applyQuaternion( c.headQuat.clone().invert() ), f = W.innerHeight / 2 / c.th;
 		const x = W.innerWidth / 2 + v.x / - v.z * f, y = W.innerHeight / 2 - v.y / - v.z * f, w = W.innerWidth, h = W.innerHeight;
 		c.pointerMove( x, y, w, h );
@@ -281,8 +281,8 @@ async function run() {
 		let reached = 0;
 		const spy = ( e ) => { if ( e.code === 'KeyQ' ) reached ++; };
 		W.addEventListener( 'keydown', spy );
-		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyQ', key: 'q', bubbles: true } ) );
-		W.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyZ', key: 'z', bubbles: true } ) );
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyQ', key: 'q', bubbles: true } ) ); // from the page, as a real key: the window's capture runs first
+		W.document.body.dispatchEvent( new W.KeyboardEvent( 'keydown', { code: 'KeyZ', key: 'z', bubbles: true } ) ); // from the page, as a real key: the window's capture runs first
 		W.removeEventListener( 'keydown', spy );
 		st.key = key0;
 		if ( pad ) pad.light = light0;
