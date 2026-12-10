@@ -258,3 +258,75 @@ export function scienceSeat() {
 	return { eye: scienceFrame().at( SCIENCE_STATION.eye.x, SCIENCE_STATION.eye.y, SCIENCE_STATION.eye.z ), yaw: - SCIENCE_STATION.yaw };
 
 }
+
+// ---- the crew stations ( src/cockpit/Stations.js builds them, src/cockpit/stations/* paints their screens ): one continuous desk round
+// the aft half of the bridge's perimeter, each side running along the aft bulkhead from the door frame, turning the corner on a fillet
+// and following the glass forward under the sill, with working positions along it. Hull metres ( ShipGeometry's frame: floor y -0.95,
+// the aft bulkhead's face at z 5.74, the bridge disc centred on ( 0, 3.8 ) ), mirrored about x = 0.
+//   desk     x0: the door end ( |x| ), front: the desk's front edge along the bulkhead ( z ), r: its front edge's radius along the glass,
+//            fillet: the corner's radius in plan, endDeg: where the run stops forward ( degrees from the bow, about the disc centre ),
+//            top / depth at the bulkhead ( a standing-height workstation ) and along the glass ( under the 0.83 m sill )
+//   list     the positions: wall ones sit on a crew stool facing the bulkhead, their screen on the bulkhead over the desk ( x: hull x
+//            of the screen's centre ); glass ones stand at the low desk, their screen laid back into the desk top ( deg: the ring
+//            angle, + starboard ). key: the cockpit screen 'crew_' + key
+// The seated or standing eye is eyeH over the floor; the head rests pitched down by pitch ( degrees ).
+export const STATIONS = {
+	seat: [ 0, 0.71, - 3.4 ], floor: - 0.95, wall: 5.74, centre: [ 0, 3.8 ], // ShipGeometry SEAT, CAB.floor, the bulkhead, DISC ( test/stations checks )
+	desk: { x0: 2.1, front: 4.98, r: 11.2, fillet: 1.4, endDeg: 70, aftTop: 0.98, aftDepth: 0.76, sideTop: 0.7, sideDepth: 1.0 },
+	eyeH: 1.66, nearR: 3.4, sitR: 1.25,
+	canvas: [ 720, 400 ],
+	wallScreen: { w: 1.0, y: 1.42, tilt: 9, gap: 0.1 }, // width, centre over the floor, laid back ( degrees ), off the bulkhead
+	stool: { z: 4.3, r: 0.27 }, // the crew stool's swivel ( z ) and footprint radius
+	glassScreen: { w: 0.8, y: 0.82, tilt: 28, inset: 0.32 }, // width, centre over the floor, laid back from flat ( degrees ), behind the desk edge
+	stand: 0.5, // m: a glass position's eye stands this far inboard of the desk edge
+	yawLim: 70, pitchMin: - 60, pitchMax: 35, // the head's turn about its rest at a station ( degrees )
+	list: [
+		{ key: 'eng', name: 'ENGINEERING', kind: 'wall', x: - 5.6, pitch: - 10 },
+		{ key: 'nav', name: 'NAVIGATION', kind: 'wall', x: - 8.7, pitch: - 10 },
+		{ key: 'comms', name: 'COMMS', kind: 'wall', x: 5.6, pitch: - 10 },
+		{ key: 'survey', name: 'SURVEY', kind: 'wall', x: 8.7, pitch: - 10 },
+		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 48 },
+	],
+};
+
+// a crew position's frame, hull metres: eye ( the seated or standing eye ), base ( the floor point under it ), forward ( unit, the way
+// the operator faces ), yaw ( the cockpit head's yaw for that facing: + turns left ), and its screen's quad ( centre, right, up, normal,
+// w, h )
+export function stationPose( st ) {
+
+	const S = STATIONS, F = S.floor, [ cw, ch ] = S.canvas;
+	if ( st.kind === 'wall' ) {
+
+		const W = S.wallScreen, t = W.tilt * DEG, h = W.w * ch / cw;
+		const base = new Vector3( st.x, F, S.stool.z ), eye = base.clone().setY( F + S.eyeH ), forward = new Vector3( 0, 0, 1 );
+		const normal = new Vector3( 0, Math.sin( t ), - Math.cos( t ) ), up = new Vector3( 0, Math.cos( t ), Math.sin( t ) ), right = new Vector3( - 1, 0, 0 );
+		const center = new Vector3( st.x, F + W.y, S.wall - W.gap - Math.sin( t ) * h / 2 );
+		return { eye, base, forward, yaw: Math.PI, quad: { center, right, up, normal, w: W.w, h } };
+
+	}
+
+	const G = S.glassScreen, a = st.deg * DEG, t = G.tilt * DEG, h = G.w * ch / cw, [ ox, oz ] = S.centre;
+	const out = new Vector3( Math.sin( a ), 0, - Math.cos( a ) ), right = new Vector3( Math.cos( a ), 0, Math.sin( a ) );
+	const edge = new Vector3( ox, F, oz ).addScaledVector( out, S.desk.r );
+	const base = edge.clone().addScaledVector( out, - S.stand ), eye = base.clone().setY( F + S.eyeH );
+	const normal = new Vector3( 0, Math.cos( t ), 0 ).addScaledVector( out, - Math.sin( t ) );
+	const up = new Vector3( 0, Math.sin( t ), 0 ).addScaledVector( out, Math.cos( t ) );
+	const center = edge.clone().addScaledVector( out, G.inset ).setY( F + G.y );
+	return { eye, base, forward: out, yaw: - a, quad: { center, right, up, normal, w: G.w, h } };
+
+}
+
+// the crew screens' quads in the eye frame ( like screenQuads ), keyed 'crew_' + key
+export function stationQuads() {
+
+	const q = {}, s = new Vector3( ...STATIONS.seat );
+	for ( const st of STATIONS.list ) {
+
+		const p = stationPose( st ).quad;
+		q[ 'crew_' + st.key ] = { ...p, center: p.center.clone().sub( s ) };
+
+	}
+
+	return q;
+
+}
