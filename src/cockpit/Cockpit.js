@@ -21,6 +21,17 @@ const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
 const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted )
 const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
+
+// a screen's dirty rect ( layout px ) to whole texels of its canvas, clamped; null when it covers the canvas anyway
+function texelRect( s, [ x, y, w, h ] ) {
+
+	const cw = s.canvas.width, ch = s.canvas.height, k = s.res || 1;
+	const x0 = Math.max( 0, Math.floor( x * k ) ), y0 = Math.max( 0, Math.floor( y * k ) );
+	const x1 = Math.min( cw, Math.ceil( ( x + w ) * k ) ), y1 = Math.min( ch, Math.ceil( ( y + h ) * k ) );
+	if ( x1 <= x0 || y1 <= y0 || ( x0 === 0 && y0 === 0 && x1 === cw && y1 === ch ) ) return null;
+	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+
+}
 const ZOOM_TIME = 1.2; // s
 const FILL = 0.85; // the zoomed screen fills this share of the view height
 const READ_SCALE = 0.62; // css px per canvas px, at least, for a zoomed screen on a narrow view
@@ -634,9 +645,20 @@ export class Cockpit {
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
 			if ( ! s.draw() ) continue;
+			const first = this.last[ k ] < 0; // a new texture takes the whole canvas
 			this.last[ k ] = this.time;
-			GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex[ k ].getGPU() }, [ s.canvas.width, s.canvas.height ] );
-			generateMipmaps( this.tex[ k ] );
+			const r = ! first && s.dirtyRect ? texelRect( s, s.dirtyRect ) : null;
+			if ( r ) { // only the part that changed: the copy and the mip chain's footprint of it ( the rest is as it was )
+
+				GPU.queue.copyExternalImageToTexture( { source: s.canvas, origin: { x: r.x, y: r.y } }, { texture: this.tex[ k ].getGPU(), origin: { x: r.x, y: r.y } }, [ r.width, r.height ] );
+				generateMipmaps( this.tex[ k ], undefined, r );
+
+			} else {
+
+				GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex[ k ].getGPU() }, [ s.canvas.width, s.canvas.height ] );
+				generateMipmaps( this.tex[ k ] );
+
+			}
 			sampleScreen( k, this.tex[ k ] ); // its average colour tints the light it throws ( CabinLights )
 
 		}
