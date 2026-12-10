@@ -7,6 +7,7 @@ import { TAIL_Z, NOSE_Z } from '../flight/tide.js';
 import { TOP_MAP, TILE_METRES, GRAD } from './ShipTextures.js';
 import { DOORS } from './ShipDoors.js';
 import { interiorLightingModule } from './ShipInteriorLighting.js';
+import { envProbeModule } from '../render/EnvProbe.js';
 import { CABIN_LIGHTS, SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
@@ -637,9 +638,12 @@ export function installSpaceLighting( starfield ) {
 	const env = new ShaderModule( {
 		name: 'space environment',
 		uniforms: spaceLight,
-		deps: [ surfaceModule, ...( starfield ? [ starfield.module ] : [] ) ],
+		deps: [ surfaceModule, envProbeModule, ...( starfield ? [ starfield.module ] : [] ) ],
 		code: /* wgsl */`
 const SPACE_FILL: vec3f = vec3f( 0.78, 0.86, 1.0 );
+// the probe's radiance as reflected and as diffuse light ( 1: as traced, the radiance the screen shows )
+const ENV_PROBE_SPECULAR: f32 = 1.0;
+const ENV_PROBE_DIFFUSE: f32 = 1.0;
 // A soft presentation fill keeps the hull readable in otherwise unlit deep
 // space. It is directional radiance, not albedo emission: curved surfaces and
 // material roughness respond to it, and the disk still supplies the key light.
@@ -656,7 +660,12 @@ fn shCelestial( R: vec3f, roughness: f32 ) -> vec3f {
 	let az = 0.5 + 0.5 * dot( normalize( R.xz + vec2f( 1e-4 ) ), normalize( L.xz + vec2f( 1e-4 ) ) );
 	let dy = R.y - L.y;
 	let band = exp( - dy * dy / ( 0.004 + roughness * roughness * 0.5 ) ) * az * az * az;
-	return (frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk)+shSky(R,roughness))*frame.envIntensity;
+	let key = frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk);
+	// the environment probe, once it has a refresh, replaces the sky: the tracer's own view around the ship ( the lensed disk,
+	// the Einstein ring, the star, the planets and the stars, Doppler shifted ), GGX prefiltered for this roughness. The key
+	// light's lobe stays: it is the highlight of the disk's light as a broad area source, which the direct term's point light lacks
+	if ( envProbe.weight <= 0.0 ) { return (key+shSky(R,roughness))*frame.envIntensity; }
+	return (key+mix( shSky(R,roughness), envProbeRadiance( R, roughness ) * ENV_PROBE_SPECULAR, envProbe.weight ))*frame.envIntensity;
 }
 fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	// Broad cool sky bounce gives curved panels a readable reflection gradient.
@@ -667,7 +676,10 @@ fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;
 	let wrap = pow( sat( dot( N, L ) * 0.5 + 0.5 ), 2.0 );
-	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
+	// the probe's SH9 irradiance in place of the analytic sky ( it holds the disk's light too, so the disk's wrap is halved )
+	let sky = mix( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance, envProbeIrradiance( N ) * ENV_PROBE_DIFFUSE, envProbe.weight );
+	let probeSky = sky + frame.sunColor * ( 0.035 * INV_PI ) * wrap * ( 1.0 - 0.5 * envProbe.weight );
+	return ( probeSky + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
 }
 `,
 	} );

@@ -8,6 +8,7 @@ import { FlyCamera } from './player/FlyCamera.js';
 import { Starfield } from './render/Starfield.js';
 import { Blackbody } from './render/Blackbody.js';
 import { Trace } from './render/Trace.js';
+import { EnvProbe } from './render/EnvProbe.js';
 import { SpacePost } from './post/SpacePost.js';
 import { Ship } from './ship/Ship.js';
 import { ShipRenderer, applyDiskLight } from './ship/ShipRenderer.js';
@@ -303,6 +304,7 @@ export class App {
 		this.ship.position.set( 0, 4, 40 );
 		this.ship.lookAt( new Vector3( 0, 0, 0 ) );
 		this.shipRenderer = new ShipRenderer( { engine, ship: this.ship, color: this.color, velocity: this.velocity, depth: this.depth } );
+		this._installEnvProbe( qs );
 		this.shipControl = new ShipControl( this.ship, this.input );
 		// relativistic flight model: owns the craft's position in ship modes ( ShipControl keeps the steering )
 		this.flight = new ShipFlight( { startWorld: [ 0, 4, 40 ], timeRate: TIME_RATE } );
@@ -1909,6 +1911,50 @@ export class App {
 
 	}
 
+	// The environment probe ( src/render/EnvProbe.js ): the tracer's sky around the camera, GGX prefiltered, for the hull's and
+	// the cabin's reflections and diffuse fill. ?probe=0 turns it off ( the analytic sky ), ?probe=N sets the face size. A touch
+	// device gets a 64 texel probe refreshed every 2 s, one face a frame; a desktop 128 texels every 0.5 s, two faces a frame.
+	_installEnvProbe( qs ) {
+
+		const q = qs.get( 'probe' );
+		if ( q === '0' || q === 'off' ) return;
+		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
+		const asked = Number( q );
+		const size = asked >= 32 && asked <= 512 && ! ( asked & ( asked - 1 ) ) ? asked : phone ? 64 : 128;
+		this.envProbe = new EnvProbe( { trace: this.trace, size, facesPerStep: phone ? 1 : 2, interval: phone ? 2 : 0.5 } );
+		this._probeBase = this.envProbe.interval;
+		this._probeAt = null; // absolute camera position last frame
+		this._probeKey = '';
+		this.envProbe.install();
+
+	}
+
+	// after the trace ( the capture reuses its camera, tetrad and bodies ): only while the craft is on screen. A jump refreshes
+	// all at once: the camera moved in one frame by over a fifth of its distance to the centre, a new system or star, or back from
+	// the free view.
+	// A fast clock ( time warp ) refreshes more often, as the disk and the planets then move quickly.
+	_envProbeFrame( dt, shipMode, warp ) {
+
+		const p = this.envProbe;
+		if ( ! p ) return;
+		if ( ! shipMode ) { this._probeAt = null; return; }
+		const c = FrameUniforms.fields.cameraPos.value, o = FrameUniforms.fields.origin.value;
+		const x = c.x + o.x, y = c.y + o.y, z = c.z + o.z;
+		const F = this.trace.params.fields, key = F.starMode.value + '|' + F.bodyCount.value + '|' + ( this.world.isPrologue ? 1 : 0 );
+		let force = ! this._probeAt || key !== this._probeKey;
+		if ( this._probeAt ) {
+
+			const a = this._probeAt, r = Math.max( Math.hypot( a[ 0 ], a[ 1 ], a[ 2 ] ), 2 );
+			if ( Math.hypot( x - a[ 0 ], y - a[ 1 ], z - a[ 2 ] ) > 0.2 * r ) force = true;
+
+		}
+		this._probeAt = [ x, y, z ];
+		this._probeKey = key;
+		p.interval = warp > 4 ? this._probeBase * 0.25 : this._probeBase;
+		p.update( dt, force );
+
+	}
+
 	get quality() {
 
 		return { rung: this._rung, dpr: this.engine.renderScale, scale: this.renderScale, steps: this.trace.maxStepsRest };
@@ -2113,6 +2159,7 @@ export class App {
 		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
 		this.world.update( dt, this.timeM );
 		this.trace.render( s.x, s.y );
+		this._envProbeFrame( dt, shipMode, warpNow );
 		this.shipRenderer.render( this.camera, s.x, s.y );
 		// after the craft is drawn: hit pixels under it ( nearer scene depth than the tracer's ) do not count for a body
 		this.tagPass.setSource( this.trace.hitTexture || null );
