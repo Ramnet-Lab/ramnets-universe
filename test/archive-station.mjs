@@ -37,7 +37,7 @@ const tick = () => new Promise( ( r ) => setTimeout( r, 5 ) );
 		const h = p.w * p.canvas[ 1 ] / p.canvas[ 0 ], cy = p.dist * Math.tan( p.elev * DEG ), bottom = eyeOverDesk + cy - h / 2;
 		check( `layout: ${ p.id } clears the desk top by 0.08 m or more`, bottom >= 0.08, bottom.toFixed( 3 ) );
 		check( `layout: ${ p.id } stays inboard of the glass`, p.dist * Math.cos( p.yaw * DEG ) <= 1.25 - 0.05, ( p.dist * Math.cos( p.yaw * DEG ) ).toFixed( 3 ) );
-		check( `layout: ${ p.id } reads at the browser's scale ( >= 1100 canvas px per metre )`, p.canvas[ 0 ] / p.w >= 1100, ( p.canvas[ 0 ] / p.w ).toFixed( 0 ) );
+		check( `layout: ${ p.id } is as crisp as the browser's pane ( >= 870 canvas px per metre: 1536 over 1.75 m )`, p.canvas[ 0 ] / p.w >= 870, ( p.canvas[ 0 ] / p.w ).toFixed( 0 ) );
 
 	}
 

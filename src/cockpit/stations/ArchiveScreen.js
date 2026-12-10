@@ -35,15 +35,16 @@ import { license } from './data.js';
 
 // Pane quads in the station's seated frame: yaw from the seated eye ( degrees, + right ), elevation of the centre ( degrees ), horizontal
 // distance ( m ), width ( m ); each pane faces the eye. The wings share the dossier's pixels per metre, so text reads at one size.
-// Seated eye 0.52 m over the desk top. The dossier spans +-33 degrees from the eye, the wings 19 each side of their centres at +-53: a
-// seam of a degree between them; every bottom edge clears the desk top by 0.14 m or more, every pane stays inboard of the glass.
+// Seated eye 0.52 m over the desk top. The dossier fills the view from the chair like the holo browser's pane ( +-40 degrees from the
+// eye ); the wings, 18 degrees each side of their centres at +-59, sit just outside it, a turn of the head away. Every bottom edge clears
+// the desk top by 0.13 m or more, every pane stays inboard of the glass.
 export const config = {
 	panes: [
-		{ id: 'dossier', canvas: [ 1536, 800 ], w: 1.24, yaw: 0, elev: - 2, dist: 0.95 },
-		{ id: 'stacks', canvas: [ 768, 800 ], w: 0.66, yaw: - 53, elev: - 2, dist: 0.95 },
-		{ id: 'lineage', canvas: [ 768, 800 ], w: 0.66, yaw: 53, elev: - 2, dist: 0.95 },
+		{ id: 'dossier', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: 0, dist: 0.9 },
+		{ id: 'stacks', canvas: [ 768, 800 ], w: 0.6, yaw: - 59, elev: 0, dist: 0.9 },
+		{ id: 'lineage', canvas: [ 768, 800 ], w: 0.6, yaw: 59, elev: 0, dist: 0.9 },
 	],
-	pad: { canvas: [ 1120, 400 ], w: 0.55, reach: 0.66, x: 0, yaw: 0 },
+	pad: { canvas: [ 1120, 400 ], w: 0.62, reach: 0.64, x: 0, yaw: 0 },
 };
 export const ARCHIVE_DESK = config;
 
