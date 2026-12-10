@@ -2,7 +2,8 @@ import { Material } from '../engine/render/Material.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { Color } from '../engine/math/index.js';
-import { WINDOW, WIND_R, MARS, screenQuads } from './layout.js';
+import { WINDOW, WIND_R, MARS, screenQuads, DASH_DROP } from './layout.js';
+import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
 
 // Cockpit-only materials (Tidewater PBR surface snippets, like src/ship/ShipMaterials.js). Everything reads the
 // ship-space position `vL` (metres, the eye is the origin) so patterns stay glued to the cabin.
@@ -16,6 +17,7 @@ import { WINDOW, WIND_R, MARS, screenQuads } from './layout.js';
 const f = ( x ) => x.toFixed( 5 );
 const v3 = ( v ) => `vec3f( ${ f( v.x ) }, ${ f( v.y ) }, ${ f( v.z ) } )`;
 const quads = screenQuads();
+for (const [name,q] of Object.entries(quads)) if (name !== 'mars') q.center.y -= DASH_DROP;
 
 // half-plane distance ( degrees ) outside the windshield polygon, unrolled
 function windowEdges() {
@@ -134,6 +136,8 @@ function lit( name, o ) {
 
 	return new Material( {
 		name, modules: [ cabinModule ], varyings: VARY, vertex: VERT, vertexColors: true, receiveShadows: false,
+		// Match the cabin's dark adaptation while the opening lifts the galaxy exposure.
+		output: 'r.color = vec4f(r.color.rgb / max(1.0, frame.exposure * frame.exposure), r.color.a);',
 		defines: { MATERIAL_SUN_MODULATION: 1 }, ...o,
 	} );
 
@@ -149,8 +153,12 @@ export function dashMaterial() {
 		surface: PRE + /* wgsl */`
 	cpSun *= 0.18; // shaded helm and chair, with practical/screen bounce retained
 	let variant = in.color.r;
-	let grain = mx_noise_float3( p * 520.0 );
-	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 );
+	// Filter sub-millimetre finish by the pixel footprint. Unfiltered grain
+	// sparkles across the seated console and becomes worse on a phone.
+	let footprint = max( length( dpdx( p ) ), length( dpdy( p ) ) );
+	let grainVis = 1.0 - smoothstep( 0.0007, 0.003, footprint );
+	let grain = mx_noise_float3( p * 520.0 ) * grainVis;
+	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 ) * grainVis;
 	var alb = vec3f( 0.0072, 0.0076, 0.0090 ) * ( 0.94 + 0.07 * grain + 0.05 * weave );
 	var rough = 0.8 + 0.06 * grain;
 	var metal = 0.0;
@@ -169,7 +177,7 @@ export function dashMaterial() {
 	alb = mix( alb, vec3f( 0.006, 0.0062, 0.007 ) * ( 0.6 + 0.8 * rib ), isFloor );
 	rough = mix( rough, 0.55 + 0.25 * rib, isFloor );
 	// seat: matte dark upholstery ( about #1d1f22 .. #2a2c30 ), a fine weave, almost no sheen; the panel and seams a step darker
-	let nap = 0.5 + 0.5 * sin( p.x * 900.0 ) * sin( p.z * 900.0 );
+	let nap = 0.5 + 0.5 * sin( p.x * 900.0 ) * sin( p.z * 900.0 ) * grainVis;
 	let seatAlb = vec3f( 0.0200, 0.0182, 0.0170 ) * ( 0.9 + 0.12 * grain + 0.06 * nap );
 	alb = mix( alb, seatAlb, isSeat );
 	alb = mix( alb, vec3f( 0.0055, 0.0058, 0.0066 ) * ( 0.9 + 0.1 * grain ), isPanel );
@@ -179,7 +187,7 @@ export function dashMaterial() {
 	alb = mix( alb, vec3f( 0.055, 0.060, 0.065 ) * ( 0.7 + 0.5 * rub ), isMetal );
 	rough = mix( rough, 0.46 - 0.2 * rub, isMetal );
 	metal = isKnob * 0.9 + isMetal * 0.6;
-	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ), mx_noise_float3( p * 520.0 + 4.0 ) ) * 0.03 * ( 1.0 - isKnob ) );
+	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ) * grainVis, mx_noise_float3( p * 520.0 + 4.0 ) * grainVis ) * 0.03 * ( 1.0 - isKnob ) );
 	s.normal = rot * nl;
 	s.albedo = alb;
 	s.roughness = clamp( rough, 0.2, 1.0 );
@@ -430,7 +438,7 @@ export function screenMaterial( name, texture, { seam = 0, width = 1 } = {} ) {
 	e = e * ( 1.0 - 0.04 ) + vec3f( 0.55, 0.62, 0.75 ) * ( 0.006 + 0.012 * sweep + 0.12 * fres );
 	${ seam > 0 ? `let sd = abs( in.uv.x - 0.5 ) * ${ f( width ) }; e = mix( e, vec3f( 0.0 ), 1.0 - smoothstep( ${ f( seam / 2 ) }, ${ f( seam / 2 + 0.0008 ) }, sd ) );` : '' }
 	s.albedo = vec3f( 0.0 );
-	s.emissive = e;
+	s.emissive = e / max(1.0, frame.exposure);
 `,
 	} );
 
@@ -464,18 +472,19 @@ export function letterMaterial( texture ) {
 export function glassMaterial() {
 
 	return new Material( {
-		name: 'cockpit glass', modules: [ cabinModule ], varyings: VARY, vertex: VERT, receiveShadows: false,
+		name: 'cockpit glass', modules: [ cabinModule, interiorLightingModule() ], varyings: VARY, vertex: VERT, receiveShadows: false,
 		lit: false, transparent: true, blending: 'additive', side: 'double', depthWrite: false, velocityWeight: 0,
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let ndv = sat( dot( in.N, in.V ) );
-	let fres = pow( 1.0 - ndv, 3.0 );
-	let low = 1.0 - smoothstep( -30.0, 20.0, degrees( asin( clamp( p.y / ${ f( WIND_R ) }, -1.0, 1.0 ) ) ) );
-	let dust = mx_fractal_noise_float3( p * 5.0, 3, 2.0, 0.5 );
+	let ndv = abs( dot( in.N, in.V ) );
+	let fres = 0.035+0.965*pow( 1.0 - ndv, 5.0 );
+	let rot=cpRot(draw.model);
+	let R=transpose(rot)*reflect(-in.V,in.N);
+	let ghost=cabinDisplayReflection(p,R,0.08);
+	let outside=cabinWindow(p+R*0.08,R);
 	s.albedo = vec3f( 0.0 );
-	let Ls = normalize( transpose( cpRot( draw.model ) ) * frame.sunDir );
-	let warm = exp( ( dot( normalize( p ), Ls ) - 1.0 ) / 0.45 );
-	s.emissive = vec3f( 0.4, 0.5, 0.65 ) * ( 0.0016 + 0.01 * low * ( 0.6 + 0.4 * dust ) + 0.06 * fres ) + frame.sunColor * ( 0.012 * warm + 0.004 );
+	// Clean anti-reflection glass: the panorama stays clear; reflections move with the eye.
+	s.emissive = (ghost+shCelestial(rot*R,0.08)*outside*0.12)*fres + vec3f(0.0003,0.0005,0.0007);
 `,
 	} );
 

@@ -6,6 +6,7 @@ import { Vector3 } from '../engine/index.js';
 // boxes onto the dash face, so the 3D view at fov 80 reproduces the mockup's composition.
 
 export const DEG = Math.PI / 180;
+export const DASH_DROP = 0.33; // shared by console geometry, screen glow and reflection proxies
 export const WIND_R = 3.2; // metres: the windshield sits on a sphere around the eye
 
 // windshield opening in angle space ( yaw, elevation ) degrees, counter-clockwise: bottom left, bottom middle,
@@ -107,7 +108,7 @@ MARS.pitch = MARS.slab + MARS.gap;
 
 // ghzgod's rack: the face of the forward cabinet in the starboard systems bay ( ShipGeometry ), in hull metres, facing the aisle
 // ( -X ). It is not one of the six console screens ( screenQuads ): the cockpit adds it as its own canvas quad ( GhzRackScreen ).
-export const GHZ_RACK = { x: 1.757, z: 3.85, y0: - 0.80, w: 0.90, h: 2.12 };
+export const GHZ_RACK = { x: 3.327, z: 8.0, y0: - 0.80, w: 0.90, h: 2.12 };
 export function ghzRackQuad( seat ) {
 
 	const R = GHZ_RACK;
@@ -153,7 +154,9 @@ export const LAMPS = [
 // top the height of its rim above the floor, rim its radius. The hologram's map plane floats holoY above the rim, its radius
 // is holoR and it spans holoDown below and holoUp above that plane. It sits behind the seat, outside every seated sightline.
 export const HOLO_TABLE = {
-	base: new Vector3( 0, - 1.66, 2.35 ), // hull ( 0, -0.95, -1.05 ): 1 m of floor between the chair's back and the rim
+	// Reserved for the rectangular chart-table upgrade: 3.2 x 2.2 m, with 0.6 m
+	// walkways around it and more than a metre between its front and the chair.
+	base: new Vector3( 0, - 1.66, 3.3 ), // hull ( 0, -0.95, -0.1 )
 	top: 0.92, rim: 0.6, lens: 0.44,
 	holoY: 0.36, holoR: 0.5, holoDown: 0.3, holoUp: 0.36,
 };

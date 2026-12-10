@@ -19,6 +19,7 @@ import { zamoU } from '../src/flight/charts.js';
 import { ShipFlight, BETA_CRUISE, BETA_AFTERBURNER, GAMMA_MAX } from '../src/flight/ShipFlight.js';
 import { stretchS, tidalGPerM, tideReadouts, TAIL_Z, NOSE_Z, HULL_LEN, TAU_LOST } from '../src/flight/tide.js';
 import { EXIT_Z, HULL } from '../src/ship/ShipGeometry.js';
+import { nozzleMaterial, setTideUniforms } from '../src/ship/ShipMaterials.js';
 
 const checks = []; window.__checks = checks; // partial progress for a runner that times out
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -246,7 +247,17 @@ function checkTide() {
 	}
 
 	check( 'tide: s( u ) is monotonic in u at every tau, and k = 0, l0 = 1 is the intact hull', mono && stretchS( 0.3, 0, 1 ) === HULL_LEN * 0.3 && Math.abs( stretchS( 1, 0, 1 ) - ( TAIL_Z - NOSE_Z ) ) < 1e-12, `${ taus } tau samples x 201 u samples; hull length ${ HULL_LEN } = ${ TAIL_Z - NOSE_Z }` );
-	check( 'tide: tail and nose constants match the hull geometry', TAIL_Z === EXIT_Z && NOSE_Z === HULL[ 0 ].z, `tailZ ${ TAIL_Z } = EXIT_Z ${ EXIT_Z }, noseZ ${ NOSE_Z } = first station ${ HULL[ 0 ].z }` );
+    // The aft extension is longer than the flight reference model. Its shader must map
+    // dimensionless strain onto the real geometry, including the slide and reset history.
+    const visual = nozzleMaterial(), scale = ( EXIT_Z - HULL[0].z ) / HULL_LEN;
+    setTideUniforms({k:2,l0:1.2,slide:4});
+    const va=visual.uniforms.tideA.value.slice(), vb=visual.uniforms.tideB.value.slice();
+    setTideUniforms();
+    const ra=visual.uniforms.tideA.value, rb=visual.uniforms.tideB.value;
+    check('tide: visual hull endpoints, proportional slide and reset match extended geometry',
+        va[0]===2 && va[1]===1.2 && Math.abs(va[2]-4*scale)<1e-10 && va[3]===EXIT_Z && vb[0]===HULL[0].z &&
+        ra[0]===0 && ra[1]===1 && ra[2]===0 && ra[3]===EXIT_Z && rb[0]===HULL[0].z && rb[1]===0 && rb[2]===1 && rb[3]===0,
+        `visual endpoints ${HULL[0].z}..${EXIT_Z}; slide scale ${scale}; reference ${NOSE_Z}..${TAIL_Z}`);
 	check( 'tide: the nose is pulled further ahead every frame', noseMono && lastNose > 100 * firstNose, `${ stretchFrames } stretching frames, nose ahead ${ fmt( firstNose, 4 ) } m to ${ fmt( lastNose, 5 ) } m` );
 	check( 'tide: tidal acceleration per metre at r = 2.5, 1e8 Msun, is below 1e-3 g/m', tidalGPerM( 2.5 ) < 1e-3, `${ tidalGPerM( 2.5 ).toExponential( 3 ) } g/m ( horizon r+ ${ fmt( rH, 4 ) }: ${ tidalGPerM( rH ).toExponential( 3 ) } g/m, tau 7.5: ${ tideReadouts( 'stretching', 7.5, 0.5, rH ).tideGPerM.toExponential( 2 ) } g/m )` );
 	check( "tide: 'lost' arrives at tau 7.5 .. 8.5, the frame stays at full exposure until the last 0.8 s", lostAt >= 7.5 && lostAt <= 8.5 && fadeOk && lastFade === 0 && TAU_LOST === 8, `lost at tau ${ fmt( lostAt, 4 ) } after ${ frames } frames, fade 1 until tau 7.2: ${ fadeOk }, fade at lost ${ lastFade }` );
