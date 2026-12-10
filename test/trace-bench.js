@@ -2,7 +2,8 @@
 // The GPU is often shared, so the 10th percentile of 300 frames is the figure to compare; the median is printed too.
 // A / B: test/trace-bench.html?a=<dir>&b=<dir> loads Trace.js from two directories ( copies of src/render/Trace.js and
 // bodies.wgsl.js with their '../' imports made '/src/', e.g. under test/.shots/ ) and alternates their frames, so
-// whatever else uses the GPU slows both alike.
+// whatever else uses the GPU slows both alike. The pixels must be identical, or with &tol=1 ( for a change exact in its logic
+// that the shader compiler may round differently ) within rounding: see time().
 // Views: the home default view ( as the trace suite ), and a hero view far out: the first gas planet made a radius 50
 // ringed giant at r about 1500 beside a radius 14 portal home, lit by one far light, the camera 80 M from the giant.
 import { GPU } from '../src/engine/gpu/GPU.js';
@@ -79,7 +80,25 @@ async function time( rigs, name ) {
 			checks.push( { name: `stats ${ name }`, pass: true, detail: `mean steps ${ ( m[ 0 ] / ( b.length / 4 ) ).toFixed( 1 ) } body steps ${ ( m[ 1 ] / ( b.length / 4 ) ).toFixed( 1 ) } candidates ${ ( m[ 2 ] / ( b.length / 4 ) ).toFixed( 1 ) } max ${ mx.join( ' ' ) }` } );
 
 		}
-		checks.push( { name: `pixels identical ${ name }`, pass: diff === 0, detail: `${ diff } of ${ a.length } channels differ, max ${ maxd.toExponential( 2 ) }` } );
+		if ( new URLSearchParams( location.search ).get( 'tol' ) ) {
+
+			// ?tol=1, for a change exact in its logic whose arithmetic the shader compiler may round differently: at most 1e-4
+			// apart, under 0.01 % of the channels, and in an 8 bit picture ( clamped, gamma 2.2 ) at most one level off in at
+			// most 16 pixels
+			let px8 = 0, lv8 = 0;
+			const q = ( h ) => Math.round( 255 * Math.min( Math.max( f16( h ), 0 ), 1 ) ** ( 1 / 2.2 ) );
+			for ( let k = 0; k < a.length; k += 4 ) {
+
+				let d = 0;
+				for ( let c = 0; c < 3; c ++ ) d = Math.max( d, Math.abs( q( a[ k + c ] ) - q( b[ k + c ] ) ) );
+				if ( d > 0 ) px8 ++;
+				lv8 = Math.max( lv8, d );
+
+			}
+			const pass = maxd <= 1e-4 && diff < a.length * 1e-4 && lv8 <= 1 && px8 <= 16;
+			checks.push( { name: `pixels within rounding ${ name }`, pass, detail: `${ diff } of ${ a.length } channels differ, max ${ maxd.toExponential( 2 ) }; 8 bit: ${ px8 } pixels differ, by up to ${ lv8 } levels` } );
+
+		} else checks.push( { name: `pixels identical ${ name }`, pass: diff === 0, detail: `${ diff } of ${ a.length } channels differ, max ${ maxd.toExponential( 2 ) }` } );
 
 	}
 
