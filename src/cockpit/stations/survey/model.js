@@ -274,7 +274,7 @@ export class SurveyModel {
 	// a real key while seated: true if the station used it
 	key( e ) {
 
-		if ( ! e || e.ctrlKey || e.metaKey || e.altKey ) return false;
+		if ( ! e || e.ctrlKey || e.metaKey || e.altKey || e.ctrl || e.meta || e.alt ) return false;
 		const id = KEYMAP[ e.code ];
 		if ( ! id ) return false;
 		this.refresh();
