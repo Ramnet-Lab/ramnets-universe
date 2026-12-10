@@ -1,6 +1,8 @@
 // A stand-in for the site's /graph.json, served at the dev server's root by test/run.mjs: the bundled snapshot plus
 // synthetic accounts, so its count differs from the snapshot's and from the home slice's. GET /__test/graph-bump makes
 // a new build with more accounts ( the crawler growing the galaxy ) and answers { built, count }.
+// GET /__test/graph-mode?fail=N&slow=MS makes the next N requests for /graph.json fail ( 503 ) and the one after them trickle
+// in over MS milliseconds ( a slow link ); it answers { built, count } too.
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +37,8 @@ export function siteGraph() {
 	}
 
 	let info = build();
+	let fail = 0;
+	let slow = 0;
 	return {
 		name: 'site-graph',
 		configureServer( server ) {
@@ -49,13 +53,33 @@ export function siteGraph() {
 					res.setHeader( 'Content-Encoding', 'gzip' );
 					res.setHeader( 'Vary', 'Accept-Encoding' );
 					res.setHeader( 'ETag', '"' + info.built + '"' );
+					if ( fail > 0 ) { fail --; res.removeHeader( 'Content-Encoding' ); res.setHeader( 'Cache-Control', 'no-store' ); res.statusCode = 503; res.end( 'test failure' ); return; }
 					if ( req.headers[ 'if-none-match' ] === '"' + info.built + '"' ) { res.statusCode = 304; res.end(); return; }
+					if ( slow > 0 ) {
+
+						const ms = slow, steps = 40, size = Math.ceil( body.length / steps ), b = body;
+						slow = 0;
+						let i = 0;
+						const tick = () => { if ( res.destroyed ) return; res.write( b.subarray( i * size, ( i + 1 ) * size ) ); i ++; if ( i < steps ) setTimeout( tick, ms / steps ); else res.end(); };
+						tick();
+						return;
+
+					}
+
 					res.end( body );
 
 				} else if ( url === '/__test/graph-bump' ) {
 
 					version ++;
 					info = build();
+					res.setHeader( 'Content-Type', 'application/json' );
+					res.end( JSON.stringify( info ) );
+
+				} else if ( url === '/__test/graph-mode' ) {
+
+					const q = new URL( req.url, 'http://x' ).searchParams;
+					fail = Number( q.get( 'fail' ) ) || 0;
+					slow = Number( q.get( 'slow' ) ) || 0;
 					res.setHeader( 'Content-Type', 'application/json' );
 					res.end( JSON.stringify( info ) );
 

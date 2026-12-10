@@ -371,7 +371,8 @@ export class App {
 	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
 	// ramnet:resume starts them again, ramnet:select {repo} selects that planet of the home system ( selectByName posts ramnet:selected
 	// to the host for a pick made here ), ramnet:travel {login} dives to that GitHub account's system and ramnet:home back home.
-	// ramnet:graph {built} says the site's graph.json changed ( galaxy.refresh ).
+	// ramnet:graph {built} says the site's graph.json changed ( galaxy.refresh ); ramnet:galaxy {systems} is the host's own count
+	// of it, shown at once while the site graph is still loading here ( or failed and is being retried ).
 	// Every finished jump, from the host or from inside the view, posts ramnet:arrived ( _postArrived )
 	_bindHost() {
 
@@ -395,6 +396,14 @@ export class App {
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
 			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
 			// the site's graph.json has a new build: merge it in place, after any jump or the opening
+			else if ( d.type === 'ramnet:galaxy' && Number.isFinite( d.systems ) && d.systems > 0 ) {
+
+				const g = this.galaxy;
+				if ( g.setSiteCount ) g.setSiteCount( d.systems );
+				else if ( d.systems > ( g.total || 0 ) ) g.total = d.systems; // no slice: the bundled graph stands in ( galaxyData )
+				this._galaxyScreen();
+
+			}
 			else if ( d.type === 'ramnet:graph' ) this.galaxy.refresh( typeof d.built === 'string' ? d.built : null, { canApply: () => ! this._travel && ! this._prologue } ).catch( () => {} );
 
 		} );
@@ -742,7 +751,7 @@ export class App {
 		const galaxy = this.galaxy;
 		const root = galaxy.accounts && galaxy.accounts.get( galaxy.root );
 		const followed = root ? ( root.follows || [] ).filter( ( l ) => galaxy.accounts.has( l ) ).length : 0;
-		this.cockpit.screens.galaxy.setGalaxy( { systems: galaxy.total || ( galaxy.accounts ? galaxy.accounts.size : 0 ), followed } );
+		this.cockpit.screens.galaxy.setGalaxy( { systems: galaxy.total || ( galaxy.accounts ? galaxy.accounts.size : 0 ), followed, loading: galaxy.full === false || !! galaxy.charting } );
 
 	}
 
