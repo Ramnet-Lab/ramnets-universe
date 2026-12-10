@@ -75,7 +75,9 @@
 /* the cockpit: projected on the windshield glass ( a combiner HUD ). The card sits on its patch of glass ( HoloHud sets the
    matrix3d each frame, origin top left ): light, not a panel. No box, no blur: a soft dark scrim baked into the glass keeps it
    readable over the disk, the lettering glows, faint scanlines and a slow interference band run through it. */
-.holo.glass .holo-card { left: 0; top: 0; right: auto; bottom: auto; transform-origin: 0 0; max-height: 46vh; will-change: transform;
+/* No max-height on the glass: HoloHud sizes the card's patch from its full height ( paneRect by its aspect ), so a cap in page
+   pixels would only cut off its last rows ( the links and buttons ) under the patch's edge */
+.holo.glass .holo-card { left: 0; top: 0; right: auto; bottom: auto; transform-origin: 0 0; max-height: none; will-change: transform;
 	background: radial-gradient(120% 110% at 40% 45%, rgba(0, 10, 14, .5) 0, rgba(0, 10, 14, .38) 55%, rgba(0, 10, 14, 0) 100%);
 	border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; clip-path: none; color: #bff4ff; }
 .holo.glass .holo-card.in { animation: holo-glass-in .45s ease-out; }

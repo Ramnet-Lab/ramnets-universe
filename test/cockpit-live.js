@@ -498,6 +498,7 @@ async function glass() {
 	const hit = W.document.elementFromPoint( ( x.left + x.right ) / 2, ( x.top + x.bottom ) / 2 );
 	const link = card.querySelector( '.hc-links a' ), lr = link && link.getBoundingClientRect();
 	const hitLink = lr && W.document.elementFromPoint( ( lr.left + lr.right ) / 2, ( lr.top + lr.bottom ) / 2 );
+	check( 'glass: the card shows all of its content ( its patch is fitted to its full height )', card.scrollHeight <= card.offsetHeight + 1, `content ${ card.scrollHeight } px, card ${ card.offsetHeight } px` );
 	check( 'glass: the projected close control and links are under the pointer where they are drawn', hit && hit.closest( '.hc-x' ) && ( ! link || ( hitLink && hitLink.closest( 'a' ) === link ) ), `close ${ hit ? hit.className : 'none' }, link ${ hitLink ? hitLink.tagName : 'none' }` );
 	hit.closest( '.hc-x' ).click();
 	await wait( 300 );

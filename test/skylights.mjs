@@ -131,3 +131,42 @@ for ( const p of [ lamp.a, lamp.b ] ) {
 	assert( under > 0.02 && under < 0.08, `the lamp housing meets the ring's underside ( ${ under.toFixed( 3 ) } m )` );
 }
 console.log( 'The helm lamp hangs from the skylights\' middle ring' );
+
+// ---- the HUD's glass clip ( Cockpit.windowPolygon ): every loop stays near the page, and their nonzero union is where a sight
+// line meets glass, from the seat and on foot, looking about and up. A skylight loop cut only at the near plane once projected
+// to coordinates far off the page, wound against the rest, and cancelled the panes it overlapped.
+{
+	const { Cockpit } = await import( '../src/cockpit/Cockpit.js' );
+	const { Quaternion, Euler } = await import( '../src/engine/index.js' );
+	const glassAll = tris( ck.glass );
+	const winding = ( loops, x, y ) => {
+		let wn = 0;
+		for ( const p of loops ) for ( let i = 0, j = p.length - 2; i < p.length; j = i, i += 2 ) {
+			const x0 = p[ j ], y0 = p[ j + 1 ], x1 = p[ i ], y1 = p[ i + 1 ];
+			const side = ( x1 - x0 ) * ( y - y0 ) - ( x - x0 ) * ( y1 - y0 );
+			if ( y0 <= y ) { if ( y1 > y && side > 0 ) wn ++; } else if ( y1 <= y && side < 0 ) wn --;
+		}
+		return wn;
+	};
+	const poses = [];
+	for ( const yaw of [ - 1.2, - 0.5, 0, 0.6, 1.3 ] ) for ( const pitch of [ - 0.2, 0.4, 0.9, 1.3 ] ) poses.push( { eye: [ 0, 0, 0 ], yaw, pitch } );
+	for ( const e of [ [ 0, 0.94, - 3 ], [ - 2, 0.94, 2.5 ], [ 4.5, 0.94, - 1 ], [ 0, 0.94, 1.5 ] ] ) for ( const yaw of [ 0, 1.6, 3.1 ] ) for ( const pitch of [ 0.2, 0.8 ] ) poses.push( { eye: e, yaw, pitch } );
+	let px = 0, bad = 0;
+	for ( const [ W, H, fov ] of [ [ 1440, 900, 60 ], [ 390, 844, 75 ] ] ) for ( const P of poses ) {
+		const view = { headQuat: new Quaternion().setFromEuler( new Euler( P.pitch, P.yaw, 0, 'YXZ' ) ), eye: new Vector3( ...P.eye ), _clipPlanes: Cockpit.prototype._clipPlanes };
+		const loops = Cockpit.prototype.windowPolygon.call( view, W, H, fov );
+		for ( const l of loops ) for ( let i = 0; i < l.length; i ++ ) {
+			const half = ( i % 2 ? H : W ) / 2;
+			assert( Math.abs( l[ i ] - half ) < 1.6 * half, `a window loop stays near the page ( ${ l[ i ].toFixed( 0 ) } )` );
+		}
+		const f = ( H / 2 ) / Math.tan( fov * Math.PI / 360 );
+		for ( let gx = 0.5; gx < 24; gx ++ ) for ( let gy = 0.5; gy < 16; gy ++ ) {
+			const x = gx / 24 * W, y = gy / 16 * H;
+			const d = new Vector3( ( x - W / 2 ) / f, - ( y - H / 2 ) / f, - 1 ).applyQuaternion( view.headQuat ).normalize();
+			const glass = Number.isFinite( nearest( view.eye, d, glassAll ) ), clip = winding( loops, x, y ) !== 0;
+			px ++; if ( glass !== clip ) bad ++;
+		}
+	}
+	assert( bad / px < 0.01, `the HUD clip matches the glass ( ${ bad } of ${ px } samples differ )` );
+	console.log( `HUD glass clip: ${ poses.length * 2 } head poses, loops near the page, union matches the glass ( ${ bad } of ${ px } samples differ, at edges )` );
+}
