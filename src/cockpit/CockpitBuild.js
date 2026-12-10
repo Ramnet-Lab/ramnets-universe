@@ -1,4 +1,4 @@
-import { Vector3, Vector2, RoundedBoxGeometry, CylinderGeometry, SphereGeometry, LatheGeometry, Matrix4, mergeGeometries } from '../engine/index.js';
+import { Vector3, Vector2, RoundedBoxGeometry, BoxGeometry, CylinderGeometry, SphereGeometry, LatheGeometry, Matrix4, mergeGeometries } from '../engine/index.js';
 import { Soup, basisMatrix } from './Soup.js';
 import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT, DASH_DROP, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceArc, scienceQuads } from './layout.js';
 
@@ -542,7 +542,7 @@ export function buildScienceStation() {
 	const dash = new Soup(), seat = new Soup(), lamps = new Soup();
 	const L = ( x, y, z ) => F.at( x, y, z );
 	const dirL = ( x, y, z ) => new Vector3().addScaledVector( F.right, x ).addScaledVector( F.up, y ).addScaledVector( F.back, z ).normalize();
-	const block = ( soup, x, y, z, w, h, d, col, r = 0.02 ) => soup.addGeometry( new RoundedBoxGeometry( w, h, d, 1, Math.min( r, h / 3, d / 3, w / 3 ) ), col, new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) ) );
+	const block = ( soup, x, y, z, w, h, d, col, r = 0.02 ) => soup.addGeometry( new BoxGeometry( w, h, d ), col, new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) ) );
 	const ex = S.eye.x, ez = S.eye.z;
 	const arcP = ( t, r, y ) => L( ex + r * Math.sin( t ), y, ez - r * Math.cos( t ) );
 	const arcN = ( t, s ) => dirL( s * Math.sin( t ), 0, - s * Math.cos( t ) ); // s = 1 outward, -1 toward the operator
@@ -551,7 +551,7 @@ export function buildScienceStation() {
 	block( dash, 0, 0.011, - 0.25, 2.3, 0.022, 1.95, SCI_TRIM, 0.01 );
 
 	// the desk: a ring segment round the eye, a satin edge band facing the operator, a dark top
-	const N = 24, t0 = - S.deskSpan, t1 = S.deskSpan, top = S.deskY, th = 0.045, ri = S.deskIn, ro = S.deskOut;
+	const N = 12, t0 = - S.deskSpan, t1 = S.deskSpan, top = S.deskY, th = 0.045, ri = S.deskIn, ro = S.deskOut;
 	for ( let i = 0; i < N; i ++ ) {
 
 		const a = t0 + ( t1 - t0 ) * i / N, b = t0 + ( t1 - t0 ) * ( i + 1 ) / N, m = ( a + b ) / 2;
@@ -574,7 +574,7 @@ export function buildScienceStation() {
 
 		const t = s * ( S.deskSpan - 0.06 ), r = ( ri + ro ) / 2 + 0.06, p = [ ex + r * Math.sin( t ), ez - r * Math.cos( t ) ];
 		const w = new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( p[ 0 ], ( top - th ) / 2 + 0.011, p[ 1 ] ) ).multiply( new Matrix4().makeRotationY( - t ) );
-		dash.addGeometry( new RoundedBoxGeometry( 0.06, top - th - 0.022, ro - ri - 0.1, 1, 0.012 ), SCI_TRIM, w );
+		dash.addGeometry( new BoxGeometry( 0.06, top - th - 0.022, ro - ri - 0.1 ), SCI_TRIM, w );
 
 	}
 
@@ -584,15 +584,23 @@ export function buildScienceStation() {
 
 		const q = quads[ 'sci_' + k ];
 		dash.box( q.center.clone().addScaledVector( q.normal, - 0.0055 ), q.right, q.up, q.normal, q.w / 2 + 0.004, q.h / 2 + 0.004, 0.003, SCI_KNOB );
-		frameRect( dash, q, 0.012, 0.014, SCI_TRIM, 0.004 );
+		{ // the bezel: four plain bars ( frameRect's rounded bars cost ten times the triangles )
+
+			const hw = q.w / 2 + 0.004, hh = q.h / 2 + 0.004, b = 0.006, z = 0.003, at = ( x, y ) => q.center.clone().addScaledVector( q.right, x ).addScaledVector( q.up, y ).addScaledVector( q.normal, z );
+			dash.box( at( 0, hh + b ), q.right, q.up, q.normal, hw + 2 * b, b, 0.007, SCI_TRIM );
+			dash.box( at( 0, - hh - b ), q.right, q.up, q.normal, hw + 2 * b, b, 0.007, SCI_TRIM );
+			dash.box( at( hw + b, 0 ), q.right, q.up, q.normal, b, hh, 0.007, SCI_TRIM );
+			dash.box( at( - hw - b, 0 ), q.right, q.up, q.normal, b, hh, 0.007, SCI_TRIM );
+
+		}
 		if ( k === 'target' ) continue;
 		const back = q.center.clone().addScaledVector( q.normal, - 0.03 );
-		dash.addGeometry( new RoundedBoxGeometry( q.w + 0.03, q.h + 0.03, 0.04, 1, 0.012 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
+		dash.addGeometry( new BoxGeometry( q.w + 0.03, q.h + 0.03, 0.04 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
 		// the stem: from behind the monitor's lower middle straight down to the desk top
 		const foot = back.clone().addScaledVector( q.normal, - 0.03 ).addScaledVector( q.up, - q.h * 0.2 );
 		const yTop = foot.y, yDesk = S.base.y + top;
-		dash.addGeometry( new CylinderGeometry( 0.018, 0.018, yTop - yDesk, 12 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( foot.x, ( yTop + yDesk ) / 2, foot.z ) );
-		dash.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.014, 20 ), SCI_TRIM, new Matrix4().makeTranslation( foot.x, yDesk + 0.007, foot.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.018, 0.018, yTop - yDesk, 8 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( foot.x, ( yTop + yDesk ) / 2, foot.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.014, 14 ), SCI_TRIM, new Matrix4().makeTranslation( foot.x, yDesk + 0.007, foot.z ) );
 		// the light bar on the top edge, angled down at the desk
 		const bar = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.024 ).addScaledVector( q.normal, - 0.004 );
 		dash.box( bar, q.right, q.up, q.normal, q.w / 2 - 0.02, 0.009, 0.026, SCI_TRIM );
@@ -605,14 +613,14 @@ export function buildScienceStation() {
 
 		const q = quads.sci_target;
 		const back = q.center.clone().addScaledVector( q.normal, - 0.025 );
-		dash.addGeometry( new RoundedBoxGeometry( q.w + 0.09, q.h + 0.06, 0.04, 1, 0.012 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
+		dash.addGeometry( new BoxGeometry( q.w + 0.09, q.h + 0.06, 0.04 ), SCI_BODY, basisMatrix( q.right, q.up, q.normal, back ) );
 		// two slim brackets from the strip's back down to the desk top
 		const yDesk = S.base.y + top;
 		for ( const sx of [ - 1, 1 ] ) {
 
 			const b = back.clone().addScaledVector( q.right, sx * ( q.w / 2 - 0.06 ) ).addScaledVector( q.normal, - 0.03 );
 			const hgt = b.y - yDesk;
-			dash.addGeometry( new RoundedBoxGeometry( 0.03, hgt, 0.05, 1, 0.008 ), SCI_TRIM, basisMatrix( q.right, F.up, new Vector3().crossVectors( q.right, F.up ), new Vector3( b.x, yDesk + hgt / 2, b.z ) ) );
+			dash.addGeometry( new BoxGeometry( 0.03, hgt, 0.05 ), SCI_TRIM, basisMatrix( q.right, F.up, new Vector3().crossVectors( q.right, F.up ), new Vector3( b.x, yDesk + hgt / 2, b.z ) ) );
 
 		}
 
@@ -635,8 +643,8 @@ export function buildScienceStation() {
 		dash.box( c, rt, n, fw, 0.12, 0.006, 0.075, SCI_TRIM );
 		for ( let i = 0; i < 4; i ++ ) for ( let j = 0; j < 3; j ++ ) dash.box( c.clone().addScaledVector( rt, ( i - 1.5 ) * 0.054 ).addScaledVector( fw, ( j - 1 ) * 0.044 ).addScaledVector( n, 0.009 ), rt, n, fw, 0.02, 0.004, 0.016, SCI_KNOB );
 		const tb = arcP( 0.34, 0.5, top + 0.004 );
-		dash.addGeometry( new CylinderGeometry( 0.055, 0.06, 0.012, 24 ), SCI_TRIM, new Matrix4().makeTranslation( tb.x, tb.y + 0.002, tb.z ) );
-		dash.addGeometry( new SphereGeometry( 0.032, 20, 12 ), SCI_KNOB, new Matrix4().makeTranslation( tb.x, tb.y + 0.02, tb.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.055, 0.06, 0.012, 16 ), SCI_TRIM, new Matrix4().makeTranslation( tb.x, tb.y + 0.002, tb.z ) );
+		dash.addGeometry( new SphereGeometry( 0.032, 10, 6 ), SCI_KNOB, new Matrix4().makeTranslation( tb.x, tb.y + 0.02, tb.z ) );
 
 	}
 
@@ -646,8 +654,8 @@ export function buildScienceStation() {
 
 		const p = scienceDishPivot();
 		const base = new Vector3( p.x, S.base.y + top, p.z );
-		dash.addGeometry( new CylinderGeometry( 0.085, 0.09, 0.012, 32 ), SCI_TRIM, new Matrix4().makeTranslation( base.x, base.y + 0.006, base.z ) );
-		dash.addGeometry( new CylinderGeometry( 0.066, 0.066, 0.003, 32 ), SCI_KNOB, new Matrix4().makeTranslation( base.x, base.y + 0.0135, base.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.085, 0.09, 0.012, 20 ), SCI_TRIM, new Matrix4().makeTranslation( base.x, base.y + 0.006, base.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.066, 0.066, 0.003, 20 ), SCI_KNOB, new Matrix4().makeTranslation( base.x, base.y + 0.0135, base.z ) );
 		for ( let i = 0; i < 12; i ++ ) {
 
 			const a = i / 12 * Math.PI * 2, r = 0.076, d = new Vector3( Math.sin( a ), 0, - Math.cos( a ) );
@@ -655,7 +663,7 @@ export function buildScienceStation() {
 
 		}
 
-		dash.addGeometry( new CylinderGeometry( 0.012, 0.016, p.y - base.y - 0.015, 12 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( p.x, ( p.y + base.y + 0.015 ) / 2, p.z ) );
+		dash.addGeometry( new CylinderGeometry( 0.012, 0.016, p.y - base.y - 0.015, 8 ), [ 6, 0, 0 ], new Matrix4().makeTranslation( p.x, ( p.y + base.y + 0.015 ) / 2, p.z ) );
 
 	}
 
@@ -664,28 +672,28 @@ export function buildScienceStation() {
 
 		const PAD = [ 4, 0, 0 ], SHELL = [ 5, 0, 0 ], METAL = [ 6, 0, 0 ];
 		const at = ( x, y, z ) => new Matrix4().multiplyMatrices( M, new Matrix4().makeTranslation( x, y, z ) );
-		const pad = ( x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( new RoundedBoxGeometry( w, h, d, 1, r ), col, at( x, y, z ) );
+		const pad = ( x, y, z, w, h, d, r, col = PAD ) => seat.addGeometry( col === PAD ? new RoundedBoxGeometry( w, h, d, 1, r ) : new BoxGeometry( w, h, d ), col, at( x, y, z ) );
 		for ( let i = 0; i < 5; i ++ ) {
 
 			const a = i / 5 * Math.PI * 2 + 0.3;
 			const m = new Matrix4().multiplyMatrices( at( 0, 0.075, 0 ), new Matrix4().makeRotationY( a ) );
-			seat.addGeometry( new RoundedBoxGeometry( 0.05, 0.035, 0.34, 1, 0.012 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
-			seat.addGeometry( new SphereGeometry( 0.03, 12, 8 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
+			seat.addGeometry( new BoxGeometry( 0.05, 0.035, 0.34 ), SHELL, m.clone().multiply( new Matrix4().makeTranslation( 0, 0, 0.17 ) ) );
+			seat.addGeometry( new SphereGeometry( 0.03, 6, 4 ), METAL, m.clone().multiply( new Matrix4().makeTranslation( 0, - 0.045, 0.32 ) ) );
 
 		}
 
-		seat.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.07, 16 ), SHELL, at( 0, 0.1, 0 ) );
-		seat.addGeometry( new CylinderGeometry( 0.032, 0.032, 0.44, 14 ), METAL, at( 0, 0.36, 0 ) );
-		seat.addGeometry( new CylinderGeometry( 0.12, 0.12, 0.05, 18 ), SHELL, at( 0, 0.6, 0 ) );
+		seat.addGeometry( new CylinderGeometry( 0.06, 0.07, 0.07, 6 ), SHELL, at( 0, 0.1, 0 ) );
+		seat.addGeometry( new CylinderGeometry( 0.032, 0.032, 0.44, 8 ), METAL, at( 0, 0.36, 0 ) );
+		seat.addGeometry( new CylinderGeometry( 0.12, 0.12, 0.05, 12 ), SHELL, at( 0, 0.6, 0 ) );
 		pad( 0, 0.66, 0.02, 0.58, 0.08, 0.56, 0.03, SHELL );
 		pad( 0, 0.735, 0.0, 0.52, 0.09, 0.52, 0.04 );
 		pad( 0, 1.0, 0.32, 0.56, 0.62, 0.1, 0.04, SHELL );
 		pad( 0, 1.0, 0.27, 0.48, 0.5, 0.06, 0.035 );
 		pad( 0, 1.43, 0.33, 0.34, 0.18, 0.11, 0.045 );
-		seat.addGeometry( new CylinderGeometry( 0.018, 0.018, 0.2, 10 ), METAL, at( 0, 1.28, 0.36 ) );
+		seat.addGeometry( new CylinderGeometry( 0.018, 0.018, 0.2, 6 ), METAL, at( 0, 1.28, 0.36 ) );
 		for ( const s of [ - 1, 1 ] ) {
 
-			seat.addGeometry( new CylinderGeometry( 0.016, 0.016, 0.2, 10 ), METAL, at( s * 0.28, 0.78, 0.05 ) );
+			seat.addGeometry( new CylinderGeometry( 0.016, 0.016, 0.2, 6 ), METAL, at( s * 0.28, 0.78, 0.05 ) );
 			pad( s * 0.28, 0.89, 0.02, 0.07, 0.04, 0.3, 0.015, SHELL );
 
 		}
