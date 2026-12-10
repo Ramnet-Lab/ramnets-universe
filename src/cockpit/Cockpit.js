@@ -3,7 +3,8 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, HOLO_BROWSER, browserFrame, browserSeat } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS, HOLO_BROWSER, browserFrame, browserSeat } from './layout.js';
+import { CrewStations } from './Stations.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
@@ -144,6 +145,7 @@ export class Cockpit {
 
 		this._buildMarsSlabs();
 		this._buildDish();
+		this.crew = new CrewStations( this ); // the crew positions round the aft perimeter: their desk now, their screens on the first approach
 		this._updateHead( 0 );
 
 	}
@@ -238,15 +240,6 @@ export class Cockpit {
 	get atBrowserSeat() {
 
 		return this.walking && Math.hypot( this.feet.x - HOLO_BROWSER.base.x, this.feet.z - HOLO_BROWSER.base.z ) < HOLO_BROWSER.sitR;
-
-	}
-
-	// the seated pose of a station: eye, forward yaw, rest pitch and the head's limits
-	_seat() {
-
-		if ( this.station === 'science' ) { const S = SCIENCE_STATION; return { eye: this.sci.eye, yaw: this.sci.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
-		if ( this.station === 'browser' ) { const S = HOLO_BROWSER; return { eye: this.web.eye, yaw: this.web.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
-		return { eye: COCKPIT_EYE, yaw: 0, pitch: 0, yl: YAW_LIM, p0: PITCH_MIN, p1: PITCH_MAX };
 
 	}
 
@@ -469,7 +462,7 @@ export class Cockpit {
 		const k = dt > 0 ? 1 - Math.exp( - dt * 12 ) : 1;
 		this.yaw += ( this.yawT - this.yaw ) * k;
 		this.pitch += ( this.pitchT - this.pitch ) * k;
-		const seat = this._seat();
+		const seat = this._seatPose();
 		this.seatQuat.setFromEuler( _e.set( this.pitch + cockpitView( this.aspect ).pitch + seat.pitch, this.yaw + seat.yaw, 0 ) );
 		const z = ease( this.zoomK );
 		this.headQuat.copy( this.seatQuat );
@@ -490,6 +483,17 @@ export class Cockpit {
 
 	}
 
+	// the seat the pilot is in: its eye, the head's rest yaw and pitch, and the head's turn limits about that rest
+	_seatPose() {
+
+		if ( this.station === 'science' ) { const S = SCIENCE_STATION; return { eye: this.sci.eye, yaw: this.sci.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
+		if ( this.station === 'browser' ) { const S = HOLO_BROWSER; return { eye: this.web.eye, yaw: this.web.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
+		const c = this.station.startsWith( 'crew:' ) && this.crew.poses[ this.station.slice( 5 ) ];
+		if ( c ) return { eye: c.eye, yaw: c.yaw, pitch: c.pitch, yl: STATIONS.yawLim * DEG, p0: STATIONS.pitchMin * DEG, p1: STATIONS.pitchMax * DEG };
+		return { eye: COCKPIT_EYE, yaw: 0, pitch: 0, yl: YAW_LIM, p0: PITCH_MIN, p1: PITCH_MAX };
+
+	}
+
 	// stand up from the seat and walk the cabin, or sit back down facing the seat's own forward. station: the seat to sit in, 'helm',
 	// 'science', or 'auto' ( the science station when standing beside it, else the helm )
 	setWalking( on, station = 'auto' ) {
@@ -497,7 +501,14 @@ export class Cockpit {
 		on = !! on && this.active;
 		if ( on === this.walking ) return;
 		const from = this.station;
-		if ( ! on ) this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : this.atBrowserSeat ? 'browser' : 'helm' ) : station === 'science' || station === 'browser' ? station : 'helm';
+		if ( ! on ) {
+
+			// 'auto': the science station, the holo browser or a crew position when standing beside it, else the helm
+			const crew = this.walking && this.crew.seatNear( this.feet );
+			this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : this.atBrowserSeat ? 'browser' : crew ? 'crew:' + crew : 'helm' )
+				: station === 'science' || station === 'browser' || ( station.startsWith( 'crew:' ) && this.crew.poses[ station.slice( 5 ) ] ) ? station : 'helm';
+
+		}
 		this.walking = on;
 		this.down = null;
 		this.zoomName = null; this.zoomDir = 0; this.zoomK = 0;
@@ -510,6 +521,13 @@ export class Cockpit {
 				const p = ( from === 'science' ? scienceFrame() : browserFrame() ).at( 0, 0, 0.95 );
 				this.feet.set( p.x, w.seat[ 1 ], p.z );
 				this.walkYaw = ( from === 'science' ? this.sci.yaw : this.web.yaw ) + this.yaw;
+
+			} else if ( from.startsWith( 'crew:' ) ) {
+
+				// up from a crew position: a step back from it ( behind the stool ), facing the desk
+				const c = this.crew.poses[ from.slice( 5 ) ];
+				this.feet.set( c.base.x - c.forward.x * 0.8, w.seat[ 1 ], c.base.z - c.forward.z * 0.8 );
+				this.walkYaw = c.yaw + this.yaw;
 
 			} else {
 
@@ -605,11 +623,13 @@ export class Cockpit {
 
 		const t0 = performance.now();
 		const sciOn = this.scienceNear, webOn = this.browserNear;
+		this.crew.frame( dt );
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
 			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
 			if ( k.startsWith( 'web_' ) && ! webOn ) continue;
+			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
@@ -894,7 +914,7 @@ export class Cockpit {
 			if ( ! this.zoomName && ! this.walking && d.moved >= 3 ) {
 
 				// grab the view: dragging right turns the head left, like a panorama
-				const { yl, p0, p1 } = this._seat();
+				const { yl, p0, p1 } = this._seatPose();
 				this.yawT = Math.min( yl, Math.max( - yl, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
 				this.pitchT = Math.min( p1, Math.max( p0, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
 
@@ -951,6 +971,7 @@ export class Cockpit {
 				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
 				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
 				if ( hit.name.startsWith( 'web_' ) ) return { action: null, browser: action, consumed: true }; // the holo browser's ( HoloBrowser.act )
+				if ( hit.name.startsWith( 'crew_' ) ) return { action: null, crew: action, consumed: true }; // and so do the crew stations
 				return { action, consumed: true };
 
 			}
@@ -970,7 +991,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
-		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'web_' ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
+		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || hit.name.startsWith( 'web_' ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;

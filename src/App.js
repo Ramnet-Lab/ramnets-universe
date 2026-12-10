@@ -682,6 +682,7 @@ export class App {
 		if ( this.cockpit ) return this.cockpit;
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
+		this.cockpit.crew.setApp( this ); // the crew stations' screens read the app ( src/cockpit/Stations.js )
 		this.post.addCockpitScreens( this.cockpit ); // the screens again at output resolution, after the upscale: crisp lettering
 		// the cabin's practical lights: fewer per pixel and diffuse only on a touch device; ?lights=N sets the budget
 		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
@@ -2109,6 +2110,14 @@ export class App {
 
 	}
 
+	// at a crew position ( src/cockpit/Stations.js ): like the science station, the flight controls are off there
+	get atCrew() {
+
+		const c = this.cockpit;
+		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && c.station.startsWith( 'crew:' );
+
+	}
+
 	// the science deck: built once, on the first approach to the station ( on foot, Cockpit.scienceNear ) or the first sit there, its
 	// screens mounted on the station's quads and drawn again crisp after the upscale. ScienceDeck if the build has it, else the standby
 	_ensureScience() {
@@ -2209,7 +2218,7 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
-		const science = this.atScience || this.atBrowser; // at a station: no flight keys, the autopilot flies on ( _orbitFrame )
+		const science = this.atScience || this.atCrew || this.atBrowser; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this._orbitFrame( dt, shipMode, walking, science );
 		this._navFrame( dt, walking );
 		this._throttleFrame( dt, shipMode, walking || science );
