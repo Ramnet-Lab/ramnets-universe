@@ -226,9 +226,9 @@ export class Cockpit {
 		const k = dt > 0 ? 1 - Math.exp( - dt * 2.5 ) : 1;
 		let d = az - this.dishAz; d = Math.atan2( Math.sin( d ), Math.cos( d ) );
 		this.dishAz += d * k; this.dishEl += ( el - this.dishEl ) * k;
-		// azimuth about the vertical from the station's forward ( + to the right ), elevation tips the boresight ( +y ) from the zenith
-		// down toward the forward horizon ( -z )
-		const yaw = - SCIENCE_STATION.yaw - this.dishAz;
+		// deck.telescope is the beam in the ship frame: az from dead ahead ( + to starboard ), el up from the horizon. Yaw turns
+		// the boresight ( +y ) about the vertical, the tilt brings it down from the zenith toward the bow ( -z )
+		const yaw = - this.dishAz;
 		this.dish.quaternion.setFromEuler( _e.set( 0, yaw, 0 ) ).multiply( _q.setFromEuler( _e2.set( - ( Math.PI / 2 - this.dishEl ), 0, 0 ) ) );
 		this.dishLit.quaternion.setFromEuler( _e.set( 0, yaw + Math.PI, 0 ) );
 
