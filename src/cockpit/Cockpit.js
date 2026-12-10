@@ -3,7 +3,7 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS, HOLO_BROWSER, browserFrame, browserSeat } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS } from './layout.js';
 import { CrewStations } from './Stations.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
@@ -13,7 +13,6 @@ import * as SHIP_GEO from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildMarsCue, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
-const WEB_NEAR = 3.5; // m: the holo browser's pane and keys run inside this ( on foot ) or seated there
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
@@ -100,8 +99,8 @@ export class Cockpit {
 		this.station = 'helm';
 		this.science = null; // the ScienceDeck, once mounted ( mountScience )
 		this.sci = scienceSeat(); // the station's seated eye and forward yaw
-		this.browser = null; // the holo browser's screens, once mounted ( mountBrowser ); station 'browser' is its desk ( HoloBrowser )
-		this.web = browserSeat();
+		this.seatSpecs = {}; // the holo kit's stations' seats by station name ( addSeat; the holo browser's 'browser' )
+		this.holoGroups = []; // the holo kit's screen groups ( mountHolo ): { prefix, near, act }
 
 		// head: yaw / pitch ( radians, relative to the ship ), targets and smoothed values
 		this.yawT = 0; this.pitchT = 0; this.yaw = 0; this.pitch = 0;
@@ -207,16 +206,55 @@ export class Cockpit {
 
 	}
 
-	// The holo browser's canvases ( HoloBrowser ): screens { pane, keys } on quads { web_pane, web_keys }, each with the material matFn
-	// gives ( a hologram, not an opaque screen ). Returns the keys added. Once only.
-	mountBrowser( screens, quads, matFn ) {
+	// ---- the holo kit's hooks ( src/cockpit/holo/ ): a station's seat and its screens
 
-		if ( this.browser ) return [];
-		this.browser = screens;
+	// a seat the pilot can take with F beside it ( Esc stands up ), by station name. spec ( eye space ): eye ( the seated eye ), yaw
+	// ( the head's rest yaw: + turns left ), pitch, yawLim, pitchMin, pitchMax ( radians ), base ( the floor point under the chair ),
+	// sitR ( F within this of base sits here ), nearR ( the station runs within this ), standAt ( where standing up puts the feet )
+	addSeat( name, spec ) {
+
+		this.seatSpecs[ name ] = spec;
+
+	}
+
+	// seated at the named seat, or on foot within its nearR
+	seatNear( name ) {
+
+		const s = this.seatSpecs[ name ];
+		if ( ! s || ! this.active ) return false;
+		if ( this.station === name && ! this.walking ) return true;
+		return this.walking && Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z ) < s.nearR;
+
+	}
+
+	// seated at the named seat ( the station has the keys )
+	seatedAt( name ) {
+
+		return this.active && ! this.walking && this.station === name;
+
+	}
+
+	// the registered seat the feet stand beside ( within its sitR ), or null
+	_seatBeside() {
+
+		if ( ! this.walking ) return null;
+		for ( const n in this.seatSpecs ) { const s = this.seatSpecs[ n ]; if ( Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z ) < s.sitR ) return n; }
+		return null;
+
+	}
+
+	// a station's canvases as cockpit screens 'prefix' + name on quads[ prefix + name ], each with the material matFn( key, texture )
+	// gives. near(): while false their screens neither update nor repaint ( after a first picture ). act( action, key ): what a click
+	// on one of them returned, called inside the click's own event. A click, wheel or hover on them never reaches the App's actions.
+	// Returns the keys added. Once per prefix.
+	mountHolo( prefix, screens, quads, matFn, { near = () => true, act = null } = {} ) {
+
+		if ( this.holoGroups.some( ( g ) => g.prefix === prefix ) ) return [];
+		this.holoGroups.push( { prefix, near, act } );
 		const added = [];
 		for ( const n of Object.keys( screens ) ) {
 
-			const k = 'web_' + n;
+			const k = prefix + n;
 			this.screens[ k ] = screens[ n ];
 			this.quads[ k ] = quads[ k ];
 			this._addScreen( k, matFn );
@@ -228,18 +266,10 @@ export class Cockpit {
 
 	}
 
-	// the holo browser runs: seated there, or on foot within WEB_NEAR of its swivel
-	get browserNear() {
+	_holoGroup( k ) {
 
-		if ( ! this.active ) return false;
-		if ( this.station === 'browser' && ! this.walking ) return true;
-		return this.walking && Math.hypot( this.feet.x - HOLO_BROWSER.base.x, this.feet.z - HOLO_BROWSER.base.z ) < WEB_NEAR;
-
-	}
-
-	get atBrowserSeat() {
-
-		return this.walking && Math.hypot( this.feet.x - HOLO_BROWSER.base.x, this.feet.z - HOLO_BROWSER.base.z ) < HOLO_BROWSER.sitR;
+		for ( const g of this.holoGroups ) if ( k.startsWith( g.prefix ) ) return g;
+		return null;
 
 	}
 
@@ -487,7 +517,8 @@ export class Cockpit {
 	_seatPose() {
 
 		if ( this.station === 'science' ) { const S = SCIENCE_STATION; return { eye: this.sci.eye, yaw: this.sci.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
-		if ( this.station === 'browser' ) { const S = HOLO_BROWSER; return { eye: this.web.eye, yaw: this.web.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
+		const h = this.seatSpecs[ this.station ];
+		if ( h ) return { eye: h.eye, yaw: h.yaw, pitch: h.pitch, yl: h.yawLim, p0: h.pitchMin, p1: h.pitchMax };
 		const c = this.station.startsWith( 'crew:' ) && this.crew.poses[ this.station.slice( 5 ) ];
 		if ( c ) return { eye: c.eye, yaw: c.yaw, pitch: c.pitch, yl: STATIONS.yawLim * DEG, p0: STATIONS.pitchMin * DEG, p1: STATIONS.pitchMax * DEG };
 		return { eye: COCKPIT_EYE, yaw: 0, pitch: 0, yl: YAW_LIM, p0: PITCH_MIN, p1: PITCH_MAX };
@@ -503,10 +534,10 @@ export class Cockpit {
 		const from = this.station;
 		if ( ! on ) {
 
-			// 'auto': the science station, the holo browser or a crew position when standing beside it, else the helm
-			const crew = this.walking && this.crew.seatNear( this.feet );
-			this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : this.atBrowserSeat ? 'browser' : crew ? 'crew:' + crew : 'helm' )
-				: station === 'science' || station === 'browser' || ( station.startsWith( 'crew:' ) && this.crew.poses[ station.slice( 5 ) ] ) ? station : 'helm';
+			// 'auto': the science station, a holo kit seat ( addSeat ) or a crew position when standing beside it, else the helm
+			const crew = this.walking && this.crew.seatNear( this.feet ), holo = this._seatBeside();
+			this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : holo ? holo : crew ? 'crew:' + crew : 'helm' )
+				: station === 'science' || this.seatSpecs[ station ] || ( station.startsWith( 'crew:' ) && this.crew.poses[ station.slice( 5 ) ] ) ? station : 'helm';
 
 		}
 		this.walking = on;
@@ -515,12 +546,18 @@ export class Cockpit {
 		if ( on ) {
 
 			const w = this._walk = walkSpec();
-			if ( from === 'science' || from === 'browser' ) {
+			if ( from === 'science' ) {
 
 				// up out of a station's chair: a step behind it, facing the desk
-				const p = ( from === 'science' ? scienceFrame() : browserFrame() ).at( 0, 0, 0.95 );
+				const p = scienceFrame().at( 0, 0, 0.95 );
 				this.feet.set( p.x, w.seat[ 1 ], p.z );
-				this.walkYaw = ( from === 'science' ? this.sci.yaw : this.web.yaw ) + this.yaw;
+				this.walkYaw = this.sci.yaw + this.yaw;
+
+			} else if ( this.seatSpecs[ from ] ) {
+
+				const h = this.seatSpecs[ from ];
+				this.feet.set( h.standAt.x, w.seat[ 1 ], h.standAt.z );
+				this.walkYaw = h.yaw + this.yaw;
 
 			} else if ( from.startsWith( 'crew:' ) ) {
 
@@ -622,13 +659,15 @@ export class Cockpit {
 		}
 
 		const t0 = performance.now();
-		const sciOn = this.scienceNear, webOn = this.browserNear;
+		const sciOn = this.scienceNear;
+		for ( const g of this.holoGroups ) g.on = g.near();
 		this.crew.frame( dt );
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
 			if ( k.startsWith( 'sci_' ) && ! sciOn && this.last[ k ] >= 0 ) continue; // the station's holograms keep their last picture ( after a first ) until someone is near
-			if ( k.startsWith( 'web_' ) && ! webOn && this.last[ k ] >= 0 ) continue; // the holo browser's too ( after its standby picture )
+			const hg = this.holoGroups.length ? this._holoGroup( k ) : null;
+			if ( hg && ! hg.on && this.last[ k ] >= 0 ) continue; // the holo kit's stations' too ( after a first picture )
 			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
@@ -970,7 +1009,8 @@ export class Cockpit {
 				if ( action.zoom && ! zoomed ) this.zoomTo( hit.name );
 				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
 				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
-				if ( hit.name.startsWith( 'web_' ) ) return { action: null, browser: action, consumed: true }; // the holo browser's ( HoloBrowser.act )
+				const hg = this._holoGroup( hit.name );
+				if ( hg ) { if ( hg.act ) hg.act( action, hit.name ); return { action: null, holo: action, consumed: true }; } // a holo kit station's, inside the click
 				if ( hit.name.startsWith( 'crew_' ) ) return { action: null, crew: action, consumed: true }; // and so do the crew stations
 				return { action, consumed: true };
 
@@ -991,7 +1031,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
-		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || hit.name.startsWith( 'web_' ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
+		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;
