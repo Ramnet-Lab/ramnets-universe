@@ -154,7 +154,9 @@ export const LAMPS = [
 // top the height of its rim above the floor, rim its radius. The hologram's map plane floats holoY above the rim, its radius
 // is holoR and it spans holoDown below and holoUp above that plane. It sits behind the seat, outside every seated sightline.
 export const HOLO_TABLE = {
-	base: new Vector3( 0, - 1.66, 2.35 ), // hull ( 0, -0.95, -1.05 ): 1 m of floor between the chair's back and the rim
+	// Reserved for the rectangular chart-table upgrade: 3.2 x 2.2 m, with 0.6 m
+	// walkways around it and more than a metre between its front and the chair.
+	base: new Vector3( 0, - 1.66, 3.3 ), // hull ( 0, -0.95, -0.1 )
 	top: 0.92, rim: 0.6, lens: 0.44,
 	holoY: 0.36, holoR: 0.5, holoDown: 0.3, holoUp: 0.36,
 };

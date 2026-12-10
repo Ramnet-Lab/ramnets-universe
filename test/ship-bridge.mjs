@@ -119,6 +119,12 @@ assert.equal( walk.feet.y, CABIN_WALK.floor );
 	}
 	// seated, the table is behind the eye: it covers no part of the forward view
 	assert( T.z > 1.5, 'the table stands behind the seated eye' );
+	// Leave space for the separately authored 3.2 x 2.2 m chart table and its
+	// surrounding walkways. Only the current table may occupy this reserved area.
+	for(const b of CABIN_WALK.obstacles) {
+		if(T.x>=b.min[0] && T.x<=b.max[0] && T.z>=b.min[2] && T.z<=b.max[2]) continue;
+		assert(b.max[0]<T.x-2.2 || b.min[0]>T.x+2.2 || b.max[2]<T.z-1.7 || b.min[2]>T.z+1.7, 'rectangular chart table and surrounding aisles remain clear');
+	}
 }
 console.log( 'Walking: front promenade, aft cabin, furniture, walls, cartography table and step-free floor pass' );
 
