@@ -103,7 +103,7 @@ function loneMarker( nav, skip = [] ) {
 	let best = null, bd = - 1;
 	for ( const b of nav.bodies ) {
 
-		if ( skip.includes( b.name ) ) continue;
+		if ( skip.includes( b.name ) || b.worm ) continue;
 		const m = nav.markerUV( b.name );
 		let d = Infinity;
 		for ( const o of nav.bodies ) if ( o !== b ) { const n = nav.markerUV( o.name ); d = Math.min( d, Math.hypot( ( m.u - n.u ) * nav.width, ( m.v - n.v ) * nav.height ) ); }
@@ -576,7 +576,7 @@ async function travel() {
 	const act = tm && nav.hit( tm.u, tm.v, { zoomed: true, px: 1 } );
 	app._cockpitAction( act );
 	await wait( 400 );
-	check( 'travel: the NAV plot picks the new system\'s planets', nav.pickable && nav.bodies.length === names.split( ',' ).length && t && names.split( ',' ).includes( t ) && selName( app ) === t, `pick ${ t }, selected ${ selName( app ) }, markers ${ nav.bodies.length }` );
+	check( 'travel: the NAV plot picks the new system\'s planets', nav.pickable && nav.bodies.filter( ( b ) => ! b.worm ).length === names.split( ',' ).length && t && names.split( ',' ).includes( t ) && selName( app ) === t, `pick ${ t }, selected ${ selName( app ) }, markers ${ nav.bodies.length }` );
 	fr.remove();
 
 }
