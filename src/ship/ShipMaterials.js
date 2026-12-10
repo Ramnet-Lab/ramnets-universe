@@ -282,7 +282,13 @@ const fl = ( x ) => x.toFixed( 4 );
 const cabinLightWgsl = CABIN_LIGHTS.map( ( L ) => {
 
 	const a = L.a.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] ), b = L.b.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] );
+	const z=(L.a[2]+L.b[2])/2, x=(L.a[0]+L.b[0])/2;
+	// Bulkhead occlusion is deliberately local and cheap. It prevents long strip
+	// reflections shining through the bridge wall from the aft rooms.
+	const zone=z<5.8 ? '1.0-smoothstep(5.65,5.95,hull.z)' : z>21.1 ? 'smoothstep(20.95,21.25,hull.z)' : z>17.6 ? 'smoothstep(17.45,17.75,hull.z)*(1.0-smoothstep(20.95,21.25,hull.z))' :
+		` smoothstep(5.65,5.95,hull.z)*(1.0-smoothstep(17.45,17.75,hull.z))*${Math.abs(x)>1.5 ? `smoothstep(1.35,1.65,hull.x*${x<0?'-1.0':'1.0'})*(1.0-smoothstep(13.65,13.95,hull.z))` : '(1.0-smoothstep(1.35,1.65,abs(hull.x)))'}`;
 	return `{
+		let visibility=${zone};
 		let a = vec3f( ${ a.map( fl ).join( ', ' ) } ); let b = vec3f( ${ b.map( fl ).join( ', ' ) } );
 		let ab = b - a; let t = clamp( dot( p - a, ab ) / max( dot( ab, ab ), 1e-4 ), 0.0, 1.0 );
 		let d = a + ab * t - p; let l2 = dot( d, d ); let Ld = d * inverseSqrt( l2 + 1e-4 );
@@ -295,8 +301,8 @@ const cabinLightWgsl = CABIN_LIGHTS.map( ( L ) => {
         let miss=toLamp-R*along;
         let spread=0.003+along*along*surfaceRoughness*surfaceRoughness*0.12;
         let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
-        spec+=vec3f(${ L.col.map(fl).join(', ') })*exp(-dot(miss,miss)/spread)*fresnel*${fl(L.k*3.0)}/(1.0+along*along*0.035);
-		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
+        spec+=vec3f(${ L.col.map(fl).join(', ') })*exp(-dot(miss,miss)/spread)*fresnel*${fl(L.k*3.0)}*visibility*0.24/(0.08+surfaceRoughness)/(1.0+along*along*0.035);
+		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam * visibility / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
 	}`;
 
 } ).join( '\n' );
@@ -320,6 +326,7 @@ export function cabinMaterial( kind ) {
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let baseNormal = normalize( in.vs.vLN );
+    let hull=p+vec3f(${fl(SEAT.x)},${fl(SEAT.y)},${fl(SEAT.z)});
     let footprint = max(length(dpdx(p)),length(dpdy(p)));
     let detail = 1.0-smoothstep(0.0015,0.012,footprint);
     let grain = vec3f(mx_noise_float3(p*170.0),mx_noise_float3(p*170.0+7.0),mx_noise_float3(p*170.0+17.0));
@@ -328,8 +335,10 @@ export function cabinMaterial( kind ) {
     var spec = vec3f(0.0);
     let V = transpose(shRot(draw.model))*in.V;
     let scuff = smoothstep(0.25,0.60,mx_noise_float3(p*vec3f(2.0,12.0,28.0)));
-    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'0.21'}+scuff*0.035;
+    let floorFinish=smoothstep(0.85,0.98,baseNormal.y)*step(p.y,-1.60);
+    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'mix(mix(0.38,0.55,max(-baseNormal.y,0.0)),0.21,floorFinish)'}+scuff*0.035;
 	${ cabinLightWgsl }
+    spec*=1.0-0.8*max(-baseNormal.y,0.0); // satin crown, polished deck
 	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
 	let fine = mx_noise_float3( p * 40.0 );
