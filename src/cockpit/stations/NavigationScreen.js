@@ -300,7 +300,7 @@ class RoutePane extends HoloPane {
 		this.button( ctx, 'home', 40, fy, 150, 50, 'HOME', { disabled: ! m.canHome } );
 		this.button( ctx, 'jump', 206, fy, 170, 50, 'JUMP', { disabled: ! m.canJump, primary: m.canJump } );
 		this.button( ctx, 'clear', 392, fy, 150, 50, 'CLEAR', { disabled: ! m.canClear } );
-		txt( ctx, 'H home · J jump · ⌫ clear · ↑↓ log · ⏎ plot · ◀▶ target · space lay in', W - 40, fy + 31, { size: 19, color: HK.dim, align: 'right', mono: true, max: W - 620 } );
+		txt( ctx, 'H home · J jump · ⌫ clear · ↑↓ log · ⏎ plot · ◀▶ target · ␣ lay in', W - 40, fy + 31, { size: 18, color: HK.dim, align: 'right', mono: true, max: W - 620 } );
 
 	}
 
