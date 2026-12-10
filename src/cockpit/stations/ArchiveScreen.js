@@ -32,6 +32,7 @@ import { KeyPad } from '../holo/KeyPad.js';
 import { CrewScreen, K as CK, W, H, text, font, fit, num, ago } from './ui.js';
 import { repoInfo, requestDetail, LANG_COLOR } from '../../science/RepoData.js';
 import { license } from './data.js';
+import { wing } from '../layout.js';
 
 // ------------------------------------------------------------------------------------------------ layout ( for the desk framework )
 
@@ -39,11 +40,13 @@ import { license } from './data.js';
 // distance ( m ), width ( m ); each pane faces the eye. The seated eye is 0.52 m over the desk top. The dossier fills the view from the
 // stool like the holo browser's pane ( +-41 degrees ), raised 5 degrees so its lower edge clears the projector rail's lens line; the
 // wings sit just outside it at +-61, a turn of the head away. Stations.js checkConfig holds the clearances ( test/archive-station ).
+const DOSSIER = { id: 'dossier', canvas: [ 1536, 800 ], w: 1.4, yaw: 0, elev: 5, dist: 0.9 };
+// the stacks and the lineage folded in either side of the dossier, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
-		{ id: 'dossier', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: 5, dist: 0.9 },
-		{ id: 'stacks', canvas: [ 768, 800 ], w: 0.6, yaw: - 61, elev: 5, dist: 0.9 },
-		{ id: 'lineage', canvas: [ 768, 800 ], w: 0.6, yaw: 61, elev: 5, dist: 0.9 },
+		DOSSIER,
+		wing( DOSSIER, { id: 'stacks', canvas: [ 768, 800 ], w: 0.55, side: - 1, fold: 25 } ),
+		wing( DOSSIER, { id: 'lineage', canvas: [ 768, 800 ], w: 0.55, side: 1, fold: 25 } ),
 	],
 	pad: { canvas: [ 1120, 400 ], w: 0.62, reach: 0.67, x: 0, yaw: 0 },
 };

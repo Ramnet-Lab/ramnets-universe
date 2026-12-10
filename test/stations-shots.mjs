@@ -40,6 +40,20 @@ async function session( viewport, fn ) {
 
 }
 
+// pane contrast from the seat: in the main pane's middle ( the box below, 1440 x 900 ), the bright content's luminance ( 99th percentile )
+// over the field's ( 20th ). The science station's seated pane measures 5.9 this way ( /private/tmp/st-science-shots/v7/seated.png,
+// its EO/IR pane ) and the browser's 4.6 to 5.0: every crew pane holds at least the science one's
+const SCIENCE_CONTRAST = 5.9, BOX = { left: 330, top: 200, width: 780, height: 340 };
+const contrasts = [];
+async function contrast( file ) {
+
+	const { default: sharp } = await import( 'sharp' );
+	const px = Array.from( await sharp( file ).extract( BOX ).greyscale().raw().toBuffer() ).sort( ( a, b ) => a - b );
+	const q = ( f ) => px[ Math.floor( f * ( px.length - 1 ) ) ];
+	return q( 0.99 ) / Math.max( 1, q( 0.2 ) );
+
+}
+
 try {
 
 	await session( { width: 1440, height: 900 }, async ( { page, shot, head, look } ) => {
@@ -60,6 +74,7 @@ try {
 
 			await page.evaluate( ( key ) => { __app.setWalking( false, 'crew:' + key ); }, k );
 			await shot( 'seated_' + k, 2500 );
+			if ( ! ONLY || ONLY.some( ( o ) => ( 'seated_' + k ).startsWith( o ) ) ) contrasts.push( [ k, await contrast( `${ out }/seated_${ k }.png` ) ] );
 			await head( 0, 12 ); await shot( 'seated_' + k + '_up', 900 ); await head( 0, - 25 ); await shot( 'seated_' + k + '_pad', 900 ); await head( 0 );
 			await page.evaluate( ( key ) => __app.cockpit.zoomTo( 'crew_' + key + '_' + __app.cockpit.crew.deck.stations[ key ].config.panes[ 0 ].id ), k ); await shot( 'zoom_' + k, 2600 );
 			await page.evaluate( () => __app.cockpit.zoomTo( null ) ); await page.waitForTimeout( 1400 );
@@ -67,6 +82,7 @@ try {
 
 		}
 
+		for ( const [ k, c ] of contrasts ) console.log( `${ c >= SCIENCE_CONTRAST ? 'PASS' : 'FAIL' } seated ${ k }: pane contrast ${ c.toFixed( 2 ) } ( science ${ SCIENCE_CONTRAST } )` );
 		console.log( 'station', await page.evaluate( () => __app.cockpit.station ), 'screens ms', await page.evaluate( () => __app.cockpit.ms.toFixed( 3 ) ) );
 
 	} );

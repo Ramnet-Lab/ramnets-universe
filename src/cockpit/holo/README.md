@@ -98,7 +98,11 @@ On an additive hologram, dark is see-through and alpha is strength.
 - `projectorBar( soup, a, b, toward, { trim, knob, deskY, pad } )` builds the bar into a Soup.
 - `beamGeometry`, `scrimGeometry` and `sheet` are lower-level helpers.
 
-**`materials.js`** provides `holoMaterial( name, tex, { desk, gain } )`, `beamMaterial()`, `scrimMaterial()` and `glassMaterial( { shape, edges, pads } )`.
+**`materials.js`** provides `holoMaterial( name, tex, { desk, gain, deep } )`, `beamMaterial( { gain } )`, `scrimMaterial( { dark } )` and `glassMaterial( { shape, edges, pads } )`.
+
+- `deep` (0 to 1, default 0) sinks a canvas' dim field toward clear glass and keeps its bright content: for panes over a lit wall, where the eye's exposure leaves the painted field milky. The crew stations use 1.
+- A beam's `gain` (default 1) strengthens it where a lit room would drown it; the crew stations use 6.
+- A scrim's `dark` (default 0.85) is its opacity; the crew stations use 0.97 in front of the sunlit bulkhead.
 
 - `shape` is one of three:
   - `'ring'`: uv = (angle, radius) about the eye.

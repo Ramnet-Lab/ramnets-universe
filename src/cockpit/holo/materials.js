@@ -7,13 +7,15 @@ import { Material } from '../../engine/render/Material.js';
 const baseGain = ( m ) => { m.baseGain = m.uniforms.gain.value; return m; };
 
 // a canvas on a quad as a hologram: additive light, the canvas' alpha its strength, a slow scan band and a faint flicker; dimmer from
-// behind ( it can be walked round ). desk: light falling on a surface ( a keyboard, a pad ): no scan band
-export function holoMaterial( name, texture, { desk = false, gain } = {} ) {
+// behind ( it can be walked round ). desk: light falling on a surface ( a keyboard, a pad ): no scan band. deep ( 0 .. 1, default 0 ):
+// a contrast curve that sinks a canvas' dim field toward clear glass and keeps its bright content, for a pane over a lit wall ( where
+// the eye's exposure leaves a painted field reading milky ); 0 leaves the canvas as painted
+export function holoMaterial( name, texture, { desk = false, gain, deep = 0 } = {} ) {
 
 	return baseGain( new Material( {
 		name: 'holo ' + name, lit: false, transparent: true, blending: 'additive', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
 		textures: { hbTex: texture },
-		uniforms: { gain: [ 'f32', gain ?? ( desk ? 1.25 : 1.35 ) ], hbKind: [ 'f32', desk ? 1 : 0 ] },
+		uniforms: { gain: [ 'f32', gain ?? ( desk ? 1.25 : 1.35 ) ], hbKind: [ 'f32', desk ? 1 : 0 ], hbDeep: [ 'f32', deep ] },
 		surface: /* wgsl */`
 	let tx = textureSample( hbTex, smpAnisoClamp, in.uv );
 	let t = frame.time;
@@ -24,20 +26,23 @@ export function holoMaterial( name, texture, { desk = false, gain } = {} ) {
 	}
 	let flick = 0.965 + 0.035 * sin( t * 43.0 ) * sin( t * 5.3 + 1.1 );
 	let face = select( 0.38, 1.0, in.front );
+	let lum = dot( tx.rgb * tx.a, vec3f( 0.2126, 0.7152, 0.0722 ) );
+	let deep = mix( 1.0, pow( clamp( lum * 2.2, 0.0, 1.0 ), 1.6 ), mat.hbDeep );
 	s.albedo = vec3f( 0.0 );
-	s.emissive = tx.rgb * tx.a * mat.gain * scan * flick * face / max( 1.0, frame.exposure );
+	s.emissive = tx.rgb * tx.a * mat.gain * scan * flick * face * deep / max( 1.0, frame.exposure );
 	s.alpha = 1.0;
 `,
 	} ) );
 
 }
 
-// the beam: a sheet of faint light from a projector bar ( uv.y 0 ) up to a pane's lower edge ( uv.y 1 ), brightest at the bar
-export function beamMaterial() {
+// the beam: a sheet of faint light from a projector bar ( uv.y 0 ) up to a pane's lower edge ( uv.y 1 ), brightest at the bar. gain:
+// its strength ( 1 the browser's; more where a lit room would drown it )
+export function beamMaterial( { gain = 1 } = {} ) {
 
 	return baseGain( new Material( {
 		name: 'holo beam', lit: false, transparent: true, blending: 'additive', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
-		uniforms: { gain: [ 'f32', 1 ] },
+		uniforms: { gain: [ 'f32', gain ] },
 		surface: /* wgsl */`
 	let u = in.uv.x; let v = in.uv.y;
 	let t = frame.time;

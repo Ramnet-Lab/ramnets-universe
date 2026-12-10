@@ -2,6 +2,7 @@ import { Screen, fit } from '../screens/theme.js';
 import { K as HK, SANS, MONO, rr, paneField, paneFrame } from '../holo/style.js';
 import { DOORS } from '../../ship/ShipDoors.js';
 import { WARP_LEVELS } from '../../flight/ShipFlight.js';
+import { wing } from '../layout.js';
 
 // ENGINEERING: the ship's systems as the app runs them, on a holographic desk ( crew desk contract v1, src/cockpit/Stations.js ).
 //
@@ -18,10 +19,12 @@ import { WARP_LEVELS } from '../../flight/ShipFlight.js';
 // renderScale, CockpitFeed's flightQ, the doors ). One model samples at 2 Hz while the station is active; the panes repaint at 2 Hz,
 // the pad only when a key glows, is hovered, or a toggle changes.
 
+const MAIN = { id: 'main', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: - 1.5, dist: 0.95, tilt: 0 };
+// the bus folded in beside the main pane, over the desk ( a shallow arc, as the browser desk's )
 export const config = {
 	panes: [
-		{ id: 'main', canvas: [ 1536, 800 ], w: 1.65, yaw: 0, elev: - 1.5, dist: 0.95, tilt: 0 },
-		{ id: 'bus', canvas: [ 640, 800 ], w: 0.5, yaw: 63, elev: - 3, dist: 0.85, tilt: 0 },
+		MAIN,
+		wing( MAIN, { id: 'bus', canvas: [ 640, 800 ], w: 0.5, side: 1, fold: 25 } ),
 	],
 	pad: { canvas: [ 1120, 400 ], w: 0.72, reach: 0.76, x: 0, yaw: 0 },
 };
