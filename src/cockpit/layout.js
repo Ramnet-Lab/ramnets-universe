@@ -211,7 +211,7 @@ export const SCIENCE_STATION = {
 		eoir: [ 0, - 4, 1.0, 0.64 ],
 		radio: [ 47, - 4, 1.0, 1.04 ],
 		target: [ 0, 30, 0.67, 1.0 ],
-		pad: [ 0, 0, 0.56, 0.8 ],
+		pad: [ 0, 0, 0.55, 0.8 ],
 	},
 	panes: [ 'spectrum', 'eoir', 'radio' ], // the upright holograms, each with its projector bar, beam and scrim
 	projector: 1.0, // the projector bars' distance from the eye along the desk's back, behind the target strip's top
