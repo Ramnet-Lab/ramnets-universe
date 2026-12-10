@@ -1,6 +1,7 @@
 // Review screenshots of the holo browser desk ( port of the helm ): the pilot's forward view, the pilot's head turned to port,
 // walking up to it, seated at it, typing, a repo, a file. GitHub is mocked ( test/holo-browser-mock.mjs ): no network.
-// OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ).
+// OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ),
+// LIVE=1: the live tab on a mock relay ( Playwright plays the relay's protocol with a stand-in page's JPEG ); else the relay is off.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
@@ -20,8 +21,30 @@ try {
 	page.on( 'pageerror', ( e ) => console.log( 'pageerror', e.message ) );
 	page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( 'console', m.text().slice( 0, 200 ) ); } );
 	await page.route( /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, ( r ) => { const a = ghMock( r.request().url() ); r.fulfill( { status: a.status, body: a.body, headers: a.headers } ); } );
+	if ( process.env.LIVE ) {
+
+		// a stand-in page, rendered once as the relay's JPEG frame
+		const p2 = await browser.newPage( { viewport: { width: 1152, height: 500 } } );
+		await p2.setContent( `<body style="margin:0;font:14px -apple-system,Segoe UI,Helvetica,Arial,sans-serif;background:#fff;color:#1f2328">
+			<div style="height:56px;background:#f6f8fa;border-bottom:1px solid #d1d9e0;display:flex;align-items:center;padding:0 24px;gap:16px"><b>Ramnet-Lab / ramnets-universe</b><span style="border:1px solid #d1d9e0;border-radius:6px;padding:2px 8px">Public</span></div>
+			<div style="display:flex;gap:24px;padding:16px 24px;border-bottom:1px solid #d1d9e0"><b style="border-bottom:2px solid #fd8c73">Code</b><span>Issues 3</span><span>Pull requests 1</span><span>Actions</span><span>Wiki</span></div>
+			<div style="display:flex;gap:24px;padding:24px"><div style="flex:3;border:1px solid #d1d9e0;border-radius:6px">${ [ 'src', 'test', 'public', 'README.md', 'package.json', 'vite.config.js' ].map( ( n, i ) => `<div style="padding:8px 16px;border-top:${ i ? '1px solid #d1d9e0' : '0' };display:flex;justify-content:space-between"><span style="color:#0969da">${ n }</span><span style="color:#59636e">Holo kit for every station</span></div>` ).join( '' ) }</div>
+			<div style="flex:1"><h3 style="margin:0 0 8px">About</h3><p style="color:#59636e">A universe you fly through, made from GitHub data.</p><p>★ 12 stars · 2 forks</p></div></div></body>` );
+		const jpeg = await p2.screenshot( { type: 'jpeg', quality: 80 } );
+		await p2.close();
+		await page.routeWebSocket( /relay\.test/, ( ws ) => {
+
+			const frame = () => { const b = Buffer.alloc( 5 + jpeg.length ); b[ 0 ] = 1; b.writeUInt32BE( 1, 1 ); jpeg.copy( b, 5 ); ws.send( b ); };
+			ws.send( JSON.stringify( { t: 'ready', sid: 'mock0001', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } ) );
+			ws.send( JSON.stringify( { t: 'state', url: 'https://github.com/Ramnet-Lab/ramnets-universe', title: 'Ramnet-Lab/ramnets-universe', loading: false, canGoBack: true, canGoForward: false } ) );
+			frame();
+			ws.onMessage( () => {} );
+
+		} );
+
+	}
 	await page.addInitScript( () => { try { localStorage.removeItem( 'ru-holo-gh-v1' ); } catch {} } );
-	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ QS }` );
+	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ process.env.LIVE ? '&relay=wss://relay.test/' : '&relay=off' }${ QS }` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
 	await page.evaluate( () => { __app.setHolo( false ); } );
 	await page.waitForTimeout( 2500 );

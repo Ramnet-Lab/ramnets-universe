@@ -7,10 +7,16 @@
 //             flight keys are off there; the real keys type into the address bar and light the desk key; Enter opens the page; a
 //             tap on a desk key types it; a click on a link opens it in the hologram, Open on github.com opens a real tab; the wheel
 //             scrolls; Esc stands up behind the chair; on foot the keys are the walker's again
+//   live      on a mock relay socket: the live tab connects on first use, paints frames in the page area ( and uploads only that ),
+//             maps pointer, wheel and keys to the viewport, drives the address bar, history and bookmarks, refuses other hosts
+//             itself, and falls back to the API tabs when the relay is unreachable or full
 import { HOLO_BROWSER, browserQuads, browserSeat, MARS, DEG, SCIENCE_STATION } from '../src/cockpit/layout.js';
 import { CABIN_WALK } from '../src/ship/ShipGeometry.js';
 import { browserObstacles } from '../src/cockpit/HoloBrowser.js';
 import { ghMock } from './holo-browser-mock.mjs';
+import { BrowserScreen } from '../src/cockpit/browser/BrowserScreen.js';
+import { GitHubClient } from '../src/cockpit/browser/github.js';
+import { RelayClient } from '../src/cockpit/browser/relay.js';
 
 const checks = [];
 const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
@@ -59,7 +65,7 @@ async function run() {
 
 	// ---- app ----
 	const fr = document.createElement( 'iframe' );
-	fr.src = '/?prologue=0&mode=cockpit';
+	fr.src = '/?prologue=0&mode=cockpit&relay=off'; // the API client's own checks ( the live tab has its own below, on a mock relay )
 	document.body.appendChild( fr );
 	const app = await until( () => { const a = fr.contentWindow.__app; return a && a.revealed && a.cockpit && a.holoBrowser && a.engine.frame > 30 && a; } );
 	if ( ! app ) throw new Error( 'app did not start' );
@@ -214,9 +220,85 @@ async function run() {
 
 }
 
+
+// ---- live: the pane on a mock relay ( the protocol's server side played here )
+async function runLive() {
+
+	class MockWS {
+
+		static all = [];
+		constructor( url ) { this.url = url; this.readyState = 1; this.sent = []; MockWS.all.push( this ); }
+		send( s ) { this.sent.push( JSON.parse( s ) ); }
+		close() { this.readyState = 3; }
+		msg( m ) { this.onmessage( { data: JSON.stringify( m ) } ); }
+		end( code ) { this.readyState = 3; this.onclose( { code } ); }
+		of( t ) { return this.sent.filter( ( m ) => m.t === t ); }
+
+	}
+	// a frame: a canvas standing in for the decoded JPEG
+	const decode = async () => { const cv = document.createElement( 'canvas' ); cv.width = 1152; cv.height = 500; const x = cv.getContext( '2d' ); x.fillStyle = '#fff'; x.fillRect( 0, 0, 1152, 500 ); return cv; };
+	const gh = new GitHubClient( { fetch: async ( url ) => { const a = ghMock( url ); return new Response( a.body, { status: a.status, headers: a.headers } ); }, storage: null } );
+	const make = () => { const r = new RelayClient( { url: 'wss://relay.test/', WebSocket: MockWS, decode } ); const p = new BrowserScreen( gh, [ { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } ], 1, { relay: r } ); p.start(); p.direct = true; p.draw(); return [ p, r ]; };
+	const [ p, r ] = make();
+	const [ W, H ] = HOLO_BROWSER.canvas.pane, TOP = 104, BOT = H - 30;
+	check( 'live: the first tab is the live one, and nothing connects before the pane is used', p.isLive && p.tabs.length === 2 && ! MockWS.all.length && r.state === 'off' );
+	p.hit( 0.5, 0.6 );
+	const ws = MockWS.all[ 0 ];
+	const q = ws && new URL( ws.url ).searchParams;
+	check( 'live: a click on the pane opens a session at the page area\'s aspect', ws && r.state === 'connecting' && Math.abs( q.get( 'w' ) / q.get( 'h' ) - W / ( BOT - TOP ) ) < 0.01, ws && ws.url );
+	ws.msg( { t: 'ready', sid: 'sess1234', w: 1152, h: 500, maxFps: 24, idleS: 120, maxS: 900 } );
+	ws.msg( { t: 'state', url: 'https://github.com/Ramnet-Lab', title: 'Ramnet-Lab · GitHub', loading: false, canGoBack: true, canGoForward: false } );
+	p.draw(); await wait( 400 ); p.draw(); // settle ( the fonts' own repaint )
+	ws.onmessage( { data: ( () => { const b = new Uint8Array( 8 ); b[ 0 ] = 1; new DataView( b.buffer ).setUint32( 1, 1 ); return b.buffer; } )() } );
+	await wait( 50 );
+	check( 'live: a frame is acked and repaints only the page area', ws.of( 'ack' ).length === 1 && p.dirty && ( p.draw(), JSON.stringify( p.dirtyRect ) === JSON.stringify( [ 0, TOP, W, BOT - TOP ] ) ), JSON.stringify( p.dirtyRect ) );
+	const px = p.ctx.getImageData( Math.round( W / 2 * p.res ), Math.round( ( TOP + 200 ) * p.res ), 1, 1 ).data;
+	check( 'live: a light page is painted dark in the page area ( inverted for the additive pane ), tinted toward cyan', px[ 2 ] < 60 && px[ 0 ] <= px[ 2 ], Array.from( px ).join( ',' ) );
+	ws.sent.length = 0;
+	p.hover( 0.25, ( TOP + ( BOT - TOP ) / 2 ) / H ); p.update( 0.016 );
+	p.hit( 0.25, ( TOP + ( BOT - TOP ) / 2 ) / H );
+	const mv = ws.of( 'mouse' );
+	check( 'live: hover and click map to the viewport', mv.length === 3 && mv[ 0 ].type === 'move' && mv[ 1 ].type === 'down' && mv[ 2 ].type === 'up' && Math.abs( mv[ 1 ].x - 288 ) <= 1 && Math.abs( mv[ 1 ].y - 250 ) <= 1, JSON.stringify( mv ) );
+	ws.sent.length = 0;
+	p.wheel( 120 );
+	p.key( { key: 'x', code: 'KeyX' } ); p.key( { key: 'Enter', code: 'Enter' } ); p.paste( 'two\nlines' );
+	check( 'live: wheel, typing and paste go to the page', ws.of( 'wheel' )[ 0 ]?.dy === 120 && ws.of( 'text' ).map( ( m ) => m.text ).join( '|' ) === 'x|two\nlines' && ws.of( 'key' )[ 0 ]?.key === 'Enter', JSON.stringify( ws.sent ) );
+	ws.sent.length = 0;
+	p.key( { key: 'l', code: 'KeyL', ctrl: true } );
+	check( 'live: Ctrl L takes the address bar, with the live page\'s address', p.addr.focus && p.addr.text === 'github.com/Ramnet-Lab' && ! ws.sent.length );
+	p.addr.text = 'example.com'; p.key( { key: 'Enter', code: 'Enter' } ); p.draw();
+	check( 'live: another host is refused here, never sent, and said in the status line', ! ws.of( 'nav' ).length && r.blocked && r.blocked.reason === 'host' );
+	p.focusAddress(); p.addr.text = 'cyberwatch24.com'; p.key( { key: 'Enter', code: 'Enter' } );
+	p.back(); p.key( { key: 'ArrowRight', code: 'ArrowRight', alt: true } ); p.reload();
+	check( 'live: the address bar and back, forward, reload drive the session', ws.of( 'nav' )[ 0 ]?.url === 'cyberwatch24.com' && ws.sent.map( ( m ) => m.t ).slice( 1 ).join( ',' ) === 'back,forward,reload', JSON.stringify( ws.sent ) );
+	ws.sent.length = 0;
+	p.draw();
+	const bm = p.chromeHits.filter( ( h ) => h.key === 'bm:gh' || h.key === 'bm:cw' );
+	bm.forEach( ( h ) => p.hit( ( h.x + h.w / 2 ) / W, ( h.y + h.h / 2 ) / H ) );
+	check( 'live: the GitHub and CyberWatch bookmarks', bm.length === 2 && ws.of( 'nav' ).map( ( m ) => m.url ).join( ',' ) === 'github.com/Ramnet-Lab,cyberwatch24.com', JSON.stringify( ws.sent ) );
+	const open = p.chromeHits.find( ( h ) => h.key === 'open' );
+	check( 'live: Open goes to the live page\'s real address', open && open.act && open.act.open === 'https://github.com/Ramnet-Lab' );
+	ws.msg( { t: 'end', reason: 'idle' } ); ws.end( 1000 ); p.draw();
+	const again = p.chromeHits.find( ( h ) => h.key === 'live:again' );
+	check( 'live: an ended session shows a card that offers to reconnect, and nothing reconnects by itself', r.state === 'ended' && again && MockWS.all.length === 1 );
+	p.hit( ( again.x + again.w / 2 ) / W, ( again.y + again.h / 2 ) / H );
+	check( 'live: Try again opens a new session', MockWS.all.length === 2 && r.state === 'connecting' );
+	// unreachable, or full, at the first try: the API tab takes over
+	for ( const [ how, close ] of [ [ 'unreachable', 1006 ], [ 'busy', 4503 ] ] ) {
+
+		const [ p2, r2 ] = make();
+		p2.hit( 0.5, 0.6 );
+		MockWS.all[ MockWS.all.length - 1 ].end( close );
+		check( `live: ${ how } at the first try falls back to the API tabs`, ! p2.isLive && p2.tab && ! p2.tab.live && r2.state === ( how === 'busy' ? 'busy' : 'offline' ), r2.state );
+
+	}
+
+}
+
 try {
 
 	await run();
+	await runLive();
 	window.__result = { checks };
 
 } catch ( e ) {
