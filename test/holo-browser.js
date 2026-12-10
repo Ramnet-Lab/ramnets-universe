@@ -1,7 +1,7 @@
 // The holo browser's desk on the bridge ( layout HOLO_BROWSER, src/cockpit/HoloBrowser.js ), run by test/run.mjs ( node test/run.mjs
 // holo-browser ). GitHub is mocked ( test/holo-browser-mock.mjs ): the client's fetch is swapped before anything is asked.
 //   layout    the pane faces the seated eye and keeps its canvas' aspect, the keyboard lies flat on the desk top under the operator's
-//             hands; pane and keys are in view from the seat at rest; from the helm the desk is abeam to port, past Mars; its walk
+//             hands; the pane is in view from the seat at rest, the keys a glance down; from the helm the desk is abeam to port, past Mars; its walk
 //             boxes keep off the helm, Mars, the chart table and the science station, and out of the aft perimeter consoles' band
 //   app       nothing is fetched before the first approach; F beside the desk sits there ( F elsewhere still sits at the helm ); the
 //             flight keys are off there; the real keys type into the address bar and light the desk key; Enter opens the page; a
@@ -30,16 +30,16 @@ async function run() {
 		check( 'layout: the pane keeps its canvas\' aspect and faces the seated eye ( within the 7 degree tilt below the eye )', Math.abs( p.w / p.h - cw / ch ) < 1e-6 && to.dot( p.normal ) > 0.99, to.dot( p.normal ).toFixed( 4 ) );
 		check( 'layout: the keyboard lies flat on the desk top, in front of the seat, its aspect kept', Math.abs( k.normal.y - 1 ) < 1e-9 && Math.abs( k.center.y - ( B.base.y + B.deskY + 0.002 ) ) < 1e-6 && Math.abs( k.w / k.h - kw / kh ) < 1e-6 && k.center.clone().sub( seat.eye ).setY( 0 ).length() < 0.8, f3( k.center ) );
 		const th = Math.tan( 40 * DEG ), a = 16 / 9, out = [];
-		const pitch = B.pitch;
 		for ( const [ name, q ] of Object.entries( Q ) ) for ( const [ sx, sy ] of [ [ - 1, - 1 ], [ 1, - 1 ], [ 1, 1 ], [ - 1, 1 ] ] ) {
 
 			const v = q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 ).sub( seat.eye );
+			const pitch = name === 'web_pane' ? B.pitch : - 40 * DEG; // the keys a glance down
 			const yaw = seat.yaw, x = v.x * Math.cos( yaw ) - v.z * Math.sin( yaw ), z0 = v.x * Math.sin( yaw ) + v.z * Math.cos( yaw );
 			const y = v.y * Math.cos( - pitch ) - z0 * Math.sin( - pitch ), z = v.y * Math.sin( - pitch ) + z0 * Math.cos( - pitch ); // undo the rest pitch
 			if ( z >= 0 || Math.abs( x / - z ) > th * a * 0.98 || Math.abs( y / - z ) > th * 1.02 ) out.push( name );
 
 		}
-		check( 'layout: pane and keys in view from the seat at rest', ! out.length, out.join( ',' ) );
+		check( 'layout: the whole pane in view from the seat at rest, the keys with the head bowed to 40 degrees', ! out.length, out.join( ',' ) );
 		let maxYaw = - 180;
 		for ( const q of Object.values( Q ) ) for ( const [ sx, sy ] of [ [ - 1, - 1 ], [ 1, - 1 ], [ 1, 1 ], [ - 1, 1 ] ] ) {
 
@@ -174,7 +174,7 @@ async function run() {
 	{
 
 		// Open on github.com: the button at the toolbar's right end
-		const r = click( 'web_pane', ( 1536 - 150 ) / 1536, 75 / 960 );
+		const r = click( 'web_pane', ( 1536 - 150 ) / B.canvas.pane[ 0 ], 75 / B.canvas.pane[ 1 ] );
 		check( 'app: Open on github.com opens the real page in a new tab ( no opener )', r.browser && opened.length === 1 && opened[ 0 ][ 0 ] === 'https://github.com/Ramnet-Lab/ramnets-universe' && /noopener/.test( opened[ 0 ][ 2 ] ), JSON.stringify( opened ) + ' ' + JSON.stringify( r ) );
 		check( 'app: a click on the pane neither zooms nor flies', c.zoomName !== 'web_pane' && r.action === null, `${ c.zoomName }` );
 
@@ -184,7 +184,7 @@ async function run() {
 		// the first file row ( a folder ) in the repo's file list
 		const hits = pane.lay.hits.filter( ( h ) => h.act && h.act.route && h.act.route.kind === 'tree' );
 		const h = hits[ 0 ], TOP = 46 + 58;
-		const r = click( 'web_pane', ( h.x + 40 ) / 1536, ( TOP + h.y + h.h / 2 - pane.tab.scroll ) / 960 );
+		const r = click( 'web_pane', ( h.x + 40 ) / B.canvas.pane[ 0 ], ( TOP + h.y + h.h / 2 - pane.tab.scroll ) / B.canvas.pane[ 1 ] );
 		await until( () => pane.tab.page && pane.tab.page.route.kind === 'tree', 8000 );
 		check( 'app: a click on a folder opens it in the hologram', pane.tab.page.route.kind === 'tree' && r.browser, pane.tab.page && pane.tab.page.title );
 		pane.back();

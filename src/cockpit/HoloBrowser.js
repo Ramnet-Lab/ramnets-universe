@@ -55,7 +55,7 @@ export function registerHoloBrowser() {
 // the projector bar's two ends, eye space, on the desk top: a straight bar under the pane, parallel to it
 function projectorEnds() {
 
-	const F = browserFrame(), e = B.eye, d = B.projector * 0.9, hw = 0.6;
+	const F = browserFrame(), e = B.eye, d = B.projector * 0.9, hw = 0.72;
 	const c = F.at( e.x, B.deskY + 0.03, e.z - d );
 	return [ c.clone().addScaledVector( F.right, - hw ), c.clone().addScaledVector( F.right, hw ) ];
 
@@ -96,9 +96,6 @@ export function buildHoloBrowserDesk() {
 		dash.quad( arcP( a, ro - 0.03, top - th ), arcP( b, ro - 0.03, top - th ), arcP( b, ro - 0.03, yb ), arcP( a, ro - 0.03, yb ), arcN( m, 1 ), BODY );
 		// the glow line under the front edge
 		lamps.quad( arcP( a, ri + 0.012, top - th - 0.0005 ), arcP( b, ri + 0.012, top - th - 0.0005 ), arcP( b, ri + 0.016, top - th - 0.0005 ), arcP( a, ri + 0.016, top - th - 0.0005 ), F.up.clone().negate(), [ 0.35, 0, 0 ] );
-		// a satin inlay ring round the keyboard's field, flush with the top
-		const rk = 0.46;
-		if ( Math.abs( m ) < 0.5 ) dash.quad( arcP( a, rk, top + 0.0008 ), arcP( a, rk + 0.006, top + 0.0008 ), arcP( b, rk + 0.006, top + 0.0008 ), arcP( b, rk, top + 0.0008 ), F.up, TRIM );
 
 	}
 
@@ -195,15 +192,65 @@ function beamMaterial() {
 // sky ( a star, an accretion disc ), so the pane's field dims what lies behind it. Seen from behind it is fainter still
 function scrimMaterial() {
 
-	return new Material( {
+	return baseGain( new Material( {
 		name: 'holo browser scrim', lit: false, transparent: true, blending: 'normal', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
-		uniforms: { dark: [ 'f32', 0.85 ] },
+		uniforms: { dark: [ 'f32', 0.85 ], gain: [ 'f32', 1 ] },
 		surface: /* wgsl */`
 	let e = min( min( in.uv.x, 1.0 - in.uv.x ), min( in.uv.y, 1.0 - in.uv.y ) );
-	s.albedo = vec3f( 0.0, 0.012, 0.02 );
+	s.albedo = vec3f( 0.0, 0.012, 0.02 ) * mat.gain; // a fixed radiance: dimmed with the hologram as the eye adapts
 	s.alpha = mat.dark * smoothstep( 0.0, 0.004, e ) * select( 0.5, 1.0, in.front );
 `,
-	} );
+	} ) );
+
+}
+
+// the desk top's projection glass: a dark inlay over the desk's ring, inset from its edges; uv carries ( angle, radius ) about the eye
+const GLASS_INSET = 0.028;
+function glassGeometry() {
+
+	const F = browserFrame(), e = B.eye, y = B.deskY + 0.0012, N = 24;
+	const ri = B.deskIn + GLASS_INSET, ro = B.deskOut - GLASS_INSET, span = B.deskSpan - GLASS_INSET / B.deskOut;
+	const P = [], UV = [], NR = [];
+	const at = ( t, r ) => F.at( e.x + r * Math.sin( t ), y, e.z - r * Math.cos( t ) );
+	for ( let i = 0; i < N; i ++ ) {
+
+		const a = - span + 2 * span * i / N, b = - span + 2 * span * ( i + 1 ) / N;
+		for ( const [ t, r ] of [ [ a, ri ], [ a, ro ], [ b, ro ], [ a, ri ], [ b, ro ], [ b, ri ] ] ) { P.push( ...at( t, r ).toArray() ); UV.push( t, r ); NR.push( 0, 1, 0 ); }
+
+	}
+	const g = new BufferGeometry();
+	g.setAttribute( 'position', new Float32BufferAttribute( new Float32Array( P ), 3 ) );
+	g.setAttribute( 'normal', new Float32BufferAttribute( new Float32Array( NR ), 3 ) );
+	g.setAttribute( 'uv', new Float32BufferAttribute( new Float32Array( UV ), 2 ) );
+	g.userData.keepUV = true;
+	return g;
+
+}
+
+// dark smoked glass, its edges lit cyan, a faint grid, and the keyboard's spill of light round the projected keys. Unlit ( a fixed
+// radiance, so the gain follows the auto exposure as the hologram's: HoloBrowser._adapt ): no cabin reflections cross it
+function glassMaterial() {
+
+	const [ , , kr, kw ] = B.keys, [ cw, ch ] = B.canvas.keys, kh = kw * ch / cw;
+	return baseGain( new Material( {
+		name: 'holo browser desk glass', lit: false, transparent: true, blending: 'normal', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
+		uniforms: { gain: [ 'f32', 1 ], kb: [ 'vec4f', [ 0, kr, kw / 2 + 0.01, kh / 2 + 0.01 ] ], ring: [ 'vec4f', [ B.deskIn + GLASS_INSET, B.deskOut - GLASS_INSET, B.deskSpan - GLASS_INSET / B.deskOut, 0 ] ] },
+		surface: /* wgsl */`
+	let t = in.uv.x; let r = in.uv.y;
+	let p = vec2f( r * sin( t ), r * cos( t ) ); // metres: across, and away from the eye
+	let q = abs( p - mat.kb.xy ) - mat.kb.zw;
+	let d = length( max( q, vec2f( 0.0 ) ) ) + min( max( q.x, q.y ), 0.0 ); // the keyboard's rectangle, signed
+	let spill = select( exp( - d * 16.0 ), 1.0, d < 0.0 );
+	let gp = abs( fract( p / 0.05 ) - 0.5 );
+	let grid = ( 1.0 - smoothstep( 0.0, 0.02, min( gp.x, gp.y ) ) ) * ( 1.0 - spill );
+	let edge = min( min( r - mat.ring.x, mat.ring.y - r ), ( mat.ring.z - abs( t ) ) * r );
+	let rim = 0.4 * exp( - edge * 700.0 ) + 0.03 * exp( - edge * 60.0 );
+	let glow = vec3f( 0.18, 0.62, 1.0 ) * ( 0.03 * spill + 0.004 * grid + rim );
+	s.albedo = vec3f( 0.004, 0.008, 0.011 ) * mat.gain;
+	s.emissive = glow * mat.gain / max( 1.0, frame.exposure );
+	s.alpha = 1.0;
+`,
+	} ) );
 
 }
 
@@ -271,6 +318,15 @@ export class HoloBrowser {
 
 		}
 
+		// the projection glass on the desk top
+		{
+
+			this.glass = ship.addInterior( 'holo_browser_glass', new Mesh( glassGeometry(), glassMaterial() ) );
+			this.glass.castShadow = false;
+			this.meshes.push( this.glass );
+
+		}
+
 		if ( app.post && app.post.holo && app.post.holo.add ) app.post.holo.add( this.holo );
 		this._onKey = ( e ) => this._keydown( e );
 		this._onPaste = ( e ) => this._paste( e );
@@ -331,7 +387,7 @@ export class HoloBrowser {
 		}
 		const want = Math.min( 1, AE_REF / Math.max( 1e-3, this.exposure || 1 ) );
 		this.adapt += ( want - this.adapt ) * Math.min( 1, dt * 4 );
-		for ( const m of this.holo ) m.material.set( 'gain', m.material.baseGain * this.adapt );
+		for ( const m of [ ...this.holo, this.scrim, this.glass ] ) if ( m ) m.material.set( 'gain', m.material.baseGain * this.adapt );
 
 	}
 

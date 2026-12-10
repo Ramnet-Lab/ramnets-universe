@@ -270,14 +270,14 @@ export const HOLO_BROWSER = {
 	base: new Vector3( - 3.35, - 1.66, 0.55 ), // hull ( -3.35, -0.95, -2.85 )
 	yaw: - 22 * DEG,
 	eye: new Vector3( 0, 1.66, - 0.2 ),
-	deskY: 0.8, deskIn: 0.34, deskOut: 1.16, deskSpan: 52 * DEG,
-	pitch: - 20 * DEG, // the seated head's rest: down enough that the keyboard on the desk and the whole pane are both in view
+	deskY: 0.8, deskIn: 0.34, deskOut: 1.02, deskSpan: 48 * DEG,
+	pitch: - 16 * DEG, // the seated head's rest: the whole pane in view, the keyboard a glance down
 	yawLim: 72 * DEG, pitchMin: - 55 * DEG, pitchMax: 40 * DEG,
 	sitR: 1.9, // m: F within this of the swivel ( on foot ) sits here
-	canvas: { pane: [ 1536, 960 ], keys: [ 1120, 400 ] },
-	pane: [ 0, - 7, 1.06, 1.3 ], // [ yaw, elevation ( degrees ), distance, width ]: a little below the eye, like a monitor
-	keys: [ 0, 0, 0.68, 0.58 ], // elevation unused: the keyboard lies on the desk top
-	projector: 1.1, // the projector bar's distance from the eye, along the desk's back
+	canvas: { pane: [ 1536, 800 ], keys: [ 1120, 400 ] },
+	pane: [ 0, - 8, 0.95, 1.75 ], // [ yaw, elevation ( degrees ), distance, width ]: a wide sheet filling the view from the chair, its text large
+	keys: [ 0, 0, 0.6, 0.5 ], // elevation unused: the keyboard lies on the desk top, a hand's reach from its edge, a real keyboard's size
+	projector: 1.0, // the projector bar's distance from the eye ( its centre line at 0.9 of this ), along the desk's back
 };
 export const BROWSER_KEYS = [ 'pane', 'keys' ];
 
