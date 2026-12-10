@@ -6,6 +6,7 @@ import { Vector3 } from '../engine/index.js';
 // boxes onto the dash face, so the 3D view at fov 80 reproduces the mockup's composition.
 
 export const DEG = Math.PI / 180;
+export const DASH_DROP = 0.33; // shared by console geometry, screen glow and reflection proxies
 export const WIND_R = 3.2; // metres: the windshield sits on a sphere around the eye
 
 // windshield opening in angle space ( yaw, elevation ) degrees, counter-clockwise: bottom left, bottom middle,
@@ -107,7 +108,7 @@ MARS.pitch = MARS.slab + MARS.gap;
 
 // ghzgod's rack: the face of the forward cabinet in the starboard systems bay ( ShipGeometry ), in hull metres, facing the aisle
 // ( -X ). It is not one of the six console screens ( screenQuads ): the cockpit adds it as its own canvas quad ( GhzRackScreen ).
-export const GHZ_RACK = { x: 1.757, z: 3.85, y0: - 0.80, w: 0.90, h: 2.12 };
+export const GHZ_RACK = { x: 3.327, z: 8.0, y0: - 0.80, w: 0.90, h: 2.12 };
 export function ghzRackQuad( seat ) {
 
 	const R = GHZ_RACK;
@@ -148,15 +149,16 @@ export const LAMPS = [
 	{ x: 1006, y: 541, cols: 4, rows: 1, seed: 5, pitchPx: 30 },
 ];
 
-// The cartography table: a pool-table sized slab on the centre line aft of the pilot chair, its long side fore and aft, with
+// The cartography table: a pool-table sized slab on the centre line aft of the pilot chair, its long side across the ship, with
 // a hologram of the current system ( or the galaxy ) over its whole playing surface ( src/cockpit/HoloTable.js ). base is the
-// floor point under its centre ( eye space, like MARS ); top the height of the playing surface above the floor; w and l the
-// playing surface across ( x ) and along ( z ); rail the width of the lit rails round it, standing railH proud of the surface.
+// floor point under its centre ( eye space, like MARS ); yaw turns the table's frame about the vertical; top the height of the
+// playing surface above the floor; w and l the playing surface across ( frame x ) and along ( frame z, the long rails ); rail the width of the lit rails round it, standing railH proud of the surface.
 // The hologram's map plane floats holoY above the surface and spans holoDown below and holoUp above it; FIT puts the
 // farthest thing fitR from the centre. Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
 // derived from these numbers, so moving the table means editing only this.
 export const HOLO_TABLE = {
-	base: new Vector3( 0, - 1.66, 3.25 ), // hull ( 0, -0.95, -0.15 ): 0.6 m of clear floor between the chair and the table's end
+	base: new Vector3( 0, - 1.66, 3.3 ), // hull ( 0, -0.95, -0.1 ): the 3.2 x 2.2 m spot the floor plan keeps clear aft of the chair
+	yaw: Math.PI / 2, // the table's own frame turned about the vertical: its long axis ( frame z ) runs across the ship
 	top: 0.88, w: 1.4, l: 2.5, rail: 0.14, railH: 0.035,
 	holoY: 0.2, holoDown: 0.17, holoUp: 0.36, fitR: 0.58,
 };

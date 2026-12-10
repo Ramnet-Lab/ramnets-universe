@@ -33,6 +33,8 @@ import { blackbodyRGB } from '../render/Blackbody.js';
 
 const T = HOLO_TABLE;
 const CENTRE = T.base.clone().add( new Vector3( 0, T.top + T.holoY, 0 ) ); // the map plane's centre, ship space
+// the table's frame ( long axis z, rails at +-x ) in the ship: turned by T.yaw about the vertical
+const FRAME = new Quaternion().setFromAxisAngle( new Vector3( 0, 1, 0 ), T.yaw || 0 ), FRAME_I = FRAME.clone().invert();
 const SURF = - T.holoY; // the playing surface, table metres
 const RAIL_Y = SURF + T.railH; // the rails' top
 const K_MIN = HOLO_D / 3e5, K_MAX = HOLO_D / 12; // system zoom limits ( 1 / M ): FIT reach from 300000 M down to 12 M
@@ -358,14 +360,14 @@ export class HoloTable {
 	// map frame -> ship space
 	toShip( h, out = new Vector3() ) {
 
-		return out.copy( h ).applyQuaternion( _q.setFromAxisAngle( _up, this.yaw ) ).add( CENTRE );
+		return out.copy( h ).applyQuaternion( _q.setFromAxisAngle( _up, this.yaw ) ).applyQuaternion( FRAME ).add( CENTRE );
 
 	}
 
 	// table frame ( the ui's, square to the table ) -> ship space
 	tableToShip( h, out = new Vector3() ) {
 
-		return out.copy( h ).add( CENTRE );
+		return out.copy( h ).applyQuaternion( FRAME ).add( CENTRE );
 
 	}
 
@@ -389,7 +391,8 @@ export class HoloTable {
 	_apply() {
 
 		_q.setFromAxisAngle( _up, this.yaw );
-		for ( const k in this.meshes ) if ( this.meshes[ k ].userData.holoMap ) this.meshes[ k ].quaternion.copy( _q );
+		_q.premultiply( FRAME );
+		for ( const k in this.meshes ) this.meshes[ k ].quaternion.copy( this.meshes[ k ].userData.holoMap ? _q : FRAME );
 		for ( const m of [ this.material, this.gMaterial ] ) {
 
 			const u = m.uniforms, c = m === this.material ? this.sc : this.gc; // the system map's centre ( M ), the galaxy's ( chart units )
@@ -1043,7 +1046,7 @@ export class HoloTable {
 		const plates = [];
 		let nb = 0;
 		// only the rail on the eye's side: the far rail's plates face away. At an end of the table, both
-		const ex = ck ? ck.eye.x - CENTRE.x : 1;
+		const ex = ck ? _v.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I ).x : 1;
 		this._sides = Math.abs( ex ) > T.w / 2 ? [ Math.sign( ex ) ] : SIDES;
 		for ( const p of PLATES ) {
 
@@ -1177,8 +1180,8 @@ export class HoloTable {
 	_ray( ck, x, y, w, h ) {
 
 		const th = ck.th, aspect = w / h;
-		_td.set( ( x / w * 2 - 1 ) * th * aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( ck.headQuat );
-		_to.copy( ck.eye ).sub( CENTRE );
+		_td.set( ( x / w * 2 - 1 ) * th * aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
+		_to.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
 		_qi.setFromAxisAngle( _up, - this.yaw );
 		_o.copy( _to ).applyQuaternion( _qi );
 		_d.copy( _td ).applyQuaternion( _qi );
@@ -1216,7 +1219,7 @@ export class HoloTable {
 		if ( this.bills.length ) {
 
 			// the list's rows face the eye: the hit in the camera's right / up at each row's anchor
-			const r = _v.set( 1, 0, 0 ).applyQuaternion( ck.headQuat ), u = _w.set( 0, 1, 0 ).applyQuaternion( ck.headQuat );
+			const r = _v.set( 1, 0, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I ), u = _w.set( 0, 1, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
 			const f = new Vector3().crossVectors( u, r );
 			for ( const b of this.bills ) {
 
@@ -1399,7 +1402,8 @@ export class HoloTable {
 	// how far the eye is from the table's axis ( metres ): Q / E turn the map only near it
 	distance( ck ) {
 
-		return Math.hypot( Math.max( 0, Math.abs( ck.eye.x - CENTRE.x ) - T.w / 2 ), Math.max( 0, Math.abs( ck.eye.z - CENTRE.z ) - T.l / 2 ) );
+		const e = _v.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
+		return Math.hypot( Math.max( 0, Math.abs( e.x ) - T.w / 2 ), Math.max( 0, Math.abs( e.z ) - T.l / 2 ) );
 
 	}
 

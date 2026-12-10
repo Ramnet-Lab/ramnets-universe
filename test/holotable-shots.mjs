@@ -24,10 +24,10 @@ const standAt = ( page, side, look = [ 0, - 0.05, 0 ], back = 0.42 ) => page.eva
 
 	const a = __app, ck = a.cockpit, ht = a.holoTable, T = ht.table;
 	if ( ! ck.walking ) a.setWalking( true );
-	const C = ht.tableToShip( ck.feet.clone().set( 0, 0, 0 ) );
-	if ( side ) ck.feet.set( C.x + side * ( T.w / 2 + T.rail + back ), ck._walk.floor, C.z );
-	else ck.feet.set( C.x, ck._walk.floor, C.z + T.l / 2 + T.rail + back );
-	const L = C.clone().add( { x: look[ 0 ], y: look[ 1 ], z: look[ 2 ] } );
+	const v = ck.feet.clone();
+	const f = ht.tableToShip( side ? v.set( side * ( T.w / 2 + T.rail + back ), 0, 0 ) : v.set( 0, 0, T.l / 2 + T.rail + back ) );
+	ck.feet.set( f.x, ck._walk.floor, f.z );
+	const L = ht.tableToShip( v.set( look[ 0 ], look[ 1 ], look[ 2 ] ) );
 	const e = ck.feet.clone(); e.y += ck._walk.eye;
 	const d = L.sub( e );
 	ck.walkYaw = Math.atan2( - d.x, - d.z ); ck.walkPitch = Math.asin( d.y / d.length() );

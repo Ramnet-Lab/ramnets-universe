@@ -1,11 +1,13 @@
 import { Material } from '../engine/render/Material.js';
-import { ShaderModule } from '../engine/gpu/Shader.js';
+import { ShaderModule, UniformBlock } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { surfaceModule, SceneLighting } from '../engine/render/wgsl/lighting.js';
 import { Color } from '../engine/math/index.js';
 import { TAIL_Z, NOSE_Z } from '../flight/tide.js';
 import { TOP_MAP, TILE_METRES, GRAD } from './ShipTextures.js';
-import { CABIN_LIGHTS, SEAT } from './ShipGeometry.js';
+import { DOORS } from './ShipDoors.js';
+import { interiorLightingModule } from './ShipInteriorLighting.js';
+import { CABIN_LIGHTS, SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
 // (`vL`, metres, passed down by the vertex snippet) so patterns stay glued to the hull.
@@ -99,7 +101,7 @@ const TIDE_VERT = `
 `;
 const TIDE_OUT = 'r.color = vec4f( tideShade( r.color.rgb, in.vs.vTide ), r.color.a );';
 const tideMats = new Set();
-const tideA = { k: 0, l0: 1, slide: 0, tailZ: TAIL_Z, noseZ: NOSE_Z };
+const tideA = { k: 0, l0: 1, slide: 0, tailZ: EXIT_Z, noseZ: HULL[0].z };
 let tidePrev = { ...tideA };
 
 // a Material with the tide deformation and tint added; opts as for Material
@@ -111,7 +113,7 @@ function tideMaterial( opts ) {
 		varyings: { ...opts.varyings, vTide: 'f32' },
 		vertex: ( opts.vertex || '' ) + TIDE_VERT,
 		output: TIDE_OUT,
-		uniforms: { ...opts.uniforms, tideA: [ 'vec4f', [ 0, 1, 0, TAIL_Z ] ], tideB: [ 'vec4f', [ NOSE_Z, 0, 1, 0 ] ] },
+		uniforms: { ...opts.uniforms, tideA: [ 'vec4f', [ 0, 1, 0, EXIT_Z ] ], tideB: [ 'vec4f', [ HULL[0].z, 0, 1, 0 ] ] },
 	} );
 	tideMats.add( m );
 	return m;
@@ -124,7 +126,7 @@ function tideFadeMaterial( opts ) {
 	const m = new Material( {
 		...opts,
 		output: 'r.color = r.color * ( 1.0 - smoothstep( 0.0, 0.6, mat.tideA.x + 0.5 * ( mat.tideA.y - 1.0 ) ) );',
-		uniforms: { ...opts.uniforms, tideA: [ 'vec4f', [ 0, 1, 0, TAIL_Z ] ], tideB: [ 'vec4f', [ NOSE_Z, 0, 1, 0 ] ] },
+		uniforms: { ...opts.uniforms, tideA: [ 'vec4f', [ 0, 1, 0, EXIT_Z ] ], tideB: [ 'vec4f', [ HULL[0].z, 0, 1, 0 ] ] },
 	} );
 	tideMats.add( m );
 	return m;
@@ -137,7 +139,10 @@ export function setTideUniforms( t ) {
 
 	const reset = t === undefined; // the reset leaves no stretched history: previous = current, so no motion vector survives it
 	t ??= {};
-	const cur = { k: t.k ?? 0, l0: t.l0 ?? 1, slide: t.slide ?? 0, tailZ: t.tailZ ?? TAIL_Z, noseZ: t.noseZ ?? NOSE_Z };
+	// The flight model supplies dimensionless stretch and a reference-length slide. Map them
+    // onto this asset's actual span, so the extended engine tails remain the held endpoints.
+    const span = (EXIT_Z-HULL[0].z)/(TAIL_Z-NOSE_Z);
+    const cur = { k: t.k ?? 0, l0: t.l0 ?? 1, slide: (t.slide ?? 0)*span, tailZ: EXIT_Z, noseZ: HULL[0].z };
 	const pr = reset ? cur : tidePrev;
 	for ( const m of tideMats ) {
 
@@ -151,6 +156,8 @@ export function setTideUniforms( t ) {
 }
 
 const rgb = ( r, g, b ) => new Color().setRGB( r, g, b );
+const spaceLight = new UniformBlock('ShipSpaceLight', { disk: ['f32', 1] });
+export function setSpaceLightShape(flat) { spaceLight.fields.disk.value = flat ? 1 : 0; }
 
 // Upper surfaces: slate ceramic-metal composite from the baked plan-view map ( panel lines, seams, rivets, grime, scorch aft, ambient
 // occlusion ), sampled by ship-space x, z. Steep faces ( the canopy facets seen edge on, the sides ) fall back to a plain
@@ -159,6 +166,7 @@ export function hullMaterial( tex, armor = false ) {
 
 	return tideMaterial( {
 		name: 'ship hull', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.6, metalness: 0,
+		defines: { CLEARCOAT: 1 },
 		textures: { topAlb: tex.topAlb, topNrm: tex.topNrm },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
@@ -171,18 +179,24 @@ export function hullMaterial( tex, armor = false ) {
 	let q = shPlane( p, ln );
 	let panels = shGrid( q, vec2f( 1.9, 1.35 ), 0.007 );
 	let grime = mx_fractal_noise_float3( p * vec3f( 0.8, 1.6, 0.22 ), 3, 2.0, 0.5 );
-	var alb2 = vec3f( 0.19, 0.27, 0.3 ) * ( 1.0 - 0.07 * sat( grime * 1.4 + 0.25 ) );
+	var alb2 = vec3f( 0.26, 0.275, 0.285 ) * ( 1.0 - 0.07 * sat( grime * 1.4 + 0.25 ) );
 	alb2 = mix( alb2, alb2 * vec3f( 0.25, 0.25, 0.27 ), panels.x * 0.6 );
 	let g = ( tn.xy - 0.5 ) / ${ GRAD.toFixed( 3 ) };
-	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up );
+	// Baked centimetre-scale wear plus filtered sub-millimetre ceramic grain.
+	let footprint=max(length(dpdx(p)),length(dpdy(p)));
+	let microVisible=1.0-smoothstep(0.001,0.008,footprint);
+	let micro=vec3f(mx_noise_float3(p*210.0),mx_noise_float3(p*210.0+9.0),mx_noise_float3(p*210.0+21.0))*microVisible;
+	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up + (micro-ln*dot(micro,ln))*0.018 );
 	s.normal = shRot( draw.model ) * nc;
-	s.albedo = mix( alb2, ta.rgb, up ) * ${ armor ? 'vec3f(1.95,1.78,1.55)' : 'vec3f(1.0)' };
-	s.roughness = mix( 0.6, ta.a, up );
-	s.metalness = 0.38;
+	s.albedo = mix( alb2, ta.rgb, up ) * ${ armor ? 'vec3f(1.12,1.10,1.06)' : 'vec3f(1.0)' };
+	s.roughness = clamp(mix( 0.38, ta.a, up )+micro.x*0.035,0.2,0.9);
+	s.metalness = 0.32;
+	s.clearcoat = 0.32;
+	s.clearcoatRoughness = 0.14;
+	s.clearcoatNormal = s.normal;
 	s.ao = mix( 1.0 - 0.3 * panels.x, tn.z, up );
-	// a small scattered-glow fill on upward faces, scaled by the key light, so the deck remains legible from behind
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.45 + 0.35 * key ) * ( 0.35 + 0.65 * sat( ln.y ) ) * s.ao + shRim( in.N, in.V, frame.sunDir, key );
+	// Minimal residual bounce; directional environment lighting supplies the shape.
+	s.emissive = s.albedo * 0.025 * s.ao;
 `,
 	} );
 
@@ -227,7 +241,7 @@ export function tileMaterial( tex ) {
 
 }
 
-// Reinforced carbon: the wing and fin leading edges, the canopy frames, the thruster blocks. Dark grey, albedo ~0.12.
+// Reinforced carbon: dark radiator wells and frames, with a satin protective finish.
 export function carbonMaterial() {
 
 	return tideMaterial( {
@@ -236,17 +250,16 @@ export function carbonMaterial() {
 	let p = in.vs.vL;
 	let n = mx_fractal_noise_float3( p * 9.0, 2, 2.0, 0.5 );
 	let big = mx_fractal_noise_float3( p * 0.6, 2, 2.0, 0.5 );
-	s.albedo = vec3f( 0.15, 0.152, 0.158 ) * ( 0.9 + 0.14 * sat( n + 0.5 ) ) * ( 1.0 + 0.2 * big );
-	s.roughness = 0.5 + 0.1 * n;
-	s.metalness = 0.0;
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.5 * key + 0.1 * sat( in.N.y * 0.5 + 0.5 ) ) + shRim( in.N, in.V, frame.sunDir, key );
+	s.albedo = vec3f( 0.038, 0.043, 0.05 ) * ( 0.9 + 0.14 * sat( n + 0.5 ) ) * ( 1.0 + 0.2 * big );
+	s.roughness = 0.38 + 0.1 * n;
+	s.metalness = 0.35;
+	s.emissive = s.albedo * 0.015;
 `,
 	} );
 
 }
 
-// Copper service bands: satin metal with a restrained self-lit edge, readable against the black sky.
+// Copper service bands: metallic reflections carry their warm colour.
 export function edgeMaterial() {
 
 	return tideMaterial( {
@@ -255,10 +268,9 @@ export function edgeMaterial() {
 	let p = in.vs.vL;
 	let n = mx_fractal_noise_float3( p * 14.0, 2, 2.0, 0.5 );
 	s.albedo = vec3f( 0.58, 0.23, 0.085 ) * ( 0.94 + 0.08 * n );
-	s.roughness = 0.5;
-	s.metalness = 0.0;
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.16 + 0.35 * key ) + shRim( in.N, in.V, frame.sunDir, key ) + vec3f( 0.01, 0.012, 0.016 );
+	s.roughness = 0.28 + 0.045 * n;
+	s.metalness = 0.88;
+	s.emissive = s.albedo * 0.012;
 `,
 	} );
 
@@ -270,51 +282,107 @@ const fl = ( x ) => x.toFixed( 4 );
 const cabinLightWgsl = CABIN_LIGHTS.map( ( L ) => {
 
 	const a = L.a.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] ), b = L.b.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] );
+	const z=(L.a[2]+L.b[2])/2, x=(L.a[0]+L.b[0])/2;
+	// Bulkhead occlusion is deliberately local and cheap. It prevents long strip
+	// reflections shining through the bridge wall from the aft rooms.
+	const zone=z<5.8 ? '1.0-smoothstep(5.65,5.95,hull.z)' : z>21.1 ? 'smoothstep(20.95,21.25,hull.z)' : z>17.6 ? 'smoothstep(17.45,17.75,hull.z)*(1.0-smoothstep(20.95,21.25,hull.z))' :
+		` smoothstep(5.65,5.95,hull.z)*(1.0-smoothstep(17.45,17.75,hull.z))*${Math.abs(x)>1.5 ? `smoothstep(1.35,1.65,hull.x*${x<0?'-1.0':'1.0'})*(1.0-smoothstep(13.65,13.95,hull.z))` : '(1.0-smoothstep(1.35,1.65,abs(hull.x)))'}`;
 	return `{
+		let visibility=${zone};
 		let a = vec3f( ${ a.map( fl ).join( ', ' ) } ); let b = vec3f( ${ b.map( fl ).join( ', ' ) } );
 		let ab = b - a; let t = clamp( dot( p - a, ab ) / max( dot( ab, ab ), 1e-4 ), 0.0, 1.0 );
 		let d = a + ab * t - p; let l2 = dot( d, d ); let Ld = d * inverseSqrt( l2 + 1e-4 );
-		let lam = 0.3 + 0.7 * max( dot( n, Ld ), 0.0 );
-		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
+		let lam = 0.12 + 0.88 * max( dot( n, Ld ), 0.0 );
+        // Closest point on the finite lamp to the reflected view ray. This
+        // preserves a strip-shaped highlight as the observer walks past it.
+        let R=reflect(-V,n); let ap=a-p; let ar=dot(ab,R);
+        let rt=clamp((dot(ap,R)*ar-dot(ab,ap))/max(dot(ab,ab)-ar*ar,1e-4),0.0,1.0);
+        let toLamp=ap+ab*rt; let along=max(dot(toLamp,R),0.0);
+        let miss=toLamp-R*along;
+        let spread=0.003+along*along*surfaceRoughness*surfaceRoughness*0.12;
+        let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
+        spec+=vec3f(${ L.col.map(fl).join(', ') })*exp(-dot(miss,miss)/spread)*fresnel*${fl(L.k*3.0)}*visibility*0.24/(0.08+surfaceRoughness)/(1.0+along*along*0.035);
+		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam * visibility / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
 	}`;
 
 } ).join( '\n' );
 
+const DOOR_VERT = `
+ let index=u32(v.color.r+0.5);
+ let widths=array<f32,5>(${DOORS.map(d=>(d.width/2+0.06).toFixed(4)).join(',')});
+ let amount=select(mat.doorOpenA[min(index,3u)],mat.doorOpenB.x,index==4u);
+ let offset=v.color.g*amount*widths[index];
+ v.position.x+=select(offset,0.0,v.color.b>0.5);
+ v.position.z+=select(0.0,offset,v.color.b>0.5);
+`;
+export const doorMaterial = () => cabinMaterial('door');
+
 export function cabinMaterial( kind ) {
 
-	const quilt = kind === 'quilt', seat = kind === 'seat';
+	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door';
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule ], varyings: VARY, vertex: VERT, lit: false, receiveShadows: false, vertexColors: seat,
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule() ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
+        uniforms: door ? {doorOpenA:['vec4f',[0,0,0,0]],doorOpenB:['vec4f',[0,0,0,0]]} : {},
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let n = normalize( in.vs.vLN );
+	let baseNormal = normalize( in.vs.vLN );
+    let hull=p+vec3f(${fl(SEAT.x)},${fl(SEAT.y)},${fl(SEAT.z)});
+    let footprint = max(length(dpdx(p)),length(dpdy(p)));
+    let detail = 1.0-smoothstep(0.0015,0.012,footprint);
+    let grain = vec3f(mx_noise_float3(p*170.0),mx_noise_float3(p*170.0+7.0),mx_noise_float3(p*170.0+17.0));
+    let n = normalize(baseNormal+(grain-baseNormal*dot(grain,baseNormal))*detail*${seat?'0.018':quilt?'0.008':'0.003'});
 	var acc = vec3f( 0.0 );
+    var spec = vec3f(0.0);
+    let V = transpose(shRot(draw.model))*in.V;
+    let scuff = smoothstep(0.25,0.60,mx_noise_float3(p*vec3f(2.0,12.0,28.0)));
+    let floorFinish=smoothstep(0.85,0.98,baseNormal.y)*step(p.y,-1.60);
+    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'mix(mix(0.38,0.55,max(-baseNormal.y,0.0)),0.21,floorFinish)'}+scuff*0.035;
 	${ cabinLightWgsl }
-	let fill = vec3f( 0.19, 0.24, 0.3 ) + vec3f( 0.04, 0.07, 0.12 ) * ( 0.5 + 0.5 * n.y );
+    spec*=1.0-0.8*max(-baseNormal.y,0.0); // satin crown, polished deck
+	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
 	let fine = mx_noise_float3( p * 40.0 );
 	${ seat ? `
 	let variant = in.color.r;
 	var alb = mix( vec3f( 0.13, 0.125, 0.12 ), vec3f( 0.07, 0.07, 0.075 ), step( 4.5, variant ) );
 	alb = mix( alb, vec3f( 0.5, 0.48, 0.45 ), step( 5.5, variant ) ) * ( 0.94 + 0.06 * fine );
-	` : quilt ? `
-	let c = q / 0.36;
-	let da = abs( fract( c.x + c.y ) - 0.5 );
-	let db = abs( fract( c.x - c.y ) - 0.5 );
-	let st = 1.0 - smoothstep( 0.012, 0.03, min( da, db ) );
-	let puff = sat( 1.0 - 2.0 * length( vec2f( da, db ) - 0.25 ) );
-	var alb = vec3f( 0.105, 0.13, 0.145 ) * ( 0.72 + 0.28 * puff ) * ( 0.97 + 0.03 * fine );
-	alb = mix( alb, vec3f( 0.075, 0.095, 0.105 ), st * 0.7 );
+	` : door ? `
+    let g=shGrid(q,vec2f(0.42,0.65),0.002);
+    let brushed=mx_noise_float3(p*vec3f(120.0,2.0,120.0));
+    var alb=vec3f(0.20,0.225,0.24)*(0.96+0.04*brushed)*(1.0-g.x*0.32);
+    ` : quilt ? `
+    let panels=shGrid(q,vec2f(0.8,0.55),0.0025);
+    let weave=mx_noise_float3(p*vec3f(90.0,150.0,90.0));
+    let perforation=length(fract(q*70.0)-0.5);
+    let micro=(1.0-smoothstep(0.10,0.17,perforation))*(1.0-smoothstep(0.006,0.02,max(fwidth(q.x),fwidth(q.y))));
+    var alb=vec3f(0.14,0.15,0.155)*(0.97+0.03*weave)*(1.0-micro*0.25);
+    alb*=1.0-panels.x*0.45;
 	` : `
-	let g = shGrid( q, vec2f( 0.9, 0.6 ), 0.006 );
-	var alb = vec3f( 0.085, 0.11, 0.135 ) * ( 0.93 + 0.07 * fine );
+	let g = shGrid( q, vec2f( 1.2, 0.8 ), 0.0025 );
+	var alb = vec3f( 0.105, 0.12, 0.13 ) * ( 0.93 + 0.07 * fine );
 	alb = mix( alb, alb * 0.35, g.x * 0.8 );
 	alb *= mix( 1.0, 0.6, smoothstep( 0.8, 0.95, n.y ) ); // the floor is darker
 	alb *= mix( 1.0, 0.66, smoothstep( 0.8, 0.95, - n.y ) ); // the ceiling a touch darker, light grey
 	` }
+    // Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
+    let ground=step(p.y,-1.62)*max(n.y,0.0);
+    var contact=1.0;
+    ${[[-3.85,10,0.42,2.4],[3.8,9.6,0.42,2.5],[-3.1,19.2,0.55,0.9],[3.1,19.2,0.55,0.9],[-3.4,22.3,0.5,0.7],[3.4,22.3,0.5,0.7],[0,-3.15,0.5,0.5]].map(([x,z,w,d])=>`{
+      let distance=length(max(abs(p.xz-vec2f(${fl(x)},${fl(z-SEAT.z)}))-vec2f(${fl(w)},${fl(d)}),vec2f(0.0)));
+      contact*=1.0-ground*0.42*exp(-distance/0.18);
+    }`).join('\n')}
+    alb*=contact;
+    let rot=shRot(draw.model);
+    let L=transpose(rot)*frame.sunDir;
+    let windowLight=cabinWindow(p,L);
+    let direct=frame.sunColor*windowLight*(0.035+0.32*max(dot(n,L),0.0));
+    let R=reflect(-V,n);
+    let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
+    let outside=cabinWindow(p,R);
+    let reflection=(shCelestial(rot*R,surfaceRoughness)*outside+cabinDisplayReflection(p,R,surfaceRoughness))*fresnel*${seat?'0.08':quilt?'0.06':'0.7'}*contact;
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
-	s.emissive = alb * ( fill + acc ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	s.emissive = (alb * ( fill + acc + direct ) + spec * ${seat?'0.2':quilt?'0.15':'1.0'} + reflection) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
 `,
 	} );
 
@@ -327,7 +395,7 @@ export function cabinLightMaterial() {
 		name: 'ship cabin lights', modules: [ shipModule ], varyings: VARY, vertex: VERT, lit: false, receiveShadows: false,
 		surface: /* wgsl */`
 	s.albedo = vec3f( 0.0 );
-	s.emissive = select( vec3f( 0.25, 0.65, 1.0 ), vec3f( 1.0, 0.66, 0.32 ), in.vs.vL.z > 3.0 ) * 1.8;
+	s.emissive = select( vec3f( 0.25, 0.65, 1.0 ), vec3f( 1.0, 0.66, 0.32 ), in.vs.vL.z > 3.0 ) * 1.8 / max(1.0, frame.exposure);
 `,
 	} );
 
@@ -418,9 +486,10 @@ export function glassMaterial() {
 
 	return tideMaterial( {
 		name: 'ship glass', modules: [ shipModule ], varyings: VARY, vertex: VERT, roughness: 0.04, metalness: 0.5,
+		defines: { CLEARCOAT: 1 },
 		surface: /* wgsl */`
-	s.albedo = vec3f( 0.05, 0.085, 0.115 );
-	s.metalness = 0.5;
+	s.albedo = vec3f( 0.006, 0.012, 0.018 );
+	s.metalness = 0.08;
 	s.roughness = 0.04;
 	s.clearcoat = 1.0;
 	s.clearcoatRoughness = 0.03;
@@ -429,7 +498,14 @@ export function glassMaterial() {
 	let strip = exp(-pow((p.y - 1.52) / 0.025, 2.0)) + 0.5 * exp(-pow((p.y - 0.04) / 0.035, 2.0));
 	let glow = exp(-pow((p.y - 1.6) / 0.35, 2.0));
 	let ribs = smoothstep(0.03,0.07,abs(fract((p.x+p.z)*1.8)-0.5));
-	s.emissive = (vec3f(0.018,0.045,0.065) + vec3f(0.10,0.27,0.35)*strip*ribs + vec3f(0.025,0.04,0.055)*glow) * (1.0-fr);
+	// A shallow parallax view of the lit observation deck behind the coated pane.
+    let into=-(transpose(shRot(draw.model))*in.V);
+    let depth=clamp((-0.95-p.y)/min(into.y,-0.08),0.0,4.0);
+    let deck=p+into*depth;
+    let grid=shGrid(deck.xz,vec2f(0.9,0.9),0.015).x;
+    let floorLight=vec3f(0.012,0.037,0.052)*(0.55+0.45*abs(into.y))*(1.0-grid*0.18);
+    let interior=vec3f(0.10,0.27,0.35)*strip*ribs+floorLight+vec3f(0.018,0.025,0.03)*glow;
+    s.emissive=interior*(1.0-fr);
 `,
 	} );
 
@@ -459,14 +535,14 @@ export function nozzleMaterial() {
 		uniforms: { heat: [ 'f32', 0 ] },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let t = sat( ( p.z - 8.15 ) / 1.25 );
+	let t = sat( ( p.z - ${ NOZZLE_Z.toFixed(4) } ) / ${ NOZZLE_LEN.toFixed(4) } );
 	let n = mx_fractal_noise_float3( p * 5.0, 2, 2.0, 0.5 );
 	let temper = mix( vec3f( 0.11, 0.115, 0.125 ), vec3f( 0.23, 0.15, 0.09 ), smoothstep( 0.6, 1.0, t ) );
 	s.albedo = mix(temper, vec3f(0.12,0.18,0.30), exp(-pow((t-0.72)/0.13,2.0))) * ( 0.92 + 0.12 * n );
 	s.metalness = 0.92;
 	s.roughness = 0.38 + 0.08 * n + 0.1 * t;
 	// thin hot rim right at the throat
-	let rim = exp( - ( p.z - 9.37 ) * ( p.z - 9.37 ) / 0.008 );
+	let rim = exp( - ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) * ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) / 0.008 );
 	s.emissive = vec3f( 1.0, 0.45, 0.16 ) * ( 0.25 + 0.75 * mat.heat ) * 0.5 * rim * ( 0.7 + 0.5 * n );
 `,
 	} );
@@ -556,28 +632,42 @@ export function throatMaterial() {
 
 // Environment of deep space for the engine's lighting hooks: starlight, a faint cool fill and the
 // glow of the accretion disk toward frame.sunDir (a lobe plus a thin band around the disk plane).
-export function installSpaceLighting() {
+export function installSpaceLighting( starfield ) {
 
 	const env = new ShaderModule( {
 		name: 'space environment',
-		deps: [ surfaceModule ],
+		uniforms: spaceLight,
+		deps: [ surfaceModule, ...( starfield ? [ starfield.module ] : [] ) ],
 		code: /* wgsl */`
-const SPACE_FILL: vec3f = vec3f( 0.5, 0.62, 1.0 );
-fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
+const SPACE_FILL: vec3f = vec3f( 0.78, 0.86, 1.0 );
+// A soft presentation fill keeps the hull readable in otherwise unlit deep
+// space. It is directional radiance, not albedo emission: curved surfaces and
+// material roughness respond to it, and the disk still supplies the key light.
+const SPACE_SOFT_KEY: vec3f = vec3f( -0.4364, 0.8729, -0.2182 );
+// Reuse the tracer's HDR sky and its seed rotation. Mip filtering suppresses star
+// sparkle on satin panels; glass retains the actual Milky Way and bright stars.
+fn shSky( R: vec3f, roughness: f32 ) -> vec3f {
+	return ${ starfield ? 'starsSample( R, clamp( roughness * 9.0, 0.0, 10.0 ) ) * 1.8' : 'frame.skyIrradiance' };
+}
+fn shCelestial( R: vec3f, roughness: f32 ) -> vec3f {
 	let L = frame.sunDir;
 	let w = 0.04 + roughness * roughness * 1.5;
 	let lobe = exp( ( dot( R, L ) - 1.0 ) / w );
 	let az = 0.5 + 0.5 * dot( normalize( R.xz + vec2f( 1e-4 ) ), normalize( L.xz + vec2f( 1e-4 ) ) );
 	let dy = R.y - L.y;
 	let band = exp( - dy * dy / ( 0.004 + roughness * roughness * 0.5 ) ) * az * az * az;
-	let star = frame.skyIrradiance * ( 0.7 + 0.3 * R.y );
-	let fill = SPACE_FILL * 0.007 * ( 0.6 + 0.4 * dot( R, -L ) );
-	return ( frame.sunColor * ( 0.5 * lobe + 0.1 * band ) + star + fill ) * frame.envIntensity;
+	return (frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk)+shSky(R,roughness))*frame.envIntensity;
+}
+fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
+	// Broad cool sky bounce gives curved panels a readable reflection gradient.
+	let softKey = exp( (dot(R,SPACE_SOFT_KEY)-1.0)/(0.09+roughness*roughness*0.7) );
+	let fill = SPACE_FILL * (0.25 * pow( 0.5 + 0.5 * R.y, 2.0 ) + 2.8 * softKey);
+	return shCelestial(R,roughness) + fill * frame.envIntensity;
 }
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;
 	let wrap = pow( sat( dot( N, L ) * 0.5 + 0.5 ), 2.0 );
-	return ( frame.skyIrradiance * ( 0.7 + 0.3 * N.y ) + frame.sunColor * ( 0.02 * INV_PI ) * wrap + SPACE_FILL * ( 0.022 * INV_PI ) * ( 0.6 + 0.4 * dot( N, -L ) ) ) * frame.envIntensity;
+	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
 }
 `,
 	} );

@@ -63,8 +63,8 @@ async function main() {
 	const stand = async ( side = 1, back = 0.35 ) => {
 
 		if ( ! ck.walking ) app.setWalking( true );
-		if ( side ) ck.feet.set( C.x + side * ( T.w / 2 + T.rail + back ), ck._walk.floor, C.z );
-		else ck.feet.set( C.x, ck._walk.floor, C.z + T.l / 2 + T.rail + back );
+		const f = ht.tableToShip( side ? new V( side * ( T.w / 2 + T.rail + back ), 0, 0 ) : new V( 0, 0, T.l / 2 + T.rail + back ) );
+		ck.feet.set( f.x, ck._walk.floor, f.z );
 		await aimAt( C );
 
 	};
@@ -93,8 +93,9 @@ async function main() {
 	check( 'table: on the centre line behind the seat, under the standing eye', Math.abs( C.x ) < 0.01 && C.z > 1.5 && C.z < 4.5 && C.y < 0, `centre ${ C.x.toFixed( 2 ) }, ${ C.y.toFixed( 2 ) }, ${ C.z.toFixed( 2 ) }` );
 	app.setWalking( true );
 	await frames( W, 3 );
-	const blocked = [ [ 0, 0 ], [ ow - 0.02, 0 ], [ - ow + 0.02, 0 ], [ 0, ol - 0.02 ], [ 0, - ol + 0.02 ] ].every( ( [ dx, dz ] ) => ck._floorAt( C.x + dx, C.z + dz ) === null );
-	const open = [ [ ow + 0.4, 0 ], [ - ow - 0.4, 0 ], [ 0, ol + 0.45 ], [ 0, - ol - 0.4 ] ].every( ( [ dx, dz ] ) => ck._floorAt( C.x + dx, C.z + dz ) !== null );
+	const fl = ( dx, dz ) => { const p = ht.tableToShip( new V( dx, 0, dz ) ); return ck._floorAt( p.x, p.z ); };
+	const blocked = [ [ 0, 0 ], [ ow - 0.02, 0 ], [ - ow + 0.02, 0 ], [ 0, ol - 0.02 ], [ 0, - ol + 0.02 ] ].every( ( [ dx, dz ] ) => fl( dx, dz ) === null );
+	const open = [ [ ow + 0.4, 0 ], [ - ow - 0.4, 0 ], [ 0, ol + 0.4 ], [ 0, - ol - 0.4 ] ].every( ( [ dx, dz ] ) => fl( dx, dz ) !== null );
 	check( 'table: blocks feet out to its rails, the walkways on both sides and at both ends are open', ck.walking && blocked && open, `blocked ${ blocked }, open ${ open }` );
 
 	// ---- the buttons ( system layer ), standing at the starboard rail
