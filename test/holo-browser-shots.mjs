@@ -1,7 +1,7 @@
 // Review screenshots of the holo browser desk ( port of the helm ): the pilot's forward view, the pilot's head turned to port,
 // walking up to it, seated at it, typing, a repo, a file. GitHub is mocked ( test/holo-browser-mock.mjs ): no network.
 // OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ),
-// LIVE=1: the live tab on a mock relay ( Playwright plays the relay's protocol with a stand-in page's JPEG ); else the relay is off.
+// RELAY=ws://localhost:8790/: a real relay ( holo-relay's npm start ); LIVE=1: the live tab on a mock relay ( Playwright plays the relay's protocol with a stand-in page's JPEG ); else the relay is off.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
@@ -44,7 +44,7 @@ try {
 
 	}
 	await page.addInitScript( () => { try { localStorage.removeItem( 'ru-holo-gh-v1' ); } catch {} } );
-	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ process.env.LIVE ? '&relay=wss://relay.test/' : '&relay=off' }${ QS }` );
+	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&relay=${ process.env.RELAY || ( process.env.LIVE ? 'wss://relay.test/' : 'off' ) }${ QS }` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
 	await page.evaluate( () => { __app.setHolo( false ); } );
 	await page.waitForTimeout( 2500 );
