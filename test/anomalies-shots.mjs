@@ -4,6 +4,7 @@
 //   anom_chart          the galaxy chart's Gravitational anomalies tab
 //   anom_worlds         the cockpit WORLDS screen's ANOMALIES tab ( zoomed in on it ), and its canvas alone ( anom_worlds_canvas )
 //   anom_nav            the NAV screen's canvas with the wormholes ( amber rings ) and one selected
+//   anom_nav_rings      the same framed out ( FIT ) to the wormholes' orbits
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,10 @@ try {
 	await page.waitForTimeout( 2500 );
 	await page.screenshot( { path: `${ out }/anom_card_cockpit.png` } );
 	await canvasPng( page, 'nav', `${ out }/anom_nav.png` );
+	// the NAV plot framed out to the wormholes' rings ( FIT with the wormhole targeted )
+	await page.evaluate( () => { const n = __app.cockpit.screens.nav; n.fit( true ); n.dirty = true; } );
+	await page.waitForTimeout( 1200 );
+	await canvasPng( page, 'nav', `${ out }/anom_nav_rings.png` );
 
 	// the WORLDS screen's ANOMALIES tab
 	await page.evaluate( () => { const ck = __app.cockpit; ck.screens.worlds.setTab( 'anomalies' ); ck.zoomTo( 'worlds' ); } );

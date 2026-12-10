@@ -4,11 +4,14 @@
 //   select     a wormhole is selectable like a planet: its card ( Wormhole to <login>, the system beyond, the nav buttons, Jump now ),
 //              the orbit game's target, the NAV marker, a HUD ring click, the WORLDS screen's ANOMALIES row and TARGET pill
 //   jumps      JUMP on the WORLDS screen and in the galaxy chart's tab start the transit at once ( no flight ), none during a jump
+//   orbit      a wormhole circles on its ring at the Kerr circular rate 1 / ( r^1.5 + a ), the NAV plot draws its ring, and the orbit
+//              game takes it as a moving target
 //   autopilot  the card's autopilot button flies the craft into a nearby wormhole's throat, which takes the jump
+//   trigger    the throat trigger catches a moving throat: one that sweeps across the craft within one frame, and one met under x1000 warp
 import { isHoleLogin, HOME_LOGIN } from '../src/data/seed.js';
 
 const checks = []; window.__checks = checks;
-const check = ( name, pass, detail ) => checks.push( { name, pass: !! pass, detail } );
+const check = ( name, pass, detail ) => { checks.push( { name, pass: !! pass, detail } ); if ( window.__dbg ) console.error( 'CHK', !! pass, name, detail ); }; // __dbg: progress lines
 const wait = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
 const until = async ( fn, ms = 90000 ) => { const t = performance.now(); while ( performance.now() - t < ms ) { const v = fn(); if ( v ) return v; await wait( 50 ); } return null; };
 
@@ -79,10 +82,29 @@ async function mainCase() {
 	await wait( 300 );
 	const h3 = card.querySelector( 'h3' ), dest = card.querySelector( '.hc-dest' );
 	check( 'select: its card reads "Wormhole to <login>" with the system beyond and the nav buttons', h3 && h3.textContent.trim() === `Wormhole to ${ w0 }` && dest && /Centre/i.test( dest.textContent ) && /Planets/i.test( dest.textContent ) && card.querySelector( '.hc-auto' ) && card.querySelector( '[data-act=jump]' ), `${ h3 && h3.textContent } | ${ dest && dest.textContent.replace( /\s+/g, ' ' ) }` );
-	const tgt = await until( () => app.orbit.target && app.orbit.target.index === i0 && app.orbit.target.still, 5000 );
-	check( 'select: the wormhole is the orbit game\'s target ( it holds still )', !! tgt, JSON.stringify( app.orbit.target && { name: app.orbit.target.name, still: app.orbit.target.still } ) );
+	const tgt = await until( () => app.orbit.target && app.orbit.target.index === i0 && app.orbit.target.to === w0 && app.orbit.target, 5000 );
+	check( 'select: the wormhole is the orbit game\'s target, on its orbit', !! tgt && ! ( 'still' in tgt ) && tgt.orbitRadius > 1e4, JSON.stringify( app.orbit.target && { name: app.orbit.target.name, to: app.orbit.target.to, r: app.orbit.target.orbitRadius } ) );
+
+	// it orbits: the angle on its plane advances at 1 / ( r^1.5 + a ) per M of world time ( under x1000 warp for a measurable step )
+	const wb0 = app.world.bodies[ i0 ], pr = wb0.params;
+	const ang = () => { const st = Math.sin( pr.orbitTilt ), ct = Math.cos( pr.orbitTilt ), q = wb0.position; return Math.atan2( q.y * st - q.z * ct, q.x ); };
+	app.timeWarp.set( 1000 );
+	const a0 = ang(), t0w = app.timeM;
+	await wait( 1500 );
+	const a1 = ang(), t1w = app.timeM;
+	app.timeWarp.set( 1 );
+	const om = ( a1 - a0 ) / ( t1w - t0w ); // 1 / ( r^1.5 + a ): a ( the spin, under 1 ) is a part in 1e7 of r^1.5 out there
+	const omApi = app.anomalies.list().find( ( a ) => a.login === w0 ).orbit.omega;
+	check( 'orbit: the wormhole\'s angle advances at the Kerr circular rate', t1w - t0w > 1000 && Math.abs( om / omApi - 1 ) < 0.02 && Math.abs( omApi * Math.pow( pr.orbitRadius, 1.5 ) - 1 ) < 1e-3 && Math.abs( wb0.position.length() - pr.orbitRadius ) < 1e-6 * pr.orbitRadius,
+		`${ om.toExponential( 4 ) } rad/M over ${ ( t1w - t0w ).toFixed( 0 ) } M, expected ${ omApi.toExponential( 4 ) } ( r ${ pr.orbitRadius.toFixed( 0 ) } M )` );
 	await wait( 400 );
 	check( 'select: the NAV screen marks the wormhole selected', nav.selected === w0 && nav.bodies.some( ( b ) => b.name === w0 && b.worm ), `nav ${ nav.selected }` );
+	nav.fit( true );
+	nav.dirty = true;
+	await wait( 600 );
+	const ringN = ( name ) => { const c = nav._rings.get( name ); let k = 0; if ( c ) for ( let i = 0; i < c.P.length; i += 2 ) if ( c.P[ i ] === c.P[ i ] ) k ++; return k; };
+	const nb = nav.bodies.find( ( b ) => b.name === w0 );
+	check( 'orbit: the NAV plot draws the wormhole\'s ring ( framed with FIT )', nb && nb.orbit && ringN( w0 ) > 60 && nav.rOut > pr.orbitRadius, `${ ringN( w0 ) } points on the plot, rOut ${ nav.rOut.toFixed( 0 ) } M` );
 	app.selectByName( null );
 	await wait( 300 );
 	const w1 = lw[ 1 ] ? lw[ 1 ].login : w0;
@@ -146,7 +168,7 @@ async function mainCase() {
 	await until( () => app.flight.state === 'flying' && app.mode === 'cockpit', 5000 );
 	const wi = await shot( app ), wb = app.world.bodies[ wi ], wl = wb.login;
 	const p = wb.position.clone(), d = p.clone().normalize();
-	app.flight.setPose( { world: [ p.x - d.x * 30, p.y - d.y * 30, p.z - d.z * 30 ], beta: 0, dir: [ d.x, d.y, d.z ] } );
+	app.flight.setPose( { world: [ p.x - d.x * 20, p.y - d.y * 20, p.z - d.z * 20 ], beta: 0, dir: [ d.x, d.y, d.z ] } );
 	await wait( 300 );
 	// near it the wormhole has an image: a click on its HUD ring ( the view turned onto it first ) selects it
 	app.selectByName( null );
@@ -162,10 +184,54 @@ async function mainCase() {
 	const watch = setInterval( () => { const ap = app.orbit.autopilot; if ( ap.active ) phases.add( ap.phase ); }, 50 );
 	card.querySelector( '.hc-auto' ).click();
 	const engaged = await until( () => app.orbit.autopilot.active && app.orbit.autopilot.kind === 'transfer', 8000 );
-	const jumped = await until( () => app._travel && app._travel.login === wl, 120000 );
+	const jumped = await until( () => app._travel && app._travel.login === wl, 240000 );
 	clearInterval( watch );
 	const there = await until( () => ! app._travel && app.world.login === wl, 90000 );
 	check( 'autopilot: the card\'s autopilot button flies into the wormhole\'s throat and the jump follows', !! engaged && !! jumped && !! there, `engaged ${ !! engaged }, phases ${ [ ...phases ].join( ',' ) }, jumped ${ !! jumped }, login ${ app.world.login }` );
+
+	// the throat trigger and a moving throat: placed on its path, the craft is swept in within one frame ( the throat moves 80 M
+	// between two checks, the trigger is 4.5 M ), then the same under x1000 warp on the live clock
+	await until( () => ! app._travel && app.flight.state === 'flying', 10000 );
+	const sweep = ( k ) => {
+
+		const b = app.world.bodies[ k ], p = b.params, om = 1 / Math.pow( p.orbitRadius, 1.5 ), T = app.timeM;
+		const at = ( t ) => { app.world._place( t ); return b.position.clone(); };
+		const ahead = at( T + 40 / ( om * p.orbitRadius ) ); // 40 M along its orbit
+		app.flight.setPose( { world: [ ahead.x, ahead.y, ahead.z ], beta: 0 } );
+		app.ship.position.copy( ahead );
+		app._wormPrev = null; app._wormBlock = '';
+		at( T );
+		app._wormholeCheck(); // the frame before: 40 M short of the craft
+		at( T + 80 / ( om * p.orbitRadius ) );
+		app._wormholeCheck(); // the next: 40 M past it
+		return b.login;
+
+	};
+	const k1 = app.world.bodies.findIndex( ( b ) => b.kind === 'wormhole' && ! b.prologue );
+	const l1 = sweep( k1 );
+	const swept = !! app._travel && app._travel.login === l1;
+	await until( () => ! app._travel, 90000 );
+	check( 'trigger: a throat that sweeps across the craft within one frame takes it through', swept && app.world.login === l1, `travel ${ swept }, login ${ app.world.login } / ${ l1 }` );
+
+	await until( () => app.flight.state === 'flying' && ! app._travel, 10000 );
+	app.selectByName( null );
+	app.setCourse( null, true );
+	const k2 = app.world.bodies.findIndex( ( b ) => b.kind === 'wormhole' && ! b.prologue );
+	const b2 = app.world.bodies[ k2 ], q2 = b2.params, v2 = Math.pow( q2.orbitRadius, - 0.5 );
+	const lead = 1000 * 10 * v2 * 1.5; // where the throat will be after 1.5 s at x1000
+	app.world._place( app.timeM + lead / v2 );
+	const meet = b2.position.clone();
+	app.world._place( app.timeM );
+	app.flight.setPose( { world: [ meet.x, meet.y, meet.z ], beta: 0 } );
+	app.timeWarp.setAuto( false );
+	app.timeWarp.set( 1000 );
+	const l2 = b2.login, tw0 = performance.now();
+	let warpAt = 1;
+	const met = await until( () => { warpAt = Math.max( warpAt, app.warp ); return app._travel && app._travel.login === l2; }, 20000 );
+	app.timeWarp.set( 1 );
+	await until( () => ! app._travel, 90000 );
+	check( 'trigger: under x1000 warp the craft waiting on the throat\'s path is taken through as it comes', !! met && app.world.login === l2, `met after ${ ( ( performance.now() - tw0 ) / 1000 ).toFixed( 1 ) } s ( throat at ${ ( 1000 * 10 * v2 ).toFixed( 0 ) } M/s ), warp ${ warpAt }, login ${ app.world.login } / ${ l2 }` );
+
 	fr.remove();
 
 }

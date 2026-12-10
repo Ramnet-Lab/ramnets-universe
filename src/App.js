@@ -159,7 +159,7 @@ async function galaxyData() {
 
 }
 
-const _tmp = new Vector3(), _tmp2 = new Vector3(), _tmp3 = new Vector3();
+const _tmp = new Vector3(), _tmp2 = new Vector3(), _tmp3 = new Vector3(), _tmp4 = new Vector3();
 const _prologueTilt = new Quaternion().setFromAxisAngle( new Vector3( 1, 0, 0 ), - PROLOGUE_COCKPIT_PITCH );
 
 // Ramnets Universe: engine, camera, input, sky, post chain and the interface. One frame is recorded like
@@ -1593,21 +1593,35 @@ export class App {
 	_wormholeCheck() {
 
 		if ( this._travel || this._prologue || this.flight.state === 'lost' ) { this._wormPrev = null; return; }
-		// against the path since the last frame, not the point: under time warp a frame can carry the craft past a throat
+		// against the path since the last frame, not the point: under time warp a frame can carry the craft past a throat. The throats
+		// orbit, so the test runs in each throat's own frame: the craft's path relative to it, from where both were last frame
 		const p = this.ship.position;
-		const q = this._wormPrev && this._wormPrev.distanceTo( p ) < 1e4 ? this._wormPrev : p;
-		const seg = _tmp2.copy( p ).sub( q ), L2 = Math.max( seg.lengthSq(), 1e-12 );
-		for ( const b of this.world.bodies ) {
+		const prev = this._wormPrev && this._wormPrev.login === this.world.login && this._wormPrev.p.distanceTo( p ) < 1e4 ? this._wormPrev : null;
+		const bodies = this.world.bodies;
+		for ( let i = 0; i < bodies.length; i ++ ) {
 
+			const b = bodies[ i ];
 			if ( b.kind !== 'wormhole' ) continue;
-			const k = Math.min( 1, Math.max( 0, _tmp.copy( b.position ).sub( q ).dot( seg ) / L2 ) );
-			const d = b.position.distanceTo( _tmp.copy( q ).addScaledVector( seg, k ) );
+			const bp = prev && prev.b[ i ] && prev.b[ i ].login === b.login ? prev.b[ i ].p : b.position;
+			const q = _tmp3.copy( prev ? prev.p : p ).sub( bp ), r = _tmp4.copy( p ).sub( b.position ); // the craft relative to the throat
+			const seg = _tmp2.copy( r ).sub( q ), L2 = Math.max( seg.lengthSq(), 1e-12 );
+			const k = Math.min( 1, Math.max( 0, - q.dot( seg ) / L2 ) );
+			const d = _tmp.copy( q ).addScaledVector( seg, k ).length();
 			if ( b.login === this._wormBlock ) { if ( d > 2.5 * b.radius ) this._wormBlock = ''; continue; }
 			if ( d < WORMHOLE_TRIGGER * b.radius ) { this._wormPrev = null; this.travel( b.login ); return; }
 
 		}
 
-		( this._wormPrev || ( this._wormPrev = new Vector3() ) ).copy( p );
+		const w = this._wormPrev || ( this._wormPrev = { login: '', p: new Vector3(), b: [] } );
+		w.login = this.world.login; w.p.copy( p ); w.b.length = bodies.length;
+		for ( let i = 0; i < bodies.length; i ++ ) {
+
+			const b = bodies[ i ];
+			if ( b.kind !== 'wormhole' ) { w.b[ i ] = null; continue; }
+			const e = w.b[ i ] || ( w.b[ i ] = { login: '', p: new Vector3() } );
+			e.login = b.login; e.p.copy( b.position );
+
+		}
 
 	}
 
@@ -2599,9 +2613,11 @@ export class App {
 
 	}
 
-	// [ { kind: 'wormhole' | 'hole', login, name, size, fw, centre, planets, here, home, distanceM? } ]: this system's wormholes ( nearest
-	// first, distanceM from the craft, or the camera in explore ), then every black-hole system the galaxy knows, largest first. size is
-	// the centre's 0..1 scale from the account's followers ( seed.js centerOf ); name is what select / target take ( the login )
+	// [ { kind: 'wormhole' | 'hole', login, name, size, fw, centre, planets, here, home, distanceM?, index?, position?, orbit? } ]: this
+	// system's wormholes ( nearest first, distanceM from the craft, or the camera in explore ), then every black-hole system the galaxy
+	// knows, largest first. size is the centre's 0..1 scale from the account's followers ( seed.js centerOf ); name is what select /
+	// target take ( the login ). A wormhole orbits on its ring like a planet: index ( world.bodies ), position [ x, y, z ] now, and
+	// orbit { radius, tilt, phase, omega } ( World._place: angle phase + omega * timeM on the plane tilted by tilt )
 	anomaliesList() {
 
 		const eye = this.mode === 'explore' ? this.camera.position : this.ship.position;
@@ -2610,7 +2626,9 @@ export class App {
 
 			if ( b.kind !== 'wormhole' || b.prologue ) continue;
 			const d = this._destOf( b.login );
-			worms.push( { kind: 'wormhole', login: b.login, name: b.login, size: d.size, fw: d.fw, centre: d.centre, planets: d.planets, here: false, home: b.login === HOME, distanceM: b.position.distanceTo( eye ) } );
+			const p = b.params, omega = 1 / ( Math.pow( p.orbitRadius, 1.5 ) + kerrParams.get( 'spin' ) );
+			worms.push( { kind: 'wormhole', login: b.login, name: b.login, size: d.size, fw: d.fw, centre: d.centre, planets: d.planets, here: false, home: b.login === HOME, distanceM: b.position.distanceTo( eye ),
+				index: this.world.bodies.indexOf( b ), position: [ b.position.x, b.position.y, b.position.z ], orbit: { radius: p.orbitRadius, tilt: p.orbitTilt, phase: p.orbitPhase, omega } } );
 
 		}
 

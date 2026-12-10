@@ -6,6 +6,7 @@
 //              path after a prograde node matches what the flight does when the pilot flies that burn by hand
 //   transfer   from the home orbit the autopilot, flown closed loop on the flight model, reaches an encounter ( inside the capture
 //              radius, matched to under 0.01 c ) with planets inside, outside and above the home orbit, within the 0.5 c cap
+//   wormhole   the transfer out to a wormhole's ring ( 48k and 59k M ) converges, and the autopilot under auto-warp flies into its throat
 //   cancel     the autopilot lets go on a flight key and on cancel(), and its command is gone
 //   app        in the real app: nothing during the opening ( no prediction, T does nothing ); after it the NAV plot carries the
 //              predicted path, a selected planet becomes the target, T starts the transfer and W cancels it, R clears it, the NAV
@@ -20,6 +21,7 @@ import { trajectory, predict, relativeTo } from '../src/flight/orbit/predict.js'
 import { clone, coastTo, worldPos, frame, burn, dot, len, nodeVector, relativeSpeed } from '../src/flight/orbit/sim.js';
 import { solveTransfer, correction } from '../src/flight/orbit/transfer.js';
 import { Autopilot } from '../src/flight/orbit/autopilot.js';
+import { warpFor } from '../src/flight/orbit/warp.js';
 import { COCKPIT_EYE } from '../src/ship/ShipGeometry.js';
 import { captureRadius, CAPTURE_SPEED, aimVelocityAt } from '../src/flight/orbit/bodies.js';
 
@@ -115,6 +117,41 @@ async function transferCase( tgt ) {
 	r.speedAim = relativeSpeed( r.ob, aimVelocityAt( tgt, timeM, SPIN ) );
 	const ok = ap.phase === 'done' && r.dist < captureRadius( tgt ) && Math.min( r.speed, r.speedAim ) < CAPTURE_SPEED;
 	check( `transfer: reaches ${ tgt.name } ( r ${ tgt.orbitRadius }, tilt ${ tgt.orbitTilt } )`, ok && gMax <= 0.5 + 1e-6, `${ ap.phase } dist ${ r.dist.toFixed( 2 ) } / ${ captureRadius( tgt ).toFixed( 1 ) } rel ${ Math.min( r.speed, r.speedAim ).toFixed( 4 ) } c dv ${ f.dvTotal.toFixed( 3 ) } c, ${ ( f.s.tau / 10 ).toFixed( 0 ) } s, max ${ gMax.toFixed( 3 ) } c` );
+
+}
+
+// a wormhole on its ring ( 48k to 59k M out ): the transfer converges, and the autopilot under auto-warp ( up to x1000, a simulated
+// wall clock at 30 frames a second ) flies into the throat ( within the app's trigger, 1.5 throat radii ). Reports the wall time.
+async function wormholeCase( tgt ) {
+
+	K.setSpinCPU( SPIN );
+	const f = new ShipFlight( {} );
+	const ap = new Autopilot( { solve: async ( type, args ) => type === 'transfer' ? solveTransfer( args ) : correction( args ), timeRate: 10 } );
+	ap.startTransfer( tgt );
+	let timeM = 0, nose = [ 0, 0, - 1 ], wall = 0, minD = Infinity, wMax = 1, corr = 0;
+	const dt = 1 / 30, phases = [];
+	for ( let i = 0; i < 30 * 3600 && ap.active; i ++ ) {
+
+		const cmd = ap.update( { flight: f, timeM, spin: SPIN, nose, dt } );
+		await null;
+		if ( cmd && cmd.aim ) nose = cmd.aim;
+		if ( phases[ phases.length - 1 ] !== ap.phase ) phases.push( ap.phase );
+		if ( ap._burn && ap._burn.label === 'mid-course correction' && phases[ phases.length - 1 ] === 'burn' && ap._burn.left === ap._burn.dv ) corr ++;
+		f.warp = warpFor( { level: 1, auto: true, autopilot: ap, flight: f, timeRate: 10, nodeInS: Infinity, encounterInS: Infinity, thrusting: !! ( cmd && cmd.throttle ) } );
+		f.update( dt, { forward: nose, throttle: cmd ? cmd.throttle : 0, afterburner: cmd ? cmd.afterburner : false } );
+		timeM += dt * 10 * f.warpNow * f.dtdtau; wall += dt;
+		wMax = Math.max( wMax, f.warpNow );
+		const d = relativeTo( f.s, tgt, timeM, SPIN ).dist;
+		minD = Math.min( minD, d );
+		if ( d < 1.5 * tgt.radius ) break;
+		if ( i % 300 === 0 ) await wait( 0 );
+
+	}
+
+	window.__wormholeWall = window.__wormholeWall || [];
+	window.__wormholeWall.push( { r: tgt.orbitRadius, wallS: Math.round( wall ), dv: f.dvTotal } );
+	check( `wormhole: the autopilot under auto-warp flies into the throat of a wormhole at r ${ tgt.orbitRadius } M`, minD < 1.5 * tgt.radius && wMax === 1000,
+		`closest ${ minD.toFixed( 2 ) } M, ${ ( wall / 60 ).toFixed( 1 ) } min of wall time at up to x${ wMax }, dv ${ f.dvTotal.toFixed( 3 ) } c, phases ${ phases.join( ',' ) }` );
 
 }
 
@@ -479,6 +516,10 @@ try {
 		{ kind: 'planet', name: 'outer', radius: 1.2, orbitRadius: 46, orbitPhase: 0.5, orbitTilt: 0.1 },
 		{ kind: 'planet', name: 'fork', radius: 1, orbitRadius: 60, orbitPhase: 4, orbitTilt: 0.5 },
 	] ) await transferCase( t );
+	for ( const t of [
+		{ kind: 'wormhole', name: 'ring-in', to: 'a', radius: 3, orbitRadius: 48000, orbitPhase: 2, orbitTilt: 0.3 },
+		{ kind: 'wormhole', name: 'ring-out', to: 'b', radius: 3, orbitRadius: 59000, orbitPhase: 5, orbitTilt: - 0.4 },
+	] ) await wormholeCase( t );
 	await appCase();
 	await cardCase();
 	window.__result = { checks };

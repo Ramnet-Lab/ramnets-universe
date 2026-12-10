@@ -24,6 +24,9 @@ const MISS = 0.15; // M: a shot this close to the body has converged
 const TOF_MUL = [ 0.55, 0.7, 0.85, 1, 1.15 ];
 const TIME_COST = 0.02; // c of delta-v that waiting and flying for one Hohmann time of this transfer is worth ( at home, near 0.02 c per 1000 M )
 const REFINE = 4; // candidates shot with the integrator
+// Newton's finite-difference step ( c ) and iterations. Small: a transfer out to a wormhole's ring ( 50k M, a Hohmann time of 1e7 M )
+// turns 1e-4 c into thousands of M of miss, past where the miss is linear in the burn
+const FD = 1e-6, ITERS = 16;
 
 // ---------------------------------------------------------------------------------- Lambert ( Newtonian, mu = 1 )
 
@@ -112,7 +115,7 @@ function solve3( J, b ) {
 }
 
 // Newton on the burn vector: the departure state sd, a first guess x0, the arrival world time
-function newton( sd, x0, ctx, arrW, iters = 10 ) {
+function newton( sd, x0, ctx, arrW, iters = ITERS ) {
 
 	let x = [ ...x0 ];
 	let r = shoot( sd, x, ctx, arrW );
@@ -120,7 +123,7 @@ function newton( sd, x0, ctx, arrW, iters = 10 ) {
 	for ( let it = 0; it < iters; it ++ ) {
 
 		if ( len( r.miss ) < MISS ) break;
-		const d = 1e-4, J = [ [ 0, 0, 0 ], [ 0, 0, 0 ], [ 0, 0, 0 ] ];
+		const d = FD, J = [ [ 0, 0, 0 ], [ 0, 0, 0 ], [ 0, 0, 0 ] ];
 		for ( let k = 0; k < 3; k ++ ) {
 
 			const xk = [ ...x ];

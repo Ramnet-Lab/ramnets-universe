@@ -14,13 +14,17 @@ import { thrustAt, norm, len, dot, sub, relativeSpeed } from './sim.js';
 import { LEAD } from './transfer.js';
 
 const ALIGN = Math.cos( 2.5 * Math.PI / 180 );
-const CORRECT_AT = 0.45; // the mid-course correction: this fraction of the way from the departure burn to arrival
-const CORRECT_MIN = 0.0015; // c: a smaller correction is not flown
+// the mid-course corrections: these fractions of the way from the departure burn to arrival ( the second matters on the long
+// transfers out to a wormhole's ring )
+const CORRECT_AT = [ 0.45, 0.9 ];
+const CORRECT_MIN = 0.0015; // c: a smaller correction is not flown, unless over the time left it would move the arrival by
+const CORRECT_DRIFT = 0.25; // this many capture radii
 const CAPTURE_DONE = 0.003; // c: the capture burn stops below this relative speed
 const APPROACH_SPEED = 0.008; // c: the closing speed of the final approach, at most
+const THROAT_SPEED = 0.05; // c: the same into a wormhole: its throat is the destination ( the jump ), nothing to hold station on
 const APPROACH_DEAD = 0.002; // c: a smaller velocity error is not corrected during the approach
 const HOLD = 0.25; // capture radii from the aim point: the approach is over
-const STILL_SPEED = 0.1; // c: the closing speed into a target that holds still ( a wormhole: the dive into its throat is the arrival )
+const NEAR = 5; // capture radii: a transfer asked for this close skips the plan ( the approach plans again past 8 )
 
 export class Autopilot {
 
@@ -87,7 +91,7 @@ export class Autopilot {
 		this._burn = null;
 		this._plan = null;
 		this._asked = false;
-		this._corrected = false;
+		this._corrected = 0;
 		this._coastFrom = null;
 		this.arrived = false;
 		this.cancelled = null;
@@ -113,8 +117,8 @@ export class Autopilot {
 
 			case 'plan': {
 
-				// a target that holds still ( a wormhole ) and is already near: no transfer, the approach flies straight into it
-				if ( this.target.still && ! this._asked && relativeTo( f.s, this.target, ctx.timeM, ctx.spin ).dist < 6 * captureRadius( this.target ) ) { this.phase = 'approach'; break; }
+				// already close ( well inside where the approach gives up and plans again ): no transfer, match its motion and close in
+				if ( ! this._asked && relativeTo( f.s, this.target, ctx.timeM, ctx.spin ).dist < NEAR * captureRadius( this.target ) ) { this.phase = 'capture'; break; }
 				this.text = `Autopilot: plotting a transfer to ${ name }`;
 				if ( ! this._asked ) this._ask( 'transfer', { state: snap( f.s ), target: this.target, timeM0: ctx.timeM, spin: ctx.spin }, ( p ) => {
 
@@ -154,13 +158,14 @@ export class Autopilot {
 				if ( this._coastFrom == null ) this._coastFrom = f.s.tau;
 				const tArr = p.arrTau;
 				this.text = `Autopilot: coasting to ${ name }, arrival in ${ fmtS( secs( tArr ) ) }`;
-				if ( ! this._corrected && f.s.tau >= this._coastFrom + CORRECT_AT * ( tArr - this._coastFrom ) && ! this._asked ) {
+				if ( this._corrected < CORRECT_AT.length && f.s.tau >= this._coastFrom + CORRECT_AT[ this._corrected ] * ( tArr - this._coastFrom ) && ! this._asked ) {
 
+					const left = p.arrW - ctx.timeM;
 					this._ask( 'correct', { state: snap( f.s ), target: this.target, timeM0: ctx.timeM, arrW: p.arrW, lead: LEAD * 0.5, spin: ctx.spin }, ( c ) => {
 
-						this._corrected = true;
+						this._corrected ++;
 						if ( c ) p.arrTau = c.arrTau;
-						if ( c && c.dv1 >= CORRECT_MIN ) {
+						if ( c && ( c.dv1 >= CORRECT_MIN || c.dv1 * left > CORRECT_DRIFT * captureRadius( this.target ) ) ) {
 
 							this._burn = { label: 'mid-course correction', startTau: c.depTau, dir: norm( c.dv ), dv: c.dv1, left: c.dv1, next: 'coast' };
 							this.phase = 'burn';
@@ -197,11 +202,11 @@ export class Autopilot {
 				if ( this.phase === 'approach' ) {
 
 					// close on the aim point at a speed that falls with the distance
-					const close = this.target.still ? Math.min( STILL_SPEED, d / 30 ) : Math.min( APPROACH_SPEED, d / 150 );
+					const close = this.target.to ? Math.min( THROAT_SPEED, d / 30 ) : Math.min( APPROACH_SPEED, d / 150 );
 					const n = norm( to );
 					need = [ 0, 1, 2 ].map( ( i ) => need[ i ] + close * n[ i ] );
 					if ( d < HOLD * capR && relAim < CAPTURE_DONE ) { this.phase = 'done'; this.text = `Autopilot: in ${ name }'s orbit, trailing it by ${ rel.dist.toFixed( 1 ) } M`; this.arrived = true; break; }
-					if ( rel.dist > 8 * capR ) { this.phase = 'plan'; this._asked = false; this._corrected = false; break; }
+					if ( rel.dist > 8 * capR ) { this.phase = 'plan'; this._asked = false; this._corrected = 0; break; }
 
 				}
 
@@ -242,7 +247,7 @@ export class Autopilot {
 		if ( this.phase === 'coast' && this._plan ) {
 
 			const p = this._plan, from = this._coastFrom ?? now;
-			const corr = this._corrected ? Infinity : from + CORRECT_AT * ( p.arrTau - from );
+			const corr = this._corrected >= CORRECT_AT.length ? Infinity : from + CORRECT_AT[ this._corrected ] * ( p.arrTau - from );
 			return Math.min( corr, p.arrTau - ( this._capDur || 0 ) / 2 - LEAD );
 
 		}

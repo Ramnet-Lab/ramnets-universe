@@ -4,15 +4,15 @@
 
 const MOON_RATE = 0.5; // World.js
 
-// a plain descriptor of world.bodies[ i ] ( null for one the orbit game cannot target: the opening's bodies ). A wormhole holds still
-// on its ring ( World._place: no orbital rate ), so its descriptor is `still`: the autopilot's aim point is then the throat itself
+// a plain descriptor of world.bodies[ i ] ( null for one the orbit game cannot target: the opening's bodies ). A wormhole orbits on
+// its ring like a planet ( to: the account it leads to ); flying into its throat takes the jump
 export function bodyDesc( world, i, name = '' ) {
 
 	const b = world.bodies[ i ];
 	if ( ! b || b.prologue || b.fixed ) return null;
 	const p = b.params;
 	const d = { index: i, kind: b.kind, name, radius: b.radius, orbitRadius: p.orbitRadius, orbitPhase: p.orbitPhase, orbitTilt: p.orbitTilt, login: world.login };
-	if ( b.kind === 'wormhole' ) { d.still = true; d.to = b.login; }
+	if ( b.kind === 'wormhole' ) d.to = b.login;
 	if ( b.kind === 'moon' ) {
 
 		const parent = bodyDesc( world, b.parent );
@@ -40,7 +40,7 @@ export function bodyPositionAt( d, t, spin, out = [ 0, 0, 0 ] ) {
 
 	}
 
-	const omega = d.still ? 0 : 1 / ( Math.pow( d.orbitRadius, 1.5 ) + spin );
+	const omega = 1 / ( Math.pow( d.orbitRadius, 1.5 ) + spin );
 	const th = d.orbitPhase + omega * t;
 	const x = d.orbitRadius * Math.cos( th ), zp = - d.orbitRadius * Math.sin( th );
 	out[ 0 ] = x;
@@ -74,10 +74,12 @@ export const CAPTURE_SPEED = 0.01; // c, relative
 // The autopilot's aim point: where the body was AIM_LAG capture radii of travel ago, on its own orbit, with its velocity there. Planets
 // have no gravity here, so a ship parked off the body's orbit drifts away ( a slightly different radius is a slightly different period );
 // parked on the orbit itself, trailing the body with the orbit's own velocity, it keeps the same period and stays. A moon ( its orbit
-// rides on its planet's ) gets the point behind it along its velocity instead.
+// rides on its planet's ) gets the point behind it along its velocity instead. A wormhole is aimed at dead on: the rendezvous ends
+// inside its throat, which takes the jump.
 export const AIM_LAG = 0.5;
 function aimLag( d, t, spin ) {
 
+	if ( d.to ) return 0;
 	const v = bodyVelocityAt( d, t, spin );
 	return AIM_LAG * captureRadius( d ) / ( Math.hypot( v[ 0 ], v[ 1 ], v[ 2 ] ) || 1 );
 
