@@ -223,6 +223,27 @@ class PropMesher {
 
 	}
 
+	// carry everything added since `from` from an anchor to a new spot: p' = o + yaw( p - a ), spin pivots with it
+	move( from, a, o, yaw = 0 ) {
+
+		const c = Math.cos( yaw ), sn = Math.sin( yaw );
+		for ( let i = from; i < this.p.length; i += 3 ) {
+
+			const x = this.p[ i ] - a.x, z = this.p[ i + 2 ] - a.z, nx = this.n[ i ], nz = this.n[ i + 2 ];
+			this.p[ i ] = o.x + x * c + z * sn; this.p[ i + 1 ] += o.y - a.y; this.p[ i + 2 ] = o.z - x * sn + z * c;
+			this.n[ i ] = nx * c + nz * sn; this.n[ i + 2 ] = - nx * sn + nz * c;
+			const k = i / 3 * 4;
+			if ( this.s[ k + 2 ] ) {
+
+				const px = this.s[ k ] + SEAT.x - a.x, pz = this.s[ k + 1 ] + SEAT.z - a.z;
+				this.s[ k ] = o.x + px * c + pz * sn - SEAT.x; this.s[ k + 1 ] = o.z - px * sn + pz * c - SEAT.z;
+
+			}
+
+		}
+
+	}
+
 	get mark() { return this.p.length; }
 
 	get triangles() { return this.p.length / 9; }
@@ -268,16 +289,14 @@ const R = 0.23;
 export const PROP_OBSTACLES = [];
 let OBS = [];
 const block = ( x0, z0, x1, z1 ) => OBS.push( { min: [ x0 - R - SEAT.x, F - SEAT.y, z0 - R - SEAT.z ], max: [ x1 + R - SEAT.x, F - SEAT.y + 0.02, z1 + R - SEAT.z ] } );
-export const PROP_PRACTICALS = [
-	{ a: [ - 6.75, 0.86, 5.4 ], b: [ - 4.95, 0.86, 5.4 ], col: [ 1.0, 0.45, 0.9 ], k: 0.3, n: [ 0, - 0.5, - 1 ], soft: 0.06, range: 2.6 }, // grow lights
-	{ a: [ - 4.3, 1.0, 5.0 ], b: [ - 2.1, 1.0, 5.0 ], col: [ 0.25, 0.8, 1.0 ], k: 0.22, n: [ 0, - 0.4, - 1 ], soft: 0.08, range: 2.8 }, // specimen store
-	{ a: [ 2.3, 1.12, 5.45 ], b: [ 5.3, 1.12, 5.45 ], col: [ 0.55, 0.75, 1.0 ], k: 0.28, n: [ 0, - 0.6, - 1 ], soft: 0.06, range: 3.2 }, // chart wall
-];
+export const PROP_PRACTICALS = [];
+let PRAC = [];
+const practical = ( l ) => PRAC.push( l );
 
 // ---- the dressing
 export function buildBridgeProps() {
 
-	OBS = [];
+	OBS = []; PRAC = [];
 	const m = new PropMesher(), led = new PropMesher( { uv: true } ), dec = new PropMesher( { uv: true } );
 	const paint = ( pal, variant = 0 ) => { m.col = [ variant, pal, 0 ]; };
 	let blinkSeed = 3;
@@ -287,34 +306,35 @@ export function buildBridgeProps() {
 	const lamp = ( c, hw, hh, col, n = FWD, right = RIGHT ) => { glow( col ); led.rect( c, right, n, hw, hh ); };
 	const decal = ( c, right, n, hw, rect, gain = 0.12, hh = null ) => { dec.col = [ gain, 0, 0 ]; const h = hh ?? hw * ( rect[ 3 ] - rect[ 1 ] ) / ( rect[ 2 ] - rect[ 0 ] ); dec.rect( c, right, n, hw, h, uvOf( rect ) ); };
 	const label = ( i, c, hw, gain = 0.1, n = FWD, right = RIGHT ) => decal( c, right, n, hw, textUV( i ), gain );
+	// build a piece where it was drawn ( against the bridge's aft bulkhead, facing forward ) and carry it, with its walk boxes and
+	// lights, to its place in the ship: anchor a goes to o, turned by yaw ( about +y, hull metres )
+	const relocate = ( a, o, yaw, fn ) => {
 
-	// cable tray along the aft bulkhead, both sides, with wall brackets and three cable runs
-	for ( const sx of [ - 1, 1 ] ) {
+		const mk = m.mark, lk = led.mark, dk = dec.mark, ok = OBS.length, pk = PRAC.length;
+		fn();
+		m.move( mk, a, o, yaw ); led.move( lk, a, o, yaw ); dec.move( dk, a, o, yaw );
+		const c = Math.cos( yaw ), sn = Math.sin( yaw ), to = ( x, z ) => [ o.x + ( x - a.x ) * c + ( z - a.z ) * sn, o.z - ( x - a.x ) * sn + ( z - a.z ) * c ];
+		for ( const b of OBS.slice( ok ) ) {
 
-		const x0 = sx * 1.75, x1 = sx * 10.0, xc = ( x0 + x1 ) / 2, hl = Math.abs( x1 - x0 ) / 2, y = 1.5, z = 5.52;
-		paint( STEEL, 2 );
-		m.box( V( xc, y - 0.04, z ), hl, 0.006, 0.15 );
-		m.box( V( xc, y, z - 0.15 ), hl, 0.045, 0.006 );
-		m.box( V( xc, y, z + 0.15 ), hl, 0.045, 0.006 );
-		for ( let x = Math.min( x0, x1 ) + 0.2; x < Math.max( x0, x1 ); x += 1.1 ) {
-
-			m.box( V( x, y - 0.06, z + 0.02 ), 0.015, 0.015, 0.2 );
-			m.box( V( x, y - 0.09, BW - 0.02 ), 0.04, 0.05, 0.02 );
-
-		}
-
-		for ( const [ k, pal ] of [ [ - 0.08, RUBBER ], [ 0, ORANGE ], [ 0.08, BLUE ] ] ) {
-
-			paint( pal );
-			m.cyl( V( xc, y - 0.005, z + k ), 0.022, 0.022, hl * 2, 6, 'x', false );
+			const p = [ to( b.min[ 0 ] + SEAT.x, b.min[ 2 ] + SEAT.z ), to( b.max[ 0 ] + SEAT.x, b.max[ 2 ] + SEAT.z ) ];
+			b.min[ 0 ] = Math.min( p[ 0 ][ 0 ], p[ 1 ][ 0 ] ) - SEAT.x; b.max[ 0 ] = Math.max( p[ 0 ][ 0 ], p[ 1 ][ 0 ] ) - SEAT.x;
+			b.min[ 2 ] = Math.min( p[ 0 ][ 1 ], p[ 1 ][ 1 ] ) - SEAT.z; b.max[ 2 ] = Math.max( p[ 0 ][ 1 ], p[ 1 ][ 1 ] ) - SEAT.z;
 
 		}
 
-	}
+		for ( const l of PRAC.slice( pk ) ) {
 
-	// ---- PORT: the survey lab
-	// specimen store: a tall steel carcass, four drawers, a 3 x 3 grid of sealed cells each holding a lit sample canister
-	{
+			for ( const e of [ l.a, l.b ] ) { const [ x, z ] = to( e[ 0 ], e[ 2 ] ); e[ 0 ] = x; e[ 1 ] += o.y - a.y; e[ 2 ] = z; }
+			const [ nx, nz ] = [ l.n[ 0 ] * c + l.n[ 2 ] * sn, - l.n[ 0 ] * sn + l.n[ 2 ] * c ]; l.n = [ nx, l.n[ 1 ], nz ];
+
+		}
+
+	};
+
+	// ---- the systems room ( starboard, aft of the bridge ): the survey lab's store and instruments
+	// specimen store, on the room's forward wall facing aft: a steel carcass, four drawers, a 3 x 3 grid of sealed cells each holding a
+	// lit sample canister
+	relocate( V( - 3.2, F, BW ), V( 3.0, F, 5.86 ), Math.PI, () => {
 
 		const x0 = - 4.35, x1 = - 2.05, xc = ( x0 + x1 ) / 2, hw = ( x1 - x0 ) / 2, d = 0.28, zc = BW - d, top = F + 1.95, front = zc - d;
 		const cw = ( hw * 2 - 0.08 ) / 3, ch = 0.42, y0 = F + 0.56;
@@ -353,11 +373,13 @@ export function buildBridgeProps() {
 
 		label( 3, V( xc, top - 0.06, front - 0.002 ), hw * 0.92, 0.11 );
 		block( x0, zc - d, x1, BW );
+		practical( { a: [ x0 + 0.05, F + 1.95, zc - d - 0.25 ], b: [ x1 - 0.05, F + 1.95, zc - d - 0.25 ], col: [ 0.25, 0.8, 1.0 ], k: 0.22, n: [ 0, - 0.4, - 1 ], soft: 0.08, range: 2.6 } );
 
-	}
+	} );
 
-	// hydroponic shelf: a steel frame with three trays of plants under magenta grow bars
-	{
+	// ---- the crew lounge ( port, aft of the bridge ): the sample garden, the survey chart, a gyro on the low table
+	// hydroponic shelf, on the lounge's forward wall facing aft: a steel frame with three trays of plants under magenta grow bars
+	relocate( V( - 5.85, F, BW ), V( - 3.0, F, 5.86 ), Math.PI, () => {
 
 		const x0 = - 6.85, x1 = - 4.85, xc = ( x0 + x1 ) / 2, hw = ( x1 - x0 ) / 2, d = 0.27, zc = BW - d - 0.02;
 		paint( STEEL, 2 );
@@ -399,11 +421,13 @@ export function buildBridgeProps() {
 		lamp( V( xc, F + 1.868, zc - 0.05 ), hw - 0.07, 0.012, L_GROW, V( 0, - 1, 0 ) );
 		label( 4, V( xc, F + 1.9, zc - d - 0.002 ), hw * 0.92, 0.1 );
 		block( x0, zc - d, x1, BW );
+		practical( { a: [ x0 + 0.1, F + 1.81, zc - 0.3 ], b: [ x1 - 0.1, F + 1.81, zc - 0.3 ], col: [ 1.0, 0.45, 0.9 ], k: 0.3, n: [ 0, - 0.5, - 1 ], soft: 0.06, range: 2.4 } );
 
-	}
+	} );
 
-	// instrument racks: three cabinets of rack modules with blinking status rows, a scope trace and a patch field
-	{
+	// instrument racks, on the systems room's aft wall facing forward: three cabinets of rack modules with blinking status rows, a
+	// scope trace and a patch field
+	relocate( V( - 8.45, F, BW ), V( 3.0, F, 13.74 ), 0, () => {
 
 		const names = [ 5, 6, 7 ];
 		for ( let r = 0; r < 3; r ++ ) {
@@ -432,56 +456,49 @@ export function buildBridgeProps() {
 
 			paint( STEEL ); m.box( V( xc, F + h + 0.012, zc ), hw, 0.012, d );
 			label( names[ r ], V( xc, F + h - 0.06, zc - d - 0.004 ), hw * 0.85, 0.12 );
-			// a cable loom from the rack's crown up into the tray
+			// a cable loom from the rack's crown up into the ceiling
 			paint( RUBBER ); m.cyl( V( xc + 0.15, F + h + ( 2.45 - h ) / 2, BW - 0.24 ), 0.03, 0.03, 2.45 - h, 6 );
 
 		}
 
 		block( - 9.8, BW - 0.72, - 7.1, BW );
 
-	}
+	} );
 
-	// ---- STARBOARD: the cartography bay
-	// survey chart: a backlit chart in a steel frame over a flat-drawer map chest
-	{
+	// survey chart, on the lounge's aft wall facing the door and the sofa: a backlit chart of branching star lanes in a steel frame
+	// under a lamp hood
+	relocate( V( 3.8, F, BW ), V( - 3.0, F, 13.74 ), 0, () => {
 
-		const x0 = 2.05, x1 = 5.55, xc = ( x0 + x1 ) / 2, hw = ( x1 - x0 ) / 2;
-		paint( WHITE );
-		m.bevel( V( xc, F + 0.42, BW - 0.27 ), hw, 0.42, 0.27, 0.025 );
-		for ( let i = 0; i < 5; i ++ ) { paint( i % 2 ? WHITE : PAINT ); m.box( V( xc, F + 0.12 + i * 0.14, BW - 0.545 ), hw - 0.05, 0.06, 0.006 ); paint( STEEL ); m.box( V( xc, F + 0.16 + i * 0.14, BW - 0.56 ), 0.3, 0.008, 0.01 ); }
-		paint( STEEL ); m.box( V( xc, F + 0.85, BW - 0.28 ), hw + 0.02, 0.012, 0.28 );
-		// the chart and its frame
-		const cy = F + 1.58, ch = 0.68, cw = hw - 0.05;
+		const xc = 3.8, hw = 1.36;
+		const cw = hw - 0.05, ch = cw * 0.4, cy = F + 1.52; // the chart's own 5 : 2
 		paint( GRAPHITE ); m.box( V( xc, cy, BW - 0.03 ), cw + 0.06, ch + 0.06, 0.03 );
 		paint( STEEL, 2 );
 		m.box( V( xc, cy + ch + 0.04, BW - 0.07 ), cw + 0.06, 0.02, 0.02 ); m.box( V( xc, cy - ch - 0.04, BW - 0.07 ), cw + 0.06, 0.02, 0.02 );
 		for ( const sx of [ - 1, 1 ] ) m.box( V( xc + sx * ( cw + 0.04 ), cy, BW - 0.07 ), 0.02, ch + 0.06, 0.02 );
 		decal( V( xc, cy, BW - 0.062 ), RIGHT, FWD, cw, A_CHART, 0.55, ch );
-		// a lamp hood over the chart
-		paint( GRAPHITE ); m.box( V( xc, cy + ch + 0.1, BW - 0.2 ), cw, 0.02, 0.12 );
-		lamp( V( xc, cy + ch + 0.078, BW - 0.22 ), cw - 0.05, 0.01, L_WHITE, V( 0, - 1, 0 ) );
-		label( 2, V( xc, F + 0.86 + 0.006, BW - 0.47 ), hw * 0.55, 0.1, UP, RIGHT );
-		label( 12, V( xc, F + 0.74, BW - 0.552 ), hw * 0.45, 0.07 );
-		// rolled charts on the chest
-		for ( let i = 0; i < 4; i ++ ) { paint( i % 2 ? WHITE : [ BLUE, ORANGE ][ i >> 1 ] ); m.cyl( V( xc - hw + 0.55 + ( i % 2 ) * 0.06, F + 0.9 + ( i > 1 ? 0.06 : 0 ), BW - 0.42 + i * 0.075 ), 0.035, 0.035, 0.75 - i * 0.06, 8, 'x' ); }
-		// a gyro on the chest: a stand and three gimbal rings turning at different rates
-		{
+		paint( GRAPHITE ); m.box( V( xc, cy + ch + 0.1, BW - 0.16 ), cw, 0.02, 0.1 );
+		lamp( V( xc, cy + ch + 0.078, BW - 0.18 ), cw - 0.05, 0.01, L_WHITE, V( 0, - 1, 0 ) );
+		label( 2, V( xc, cy - ch - 0.11, BW - 0.004 ), hw * 0.5, 0.1 );
+		practical( { a: [ xc - cw + 0.1, cy + ch + 0.06, BW - 0.3 ], b: [ xc + cw - 0.1, cy + ch + 0.06, BW - 0.3 ], col: [ 0.55, 0.75, 1.0 ], k: 0.24, n: [ 0, - 0.6, - 1 ], soft: 0.06, range: 2.8 } );
 
-			const gx = x1 - 0.35, gz = BW - 0.3, gy = F + 1.07;
-			paint( GRAPHITE ); m.cyl( V( gx, F + 0.88, gz ), 0.1, 0.08, 0.04, 14 ); paint( STEEL ); m.cyl( V( gx, F + 0.93, gz ), 0.012, 0.012, 0.06, 6 );
-			paint( BRASS ); spin( gx, gz, 0.6 ); m.torus( V( gx, gy, gz ), 0.13, 0.008, 28, 5, 'z' );
-			spin( gx, gz, - 1.1, 1 ); m.torus( V( gx, gy, gz ), 0.105, 0.007, 24, 5, 'x' );
-			paint( STEEL ); spin( gx, gz, 3.2 ); m.cyl( V( gx, gy, gz ), 0.07, 0.07, 0.02, 16 ); m.cyl( V( gx, gy, gz ), 0.006, 0.006, 0.2, 6 );
-			spin( 0, 0, 0 );
+	} );
 
-		}
+	// a gyro on the lounge's low table: a stand and three gimbal rings turning at different rates
+	{
 
-		block( x0, BW - 0.6, x1, BW );
+		const gx = - 2.8, gz = 12.5, base = F + 0.745, gy = base + 0.21;
+		paint( GRAPHITE ); m.cyl( V( gx, base + 0.02, gz ), 0.1, 0.08, 0.04, 14 ); paint( STEEL ); m.cyl( V( gx, base + 0.07, gz ), 0.012, 0.012, 0.06, 6 );
+		paint( BRASS ); spin( gx, gz, 0.6 ); m.torus( V( gx, gy, gz ), 0.13, 0.008, 28, 5, 'z' );
+		spin( gx, gz, - 1.1, 1 ); m.torus( V( gx, gy, gz ), 0.105, 0.007, 24, 5, 'x' );
+		paint( STEEL ); spin( gx, gz, 3.2 ); m.cyl( V( gx, gy, gz ), 0.07, 0.07, 0.02, 16 ); m.cyl( V( gx, gy, gz ), 0.006, 0.006, 0.2, 6 );
+		spin( 0, 0, 0 );
 
 	}
 
+	// ---- engineering: the survey probe being readied on its turntable ( port ), a tripod sensor ( starboard ), the survey kit
+	// crates and two sample lockers in the aft corners
 	// the survey probe on its turntable: a foil-wrapped bus, a high-gain dish, two solar wings, a magnetometer boom
-	{
+	relocate( V( 7.05, F, 4.85 ), V( - 1.65, F, 19.2 ), 0, () => {
 
 		const px = 7.05, pz = 4.85, top = F + 0.32;
 		paint( GRAPHITE ); m.cyl( V( px, F + 0.08, pz ), 0.62, 0.66, 0.16, 28 );
@@ -515,10 +532,10 @@ export function buildBridgeProps() {
 		label( 10, V( px, F + 0.162, pz - 0.665 ), 0.36, 0.08, V( 0, 0.15, - 1 ).normalize() );
 		block( px - 0.66, pz - 0.66, px + 0.66, pz + 0.66 );
 
-	}
+	} );
 
-	// survey kit crates: two orange cases and a graphite one stacked against the bulkhead, with a tripod sensor head beside them
-	{
+	// survey kit crates: two orange cases and a graphite one stacked in the starboard aft corner
+	relocate( V( 9.3, F, BW ), V( 3.45, F, 21.04 ), 0, () => {
 
 		const crate = ( c, hx, hy, hz, pal, text ) => {
 
@@ -535,8 +552,14 @@ export function buildBridgeProps() {
 		crate( V( 9.0, F + 0.3, BW - 0.33 ), 0.55, 0.3, 0.33, ORANGE, 8 );
 		crate( V( 8.95, F + 0.82, BW - 0.3 ), 0.42, 0.22, 0.28, GRAPHITE, 9 );
 		crate( V( 9.92, F + 0.22, BW - 0.6 ), 0.32, 0.22, 0.26, ORANGE, 15 );
-		decal( V( 9.2, F + 0.002, BW - 1.05 ), RIGHT, UP, 0.95, A_HAZARD, 0.1, 0.09 );
-		// tripod sensor head
+		decal( V( 9.2, F + 0.002, BW - 1.05 ), RIGHT, UP, 0.9, A_HAZARD, 0.1, 0.09 );
+		block( 8.35, BW - 0.86, 10.25, BW );
+
+	} );
+
+	// a tripod sensor head
+	relocate( V( 8.25, F, 4.3 ), V( 1.65, F, 19.2 ), 0, () => {
+
 		const tx = 8.25, tz = 4.3, head = F + 1.3;
 		paint( STEEL );
 		for ( let i = 0; i < 3; i ++ ) { const a = i / 3 * Math.PI * 2 + 0.4; m.bar( V( tx, head - 0.12, tz ), V( tx + Math.sin( a ) * 0.38, F + 0.01, tz - Math.cos( a ) * 0.38 ), 0.012 ); }
@@ -544,15 +567,13 @@ export function buildBridgeProps() {
 		paint( WHITE ); m.cyl( V( tx, head + 0.06, tz - 0.06 ), 0.07, 0.07, 0.3, 14, 'z' );
 		paint( GLASS ); m.cyl( V( tx, head + 0.06, tz - 0.212 ), 0.055, 0.055, 0.004, 14, 'z' );
 		lamp( V( tx + 0.06, head + 0.13, tz - 0.05 ), 0.006, 0.006, blink( L_GREEN ), V( 1, 0, 0 ), V( 0, 0, 1 ) );
-		block( 8.35, BW - 0.86, 10.25, BW );
 		block( tx - 0.38, tz - 0.38, tx + 0.38, tz + 0.38 );
 
-	}
+	} );
 
 	// livery on the bulkhead: name bars over each bay, the mission patch either side of the door, the frame number on the deck
 	label( 0, V( - 6.1, 1.22, BW - 0.004 ), 2.1, 0.16 );
 	label( 0, V( 8.6, 1.22, BW - 0.004 ), 2.1, 0.16 );
-	label( 1, V( - 3.2, 1.2, BW - 0.004 ), 0.9, 0.12 );
 	for ( const sx of [ - 1, 1 ] ) decal( V( sx * 1.62, 0.55, BW - 0.004 ), RIGHT, FWD, 0.24, A_PATCH, 0.13 );
 	for ( const sx of [ - 1, 1 ] ) {
 
@@ -563,7 +584,6 @@ export function buildBridgeProps() {
 
 	label( 11, V( 0, F + 0.003, 4.6 ), 0.75, 0.06, UP, RIGHT );
 
-	// ---- the sides: low lockers under the sills ( their tops stay well under the sill line, the panorama above stays clear )
 	const arc = ( deg, r, fn ) => {
 
 		const t = deg * Math.PI / 180, mark = m.mark, lm = led.mark, dm = dec.mark;
@@ -573,39 +593,27 @@ export function buildBridgeProps() {
 		return o;
 
 	};
-	const locker = ( deg, items ) => {
+	// low sample lockers against engineering's aft wall, port of the door ( local -z faces forward )
+	const locker = ( x, items, seed ) => {
 
-		const r = 11.62, hw = 0.46, d = 0.24;
-		const o = arc( deg, r, () => {
+		const hw = 0.46, d = 0.24, o = V( x, 0, 21.04 - d - 0.012 ), mk = m.mark, lk = led.mark, dk = dec.mark;
+		{
 
 			paint( WHITE ); m.bevel( V( 0, F + 0.34, 0 ), hw, 0.34, d, 0.02 );
 			paint( GRAPHITE ); m.box( V( 0, F + 0.04, - 0.02 ), hw - 0.02, 0.04, d - 0.02 );
 			paint( STEEL ); m.box( V( 0, F + 0.69, 0 ), hw + 0.01, 0.01, d + 0.01 );
 			for ( const sx of [ - 1, 1 ] ) { paint( WHITE ); m.bevel( V( sx * hw / 2, F + 0.36, - d - 0.008 ), hw / 2 - 0.02, 0.26, 0.01, 0.008 ); paint( STEEL ); m.box( V( sx * 0.06, F + 0.5, - d - 0.024 ), 0.008, 0.07, 0.008 ); }
-			lamp( V( hw - 0.06, F + 0.6, - d - 0.02 ), 0.007, 0.007, deg % 2 ? L_GREEN : blink( L_AMBER ) );
+			lamp( V( hw - 0.06, F + 0.6, - d - 0.02 ), 0.007, 0.007, seed ? L_GREEN : blink( L_AMBER ) );
 			items();
 
-		} );
-		const c = Math.abs( Math.cos( deg * Math.PI / 180 ) ), s = Math.abs( Math.sin( deg * Math.PI / 180 ) ), ex = hw * c + d * s, ez = hw * s + d * c;
-		block( o.x - ex, o.z - ez, o.x + ex, o.z + ez );
+		}
+		m.place( mk, o ); led.place( lk, o ); dec.place( dk, o );
+		block( o.x - hw, o.z - d, o.x + hw, o.z + d );
 
 	};
 	const top = F + 0.7;
-	// port: sample return cases, a microscope, a rock specimen tray
-	locker( - 62, () => { crateLow( V( - 0.12, top, 0 ), ORANGE ); label( 15, V( 0, F + 0.18, - 0.252 ), 0.3, 0.07 ); } );
-	locker( - 70, () => microscope( V( 0, top, 0.02 ) ) );
-	locker( - 78, () => { paint( GRAPHITE ); m.bevel( V( 0, top + 0.03, 0 ), 0.3, 0.03, 0.18, 0.01 ); for ( let i = 0; i < 6; i ++ ) { paint( [ STEEL, SOIL, WHITE, TEAL, BRASS, SOIL ][ i ] ); m.sphere( V( - 0.22 + i * 0.09, top + 0.075, ( i % 2 ) * 0.06 - 0.03 ), 0.03 + 0.008 * ( i % 3 ), 6, 4, 0.7 ); } } );
-	// starboard: survey cases, a spectrometer
-	locker( 64, () => { crateLow( V( 0.1, top, 0 ), GRAPHITE ); label( 15, V( 0, F + 0.18, - 0.252 ), 0.3, 0.07 ); } );
-	locker( 72, () => { paint( WHITE ); m.bevel( V( 0, top + 0.09, 0 ), 0.26, 0.09, 0.17, 0.02 ); paint( GLASS ); m.box( V( - 0.08, top + 0.1, - 0.172 ), 0.12, 0.05, 0.003 ); lamp( V( - 0.08, top + 0.1, - 0.177 ), 0.1, 0.004, L_CYAN ); lamp( V( 0.16, top + 0.12, - 0.177 ), 0.008, 0.008, blink( L_GREEN ) ); } );
-
-	function crateLow( c, pal ) {
-
-		paint( pal ); m.bevel( V( c.x, c.y + 0.12, c.z ), 0.24, 0.12, 0.16, 0.02 );
-		paint( STEEL ); m.box( V( c.x, c.y + 0.245, c.z ), 0.08, 0.008, 0.015 );
-		paint( GRAPHITE ); for ( const sx of [ - 1, 1 ] ) m.box( V( c.x + sx * 0.16, c.y + 0.16, c.z - 0.165 ), 0.03, 0.025, 0.006 );
-
-	}
+	locker( - 3.95, () => microscope( V( 0, top, 0.02 ) ), 0 );
+	locker( - 2.99, () => { paint( GRAPHITE ); m.bevel( V( 0, top + 0.03, 0 ), 0.3, 0.03, 0.18, 0.01 ); for ( let i = 0; i < 6; i ++ ) { paint( [ STEEL, SOIL, WHITE, TEAL, BRASS, SOIL ][ i ] ); m.sphere( V( - 0.22 + i * 0.09, top + 0.075, ( i % 2 ) * 0.06 - 0.03 ), 0.03 + 0.008 * ( i % 3 ), 6, 4, 0.7 ); } label( 15, V( 0, F + 0.18, - 0.252 ), 0.3, 0.07 ); }, 1 );
 
 	function microscope( c ) {
 
@@ -618,10 +626,10 @@ export function buildBridgeProps() {
 
 	}
 
-	// starboard: a survey telescope on a pier, its tube raised toward the window
+	// ---- on the bridge: a survey telescope on a pier by the starboard glass ( forward of the crew desk ), its tube raised to the window
 	{
 
-		const o = arc( 86, 10.1, () => {
+		const o = arc( 60, 10.1, () => {
 
 			paint( GRAPHITE ); m.cyl( V( 0, F + 0.04, 0 ), 0.34, 0.36, 0.08, 20 );
 			paint( WHITE ); m.cyl( V( 0, F + 0.45, 0 ), 0.11, 0.15, 0.74, 14 );
@@ -642,63 +650,10 @@ export function buildBridgeProps() {
 
 	}
 
-	// port: a sample bench in the open half of the bridge: a glovebox, a centrifuge, a tube rack, a task lamp on a boom
-	{
-
-		const bx = - 6.6, bz = 0.3, hx = 0.45, hz = 1.15, wt = F + 0.92;
-		paint( WHITE ); m.bevel( V( bx, F + 0.46, bz ), hx - 0.04, 0.42, hz - 0.04, 0.03 );
-		paint( GRAPHITE ); m.box( V( bx, F + 0.04, bz ), hx - 0.08, 0.04, hz - 0.08 );
-		for ( const sx of [ - 1, 1 ] ) for ( let i = 0; i < 3; i ++ ) {
-
-			paint( PAINT ); m.box( V( bx + sx * ( hx - 0.035 ), F + 0.5, bz - hz + 0.4 + i * 0.75 ), 0.006, 0.3, 0.34 );
-			paint( STEEL ); m.box( V( bx + sx * ( hx - 0.025 ), F + 0.72, bz - hz + 0.4 + i * 0.75 ), 0.01, 0.01, 0.1 );
-
-		}
-
-		paint( GRAPHITE ); m.bevel( V( bx, wt - 0.02, bz ), hx, 0.025, hz, 0.012 );
-		paint( STEEL ); m.box( V( bx, wt - 0.045, bz ), hx + 0.004, 0.006, hz + 0.004 );
-		// a sample hood at the forward end: smoked side and back panes, a lit crown, open to the aisle, a dish and an analyser inside
-		{
-
-			const gz = bz - hz + 0.38, gy = wt + 0.29, gx = bx - 0.05;
-			paint( GLASS ); m.box( V( gx - 0.33, gy, gz ), 0.008, 0.28, 0.3 ); for ( const sz of [ - 1, 1 ] ) m.box( V( gx, gy, gz + sz * 0.3 ), 0.33, 0.28, 0.008 );
-			paint( STEEL, 2 );
-			for ( const sz of [ - 1, 1 ] ) for ( const sx of [ - 1, 1 ] ) m.box( V( gx + sx * 0.33, gy, gz + sz * 0.3 ), 0.016, 0.29, 0.016 );
-			m.box( V( gx + 0.33, gy - 0.27, gz ), 0.018, 0.018, 0.3 );
-			paint( WHITE ); m.bevel( V( gx, gy + 0.32, gz ), 0.36, 0.045, 0.33, 0.015 );
-			lamp( V( gx, gy + 0.272, gz ), 0.28, 0.24, [ 0.35, 0.75, 0.9 ], V( 0, - 1, 0 ), V( 0, 0, 1 ) );
-			paint( STEEL ); m.cyl( V( gx - 0.05, wt + 0.015, gz - 0.12 ), 0.08, 0.08, 0.02, 14 );
-			glow( [ 0.5, 1.1, 0.4 ] ); led.cyl( V( gx - 0.05, wt + 0.03, gz - 0.12 ), 0.06, 0.06, 0.008, 14 );
-			paint( WHITE ); m.bevel( V( gx - 0.12, wt + 0.1, gz + 0.12 ), 0.13, 0.1, 0.11, 0.015 );
-			paint( GLASS ); m.box( V( gx + 0.012, wt + 0.12, gz + 0.12 ), 0.003, 0.05, 0.08 );
-			lamp( V( gx + 0.016, wt + 0.12, gz + 0.12 ), 0.07, 0.003, L_CYAN, V( 1, 0, 0 ), V( 0, 0, - 1 ) );
-			lamp( V( gx + 0.33, gy + 0.32, gz - 0.26 ), 0.007, 0.007, blink( L_GREEN ), V( 1, 0, 0 ), V( 0, 0, - 1 ) );
-
-		}
-
-		// centrifuge
-		paint( WHITE ); m.cyl( V( bx + 0.05, wt + 0.1, bz + 0.2 ), 0.2, 0.18, 0.2, 18 );
-		paint( GRAPHITE ); m.cyl( V( bx + 0.05, wt + 0.21, bz + 0.2 ), 0.15, 0.15, 0.02, 18 );
-		for ( let i = 0; i < 8; i ++ ) { const a = i / 8 * Math.PI * 2; glow( i % 2 ? L_CYAN : blink( L_CYAN ) ); led.rect( V( bx + 0.05 + Math.cos( a ) * 0.19, wt + 0.1, bz + 0.2 + Math.sin( a ) * 0.19 ), V( - Math.sin( a ), 0, Math.cos( a ) ), V( Math.cos( a ), 0, Math.sin( a ) ), 0.012, 0.005 ); }
-		// tube rack
-		paint( STEEL ); m.box( V( bx, wt + 0.04, bz + 0.66 ), 0.1, 0.04, 0.2 );
-		for ( let i = 0; i < 2; i ++ ) for ( let j = 0; j < 6; j ++ ) { glow( [ L_GREEN, L_AMBER, [ 0.9, 0.5, 1.4 ], L_CYAN ][ ( i + j ) % 4 ] ); led.cyl( V( bx - 0.04 + i * 0.08, wt + 0.12, bz + 0.5 + j * 0.065 ), 0.012, 0.012, 0.14, 6, 'y', false ); }
-		// task lamp on a boom and a small readout
-		paint( GRAPHITE ); m.cyl( V( bx - 0.3, wt + 0.4, bz + 0.95 ), 0.02, 0.02, 0.8, 8 ); m.bar( V( bx - 0.3, wt + 0.78, bz + 0.95 ), V( bx + 0.05, wt + 0.72, bz + 0.62 ), 0.014 );
-		paint( GRAPHITE ); m.bevel( V( bx + 0.05, wt + 0.7, bz + 0.62 ), 0.1, 0.025, 0.06, 0.01 );
-		lamp( V( bx + 0.05, wt + 0.672, bz + 0.62 ), 0.08, 0.04, L_WHITE, V( 0, - 1, 0 ) );
-		paint( GRAPHITE ); m.bevel( V( bx - 0.25, wt + 0.18, bz - 0.15 ), 0.03, 0.14, 0.2, 0.01 );
-		paint( GLASS ); m.box( V( bx - 0.215, wt + 0.2, bz - 0.15 ), 0.004, 0.11, 0.17 );
-		lamp( V( bx - 0.21, wt + 0.2, bz - 0.15 ), 0.15, 0.003, L_GREEN, V( 1, 0, 0 ), V( 0, 0, - 1 ) );
-		lamp( V( bx - 0.21, wt + 0.25, bz - 0.15 ), 0.15, 0.002, L_CYAN, V( 1, 0, 0 ), V( 0, 0, - 1 ) );
-		block( bx - hx, bz - hz, bx + hx, bz + hz );
-
-	}
-
 	// ---- the orrery: a brass instrument on a pedestal in the open port half, each world on its own arm and period
 	{
 
-		const ox = - 3.7, oz = 3.0, base = F, top = F + 0.86;
+		const ox = - 4.2, oz = 2.0, base = F, top = F + 0.86;
 		paint( GRAPHITE ); m.cyl( V( ox, base + 0.03, oz ), 0.32, 0.34, 0.06, 24 );
 		paint( WHITE ); m.cyl( V( ox, ( base + top ) / 2, oz ), 0.1, 0.16, top - base - 0.06, 16 );
 		paint( BRASS ); m.cyl( V( ox, top, oz ), 0.3, 0.28, 0.035, 24 ); m.torus( V( ox, top + 0.02, oz ), 0.29, 0.01, 24, 4 );
@@ -722,7 +677,7 @@ export function buildBridgeProps() {
 
 	}
 
-	return { props: m.geometry(), leds: led.geometry(), decals: dec.geometry(), triangles: m.triangles + led.triangles + dec.triangles, obstacles: OBS };
+	return { props: m.geometry(), leds: led.geometry(), decals: dec.geometry(), triangles: m.triangles + led.triangles + dec.triangles, obstacles: OBS, practicals: PRAC };
 
 }
 
@@ -732,7 +687,9 @@ export function registerBridgeProps() {
 
 	if ( registered ) return;
 	registered = true;
-	PROP_OBSTACLES.push( ...buildBridgeProps().obstacles );
+	const g = buildBridgeProps();
+	PROP_OBSTACLES.push( ...g.obstacles );
+	PROP_PRACTICALS.push( ...g.practicals );
 	CABIN_WALK.obstacles.push( ...PROP_OBSTACLES );
 	CABIN_PRACTICALS.push( ...PROP_PRACTICALS );
 
