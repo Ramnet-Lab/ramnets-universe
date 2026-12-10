@@ -8,9 +8,14 @@ const SHOTS = location.search.includes( 'shots' );
 
 const SIZES = { worlds: [ 1032, 480 ], nav: [ 1016, 296 ], flight: [ 616, 352 ], galaxy: [ 600, 344 ], clocks: [ 1192, 248 ], mars: [ 752, 552 ] };
 
+// a rect in layout px ( the canvas has screen.res backing px per layout px: resampled to 1:1 here )
 function pixels( screen, x0, y0, w, h ) {
 
-	return screen.ctx.getImageData( x0, y0, w, h ).data;
+	const r = screen.res || 1;
+	if ( r === 1 ) return screen.ctx.getImageData( x0, y0, w, h ).data;
+	const c = new OffscreenCanvas( w, h ).getContext( '2d' );
+	c.drawImage( screen.canvas, x0 * r, y0 * r, w * r, h * r, 0, 0, w, h );
+	return c.getImageData( 0, 0, w, h ).data;
 
 }
 
@@ -49,7 +54,7 @@ async function run() {
 		try { ok = scr.draw() === true; } catch ( e ) { ok = false; err = e.message; }
 		const [ w, h ] = SIZES[ k ];
 		check( `${ k }: draws without throwing`, ok, err || 'painted' );
-		check( `${ k }: canvas ${ w }x${ h }`, scr.canvas.width === w && scr.canvas.height === h, `${ scr.canvas.width }x${ scr.canvas.height }` );
+		check( `${ k }: canvas ${ w }x${ h } ( x ${ scr.res } backing )`, scr.width === w && scr.height === h && scr.canvas.width === Math.round( w * scr.res ) && scr.canvas.height === Math.round( h * scr.res ), `${ scr.canvas.width }x${ scr.canvas.height }` );
 		check( `${ k }: draw is idempotent until dirty`, scr.draw() === false && scr.dirty === false, 'second draw skipped' );
 		const d = pixels( scr, 0, 0, w, h );
 		let lit = 0;

@@ -667,6 +667,7 @@ export class App {
 		if ( this.cockpit ) return this.cockpit;
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
+		this.post.addCockpitScreens( this.cockpit ); // the screens again at output resolution, after the upscale: crisp lettering
 		// the cabin's practical lights: fewer per pixel and diffuse only on a touch device; ?lights=N sets the budget
 		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
 		const lq = new URLSearchParams( location.search ).get( 'lights' );
@@ -2213,6 +2214,7 @@ export class App {
 		f.show = show; f.dt = dt; f.camera = this.camera; f.width = window.innerWidth; f.height = window.innerHeight;
 		f.lens = this.lens || f.lens; f.bodies = this.world.bodies; f.center = this.world.center; f.rings = this._rings;
 		f.selected = this.selected;
+		f.target = this._courseIdx; // the course's orbit keeps its full line ( HoloHud's enclosing-orbit fade skips it )
 		const navHover = this.mode === 'cockpit' && this.cockpit ? this.cockpit.navHover() : null;
 		f.hover = navHover ? navHover.index : this.hoverId; // a NAV marker hovered lights its planet's ring too
 		f.tagged.clear();

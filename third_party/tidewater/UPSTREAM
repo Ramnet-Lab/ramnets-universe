@@ -1,0 +1,26 @@
+Tidewater, by Dan Greenheck, MIT licence (LICENSE in this folder)
+
+repo:   https://github.com/dgreenheck/tidewater
+commit: 4811ba4
+date:   2026-09-24 ("Backwash: no ruled line at the draining sheet's edge"; the engine last changed in 0e4ec2b)
+
+Vendored (upstream files kept as they are, with our changes marked):
+  src/engine/**                 upstream src/engine at 4811ba4. Every change is wrapped in
+                                "// ramnet: floating origin" ... "// ramnet: end floating origin" blocks, in
+                                four files: render/Frame.js, render/MeshRenderer.js, render/Shadows.js and
+                                render/wgsl/common.js (the floating render origin: no absolute world positions
+                                reach the GPU). Check with: node tools/tidewater-sync.mjs
+  src/post/TemporalUpscale.js   upstream post/TemporalUpscale.js plus the reactive flag in velocity.z and
+                                skipDepth for adaptive resolution (unmarked; diff against upstream to see them)
+  src/post/MotionBlur.js        upstream post/MotionBlur.js plus small changes of ours (unmarked)
+
+Derived (our code, written from upstream files; each says so in its header):
+  src/post/SpacePost.js         from post/PostFX.js: internal resolution, TAAU, bloom, exposure, ACES kept;
+                                water, AO, haze, lens and flare stages removed; RCAS, veiling glare and
+                                diffraction streaks added
+  src/ship/ShipMaterials.js,
+  src/cockpit/CockpitMaterials.js
+                                surface snippets on the engine's Material hooks, after upstream materials/Materials.js
+
+Not taken: the island app (ocean, terrain, sky, clouds, vegetation, GroundBounce, Bench, ...).
+Upstream post/PostFX.js was vendored once and has been removed: SpacePost.js replaced it.
