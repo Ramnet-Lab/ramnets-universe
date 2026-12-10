@@ -29,7 +29,7 @@ import { getRenderOrigin } from '../engine/render/Frame.js';
 import { Matrix4, Vector3, Vector4 } from '../engine/math/index.js';
 import { CABIN_LIGHTS, SEAT, DISC, cockpitWindows } from '../ship/ShipGeometry.js';
 import { DOORS } from '../ship/ShipDoors.js';
-import { screenQuads, ghzRackQuad, scienceQuads, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
+import { screenQuads, ghzRackQuad, scienceQuads, scienceBar, scienceFrame, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
 
 export const MAX = 32; // uniform array size and ?lights= ceiling
 export const DESKTOP_MAX = 16;
@@ -277,13 +277,14 @@ export function cabinLightList() {
 
 	}
 
-	// the science station's task light: the light bars on its monitors' top edges, one warm strip over the desk, facing down and in
+	// the science station's projector glow: the three projector bars throw a little cyan light up and back over the desk and the
+	// operator ( as the holo browser's bar does )
 	{
 
-		const q = scienceQuads(), l = q.sci_spectrum, r = q.sci_radio, top = ( s ) => s.center.clone().addScaledVector( s.up, s.h / 2 + 0.015 ).addScaledVector( s.normal, 0.02 );
-		const a = top( l ), b = top( r ), mid = a.clone().add( b ).multiplyScalar( 0.5 ), hull = mid.clone().add( SEAT );
-		const n = q.sci_eoir.normal.clone().setY( 0 ).normalize().setY( - 1.4 ).normalize();
-		add( { kind: 'practical', a: a.toArray(), b: b.toArray(), col: [ 1, 0.78, 0.52 ], k: 0.3, soft: 0.05, range: 1.9, n: n.toArray(), oneSided: 1, size: 0.01, box: roomBox( hull.x, hull.z ) } );
+		const [ a ] = scienceBar( 'spectrum' ), [ , b ] = scienceBar( 'radio' ), F = scienceFrame();
+		const mid = a.clone().add( b ).multiplyScalar( 0.5 ), hull = mid.clone().add( SEAT );
+		const n = F.back.clone().multiplyScalar( 0.6 ).add( F.up ).normalize();
+		add( { kind: 'practical', a: a.clone().setY( a.y + 0.05 ).toArray(), b: b.clone().setY( b.y + 0.05 ).toArray(), col: [ 0.25, 0.75, 1.0 ], k: 0.36, soft: 0.08, range: 2.4, n: n.toArray(), oneSided: 1, size: 0.01, box: roomBox( hull.x, hull.z ) } );
 
 	}
 
@@ -291,7 +292,8 @@ export function cabinLightList() {
 	const quads = screenQuads();
 	for ( const [ name, q ] of Object.entries( quads ) ) if ( name !== 'mars' ) q.center.y -= DASH_DROP;
 	quads.ghz = ghzRackQuad( SEAT );
-	Object.assign( quads, scienceQuads() ); // the science station's monitors: smaller, so a weaker throw ( sci below )
+	Object.assign( quads, scienceQuads() ); // the science station's holograms: light, not lit panels, so a weaker throw ( sci below )
+	delete quads.sci_pad; // the pad's light lies on the desk: the glass carries its glow
 	for ( const [ name, q ] of Object.entries( quads ) ) {
 
 		const half = q.w * 0.35;
@@ -299,7 +301,7 @@ export function cabinLightList() {
 		const area = q.w * q.h;
 		const hull = q.center.clone().add( SEAT ), sci = name.startsWith( 'sci_' );
 		add( {
-			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( name === 'ghz' ? 4 : sci ? 12 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
+			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( name === 'ghz' ? 4 : sci ? 4 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
 			range: name === 'ghz' ? 3.5 : sci ? 2.2 : 2.6, n: q.normal.toArray(), oneSided: 1, size: q.h / 2, box: name === 'ghz' || sci ? roomBox( hull.x, hull.z ) : roomBox( 0, 0 ),
 		} );
 

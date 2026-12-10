@@ -43,6 +43,8 @@ try {
 	await head( 40, - 10 ); await shot( 'seated_left' );
 	await head( - 45, - 20 ); await shot( 'seated_right_dish' );
 	await head( 0, - 28 ); await shot( 'seated_target' );
+	await head( 0, - 45 ); await shot( 'seated_pad' );
+	await head( - 47, - 4 ); await shot( 'seated_radio' );
 	await head( 0 );
 	await page.evaluate( () => __app.cockpit.zoomTo( 'sci_eoir' ) ); await shot( 'zoom_eoir', 2200 );
 	await page.evaluate( () => __app.cockpit.zoomTo( 'sci_spectrum' ) ); await shot( 'zoom_spectrum', 2400 );
