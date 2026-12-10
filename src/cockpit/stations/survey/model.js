@@ -88,6 +88,9 @@ export class SurveyModel {
 
 	}
 
+	// scans queued or running
+	busy() { return this.list.some( ( e ) => e.info && ( e.info.status === 'queued' || e.info.status === 'fetching' ) ); }
+
 	// the contacts under the current filter
 	contacts() { return this.filter === 'all' ? this.list : this.list.filter( ( e ) => e.cls === this.filter ); }
 

@@ -16,15 +16,15 @@ import { SurveyModel } from './survey/model.js';
 import { ScanPane, TargetPane, AnomalyPane } from './survey/panes.js';
 import { ScanPad } from './survey/pad.js';
 
-// degrees and metres about the seated eye and the operator's facing ( yaw + right ); the wings clear the centre pane's 32 degree half
-// angle by 2 degrees. pad: flat on the glass desk top, reach its centre's distance ahead of the eye
+// degrees and metres about the seated eye and the operator's facing ( yaw + right ): the centre pane fills the view from the chair
+// like the holo browser's ( 40 degree half angle ), the wings a head turn either side, clear of it. pad: flat on the glass desk top, reach its centre's distance ahead of the eye
 export const config = {
 	panes: [
-		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.25, yaw: 0, elev: - 8, dist: 1.0, tilt: 0 },
-		{ id: 'target', canvas: [ 768, 864 ], w: 0.62, yaw: 53, elev: - 6, dist: 0.9, tilt: 0 },
-		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.62, yaw: - 53, elev: - 6, dist: 0.9, tilt: 0 },
+		{ id: 'scan', canvas: [ 1536, 800 ], w: 1.6, yaw: 0, elev: - 8, dist: 0.95, tilt: 0 },
+		{ id: 'target', canvas: [ 768, 864 ], w: 0.64, yaw: 62, elev: - 6, dist: 0.85, tilt: 0 },
+		{ id: 'anomalies', canvas: [ 768, 864 ], w: 0.64, yaw: - 62, elev: - 6, dist: 0.85, tilt: 0 },
 	],
-	pad: { canvas: [ 1120, 400 ], w: 0.56, reach: 0.7, x: 0, yaw: 0 },
+	pad: { canvas: [ 1120, 400 ], w: 0.66, reach: 0.7, x: 0, yaw: 0 },
 };
 
 export class SurveyStation {
@@ -42,27 +42,26 @@ export class SurveyStation {
 
 	}
 
-	// on: seated here or near; seated: the plot animates ( its sweep ) only while someone sits here
-	setActive( on, seated = on ) {
+	// on: seated here or near ( the framework says only that ); seated, read from the cockpit in update(), animates the plot's sweep
+	setActive( on, seated = this.seated ) {
 
 		this.active = !! on;
-		this.seated = !! seated;
+		this.seated = !! on && !! seated;
 		for ( const s of Object.values( this.screens ) ) s.setActive( this.active, this.seated );
 		if ( on ) this._acc = 1;
 
 	}
 
-	// per cockpit frame: the model refreshes at 4 Hz while active, the screens mark themselves dirty when what they show changed
+	// per cockpit frame while active ( the cockpit runs each screen's own update ): the model refreshes at 4 Hz, the screens mark
+	// themselves dirty when what they show changed
 	update( dt ) {
 
-		if ( this.active ) {
-
-			this._acc += dt;
-			if ( this._acc >= 0.25 ) { this._acc = 0; try { this.model.refresh(); } catch ( e ) { this.error = e.message; } }
-
-		}
-
-		for ( const s of Object.values( this.screens ) ) s.update( dt );
+		if ( ! this.active ) return;
+		const c = this.deck && this.deck.app && this.deck.app.cockpit;
+		const seated = !! ( c && ! c.walking && c.station === 'crew:survey' );
+		if ( seated !== this.seated ) this.setActive( true, seated );
+		this._acc += dt;
+		if ( this._acc >= 0.25 ) { this._acc = 0; try { this.model.refresh(); } catch ( e ) { this.error = e.message; } }
 
 	}
 

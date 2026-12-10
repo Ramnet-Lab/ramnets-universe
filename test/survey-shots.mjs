@@ -1,7 +1,6 @@
-// Review shots of the survey station's holo panes and scan pad ( src/cockpit/stations/SurveyScreen.js ) on the live app's data. Until
-// the crew desk framework mounts them, the seated view is composed in the page: the app seated at the survey position, the canvases
-// laid over it in CSS 3D at the config's yaw, elevation and distance, blended as light ( screen ). Also each pane flat ( zoomed ).
-// OUT=/path ( default /tmp/survey-shots ), TEST_PORT.
+// Review shots of the survey station ( src/cockpit/stations/SurveyScreen.js on the crew desk, src/cockpit/Stations.js ) in the live
+// app: seated ( ahead, each wing, down at the pad ), after a few pad actions, each pane zoomed, standing behind the stool, from the
+// helm looking aft, and each canvas flat. OUT=/path ( default /tmp/survey-shots ), TEST_PORT.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
@@ -13,73 +12,52 @@ await mkdir( out, { recursive: true } );
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
+const E = ( [ x, y, z ] ) => [ x, y - 0.71, z + 3.4 ]; // hull metres to the eye frame ( ShipGeometry SEAT )
 
 try {
 
 	const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
 	page.on( 'pageerror', ( e ) => console.log( 'pageerror', e.message ) );
+	page.on( 'console', ( m ) => { if ( m.type() === 'error' && ! /Failed to load resource/.test( m.text() ) ) console.log( 'console', m.text() ); } );
 	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
-	await page.evaluate( () => { __app.setHolo( false ); __app.ui.setKeys( false, false ); __app.setWalking( true ); __app.setWalking( false, 'crew:survey' ); } );
-	await page.waitForTimeout( 2500 );
-
-	// the station on the live app, its canvases over the view
-	await page.evaluate( async () => {
-
-		const { SurveyStation, config } = await import( '/src/cockpit/stations/SurveyScreen.js' );
-		const st = window.__survey = new SurveyStation( { app: __app } );
-		st.setActive( true, true );
-		const c = __app.cockpit, fov = 60 * Math.PI / 180, H = innerHeight, p = H / 2 / Math.tan( fov / 2 ), pitch = c.pitch * 180 / Math.PI;
-		const stage = document.createElement( 'div' );
-		stage.style.cssText = `position:fixed;inset:0;perspective:${ p }px;perspective-origin:50% 50%;pointer-events:none;z-index:50;mix-blend-mode:screen`;
-		const cam = document.createElement( 'div' );
-		cam.style.cssText = `position:absolute;left:50%;top:50%;width:0;height:0;transform-style:preserve-3d;transform:translateZ(${ p }px) rotateX(${ - pitch }deg)`;
-		stage.appendChild( cam ); document.body.appendChild( stage );
-		const k = p; // px per metre: one metre ahead sits on the perspective plane
-		const place = ( cv, w, h, tf ) => {
-
-			cv.style.cssText = `position:absolute;width:${ w * k }px;height:${ h * k }px;left:${ - w * k / 2 }px;top:${ - h * k / 2 }px;transform:${ tf };backface-visibility:visible`;
-			cam.appendChild( cv );
-
-		};
-		for ( const q of config.panes ) {
-
-			const h = q.w * q.canvas[ 1 ] / q.canvas[ 0 ];
-			place( st.screens[ q.id ].canvas, q.w, h, `rotateY(${ - q.yaw }deg) rotateX(${ q.elev }deg) translateZ(${ - q.dist * k }px)` );
-
-		}
-
-		const pd = config.pad, ph = pd.w * pd.canvas[ 1 ] / pd.canvas[ 0 ];
-		place( st.screens.pad.canvas, pd.w, ph, `translate3d(${ pd.x * k }px,${ 0.68 * k }px,${ - pd.reach * k }px) rotateX(90deg)` );
-		let last = performance.now();
-		const loop = ( t ) => { st.update( ( t - last ) / 1000 ); last = t; for ( const s of Object.values( st.screens ) ) s.draw(); requestAnimationFrame( loop ); };
-		requestAnimationFrame( loop );
-		document.addEventListener( 'keydown', ( e ) => { st.screens.pad.light( e.code ); st.key( e ); } );
-
-	} );
+	await page.evaluate( () => { __app.setHolo( false ); __app.ui.setKeys( false, false ); } );
+	await page.waitForTimeout( 1500 );
 	const shot = async ( name, ms = 1500 ) => { await page.waitForTimeout( ms ); await page.screenshot( { path: `${ out }/${ name }.png`, timeout: 120000 } ); };
-	const head = ( yawDeg, pitchDeg ) => page.evaluate( ( [ y, p ] ) => { const c = __app.cockpit; c.yawT = c.yaw = c.yaw + 0 * y; }, [ yawDeg, pitchDeg ] );
-	await shot( 'seated' );
-	const keys = ( ...codes ) => page.evaluate( ( cs ) => { for ( const code of cs ) { __survey.screens.pad.light( code ); __survey.key( { code, key: code } ); } }, codes );
-	await keys( 'ArrowDown', 'ArrowDown', 'Space' );
-	await shot( 'seated_target', 1200 );
-	await keys( 'KeyS', 'Equal' );
-	await shot( 'seated_sweep', 2500 );
+	const look = ( feetHull, targetHull ) => page.evaluate( ( [ f, t ] ) => {
 
-	// each pane flat, as zoomed
+		const c = __app.cockpit; c.feet.set( f[ 0 ], - 1.66, f[ 2 ] );
+		const d = [ t[ 0 ] - f[ 0 ], t[ 1 ] - ( - 1.66 + 1.65 ), t[ 2 ] - f[ 2 ] ];
+		c.walkYaw = Math.atan2( - d[ 0 ], - d[ 2 ] ); c.walkPitch = Math.asin( d[ 1 ] / Math.hypot( ...d ) );
+
+	}, [ E( feetHull ), E( targetHull ) ] );
+	const head = ( dYaw, pitch ) => page.evaluate( ( [ y, p ] ) => { const c = __app.cockpit; c.yaw = c.yawT = c._ry + y * Math.PI / 180; if ( p != null ) c.pitch = c.pitchT = p * Math.PI / 180; }, [ dYaw, pitch ] );
+	const keys = ( ...codes ) => page.evaluate( ( cs ) => { for ( const code of cs ) document.body.dispatchEvent( new KeyboardEvent( 'keydown', { code, key: code, bubbles: true } ) ); }, codes );
+
+	// standing: behind the stool, and from the helm looking aft to starboard
+	await page.evaluate( () => __app.setWalking( true ) );
+	await look( [ 8.7, 0, 2.9 ], [ 8.7, 0.1, 5.74 ] ); await shot( 'stand_behind', 3000 );
+	await look( [ 0, 0, - 1.5 ], [ 8.7, 0, 5.74 ] ); await shot( 'from_helm' );
+
+	// seated
+	await page.evaluate( () => __app.setWalking( false, 'crew:survey' ) );
+	await page.waitForTimeout( 2500 );
+	await page.evaluate( () => { const c = __app.cockpit; c._ry = c.yaw; } );
+	await shot( 'seated', 500 );
+	await keys( 'ArrowDown', 'ArrowDown', 'ArrowDown' ); await keys( 'Space' );
+	await shot( 'seated_target', 1200 );
+	await head( 0, - 42 ); await shot( 'seated_pad' );
+	await head( 48, - 8 ); await shot( 'seated_left' );
+	await head( - 48, - 8 ); await shot( 'seated_right' );
+	await head( 0, - 10 );
+	await keys( 'KeyS', 'Equal' ); await shot( 'seated_sweep', 2000 );
+	console.log( 'station', await page.evaluate( () => __app.cockpit.station ), 'screens ms', await page.evaluate( () => __app.cockpit.ms.toFixed( 3 ) ) );
 	for ( const id of [ 'scan', 'target', 'anomalies', 'pad' ] ) {
 
-		const url = await page.evaluate( ( i ) => { const s = __survey.screens[ i ]; s.dirty = true; s.draw(); return s.canvas.toDataURL(); }, id );
-		const p2 = await browser.newPage( { viewport: { width: 1600, height: 1000 } } );
-		await p2.setContent( `<body style="margin:0;background:#02070c radial-gradient(circle at 70% 30%,#0b1a28,#010407)"><img src="${ url }" style="max-width:1560px;max-height:960px;margin:20px"></body>` );
-		await p2.waitForTimeout( 200 );
-		await p2.screenshot( { path: `${ out }/flat_${ id }.png` } );
-		await p2.close();
+		await page.evaluate( ( k ) => __app.cockpit.zoomTo( k ), 'crew_survey_' + id ); await shot( 'zoom_' + id, 2600 );
+		await page.evaluate( () => __app.cockpit.zoomTo( null ) ); await page.waitForTimeout( 1400 );
 
 	}
-
-	console.log( 'paint ms', await page.evaluate( () => { const t = performance.now(); for ( const s of Object.values( __survey.screens ) ) { s.dirty = true; s.draw(); } return ( performance.now() - t ).toFixed( 2 ); } ) );
-	void head;
 
 } finally {
 

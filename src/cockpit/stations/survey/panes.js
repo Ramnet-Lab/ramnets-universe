@@ -5,7 +5,7 @@
 //   TargetPane   the selected contact in full: range and bearing, the repository's facts, languages, libraries, releases, scan stages
 //   AnomalyPane  the gravitational anomalies ( this system's wormholes, then the galaxy's black holes ) with a cursor and TARGET
 // Each repaints only when its station is active, at most hz times a second, and only when something it shows changed ( model.rev ),
-// except the scan plot, whose sweep turns while someone is seated here.
+// except the scan plot, whose sweep turns while someone is seated here and scans are running.
 
 import { Screen, font as mono, fit } from '../../screens/theme.js';
 import { LANG_COLOR, rateLimited } from '../../../science/RepoData.js';
@@ -89,6 +89,8 @@ export class HoloPane extends Screen {
 		if ( this.model.rev !== this._rev || ( this.live && this.animated ) ) { this._rev = this.model.rev; this.dirty = true; }
 
 	}
+
+	get animated() { return false; }
 
 	btn( id, x, y, w, h, label, opts = {} ) { const b = { id, x, y, w, h, label, ...opts }; this.buttons.push( b ); return b; }
 	button( id ) { return this.buttons.find( ( b ) => b.id === id ); }
@@ -230,8 +232,7 @@ export class ScanPane extends HoloPane {
 
 	constructor( model, size = [ 1536, 800 ], res ) {
 
-		super( model, size[ 0 ], size[ 1 ], 8, res );
-		this.animated = true;
+		super( model, size[ 0 ], size[ 1 ], 6, res );
 		const H = this.height, by = H - 70;
 		this.btn( 'sweep', 22, by, 230, 54, 'SYSTEM SWEEP', { key: 'S' } );
 		this.btn( 'scan', 262, by, 210, 54, 'SCAN TARGET', { key: 'SPACE', primary: true } );
@@ -244,6 +245,9 @@ export class ScanPane extends HoloPane {
 		this.btn( 'pgdn', LX + LW - 96, by, 96, 54, 'PG ▼', { size: 17 } );
 
 	}
+
+	// the sweep turns only while scans run ( 6 Hz repaints of a large canvas cost uploads ); idle, it rests where it stopped
+	get animated() { return this.model.busy(); }
 
 	// the plot's projection: hull metres about the system's centre, to pane px. The orbital plane is seen from 28 degrees above,
 	// radii on a square-root scale so the inner worlds spread out; a body's height above the plane rises on its stem
@@ -301,11 +305,13 @@ export class ScanPane extends HoloPane {
 		const rings = [];
 		for ( let r = R; r > R / 160 && rings.length < 5; r /= 4 ) rings.push( Number( r.toPrecision( 1 ) ) );
 		ctx.lineWidth = 1.5;
-		for ( const r of rings ) {
+		let lastA = 0;
+		for ( const r of rings.slice().reverse() ) {
 
 			const a = S * radial( r, R );
 			ctx.strokeStyle = K.grid; ctx.beginPath(); ctx.ellipse( cx, cy, a, a * flat, 0, 0, Math.PI * 2 ); ctx.stroke();
-			if ( a > 90 ) txt( ctx, num( r ) + ' M', cx + a - 6, cy - 6, { size: 14, color: 'rgba(127,178,201,0.8)', f: mono, align: 'right' } );
+			// its range where it crosses the plot's lower right diagonal, when it stands clear of the next ring in
+			if ( a > 80 && a - lastA > 70 ) { txt( ctx, num( r ) + ' M', cx + a * 0.8 + 4, cy + a * flat * 0.6 + 18, { size: 14, color: 'rgba(127,178,201,0.8)', f: mono } ); lastA = a; }
 
 		}
 
@@ -313,8 +319,10 @@ export class ScanPane extends HoloPane {
 		for ( let i = 0; i < 12; i ++ ) { const t = i / 12 * Math.PI * 2; ctx.beginPath(); ctx.moveTo( cx, cy ); ctx.lineTo( cx + Math.cos( t ) * S * 2, cy + Math.sin( t ) * S * 2 * flat ); ctx.stroke(); }
 
 		// the sensor sweep: a wedge turning on the plane, brighter while scans are queued
-		const busy = list.some( ( e ) => e.info && ( e.info.status === 'queued' || e.info.status === 'fetching' ) );
-		const ang = this.t * ( busy ? 1.6 : 0.5 );
+		const busy = m.busy();
+		if ( busy ) this._ang = ( this._ang || 0 ) + ( this.t - ( this._t0 ?? this.t ) ) * 1.6;
+		this._t0 = this.t;
+		const ang = this._ang || 0;
 		for ( let i = 0; i < 14; i ++ ) {
 
 			const a0 = ang - i * 0.035, a1 = a0 - 0.035;
@@ -423,7 +431,7 @@ export class ScanPane extends HoloPane {
 			ctx.fillStyle = worm ? K.violet : e.cls === 'fork' ? K.text : K.accent;
 			ctx.strokeStyle = K.violet; ctx.lineWidth = 2.5;
 			ctx.beginPath(); ctx.arc( LX + 18, y + 21, worm ? 7 : 6, 0, Math.PI * 2 ); worm ? ctx.stroke() : ctx.fill();
-			txt( ctx, e.name, LX + 34, y + 23, { size: 20, color: e === sel ? K.amber : K.bright, weight: 600, max: 240 } );
+			txt( ctx, e.name, LX + 34, y + 23, { size: 20, color: K.bright, weight: e === sel ? 700 : 600, max: 240 } );
 			txt( ctx, worm ? 'WORMHOLE' : e.cls === 'fork' ? 'FORK' : 'WORLD', LX + 34, y + 39, { size: 12, color: worm ? K.violet : K.dim, f: mono, ls: 1 } );
 			if ( e.info ) txt( ctx, e.info.language || '--', LX + 284, y + 28, { size: 17, color: K.text, max: 120 } );
 			txt( ctx, range( e.dist ), LX + 470, y + 28, { size: 17, color: K.text, f: mono, align: 'right' } );
@@ -620,7 +628,7 @@ export class AnomalyPane extends HoloPane {
 			const r = 5 + 8 * Math.min( 1, a.size || 0 );
 			ctx.fillStyle = hole ? '#000' : 'rgba(201,162,255,0.35)'; ctx.strokeStyle = hole ? K.amber : K.violet; ctx.lineWidth = 2.5;
 			ctx.beginPath(); ctx.arc( X + 26, y + 22, r, 0, Math.PI * 2 ); ctx.fill(); ctx.stroke();
-			txt( ctx, a.name, X + 52, y + 21, { size: 20, color: target === a.name || target === a.login ? K.amber : K.bright, weight: 600, max: CW - 170 } );
+			txt( ctx, a.name, X + 52, y + 21, { size: 20, color: ( target === a.name || target === a.login ) && i !== m.acursor ? K.amber : K.bright, weight: 600, max: CW - 170 } );
 			txt( ctx, hole ? `${ a.here ? 'HERE · ' : a.home ? 'HOME · ' : '' }${ a.planets ?? '--' } worlds` : `throat · ${ range( a.distanceM ) }`, X + 52, y + 39, { size: 14, color: K.dim, f: mono } );
 			txt( ctx, hole ? 'HOLE' : 'THROAT', X + CW - 12, y + 29, { size: 14, color: hole ? K.amber : K.violet, f: mono, align: 'right', ls: 1.5, weight: 600 } );
 

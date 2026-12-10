@@ -7,7 +7,7 @@
 // when its real key is pressed ( light( code ) ), and fades over a third of a second.
 
 import { Screen, font as mono } from '../../screens/theme.js';
-import { KEYMAP, FILTERS, FILTER_LABEL, scanState } from './model.js';
+import { KEYMAP, FILTERS, FILTER_LABEL } from './model.js';
 import { rr } from './panes.js';
 
 // [ id, label, x, y, w, h, real key legend, round ]
@@ -70,7 +70,7 @@ export class ScanPad extends Screen {
 
 	}
 
-	_busy() { return this.model.list.some( ( e ) => { const s = scanState( e.info )[ 0 ]; return s === 1 || s === 2; } ); }
+	_busy() { return this.model.busy(); }
 
 	_keyAt( u, v ) {
 

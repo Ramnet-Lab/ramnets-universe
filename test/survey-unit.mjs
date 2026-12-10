@@ -54,7 +54,7 @@ const DEG = Math.PI / 180;
 	check( 'layout: three panes inside the bay, short of the bulkhead, 8 cm or more over the desk top', config.panes.length === 3 && ! bad.length, bad.join( '; ' ) );
 	const main = geo.find( ( g ) => g.p.yaw === 0 ), wings = geo.filter( ( g ) => g.p.yaw !== 0 );
 	check( 'layout: the wings clear the centre pane as seen from the seat', wings.length === 2 && wings.every( ( g ) => Math.abs( g.p.yaw ) - g.half > main.half + 1 ), wings.map( ( g ) => ( Math.abs( g.p.yaw ) - g.half - main.half ).toFixed( 1 ) ).join( ',' ) );
-	check( 'layout: the wings mirror each other and turn at most 70 degrees', wings[ 0 ].p.yaw === - wings[ 1 ].p.yaw && wings.every( ( g ) => Math.abs( g.p.yaw ) + g.half <= 75 ) );
+	check( 'layout: the wings mirror each other and sit within the head turn ( 70 degrees )', wings[ 0 ].p.yaw === - wings[ 1 ].p.yaw && wings.every( ( g ) => Math.abs( g.p.yaw ) <= 70 ) );
 	// readable from the seat: the smallest lettering ( 12 layout px ) at least 0.11 degrees tall, about a 6 px glyph on a 1080 p view
 	const minDeg = Math.min( ...geo.map( ( g ) => Math.atan( 12 * g.p.w / g.p.canvas[ 0 ] / g.p.dist ) / DEG ) );
 	check( 'layout: the smallest lettering reads from the seat', minDeg > 0.11, minDeg.toFixed( 3 ) + ' deg' );
@@ -224,20 +224,25 @@ const m = st.model;
 {
 
 	for ( let i = 0; i < 100 && fetched.length && m.list.some( ( e ) => { const s = scanState( e.info )[ 0 ]; return s === 1 || s === 2; } ); i ++ ) { await new Promise( ( r ) => setTimeout( r, 20 ) ); m.refresh(); }
+	const tick = ( st, dt ) => { st.update( dt ); for ( const s of Object.values( st.screens ) ) s.update( dt ); }; // as the cockpit runs them
+	app.cockpit = { walking: true, station: 'pilot' }; // on foot near the station
 	const fresh = new SurveyStation( { app } );
 	for ( const s of Object.values( fresh.screens ) ) { s.dirty = true; s.draw(); }
-	for ( let i = 0; i < 30; i ++ ) fresh.update( 0.1 );
+	for ( let i = 0; i < 30; i ++ ) tick( fresh, 0.1 );
 	const idle = Object.values( fresh.screens ).filter( ( s ) => s.dirty ).length;
-	fresh.setActive( true, false );
+	fresh.setActive( true );
 	for ( const s of Object.values( fresh.screens ) ) { s.dirty = false; }
-	for ( let i = 0; i < 4; i ++ ) fresh.update( 0.3 );
+	for ( let i = 0; i < 4; i ++ ) tick( fresh, 0.3 );
 	for ( const s of Object.values( fresh.screens ) ) { s.dirty = false; }
 	let paints = 0;
-	for ( let i = 0; i < 30; i ++ ) { fresh.update( 0.1 ); for ( const s of Object.values( fresh.screens ) ) if ( s.dirty ) { paints ++; s.dirty = false; } }
-	fresh.setActive( true, true );
-	let seated = 0;
-	for ( let i = 0; i < 30; i ++ ) { fresh.update( 0.1 ); if ( fresh.screens.scan.dirty ) { seated ++; fresh.screens.scan.dirty = false; } }
-	check( 'repaint: nothing while inactive, nothing while near and unchanged, the plot at its rate while seated', idle === 0 && paints === 0 && seated >= 12 && seated <= 31, `idle ${ idle }, near ${ paints }, seated ${ seated } / 3 s` );
+	for ( let i = 0; i < 30; i ++ ) { tick( fresh, 0.1 ); for ( const s of Object.values( fresh.screens ) ) if ( s.dirty ) { paints ++; s.dirty = false; } }
+	app.cockpit = { walking: false, station: 'crew:survey' }; // seated: the station reads it from the cockpit
+	let seatedIdle = 0, seated = 0;
+	for ( let i = 0; i < 30; i ++ ) { tick( fresh, 0.1 ); if ( fresh.screens.scan.dirty ) { seatedIdle ++; fresh.screens.scan.dirty = false; } }
+	fresh.model.busy = () => true; // scans running: the sweep turns
+	for ( let i = 0; i < 30; i ++ ) { tick( fresh, 0.1 ); if ( fresh.screens.scan.dirty ) { seated ++; fresh.screens.scan.dirty = false; } }
+	delete fresh.model.busy;
+	check( 'repaint: nothing while inactive or unchanged ( near or seated ), the plot\'s sweep at its rate only while seated and scanning', idle === 0 && paints === 0 && seatedIdle <= 1 && seated >= 12 && seated <= 31, `idle ${ idle }, near ${ paints }, seated idle ${ seatedIdle }, seated scanning ${ seated } / 3 s` );
 
 }
 
