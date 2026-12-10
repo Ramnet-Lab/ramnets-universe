@@ -4,6 +4,7 @@ import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { dashMaterial, marsMaterial, lampMaterial as cockpitLampMaterial, glassMaterial as cockpitGlassMaterial } from '../cockpit/CockpitMaterials.js';
 import { buildExteriorGeometry, buildInteriorGeometry, RCS_THRUSTERS, NOZZLES, PLUME_SCALE, COCKPIT_EYE, HULL_OFFSET, SEAT } from './ShipGeometry.js';
 import { bakeShipTextures } from './ShipTextures.js';
+import { bakeSurfaces } from './interior/surface.js';
 import { shipLabelTexture, shipLabelGeometry } from './ShipLabels.js';
 import {
 	hullMaterial, tileMaterial, carbonMaterial, edgeMaterial, cabinMaterial, cabinLightMaterial, doorMaterial, glassMaterial, metalMaterial, nozzleMaterial, lampMaterial, plumeMaterial, exhaustMaterial, throatMaterial,
@@ -161,6 +162,7 @@ export class Ship {
 		this.interiorBuilt = true;
 		const t0 = performance.now();
 		const ck = buildInteriorGeometry();
+		this.stats.surfaces = bakeSurfaces(); // the interior's surface maps ( src/ship/interior/surface.js ), once
 		this.cockpitQuads = ck.quads; // screen quads and Mars, ship space
 		const cmat = this.cockpitMaterials = {
 			frame: cabinMaterial( 'panel' ), wall: cabinMaterial( 'quilt' ), dash: dashMaterial(), mars: marsMaterial(), lamps: cockpitLampMaterial(), glass: cockpitGlassMaterial(),
