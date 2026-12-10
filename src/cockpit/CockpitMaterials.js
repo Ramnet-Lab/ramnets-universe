@@ -136,6 +136,8 @@ function lit( name, o ) {
 
 	return new Material( {
 		name, modules: [ cabinModule ], varyings: VARY, vertex: VERT, vertexColors: true, receiveShadows: false,
+		// Match the cabin's dark adaptation while the opening lifts the galaxy exposure.
+		output: 'r.color = vec4f(r.color.rgb / max(1.0, frame.exposure * frame.exposure), r.color.a);',
 		defines: { MATERIAL_SUN_MODULATION: 1 }, ...o,
 	} );
 
@@ -436,7 +438,7 @@ export function screenMaterial( name, texture, { seam = 0, width = 1 } = {} ) {
 	e = e * ( 1.0 - 0.04 ) + vec3f( 0.55, 0.62, 0.75 ) * ( 0.006 + 0.012 * sweep + 0.12 * fres );
 	${ seam > 0 ? `let sd = abs( in.uv.x - 0.5 ) * ${ f( width ) }; e = mix( e, vec3f( 0.0 ), 1.0 - smoothstep( ${ f( seam / 2 ) }, ${ f( seam / 2 + 0.0008 ) }, sd ) );` : '' }
 	s.albedo = vec3f( 0.0 );
-	s.emissive = e;
+	s.emissive = e / max(1.0, frame.exposure);
 `,
 	} );
 

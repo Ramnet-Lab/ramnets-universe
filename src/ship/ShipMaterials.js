@@ -395,7 +395,7 @@ export function cabinLightMaterial() {
 		name: 'ship cabin lights', modules: [ shipModule ], varyings: VARY, vertex: VERT, lit: false, receiveShadows: false,
 		surface: /* wgsl */`
 	s.albedo = vec3f( 0.0 );
-	s.emissive = select( vec3f( 0.25, 0.65, 1.0 ), vec3f( 1.0, 0.66, 0.32 ), in.vs.vL.z > 3.0 ) * 1.8;
+	s.emissive = select( vec3f( 0.25, 0.65, 1.0 ), vec3f( 1.0, 0.66, 0.32 ), in.vs.vL.z > 3.0 ) * 1.8 / max(1.0, frame.exposure);
 `,
 	} );
 
