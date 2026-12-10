@@ -27,6 +27,7 @@ class MockWS {
 	msg( m ) { this.onmessage( { data: JSON.stringify( m ) } ); }
 	end( code ) { this.readyState = 3; this.onclose( { code } ); }
 	frame( seq ) { const b = new Uint8Array( 8 ); b[ 0 ] = 1; new DataView( b.buffer ).setUint32( 1, seq ); this.onmessage( { data: b.buffer } ); }
+	audio( ms, seq, opus ) { const b = new Uint8Array( 9 + opus.length ); b[ 0 ] = 2; const v = new DataView( b.buffer ); v.setUint32( 1, seq ); v.setUint32( 5, ms ); b.set( opus, 9 ); this.onmessage( { data: b.buffer } ); }
 	of( t ) { return this.sent.filter( ( m ) => m.t === t ); }
 	get first() { return new URL( this.url ).searchParams.get( 'url' ); }
 
@@ -113,6 +114,32 @@ async function run() {
 
 	}
 
+	// the page's sound: real Opus ( a 440 Hz tone encoded here ), decoded by the app and played through the ship's master
+	if ( typeof W.AudioDecoder === 'function' && typeof AudioEncoder === 'function' ) {
+
+		const opus = [];
+		const enc = new AudioEncoder( { output: ( ch ) => { const b = new Uint8Array( ch.byteLength ); ch.copyTo( b ); opus.push( b ); }, error: () => {} } );
+		enc.configure( { codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 36000 } );
+		const pcm = new Float32Array( 48000 * 0.4 );
+		for ( let i = 0; i < pcm.length; i ++ ) pcm[ i ] = 0.3 * Math.sin( i * 2 * Math.PI * 440 / 48000 );
+		enc.encode( new AudioData( { format: 'f32-planar', sampleRate: 48000, numberOfFrames: pcm.length, numberOfChannels: 1, timestamp: 0, data: pcm } ) );
+		await enc.flush(); enc.close();
+		const send = ( t0 ) => opus.forEach( ( b, i ) => ws.audio( t0 + i * 20, 2, b ) );
+		const a = app.audio;
+		send( 0 );
+		await wait( 300 );
+		check( 'app sound: nothing plays before the ship\'s sound starts ( Engage or the first gesture )', ! a.started && hb.sound.played === 0 && ! hb.sound.dec, `${ a.started } ${ hb.sound.played }` );
+		app._startAudio(); // as Engage or a first gesture does
+		await until( () => a.ctx && a.ctx.state === 'running', 3000 );
+		send( 1000 );
+		await until( () => hb.sound.played >= opus.length - 2, 3000 );
+		const ch = hb.sound.chain;
+		check( 'app sound: Opus packets decode and play through the ship\'s audio ( its master: the Sound panel\'s mute and volume )', opus.length >= 15 && hb.sound.played >= opus.length - 2 && ch && ch.ctx === a.ctx, `${ opus.length } packets, ${ hb.sound.played } played, state ${ a.ctx && a.ctx.state }` );
+		check( 'app sound: from the helm the desk is heard quieter, off to one side', hb.sound.gain > 0.1 && hb.sound.gain < 0.5 && Math.abs( hb.sound.panV ) > 0.2, `${ hb.sound.gain } ${ hb.sound.panV }` );
+		hb.__helmGain = hb.sound.gain;
+
+	} else check( 'app sound: WebCodecs is here ( AudioDecoder, AudioEncoder )', false, `${ typeof W.AudioDecoder } ${ typeof AudioEncoder }` );
+
 	// F away from the desk sits at the helm
 	app.setWalking( true );
 	app.setWalking( false );
@@ -153,7 +180,19 @@ async function run() {
 	}
 	check( 'app: the note and the legend say how the desk works', ui.dataset.sci === 'on' && /Holo browser/.test( ui.querySelector( '.scinote' ).textContent ) && /type into the page/.test( ui.querySelector( '.hotkeys' ).textContent ) && /Re-enable/.test( ui.querySelector( '.hotkeys' ).textContent ), ui.querySelector( '.hotkeys' ).textContent );
 	const login = hb.login();
-	check( 'app: seated, the same link goes active ( no new socket )', MockWS.all.length === 1 && ws.of( 'active' ).length === 1 && R.mode === 'active', JSON.stringify( ws.sent.slice( - 3 ) ) );
+	check( 'app sound: seated at the desk it plays at full level, centred', hb.sound.gain > 0.85 && Math.abs( hb.sound.panV ) < 0.2, `${ hb.sound.gain } ${ hb.sound.panV }` );
+	{
+
+		ws.sent.length = 0;
+		key( 'm', 'KeyM', true, { ctrlKey: true } );
+		const off = ! hb.sound.on && ws.of( 'audio' ).at( - 1 )?.on === false;
+		pane.draw();
+		const btn = pane.chromeHits.find( ( h ) => h.key === 'nav:sound' ), kq = hb.keys.items.find( ( k ) => k.id === 'LinkSound' );
+		hb.keys.hit( ( kq.x + kq.w / 2 ) / hb.keys.width, ( kq.y + kq.h / 2 ) / hb.keys.height );
+		check( 'app sound: Ctrl M, the desk\'s ♪ key and the toolbar speaker toggle it ( and tell the relay )', off && btn && kq && hb.sound.on && ws.of( 'audio' ).at( - 1 )?.on === true, JSON.stringify( ws.sent ) );
+
+	}
+	check( 'app: seated, the same link goes active ( no new socket )', MockWS.all.length === 1 && R.sent === 'active' && R.mode === 'active', JSON.stringify( ws.sent.slice( - 3 ) ) );
 
 	// flight keys off: W goes to the page, the engines stay quiet
 	{

@@ -195,6 +195,7 @@ export class BrowserScreen extends Screen {
 		if ( e.alt && k === 'ArrowLeft' ) { this.back(); return true; }
 		if ( e.alt && k === 'ArrowRight' ) { this.forward(); return true; }
 		if ( mod && ( k === 'r' || k === 'R' ) ) { this.reload(); return true; }
+		if ( mod && ( k === 'm' || k === 'M' ) ) { if ( this.onSound ) this.onSound(); return true; } // the page's sound
 		if ( ! a.focus ) {
 
 			if ( this.relay.live ) { this.relay.key( e ); return true; } // the page has the keys
@@ -387,8 +388,12 @@ export class BrowserScreen extends Screen {
 		this._button( ctx, 118, y, 46, h, '↻', { fn: () => this.reload() }, { size: 24, key: 'nav:reload', tip: 'Reload' } );
 		const home = this.tab.home;
 		this._button( ctx, 170, y, 46, h, '⌂', { fn: () => this.navigate( home ) }, { size: 24, key: 'nav:home', tip: hostOf( home ) + home.replace( /^https:\/\/[^/]+/, '' ) } );
+		// the speaker: the page's sound through the ship ( struck through when off )
+		const snd = this.sound, sOn = ! snd || snd.on;
+		this._button( ctx, 222, y, 46, h, '♪', this.onSound ? { fn: () => this.onSound() } : null, { size: 22, on: sOn && !! snd, dim: ! sOn, key: 'nav:sound', tip: sOn ? 'Page sound on, through the ship ( Ctrl M )' : 'Page sound off ( Ctrl M )' } );
+		if ( ! sOn ) { ctx.strokeStyle = K.amber; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo( 232, y + h - 9 ); ctx.lineTo( 258, y + 9 ); ctx.stroke(); }
 		// the address bar
-		const ax = 228, aw = W - ax - 470, a = this.addr, key = 'addr';
+		const ax = 280, aw = W - ax - 470, a = this.addr, key = 'addr';
 		ctx.fillStyle = a.focus ? 'rgba(40,130,175,0.55)' : this.hoverKey === key ? K.boxHi : K.box;
 		rr( ctx, ax, y, aw, h, h / 2 ); ctx.fill();
 		ctx.strokeStyle = a.focus ? K.accent : K.rule; ctx.lineWidth = a.focus ? 2.5 : 1.5; ctx.stroke();

@@ -17,7 +17,9 @@
 //   r.endReason, r.error { code, message }, r.idleLeft ( s of input left before the relay's idle timeout )
 //   r.move( x, y ) ( sent once per tick ), r.click( x, y ), r.wheel( x, y, dy ), r.key( e ), r.text( s ), r.nav( text ),
 //   r.back(), r.forward(), r.reload(), r.stop(), r.close(), r.tick( dt ) ( each frame: flushes the pointer, pings, the idle clock )
-// onChange( what ): 'frame', 'state' or 'page' ( repaint ).
+//   r.setAudio( on )               the page's sound on or off ( the relay stops sending when off; standby asks for it too while on )
+// onChange( what ): 'frame', 'state' or 'page' ( repaint ). onAudio( ms, seq, opus ): a sound packet ( type 0x02: capture ms since
+// the session started, the newest frame's seq, one 20 ms Opus packet ). onReset(): a new session is opening, or the link let go.
 
 export const RELAY_DEFAULT = 'wss://browser.ultronb.com/';
 
@@ -74,7 +76,7 @@ const IDLE_MARGIN = 5; // s before the relay's idle timeout that an untouched ac
 
 export class RelayClient {
 
-	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null, random = Math.random } = {} ) {
+	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null, random = Math.random, onAudio = null, onReset = null } = {} ) {
 
 		this.url = url;
 		this.WS = WS;
@@ -89,6 +91,7 @@ export class RelayClient {
 		this.idleS = 120; this.idleLeft = 120; this.sid = '';
 		this._move = null; this._pingT = 0; this._decoding = 0; this._gen = 0; this._pendingNav = null;
 		this.random = random;
+		this.onAudio = onAudio; this.onReset = onReset; this.audioWant = true; this.audioInfo = null;
 		this.keep = null; this.fails = 0; this.retryIn = 0; this._connT = 0;
 		this.want = 'active'; this.sent = 'active'; this.stale = false;
 
@@ -104,7 +107,8 @@ export class RelayClient {
 		this._set( 'connecting' );
 		this.error = null; this.endReason = null; this.blocked = null; this.queue = null;
 		this.stale = !! this.frame; // the last picture stays up until the new session's first
-		this.sent = 'active'; this._connT = 0;
+		this.sent = 'active'; this._connT = 0; this.audioInfo = null;
+		if ( this.onReset ) this.onReset();
 		const gen = ++ this._gen;
 		const q = new URLSearchParams( { w: String( Math.round( w ) ), h: String( Math.round( h ) ) } );
 		if ( first ) q.set( 'url', first );
@@ -168,7 +172,19 @@ export class RelayClient {
 
 		const m = this.mode;
 		if ( ! this.live || m === this.sent ) return;
-		if ( this._send( { t: m } ) ) { this.sent = m; this._emit( 'page' ); }
+		if ( this._send( m === 'standby' ? { t: m, audio: this.audioWant } : { t: m } ) ) { this.sent = m; this._emit( 'page' ); }
+
+	}
+
+	setAudio( on ) {
+
+		on = !! on;
+		if ( on === this.audioWant ) return;
+		this.audioWant = on;
+		if ( ! this.live ) return;
+		this._send( { t: 'audio', on } );
+		if ( this.sent === 'standby' ) this._send( { t: 'standby', audio: on } ); // standby's own choice follows
+		this._emit( 'page' );
 
 	}
 
@@ -176,6 +192,7 @@ export class RelayClient {
 
 		this._gen ++;
 		this._pendingNav = null;
+		if ( this.onReset ) this.onReset();
 		const ws = this.ws;
 		this.ws = null;
 		if ( ws ) try { ws.close( 1000 ); } catch { /* already closed */ }
@@ -214,7 +231,8 @@ export class RelayClient {
 			case 'ready':
 				this.sid = String( m.sid || '' ); this.w = m.w | 0; this.h = m.h | 0;
 				this.idleS = this.idleLeft = Math.max( 10, Number( m.idleS ) || 120 );
-				this.queue = null; this._set( 'live' );
+				this.queue = null; this.audioInfo = m.audio || null; this._set( 'live' );
+				if ( ! this.audioWant ) this._send( { t: 'audio', on: false } ); // sessions start with sound on
 				this._syncMode();
 				if ( this._pendingNav ) { this._send( { t: 'nav', url: this._pendingNav } ); this._pendingNav = null; }
 				break;
@@ -242,6 +260,10 @@ export class RelayClient {
 	async _frame( buf ) {
 
 		const d = ArrayBuffer.isView( buf ) ? new Uint8Array( buf.buffer, buf.byteOffset, buf.byteLength ) : Object.prototype.toString.call( buf ) === '[object ArrayBuffer]' ? new Uint8Array( buf ) : null; // ( any realm's )
+		if ( d && d.length > 9 && d[ 0 ] === 2 ) { // sound: no ack
+			if ( this.onAudio ) { const v = new DataView( d.buffer, d.byteOffset, d.byteLength ); this.onAudio( v.getUint32( 5 ), v.getUint32( 1 ), d.subarray( 9 ) ); }
+			return;
+		}
 		if ( ! d || d.length < 6 || d[ 0 ] !== 1 ) return;
 		const seq = new DataView( d.buffer, d.byteOffset, d.byteLength ).getUint32( 1 );
 		if ( this._decoding >= MAX_UNACKED_DECODES ) { this._send( { t: 'ack', seq } ); return; } // dropped: acked, so the stream never stalls

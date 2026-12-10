@@ -6,6 +6,7 @@ import { CABIN_WALK, SEAT } from '../ship/ShipGeometry.js';
 import { BrowserScreen } from './browser/BrowserScreen.js';
 import { KeyboardScreen } from './browser/KeyboardScreen.js';
 import { RelayClient, relayUrl } from './browser/relay.js';
+import { LinkAudio } from './browser/LinkAudio.js';
 import { HoloStation, holoMaterial, projectorBar, glassRing, padRect } from './holo/index.js';
 
 // The holo browser: a crew desk on the bridge's port side, abeam of the helm ( layout HOLO_BROWSER, the science station's mirror ). Over
@@ -22,6 +23,10 @@ import { HoloStation, holoMaterial, projectorBar, glassRing, padRect } from './h
 // timeout ) away from the desk, active when seated at it or zoomed onto the pane. It is let go when the visitor leaves the cockpit ( after
 // LEAVE_S, so a quick look outside does not spend one of the relay's few new sessions ), when the tab has been hidden for HIDE_S, or
 // on pagehide; it comes back on return. App calls away( dt ) each frame outside the cockpit.
+//
+// The page's sound ( LinkAudio ) plays through the ship's audio from the desk: placed each frame by the listener's distance and
+// side, toggled by the toolbar's speaker, the desk's ♪ key or Ctrl M ( off asks the relay to stop sending ), silent outside the
+// cockpit, and dropped whole on every new session.
 
 // ------------------------------------------------------------------------------------------------ walk boxes and a practical light
 
@@ -158,6 +163,11 @@ export class HoloBrowser {
 		const res = typeof window !== 'undefined' && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ? 1.1 : 1.5;
 		this.relay = new RelayClient( { url: relayUrl(), ...( relay || {} ) } );
 		this.pane = new BrowserScreen( this.relay, res, { login: this.login() } );
+		this.sound = new LinkAudio( () => this.app.audio );
+		this.relay.onAudio = ( ms, seq, opus ) => this.sound.packet( ms, seq, opus );
+		this.relay.onReset = () => this.sound.reset();
+		this.pane.sound = this.sound;
+		this.pane.onSound = () => this.toggleSound();
 		this.leaveS = 15; this.hideS = 60; // s
 		this._outT = 0; this._hidden = false; this._gone = false;
 		if ( typeof document !== 'undefined' && typeof window !== 'undefined' ) {
@@ -195,7 +205,7 @@ export class HoloBrowser {
 		st.mount( { pane: { screen: this.pane, quad: q.web_pane }, keys: { screen: this.keys, quad: q.web_keys, desk: true } }, { act: ( a ) => this.act( a ), beams: { pane: projectorEnds() }, wake: () => this.wake } );
 		st.glass( deskGlass() );
 		st.keyboard( { onKey: ( e ) => this.pane.key( e ), pad: this.keys, paste: ( t ) => this.pane.paste( t ),
-			mods: ( e ) => /^[lLaArR]$/.test( e.key ) || ( this.relay.live && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
+			mods: ( e ) => /^[lLaArRmM]$/.test( e.key ) || ( this.relay.live && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
 		this.holo = st.holo;
 		this.meshes.push( ...st.meshes );
 
@@ -228,6 +238,26 @@ export class HoloBrowser {
 
 		}
 		R.tick( dt );
+		this._placeSound( 1 );
+
+	}
+
+	// the sound from the desk: the eye's distance to the pane and which side of the view it is on
+	_placeSound( k ) {
+
+		const c = this.cockpit, q = browserQuads().web_pane;
+		const d = q.center.clone().sub( c.eye ), dist = d.length();
+		d.applyQuaternion( c.headQuat.clone().invert() );
+		this.sound.place( dist, dist > 1e-3 ? d.x / dist : 0, k );
+
+	}
+
+	// the speaker toggle ( toolbar, desk key, Ctrl M )
+	toggleSound() {
+
+		this.sound.setOn( ! this.sound.on );
+		this.relay.setAudio( this.sound.on );
+		this.pane.dirty = true;
 
 	}
 
@@ -237,6 +267,7 @@ export class HoloBrowser {
 		const R = this.relay;
 		this.pane.away = true;
 		R.setMode( 'standby' );
+		this._placeSound( 0 ); // not heard outside the ship
 		this._outT += dt;
 		if ( R.keep && this._outT > this.leaveS ) R.release();
 		R.tick( dt );
@@ -261,6 +292,7 @@ export class HoloBrowser {
 	dispose() {
 
 		this.relay.release();
+		this.sound.dispose();
 		clearTimeout( this._hideTimer );
 		if ( this._onVis ) { document.removeEventListener( 'visibilitychange', this._onVis ); window.removeEventListener( 'pagehide', this._onHide ); window.removeEventListener( 'pageshow', this._onShow ); }
 		this.station.dispose();
