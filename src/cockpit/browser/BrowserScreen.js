@@ -604,7 +604,8 @@ export class BrowserScreen extends Screen {
 
 	// the live page: the relay's last frame in the page area, and a card over it whenever the session is not running. The pane is
 	// additive light, so a light page ( white ground, dark text ) would glow as a pale slab with see-through text: it is turned to a
-	// dark page by inverting its lightness ( keeping its hues ), then tinted toward the hologram's cyan. A dark page is drawn as it is
+	// dark page by inverting its lightness ( keeping its hues ), then tinted toward the hologram's cyan. A dark page is drawn as it is.
+	// The relay asks for dark pages ( prefers-color-scheme: dark ), so this is the fallback for what stays light: raw text, images
 	_paintLive( ctx ) {
 
 		const R = this.relay, ph = BOT - TOP;
