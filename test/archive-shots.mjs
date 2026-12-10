@@ -1,5 +1,5 @@
 // Review screenshots of the ARCHIVE station in the app: seated ( straight on, each wing, the pad ), each pane zoomed, standing behind
-// the stool, from across the bridge and from the helm. OUT=/path ( default /tmp/archive-shots ), TEST_PORT, QS=&scale=1, ONLY=a,b.
+// the stool, and from across the bridge ( the pilot's seat back hides the station from the helm ). OUT=/path ( default /tmp/archive-shots ), TEST_PORT, QS=&scale=1, ONLY=a,b.
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
@@ -35,9 +35,6 @@ try {
 	const pose = await page.evaluate( async () => { const L = await import( '/src/cockpit/layout.js' ); const st = L.STATIONS.list.find( ( s ) => s.key === 'archive' ); const p = L.stationPose( st ); return { base: [ p.base.x, p.base.y, p.base.z ], fw: [ p.forward.x, p.forward.y, p.forward.z ] }; } );
 	const at = ( k, h = 0 ) => [ pose.base[ 0 ] + pose.fw[ 0 ] * k, h, pose.base[ 2 ] + pose.fw[ 2 ] * k ];
 
-	await shot( 'helm_stbd', 400 );
-	await head( - 125, - 6 ); await shot( 'helm_stbd' );
-	await head( 0 );
 	await page.evaluate( () => __app.setWalking( true ) );
 	await look( at( - 1.6 ), at( 1.2, 0.2 ) ); await shot( 'stand_behind', 5000 );
 	await look( [ - 2, 0, 1.5 ], at( 0.6, 0.1 ) ); await shot( 'across_bridge', 2000 );

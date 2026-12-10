@@ -34,17 +34,16 @@ import { license } from './data.js';
 // ------------------------------------------------------------------------------------------------ layout ( for the desk framework )
 
 // Pane quads in the station's seated frame: yaw from the seated eye ( degrees, + right ), elevation of the centre ( degrees ), horizontal
-// distance ( m ), width ( m ); each pane faces the eye. The wings share the dossier's pixels per metre, so text reads at one size.
-// Seated eye 0.52 m over the desk top. The dossier fills the view from the chair like the holo browser's pane ( +-40 degrees from the
-// eye ); the wings, 18 degrees each side of their centres at +-59, sit just outside it, a turn of the head away. Every bottom edge clears
-// the desk top by 0.13 m or more, every pane stays inboard of the glass.
+// distance ( m ), width ( m ); each pane faces the eye. The seated eye is 0.52 m over the desk top. The dossier fills the view from the
+// stool like the holo browser's pane ( +-41 degrees ), raised 5 degrees so its lower edge clears the projector rail's lens line; the
+// wings sit just outside it at +-61, a turn of the head away. Stations.js checkConfig holds the clearances ( test/archive-station ).
 export const config = {
 	panes: [
-		{ id: 'dossier', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: 0, dist: 0.9 },
-		{ id: 'stacks', canvas: [ 768, 800 ], w: 0.6, yaw: - 59, elev: 0, dist: 0.9 },
-		{ id: 'lineage', canvas: [ 768, 800 ], w: 0.6, yaw: 59, elev: 0, dist: 0.9 },
+		{ id: 'dossier', canvas: [ 1536, 800 ], w: 1.5, yaw: 0, elev: 5, dist: 0.9 },
+		{ id: 'stacks', canvas: [ 768, 800 ], w: 0.6, yaw: - 61, elev: 5, dist: 0.9 },
+		{ id: 'lineage', canvas: [ 768, 800 ], w: 0.6, yaw: 61, elev: 5, dist: 0.9 },
 	],
-	pad: { canvas: [ 1120, 400 ], w: 0.62, reach: 0.64, x: 0, yaw: 0 },
+	pad: { canvas: [ 1120, 400 ], w: 0.62, reach: 0.67, x: 0, yaw: 0 },
 };
 export const ARCHIVE_DESK = config;
 
@@ -795,7 +794,7 @@ export class ArchiveStation {
 	paintDeps( ctx, pane, info ) {
 
 		const W = pane.width, H = pane.height, libs = info.libs;
-		txt( ctx, info.manifest ? 'from ' + info.manifest : libs.length ? 'inferred from the graph' : '', 26, 98, { f: MONO, size: 16, color: SRC[ info.libSrc ] || P.dim, max: W - 52 } );
+		txt( ctx, info.manifest ? 'from ' + info.manifest : libs.length ? 'inferred from the graph' : '', 26, 98, { f: MONO, size: 18, color: SRC[ info.libSrc ] || P.dim, max: W - 52 } );
 		if ( ! libs.length ) { txt( ctx, info.fetched ? 'no manifest found' : 'awaiting scan', W / 2, 360, { size: 24, color: P.dim, align: 'center' } ); return; }
 		const groups = new Map();
 		for ( const l of libs ) { const e = l.eco || 'other'; if ( ! groups.has( e ) ) groups.set( e, [] ); groups.get( e ).push( l ); }
@@ -803,8 +802,8 @@ export class ArchiveStation {
 		// root node
 		const rx = 40, ry = 136;
 		ctx.fillStyle = P.accent; ctx.beginPath(); ctx.arc( rx, ry, 10, 0, Math.PI * 2 ); ctx.fill();
-		txt( ctx, info.name, rx + 22, ry + 8, { size: 24, w: 600, color: P.bright, max: W - 120 } );
-		const maxRows = Math.floor( ( H - 190 ) / 34 );
+		txt( ctx, info.name, rx + 22, ry + 9, { size: 28, w: 600, color: P.bright, max: W - 120 } );
+		const RH = 40, maxRows = Math.floor( ( H - 190 ) / RH );
 		let y = ry + 46, shown = 0;
 		const trunkTop = ry + 10;
 		let trunkBottom = trunkTop;
@@ -816,9 +815,9 @@ export class ArchiveStation {
 			ctx.beginPath(); ctx.moveTo( rx, y - 8 ); ctx.lineTo( ex - 8, y - 8 ); ctx.stroke();
 			trunkBottom = y - 8;
 			ctx.fillStyle = P.link; ctx.fillRect( ex - 8, y - 14, 12, 12 );
-			txt( ctx, `${ eco }  ·  ${ g.length }`, ex + 12, y, { f: MONO, size: 18, w: 600, color: P.link } );
-			y += 34; shown ++;
-			const leafTop = y - 30;
+			txt( ctx, `${ eco }  ·  ${ g.length }`, ex + 12, y, { f: MONO, size: 21, w: 600, color: P.link } );
+			y += RH; shown ++;
+			const leafTop = y - RH + 4;
 			let leafBottom = leafTop;
 			for ( const l of g ) {
 
@@ -828,9 +827,9 @@ export class ArchiveStation {
 				ctx.beginPath(); ctx.moveTo( ex - 2, y - 8 ); ctx.lineTo( lx - 6, y - 8 ); ctx.stroke();
 				leafBottom = y - 8;
 				ctx.fillStyle = l.dev ? P.dim : langColor( info.language ); ctx.beginPath(); ctx.arc( lx, y - 8, 5, 0, Math.PI * 2 ); ctx.fill();
-				txt( ctx, l.name, lx + 14, y, { size: 21, w: 500, color: l.dev ? P.dim : P.bright, max: W - lx - 110 } );
-				txt( ctx, ( l.dev ? 'dev · ' : '' ) + ( l.src || '' ), W - 26, y, { f: MONO, size: 14, color: l.dev ? P.dim : SRC[ l.src ] || P.dim, align: 'right' } );
-				y += 34; shown ++;
+				txt( ctx, l.name, lx + 14, y, { size: 25, w: 500, color: l.dev ? P.dim : P.bright, max: W - lx - 110 } );
+				txt( ctx, ( l.dev ? 'dev · ' : '' ) + ( l.src || '' ), W - 26, y, { f: MONO, size: 16, color: l.dev ? P.dim : SRC[ l.src ] || P.dim, align: 'right' } );
+				y += RH; shown ++;
 
 			}
 

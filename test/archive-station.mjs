@@ -43,6 +43,9 @@ const tick = () => new Promise( ( r ) => setTimeout( r, 5 ) );
 
 	check( 'layout: the pad lies on the glass desk, within reach', config.pad.reach >= 0.55 && config.pad.reach + config.pad.w * config.pad.canvas[ 1 ] / config.pad.canvas[ 0 ] / 2 <= 1.25 - 0.05 && config.pad.reach - 0.1 >= 0.5, String( config.pad.reach ) );
 	const st = STATIONS.list.find( ( s ) => s.key === 'archive' );
+	const { checkConfig } = await import( '../src/cockpit/Stations.js' );
+	const bad = checkConfig( st, config );
+	check( 'layout: the desk framework\'s clearances hold ( checkConfig )', ! bad.length, bad.join( '; ' ) );
 	check( 'layout: the archive is the position at the starboard glass', st && st.kind === 'glass' && st.deg > 0 && stationPose( st ).eye.x > 0 );
 
 }
