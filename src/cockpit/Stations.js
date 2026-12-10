@@ -699,7 +699,8 @@ export class CrewStations {
 					s.dirty = true;
 					added.push( c.meshes[ k ] );
 					if ( kind === 1 ) continue;
-					const eq = c.quads[ k ], scrim = c.ship.addInterior( k + '_scrim', new Mesh( kit.scrimGeometry( eq ), kit.scrimMaterial() ) );
+					// the scrim: near opaque at the wall positions, where the sunlit white bulkhead stands behind the panes ( the browser's has space )
+					const eq = c.quads[ k ], scrim = c.ship.addInterior( k + '_scrim', new Mesh( kit.scrimGeometry( eq ), kit.scrimMaterial( { dark: st.kind === 'wall' ? 0.97 : 0.85 } ) ) );
 					scrim.castShadow = false; this.holo.push( scrim );
 					// the beam: from the lens line under a pane that faces the seat ( as wide as the pane ), else from the pod on its side
 					const half = Math.min( LENS_HALF, q.w / 2 ), side = Math.sign( ( cfg.panes.find( ( p ) => p.id === id ).yaw ) || 0 );
