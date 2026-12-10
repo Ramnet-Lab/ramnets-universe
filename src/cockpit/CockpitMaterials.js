@@ -1,7 +1,7 @@
 import { Material } from '../engine/render/Material.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
-import { Color } from '../engine/math/index.js';
+import { Color, Vector4 } from '../engine/math/index.js';
 import { WINDOW, WIND_R, MARS } from './layout.js';
 import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
 import { surfaceCoreModule, surfKindModule, surfTextures, PATH_GAIN, SURF_DEBUG } from '../ship/interior/surface.js';
@@ -275,12 +275,22 @@ fn cpStitch( mu: f32, mv: f32, cell: f32 ) -> f32 {
 
 // Brushed aluminium slabs ( Mars ): metallic, roughness ~0.35 with vertical streak variation, horizontal panel
 // joints, louvred grilles on the two outer slabs, anodised dark side and back faces. Laid out in the robot's own
-// frame ( lx across, ly up from the floor ).
+// frame ( lx across, ly up from the floor ). He walks ( src/mars/MarsBody.js ): the slabs keep their docked-pose vertices and
+// the mesh carries them, so the pattern stays on the metal; the window's sun and mirror image are looked up where he stands,
+// mat.marsBody = ( x, z of his centre on the floor, yaw from the docked pose, 0 ) ( Cockpit._marsFrame ).
 export function marsMaterial() {
 
 	return lit( 'mars aluminium', {
 		roughness: 0.35, metalness: 1, modules: [ cabinModule, marsModule ],
+		uniforms: { marsBody: [ 'vec4f', new Vector4( MARS.base.x, MARS.base.z, 0, 0 ) ] },
 		surface: PRE + /* wgsl */`
+	// the docked pose to where he stands: a turn about y by mat.marsBody.z and the move of his centre
+	let bc = cos( mat.marsBody.z );
+	let bs = sin( mat.marsBody.z );
+	let qd = p - MARS_O;
+	let pS = vec3f( mat.marsBody.x + bc * qd.x + bs * qd.z, p.y, mat.marsBody.y - bs * qd.x + bc * qd.z );
+	let LsS = vec3f( bc * Ls.x + bs * Ls.z, Ls.y, - bs * Ls.x + bc * Ls.z );
+	cpSun = cpSunVis( pS, LsS );
 	let q = p - MARS_O;
 	let lx = dot( q, MARS_R );
 	let ly = p.y - MARS_O.y;
@@ -323,8 +333,9 @@ export function marsMaterial() {
 	s.roughness = rough;
 	s.metalness = metal;
 	// the cabin has no radiosity: give the metal a mirror image of the window so it reads as polished alloy
-	let Rs = normalize( transpose( rot ) * reflect( -in.V, nw ) );
-	s.emissive = alb * metal * cpWindowEnv( Rs, Ls ) * 0.9 * ( 1.0 - slot ) + alb * ( 0.055 + 0.008 * streak ) * ( 1.2 - 0.5 * vt ) * ( 1.0 - slot );
+	let Rl = normalize( transpose( rot ) * reflect( -in.V, nw ) );
+	let Rs = vec3f( bc * Rl.x + bs * Rl.z, Rl.y, - bs * Rl.x + bc * Rl.z );
+	s.emissive = alb * metal * cpWindowEnv( Rs, LsS ) * 0.9 * ( 1.0 - slot ) + alb * ( 0.055 + 0.008 * streak ) * ( 1.2 - 0.5 * vt ) * ( 1.0 - slot );
 ` + post( 0.0, 0.0, 0.0, 'metal', 0.0, 0.6 ),
 		defines: { MATERIAL_SUN_MODULATION: 1 },
 	} );
