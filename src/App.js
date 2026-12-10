@@ -24,6 +24,7 @@ import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
+import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
@@ -666,6 +667,10 @@ export class App {
 		if ( this.cockpit ) return this.cockpit;
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
+		// the cabin's practical lights: fewer per pixel and diffuse only on a touch device; ?lights=N sets the budget
+		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
+		const lq = new URLSearchParams( location.search ).get( 'lights' );
+		this.cabinLights = new CabinLights( { max: lq !== null ? Number( lq ) || 0 : phone ? PHONE_MAX : CABIN_LIGHTS_MAX, phone } );
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
@@ -2106,6 +2111,8 @@ export class App {
 		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
 
 		this.post.beginFrame();
+		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
+		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
 		const s = this.post.internalSize( this._v );
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
 		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks

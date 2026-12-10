@@ -6,6 +6,7 @@ import { createScreens } from './screens/index.js';
 import { MARS, DEG, cockpitView, ghzRackQuad } from './layout.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
+import { sampleScreen } from './CabinLights.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import * as SHIP_GEO from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildMarsCue } from './CockpitBuild.js';
@@ -129,7 +130,7 @@ export class Cockpit {
 			const s = this.screens[ k ];
 			const t = this.tex[ k ] = new Texture( {
 				label: 'cockpit ' + k, width: s.canvas.width, height: s.canvas.height, format: 'rgba8unorm-srgb',
-				usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'anisoClamp',
+				usage: [ 'sample', 'copyDst', 'copySrc', 'render' ], mips: true, sampler: 'anisoClamp',
 			} );
 			t.getGPU();
 			this.last[ k ] = - 1;
@@ -460,6 +461,7 @@ export class Cockpit {
 			this.last[ k ] = this.time;
 			GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex[ k ].getGPU() }, [ s.canvas.width, s.canvas.height ] );
 			generateMipmaps( this.tex[ k ] );
+			sampleScreen( k, this.tex[ k ] ); // its average colour tints the light it throws ( CabinLights )
 
 		}
 
