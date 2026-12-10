@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<base href="/">
+<link rel="icon" href="data:,">
+<title>science instruments harness</title>
+<style>
+	html, body { margin: 0; background: #010508; color: #5d93ad; font: 12px monospace; }
+	#wrap { display: grid; grid-template-columns: 640px 400px; gap: 14px; padding: 14px; width: max-content; }
+	canvas { display: block; border: 1px solid #12384c; cursor: crosshair; }
+	.col { display: flex; flex-direction: column; gap: 14px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+	<div class="col" id="left"></div>
+	<div class="col" id="right"></div>
+</div>
+<script type="module" src="/test/science-harness.js"></script>
+</body>
+</html>
