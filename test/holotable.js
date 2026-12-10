@@ -17,7 +17,11 @@
 //   galaxy    the GALAXY layer loads the whole graph and shows every system; a click picks one; JUMP travels there ( the galaxy
 //             chart's travel ) and the table drills back into the system it arrives at
 //   anomalies the button is dimmed while app.anomalies is missing; with it, the list's JUMP calls app.anomalies.jump
-//   engage    ENGAGE seats the pilot and the orbit game's autopilot starts the transfer; CANCEL turns it off
+//   engage    ENGAGE leaves the pilot standing and the orbit game's autopilot flies the transfer; walking away from the table
+//             it flies on ( the HUD's autopilot pill says so ); CANCEL turns it off
+//   nav       standing, never seated: the orbit game is live and the table draws the ship's own path ( and SHIP frames it ); the
+//             flight-plan strip's NODE, + and BURN work the orbit game's node as the NAV screen's buttons do, and the NAV screen
+//             shows the same node; a click on the path places the node there
 //   far       at r = 40 and 1500 M the hologram's upload is origin-relative and identical
 //   opening   during the opening the table only charts and answers no pointer
 //   perf      the hologram's CPU cost per frame
@@ -122,6 +126,7 @@ async function main() {
 		if ( ! p ) return { hit: false, fired: false };
 		await aimAt( p );
 		const hit = ht.pick( ck, ...centre(), w(), h() );
+		ht.fired.length = 0; // the list keeps the last 40: empty it so a press shows as a new entry
 		const n = ht.fired.length;
 		await click( p );
 		return { hit: !! hit && hit.kind === 'button' && hit.id === id && hit.side === side, fired: ht.fired.length > n && ht.fired[ ht.fired.length - 1 ] === id };
@@ -475,17 +480,67 @@ async function main() {
 	await button( 'anom' );
 	if ( ! hadAnom ) delete app.anomalies;
 
-	// ---- engage: the pilot sits and the autopilot flies the transfer; CANCEL turns it off
+	// ---- engage: the pilot stays on foot and the autopilot flies the transfer; it flies on away from the table; CANCEL turns it off
 	await stand( 1 );
 	ht.sel = pe.index;
 	await frames( W, 3 );
 	const engOn = ht.btn.get( 'engage' ).on;
 	res.engage = await button( 'engage' );
 	const ap = await until( () => app.orbit && app.orbit.autopilot && app.orbit.autopilot.active && app.orbit.autopilot.kind === 'transfer', 8000 );
-	check( 'engage: ENGAGE seats the pilot and the autopilot flies the transfer', engOn && ok( res.engage ) && ! ck.walking && ap, `on ${ engOn }, ${ JSON.stringify( res.engage ) }, walking ${ ck.walking }, autopilot ${ app.orbit && app.orbit.autopilot && app.orbit.autopilot.kind }` );
-	ht.press( 'cancel', app ) && app._holoTableAct( { type: 'cancel' } );
+	check( 'engage: ENGAGE leaves the pilot standing and the autopilot flies the transfer', engOn && ok( res.engage ) && ck.walking && ap, `on ${ engOn }, ${ JSON.stringify( res.engage ) }, walking ${ ck.walking }, autopilot ${ app.orbit && app.orbit.autopilot && app.orbit.autopilot.kind }` );
+	ck.feet.set( ck.feet.x - 2, ck.feet.y, ck.feet.z - 1.5 );
+	await wait( 1500 );
+	const pill = W.document.querySelector( '.apnote' );
+	check( 'engage: walking away from the table, the autopilot flies on and the HUD says so', ck.walking && app.orbit.autopilot.active && app.orbit.autopilot.kind === 'transfer' && pill && ! pill.hidden, `walking ${ ck.walking }, ap ${ app.orbit.autopilot.phase } ${ app.orbit.autopilot.text }, pill ${ pill ? pill.hidden ? 'hidden' : pill.textContent : 'none' }` );
+	await stand( 1 );
+	app._holoTableAct( ht.press( 'cancel', app ) );
 	await frames( W, 3 );
 	check( 'engage: CANCEL turns the autopilot off', ! ( app.orbit.autopilot && app.orbit.autopilot.active ), `active ${ app.orbit.autopilot && app.orbit.autopilot.active }` );
+
+	// ---- nav: the flight-plan strip and the ship's own path, standing
+	const o = app.orbit;
+	o.node = null; o.message = null;
+	await stand( 1 );
+	await until( () => o.active && o.prediction && ht.stats.path > 20, 8000 );
+	check( 'nav: on foot the orbit game is live and the table draws the ship\'s own path', ck.walking && o.active && ht.stats.path > 20 && ht.stats.labels.some( ( l ) => /^SHIP/.test( l ) ), `walking ${ ck.walking }, live ${ o.active }, path segments ${ ht.stats.path }, labels ${ ht.stats.labels.join( ',' ) }` );
+	await button( 'sShip' );
+	await frames( W, 40 );
+	const shipH = ht.mapPoint( ht._shipP ), vo = ht.views.system.off;
+	check( 'nav: SHIP centres the view on the ship and zooms onto its orbit', ht.lockShip && ht.lock.system && Math.hypot( shipH.x - vo[ 0 ], shipH.y - vo[ 1 ], shipH.z - vo[ 2 ] ) < 0.05 && ht.views.system.zT > 1.2, `lock ${ ht.lockShip }, ship ${ ( Math.hypot( shipH.x - vo[ 0 ], shipH.y - vo[ 1 ], shipH.z - vo[ 2 ] ) * 1000 ).toFixed( 0 ) } mm from the view centre, zoom ${ ht.views.system.zT.toFixed( 2 ) }` );
+	res.sNode = await button( 'sNode' );
+	await until( () => o.node, 3000 );
+	res.sPlus = await button( 'sP0' );
+	await button( 'sP0' );
+	await until( () => o.view.node && o.view.node.total > 0, 4000 );
+	await frames( W, 20 );
+	const navO = app.cockpit.screens.nav.orbit;
+	check( 'nav: the strip\'s NODE and PRO + place a node and give it prograde delta-v, the same node the NAV screen shows', ok( res.sNode ) && ok( res.sPlus ) && o.node && o.node.dv[ 0 ] > 0 && navO && navO.node, `${ JSON.stringify( [ res.sNode, res.sPlus ] ) } node ${ o.node && o.node.dv.join( ',' ) }, NAV node ${ !! ( navO && navO.node ) }` );
+	check( 'nav: the strip shows the node\'s delta-v on its axis button', /^PRO \+0\.0/.test( ht.btn.get( 'sA0' ).label ), ht.btn.get( 'sA0' ).label );
+	res.sBurn = await button( 'sBurn' );
+	const burning = await until( () => o.autopilot.active && o.autopilot.kind === 'node', 4000 );
+	check( 'nav: BURN flies the node with the pilot standing', ok( res.sBurn ) && !! burning && ck.walking, `${ JSON.stringify( res.sBurn ) } ap ${ o.autopilot.kind } ${ o.autopilot.phase }, walking ${ ck.walking }` );
+	await button( 'sBurn' );
+	await frames( W, 3 );
+	await button( 'sDel' );
+	await frames( W, 3 );
+	check( 'nav: BURN again stops it, DEL deletes the node', ! o.autopilot.active && ! o.node, `ap ${ o.autopilot.active } node ${ !! o.node }` );
+	// a click on the path: the node goes there
+	await until( () => ht._pathPts && o.prediction, 4000 );
+	const P = ht._pathPts, n = P.length / 3;
+	let pick = - 1, tauAt = NaN;
+	for ( let i = Math.floor( n * 0.3 ); i < n * 0.9 && pick < 0; i += 7 ) {
+
+		const q = ht.toShip( ht.mapPoint( [ P[ i * 3 ], P[ i * 3 + 1 ], P[ i * 3 + 2 ] ] ) );
+		await aimAt( q );
+		const hit = ht.pick( ck, ...centre(), w(), h() );
+		if ( hit && hit.kind === 'path' ) { pick = hit.index; tauAt = o.prediction.base.tau[ pick ]; await click( q ); }
+
+	}
+
+	await until( () => o.node, 3000 );
+	check( 'nav: a click on the ship\'s path places the node there', pick >= 0 && o.node && Math.abs( o.node.tau - tauAt ) < Math.max( 50, Math.abs( tauAt ) * 0.1 ), `pick ${ pick }, node tau ${ o.node && o.node.tau.toFixed( 0 ) } vs ${ tauAt.toFixed ? tauAt.toFixed( 0 ) : tauAt }` );
+	o.node = null;
+	ht.centreShip( false, o.view, app.world );
 
 	// ---- jump from the table: the galaxy chart's travel, then back in the system it arrived at
 	await stand( 1 );
