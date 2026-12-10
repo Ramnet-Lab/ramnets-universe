@@ -1,6 +1,7 @@
 // Bridge dressing review: node test/bridge-props-shots.mjs [outDir] [desktop|phone ...]
 //   seated, then standing at several spots round the bridge ( looking aft, port, starboard, forward, up ) and the saucer from outside.
-//   ONLY=a,b picks views, TAG=_x suffixes the file names.
+//   ONLY=a,b picks views, TAG=_x suffixes the file names. PERF=1 also measures the GPU cost of one interior render with the dressing
+//   shown and hidden, alternating ( the ship renderer runs `reps` times a frame; the slope of frame time against reps is one render ).
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -86,6 +87,47 @@ try {
 			const file = `${ out }/bp_${ dev }_${ name }${ process.env.TAG || '' }.png`;
 			await page.screenshot( { path: file } );
 			console.log( 'saved', file );
+			if ( process.env.PERF && ! v.chase ) {
+
+				const res = await page.evaluate( async ( opt ) => {
+
+					const { GPU } = await import( '/src/engine/gpu/GPU.js' );
+					const a = __app, r = a.shipRenderer, orig = r.render.bind( r ), parts = [ 'bridge_props', 'bridge_leds', 'bridge_decals' ].map( ( k ) => a.ship.parts[ k ] );
+					let reps = 1, done = [];
+					r.render = ( ...args ) => { for ( let i = 0; i < reps; i ++ ) orig( ...args ); GPU.onSubmit( null, () => GPU.queue.onSubmittedWorkDone().then( () => done.push( performance.now() ) ) ); };
+					const med = ( x ) => x.slice().sort( ( p, q ) => p - q )[ x.length >> 1 ];
+					const slope = async () => {
+
+						const pts = [];
+						for ( const k of [ 2, opt.reps ] ) {
+
+							reps = k; done = [];
+							while ( done.length < 50 ) await new Promise( ( res ) => setTimeout( res, 100 ) );
+							const d = []; for ( let i = 8; i < done.length; i ++ ) d.push( done[ i ] - done[ i - 1 ] );
+							pts.push( [ k, med( d ) ] );
+
+						}
+
+						return ( pts[ 1 ][ 1 ] - pts[ 0 ][ 1 ] ) / ( pts[ 1 ][ 0 ] - pts[ 0 ][ 0 ] );
+
+					};
+					const on = [], off = [];
+					for ( let i = 0; i < opt.rounds; i ++ ) {
+
+						for ( const m of parts ) m.visible = true; on.push( await slope() );
+						for ( const m of parts ) m.visible = false; off.push( await slope() );
+
+					}
+
+					for ( const m of parts ) m.visible = true;
+					r.render = orig;
+					return { on: med( on ), off: med( off ) };
+
+				}, { reps: Number( process.env.REPS || 12 ), rounds: Number( process.env.ROUNDS || 3 ) } ).catch( ( e ) => ( { error: e.message } ) );
+				const sz = await page.evaluate( () => [ __app.post._inW, __app.post._inH ] );
+				console.log( 'perf', dev, name, JSON.stringify( { ...res, delta: res.on - res.off, internal: sz } ) );
+
+			}
 
 		}
 

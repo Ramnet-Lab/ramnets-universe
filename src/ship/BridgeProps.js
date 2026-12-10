@@ -15,7 +15,7 @@ import { cabinMaterial, PROP_SPIN_VERT } from './ShipMaterials.js';
 // Four static meshes, four draws:
 //   props   cabinMaterial( 'props' ): the cabin's own surface kinds and lights, tinted per vertex ( colour g, ShipMaterials
 //           PROP_PALETTE ); colour r keeps the panel routing ( 2 = structural frame ). aSpin turns parts in the vertex shader.
-//   leds    small emitters: colour = linear emission, a negative colour blinks ( phase from position ); aSpin as above.
+//   leds    small emitters: colour = linear emission, a negative colour blinks ( uv.x its phase ); aSpin as above.
 //   decals  livery, stencils, the survey chart and the mission patch from one canvas atlas ( colour r = gain ).
 // The furniture's walk boxes and three practical lights join CABIN_WALK and CABIN_PRACTICALS when this module loads.
 
@@ -25,12 +25,12 @@ const V = ( x, y, z ) => new Vector3( x, y, z );
 // ---- a small mesher: flat triangles with per-vertex colour, spin and uv
 class PropMesher {
 
-	constructor( { uv = false } = {} ) { this.p = []; this.n = []; this.c = []; this.s = []; this.uv = uv ? [] : null; this.col = [ 0, 0, 0 ]; this.spin = [ 0, 0, 0, 0 ]; }
+	constructor( { uv = false } = {} ) { this.p = []; this.n = []; this.c = []; this.s = []; this.uv = uv ? [] : null; this.phase = 0; this.col = [ 0, 0, 0 ]; this.spin = [ 0, 0, 0, 0 ]; }
 
 	vert( p, n, uv ) {
 
 		this.p.push( p.x, p.y, p.z ); this.n.push( n.x, n.y, n.z ); this.c.push( ...this.col ); this.s.push( ...this.spin );
-		if ( this.uv ) this.uv.push( uv ? uv[ 0 ] : 0, uv ? uv[ 1 ] : 0 );
+		if ( this.uv ) this.uv.push( uv ? uv[ 0 ] : this.phase, uv ? uv[ 1 ] : 0 );
 
 	}
 
@@ -278,9 +278,10 @@ export const PROP_PRACTICALS = [
 export function buildBridgeProps() {
 
 	OBS = [];
-	const m = new PropMesher(), led = new PropMesher(), dec = new PropMesher( { uv: true } );
+	const m = new PropMesher(), led = new PropMesher( { uv: true } ), dec = new PropMesher( { uv: true } );
 	const paint = ( pal, variant = 0 ) => { m.col = [ variant, pal, 0 ]; };
-	const glow = ( c ) => { led.col = c; };
+	let blinkSeed = 3;
+	const glow = ( c ) => { led.col = c; led.phase = ( blinkSeed = ( blinkSeed * 16807 ) % 2147483647 ) / 2147483647; }; // uv.x: each emitter's own blink phase
 	const spin = ( x, z, rate, phase = 0 ) => { const s = rate ? [ x - SEAT.x, z - SEAT.z, rate, phase ] : [ 0, 0, 0, 0 ]; m.spin = s; led.spin = s; };
 	const FWD = V( 0, 0, - 1 ), RIGHT = V( - 1, 0, 0 ), UP = V( 0, 1, 0 ); // RIGHT: the right hand of someone facing aft, reading the bulkhead
 	const lamp = ( c, hw, hh, col, n = FWD, right = RIGHT ) => { glow( col ); led.rect( c, right, n, hw, hh ); };
@@ -298,7 +299,7 @@ export function buildBridgeProps() {
 		for ( let x = Math.min( x0, x1 ) + 0.2; x < Math.max( x0, x1 ); x += 1.1 ) {
 
 			m.box( V( x, y - 0.06, z + 0.02 ), 0.015, 0.015, 0.2 );
-			m.box( V( x, y - 0.16, BW - 0.02 ), 0.04, 0.12, 0.02 );
+			m.box( V( x, y - 0.09, BW - 0.02 ), 0.04, 0.05, 0.02 );
 
 		}
 
@@ -747,7 +748,7 @@ export function propLedMaterial() {
 		surface: /* wgsl */`
 	let c = in.color.rgb;
 	let on = select( 1.0, 0.0, any( c < vec3f( 0.0 ) ) );
-	let ph = fract( sin( dot( floor( in.vs.vL * 40.0 ), vec3f( 12.9898, 78.233, 37.719 ) ) ) * 43758.5453 );
+	let ph = in.uv.x;
 	let bl = mix( step( 0.35, fract( frame.time * ( 0.35 + 0.6 * ph ) + ph ) ), 1.0, on );
 	s.albedo = vec3f( 0.0 );
 	s.emissive = abs( c ) * ( 0.08 + 0.92 * bl ) * 1.6 / max( 1.0, frame.exposure );
