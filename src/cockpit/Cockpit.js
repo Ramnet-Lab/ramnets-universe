@@ -49,6 +49,7 @@ const _m = new Matrix4();
 const _q = new Quaternion();
 const _q2 = new Quaternion();
 const Z_CUT = 0.02; // metres: window loops are cut this far ahead of the eye before projecting
+const GUARD = 1.5; // and at this many times the view's half width and height ( their projections stay near the page )
 const _dir = new Vector3();
 const _o = new Vector3();
 
@@ -593,21 +594,28 @@ export class Cockpit {
 			for ( const p of win.pts ) cam.push( _v.copy( p ).sub( this.eye ).applyQuaternion( _q ).toArray() );
 			const loop = out[ n ] || ( out[ n ] = [] );
 			loop.length = 0;
-			// clip against z = -Z_CUT ( keep z <= -Z_CUT ), then project
-			for ( let k = 0; k < cam.length; k ++ ) {
+			// clip to a guard-band frustum: z = -Z_CUT and four side planes at GUARD times the view's half extent. The curved
+			// skylights reach behind the eye, and a loop cut only at the near plane projects to coordinates far off the page,
+			// where a bad winding cancels the other panes in the clip's nonzero union
+			let poly = cam;
+			for ( const [ px, py, pz, d ] of this._clipPlanes( w, h, fov ) ) {
 
-				const a = cam[ k ], b = cam[ ( k + 1 ) % cam.length ];
-				const ina = a[ 2 ] <= - Z_CUT, inb = b[ 2 ] <= - Z_CUT;
-				if ( ina ) loop.push( w / 2 + a[ 0 ] / - a[ 2 ] * f, h / 2 - a[ 1 ] / - a[ 2 ] * f );
-				if ( ina !== inb ) {
+				const next = [];
+				for ( let k = 0; k < poly.length; k ++ ) {
 
-					const t = ( - Z_CUT - a[ 2 ] ) / ( b[ 2 ] - a[ 2 ] );
-					const x = a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * t, y = a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * t;
-					loop.push( w / 2 + x / Z_CUT * f, h / 2 - y / Z_CUT * f );
+					const a = poly[ k ], b = poly[ ( k + 1 ) % poly.length ];
+					const da = px * a[ 0 ] + py * a[ 1 ] + pz * a[ 2 ] - d, db = px * b[ 0 ] + py * b[ 1 ] + pz * b[ 2 ] - d;
+					if ( da >= 0 ) next.push( a );
+					if ( ( da >= 0 ) !== ( db >= 0 ) ) { const t = da / ( da - db ); next.push( [ a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * t, a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * t, a[ 2 ] + ( b[ 2 ] - a[ 2 ] ) * t ] ); }
 
 				}
 
+				poly = next;
+				if ( poly.length < 3 ) break;
+
 			}
+
+			for ( const p of poly ) loop.push( w / 2 + p[ 0 ] / - p[ 2 ] * f, h / 2 - p[ 1 ] / - p[ 2 ] * f );
 
 			if ( loop.length < 6 ) continue;
 			// one winding for all ( the card's corner order's ): the HUD's clip is their nonzero union, opposite loops would cancel
@@ -620,6 +628,18 @@ export class Cockpit {
 
 		out.length = n;
 		return out;
+
+	}
+
+	// windowPolygon's clip planes in camera space ( n . p >= d keeps ): the near cut and the guard band's four sides
+	_clipPlanes( w, h, fov ) {
+
+		const ty = Math.tan( fov * DEG / 2 ) * GUARD, tx = ty * w / h;
+		const c = this._planes;
+		if ( c && c.w === w && c.h === h && c.fov === fov ) return c.list;
+		const list = [ [ 0, 0, - 1, Z_CUT ], [ - 1, 0, - tx, 0 ], [ 1, 0, - tx, 0 ], [ 0, - 1, - ty, 0 ], [ 0, 1, - ty, 0 ] ];
+		this._planes = { w, h, fov, list };
+		return list;
 
 	}
 
