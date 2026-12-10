@@ -180,7 +180,7 @@ try {
 	page = await open( hi, '' );
 	const res = await page.evaluate( async () => {
 
-		const app = __app, L = app._ladder, px = ( r ) => ( r.dpr * r.scale ) ** 2;
+		const app = __app, L = app._ladder, px = ( r ) => r.dpr * r.dpr * ( 11 * ( r.trace ?? r.scale ) ** 2 + 4.5 * r.scale ** 2 ) / 15.5; // App's rungPixels
 		const real = performance.now.bind( performance );
 		let t = real() + 1e6;
 		performance.now = () => t;
@@ -190,7 +190,7 @@ try {
 		app.adaptive = true;
 		app._judgeAt = 0;
 		const reset = ( rung ) => { app._applyRung( rung ); app._lastScaleChange = - 1e9; app._winStart = 0; app._winMeds.length = 0; app._overRun = 0; app._underSince = 0; app._lastMoveT = - 1e9; };
-		const out = { ladder: L.map( ( r ) => `${ r.dpr }x${ r.scale }${ r.cut ? 'c' : '' }` ).join( ' ' ) };
+		const out = { ladder: L.map( ( r ) => `${ r.dpr }x${ r.scale }${ r.trace !== undefined ? '/' + r.trace : '' }${ r.cut ? 'c' : '' }` ).join( ' ' ) };
 		// down: 80 ms
 		reset( 0 );
 		const start = app._rung, startPx = px( L[ start ] );
@@ -202,19 +202,26 @@ try {
 		let w2 = 0, r2 = 0;
 		for ( let i = 0; i < 80 && ! r2; i ++ ) { t += 250; app._onGpuTime( 16.5 * 1.2 ); if ( i % 8 === 7 ) w2 ++; if ( app._rung !== 0 ) r2 = app._rung; }
 		out.mild = { rung: r2, windows: w2 };
-		// up: 5 ms, one rung at a time, 6 s apart
+		// up, far under ( 5 ms ): jumps toward the rung that should fit, 3 s apart at least, from the floor to the top within 35 s
 		reset( L.length - 1 );
 		const steps = [];
-		let last = app._rung, lastT = t;
+		let last = app._rung, lastT = t, t0 = t;
 		for ( let i = 0; i < 700; i ++ ) {
 
 			t += 250;
 			app._onGpuTime( 5 );
 			if ( app._rung !== last ) { steps.push( [ last - app._rung, ( t - lastT ) / 1000 ] ); last = app._rung; lastT = t; }
+			if ( app._rung === 0 && ! out.topAt ) out.topAt = ( t - t0 ) / 1000;
 
 		}
 
-		out.up = { steps: steps.length, allOne: steps.every( ( s ) => s[ 0 ] === 1 ), minGap: Math.min( ...steps.map( ( s ) => s[ 1 ] ) ), final: app._rung, restSteps: app.trace.maxStepsRest, movSteps: app.trace.maxStepsMoving };
+		// ( minGap leaves out the first step: it is timed from the reset )
+		out.up = { steps: steps.length, jumped: steps.some( ( s ) => s[ 0 ] > 1 ), minGap: Math.min( ...steps.slice( 1 ).map( ( s ) => s[ 1 ] ) ), topAt: out.topAt, final: app._rung, restSteps: app.trace.maxStepsRest, movSteps: app.trace.maxStepsMoving };
+		// up, mildly under ( 9 ms: under 0.6 x target, over half ): one rung at a time
+		reset( 3 );
+		let r3 = 3;
+		for ( let i = 0; i < 24 && r3 === 3; i ++ ) { t += 250; app._onGpuTime( 9 ); r3 = app._rung; }
+		out.mildUp = r3;
 		performance.now = real;
 		app._onGpuSample = onSample;
 		delete app._moving;
@@ -228,7 +235,9 @@ try {
 	const d = res.down;
 	check( 'controller: 80 ms jumps within 3 windows to a rung whose pixels fit', d.reached > 0 && d.windows <= 3 && ( d.endPx <= d.want || d.reached === d.last ), `rung ${ d.start } -> ${ d.reached }/${ d.last } in ${ d.windows } window(s); pixels ${ d.startPx.toFixed( 2 ) } -> ${ d.endPx.toFixed( 2 ) } (want <= ${ d.want.toFixed( 2 ) }); dpr ${ d.dpr }, scale ${ d.scale }, steps ${ d.steps }/${ d.steps2 }` );
 	check( 'controller: 1.2 x target takes 3 windows for one rung', res.mild.rung === 1 && res.mild.windows === 3, JSON.stringify( res.mild ) );
-	check( 'controller: 5 ms climbs one rung at a time, 6 s apart, and restores the step budget', res.up.allOne && res.up.minGap >= 6 && res.up.final === 0 && res.up.restSteps === 600 && res.up.movSteps === 300, JSON.stringify( res.up ) );
+	check( 'controller: 5 ms jumps back up, 3 s apart at least, to the top within 35 s, and restores the step budget', res.up.jumped && res.up.minGap >= 3 && res.up.topAt <= 35 && res.up.final === 0 && res.up.restSteps === 600 && res.up.movSteps === 300, JSON.stringify( res.up ) );
+	check( 'controller: 9 ms ( under 0.6 x target ) steps one rung up', res.mildUp === 2, String( res.mildUp ) );
+	check( 'controller: a desktop keeps the display dpr on every rung; the trace gives way before the cabin', res.ladder.split( ' ' ).every( ( r ) => r.startsWith( '2x' ) ) && /^2x1\/1 2x1\/0\.9/.test( res.ladder ), res.ladder );
 	await page.close();
 
 	// ?scale pins exactly as before
