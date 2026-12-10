@@ -11,18 +11,23 @@
 //                               factor ( 0 outside the cockpit )
 //   s.on                        the toolbar's speaker toggle ( off: nothing plays, and the relay is asked to stop sending )
 //   s.reset()                   a new session: the decoder closed, every scheduled sound stopped and let go
-//   s.available                 WebCodecs' AudioDecoder exists ( without it the link is silent )
+//   s.available                 a decoder exists: WebCodecs' AudioDecoder, or else the WebAssembly fallback ( opusFallback.js, its
+//                               chunk fetched only when AudioDecoder is missing and a packet comes with sound on; packets that come
+//                               while it loads are dropped )
 //   s.live                      nodes alive right now ( scheduled sources ), for tests
+
+import { loadOpusFallback } from './opusFallback.js';
 
 const JITTER = 0.1; // s of buffer ahead of the clock
 const GAP_MS = 60; // ms between packets that counts as silence: the schedule starts over
 
 export class LinkAudio {
 
-	constructor( audio, { AudioDecoder: AD = globalThis.AudioDecoder, EncodedAudioChunk: EAC = globalThis.EncodedAudioChunk } = {} ) {
+	constructor( audio, { AudioDecoder: AD = globalThis.AudioDecoder, EncodedAudioChunk: EAC = globalThis.EncodedAudioChunk, fallback = loadOpusFallback } = {} ) {
 
 		this.audio = audio; // a function giving the SpaceAudio ( it is built after the cockpit )
 		this.AD = AD; this.EAC = EAC;
+		this.fallback = fallback; this._loading = null; this.usingFallback = false;
 		this.on = true;
 		this.dec = null;
 		this.chain = null; // { ctx, input, out ( distance ), pan }
@@ -33,7 +38,8 @@ export class LinkAudio {
 
 	}
 
-	get available() { return typeof this.AD === 'function' && typeof this.EAC === 'function'; }
+	get native() { return ! this.usingFallback && typeof this.AD === 'function' && typeof this.EAC === 'function'; }
+	get available() { return this.native || this.usingFallback || ( !! this.fallback && typeof WebAssembly === 'object' ); }
 	get live() { return this.sources.size; }
 
 	// the ship's sound, when it is running ( never before Engage or a gesture )
@@ -64,7 +70,8 @@ export class LinkAudio {
 
 	_decoder() {
 
-		if ( this.dec || ! this.available ) return this.dec;
+		if ( this.dec ) return this.dec;
+		if ( ! this.native && ! this.usingFallback ) { this._loadFallback(); return null; }
 		try {
 
 			this.dec = new this.AD( { output: ( d ) => this._play( d ), error: () => { this.dec = null; } } );
@@ -72,6 +79,19 @@ export class LinkAudio {
 
 		} catch { this.dec = null; }
 		return this.dec;
+
+	}
+
+	// no AudioDecoder: fetch the WebAssembly one ( once ) and decode with it from then on
+	_loadFallback() {
+
+		if ( this._loading || ! this.fallback || typeof WebAssembly !== 'object' ) return;
+		this._loading = Promise.resolve().then( () => this.fallback() ).then( ( AD ) => {
+
+			this.AD = AD; this.usingFallback = true;
+			this.EAC = class { constructor( o ) { Object.assign( this, o ); } }; // { type, timestamp, data }
+
+		} ).catch( () => { this.fallback = null; } );
 
 	}
 

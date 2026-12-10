@@ -79,6 +79,7 @@ Full list in [CREDITS.md](CREDITS.md).
 - Music by Kevin MacLeod (incompetech.com), CC BY 4.0: "Immersed", "Mirage", "Eternal Hope".
 - Fonts, SIL Open Font License 1.1 (`public/fonts/OFL.txt`): Michroma, Barlow, Martian Mono, VT323, Doto, Archivo.
 - ghzgod's rack in the engineering bay: rack design after ghzgod's splash page https://ghzgod.github.io/; the projects, their text, screenshots and icons are his work.
+- Holo browser sound on browsers without WebCodecs' AudioDecoder: [opus-decoder](https://github.com/eshaz/wasm-audio-decoders/tree/main/src/opus-decoder) by Ethan Halsall, MIT licence, built from [libopus](https://opus-codec.org/) (BSD 3-clause). Loaded only when needed, in its own chunk.
 - Mars' voice and conversation models, fetched from the Hugging Face hub on first use and not bundled: Kokoro-82M and SmolLM2-360M-Instruct (Apache 2.0), Whisper base.en (MIT).
 
 ## License
