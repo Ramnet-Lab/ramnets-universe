@@ -6,6 +6,7 @@
 // set by its login. SCAN rasters the beam over the sky, TRACK holds it on the target, a click on the map targets the nearest source.
 
 import { SciScreen, SC, text, font, fit, RADIO } from './ui.js';
+const _rgb = [ 0, 0, 0 ]; // the palette's scratch colour
 import { noise3, hash01, dopplerFactor } from './physics.js';
 import { toShip } from './Sky.js';
 
@@ -128,7 +129,7 @@ export class RadioScreen extends SciScreen {
 			const b = Math.asin( v[ 0 ] * POLE[ 0 ] + v[ 1 ] * POLE[ 1 ] + v[ 2 ] * POLE[ 2 ] );
 			const n = noise3( v[ 0 ] * 4, v[ 1 ] * 4, v[ 2 ] * 4, 11 ) * 0.5 + noise3( v[ 0 ] * 9, v[ 1 ] * 9, v[ 2 ] * 9, 12 ) * 0.25;
 			const I = this.galI[ j * GW + i ] = 0.06 + 0.42 * Math.exp( - Math.abs( b ) / 0.16 ) * ( 0.75 + n ) + 0.05 * ( 0.5 + n );
-			const c = RADIO( I );
+			const c = RADIO( I, _rgb );
 			d[ o ] = c[ 0 ]; d[ o + 1 ] = c[ 1 ]; d[ o + 2 ] = c[ 2 ]; d[ o + 3 ] = 255;
 
 		}
@@ -188,7 +189,7 @@ export class RadioScreen extends SciScreen {
 		const d = this.wimg.data;
 		for ( let k = 0; k < CH * ROWS; k ++ ) {
 
-			const c = RADIO( Math.min( 1, this.rows[ k ] * 0.9 ) ), o = k * 4;
+			const c = RADIO( Math.min( 1, this.rows[ k ] * 0.9 ), _rgb ), o = k * 4;
 			d[ o ] = c[ 0 ]; d[ o + 1 ] = c[ 1 ]; d[ o + 2 ] = c[ 2 ]; d[ o + 3 ] = 255;
 
 		}
