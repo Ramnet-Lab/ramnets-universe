@@ -18,10 +18,8 @@
 //
 // Repaint cost: nothing paints while the station sleeps ( setActive ). Awake, a pane repaints only when the model changes, data
 // arrives, or once a second for the ages; the scope's carrier wave runs at 15 Hz; the pad only while a key's glow fades.
-//
-// CommsScreen, the old flat 720 x 400 desk monitor, stays as a view of the same model until the crew desks mount the holo panes.
 
-import { CrewScreen, K, H, text, font, fit, ago } from './ui.js';
+import { font, fit, ago } from './ui.js';
 import { Screen } from '../screens/theme.js';
 import { events, limited, onData } from './data.js';
 
@@ -677,11 +675,11 @@ export class CommsPad extends Screen {
 // ------------------------------------------------------------------------------------------------ the station
 
 // the desk's arrangement for the crew desk framework ( Stations.js ): degrees and metres from the seated eye, yaw + to the operator's
-// right. The feed spans about +-36 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-58, toed in to face the eye
+// right; the feed first, the main pane the seat faces. The feed spans about +-36 degrees from the chair ( its low corners spread wider ), the wings sit clear of it at +-58, toed in to face the eye
 export const config = {
 	panes: [
-		{ id: 'channels', canvas: [ 640, 800 ], w: 0.6, yaw: - 58, elev: - 8, dist: 0.95 },
 		{ id: 'feed', canvas: [ 1536, 800 ], w: 1.3, yaw: 0, elev: - 8, dist: 0.95 },
+		{ id: 'channels', canvas: [ 640, 800 ], w: 0.6, yaw: - 58, elev: - 8, dist: 0.95 },
 		{ id: 'scope', canvas: [ 640, 800 ], w: 0.6, yaw: 58, elev: - 8, dist: 0.95 },
 	],
 	pad: { canvas: PAD, w: 0.62, reach: 0.72, x: 0, yaw: 0 },
@@ -716,91 +714,5 @@ export class CommsStation {
 
 	// a key from the real keyboard while seated ( the framework has lit the pad's key ): true when taken
 	key( e ) { return !! this.model.key( e ); }
-
-}
-
-// ------------------------------------------------------------------------------------------------ the old flat monitor, same model
-
-const ROWS = 13, ROW_H = 22, LIST_Y = 76;
-
-export class CommsScreen extends CrewScreen {
-
-	constructor( deck ) {
-
-		super( deck, 'COMMS', 3 );
-		this.model = new CommsModel( deck );
-		this.model.views.push( this );
-		BANDS.forEach( ( [ id, label ], i ) => this.btn( 'tab:' + id, 212 + i * 70, 38, 64, 22, label, { size: 9 } ) );
-		this.btn( 'prev', 212, H - 30, 40, 22, '◀', { size: 10 } );
-		this.btn( 'next', 256, H - 30, 40, 22, '▶', { size: 10 } );
-		this.btn( 'refresh', 630, 38, 80, 22, 'REFRESH', { size: 9 } );
-
-	}
-
-	get tab() { return this.model.band; }
-	set tab( v ) { this.model.band = v; }
-	sources() { return this.model.sources(); }
-	get login() { return this.model.login; }
-
-	body( ctx ) {
-
-		const m = this.model, login = m.login, ev = events( login ), list = ev.list.filter( ( e ) => inBand( m.band, e.kind ) );
-		const st = m.view().status;
-		this.header( ctx, `signals · ${ login || 'no system' }`, st );
-		for ( const [ id ] of BANDS ) this.button( 'tab:' + id ).on = m.band === id;
-		this.frame( ctx, 10, 38, 192, H - 48, 'CHANNELS', '' );
-		m.sources().forEach( ( s, i ) => {
-
-			const y = 56 + i * 26;
-			this.row( 'src:' + s.login, 12, y, 188, 24, s );
-			const on = s.login === login;
-			ctx.fillStyle = on ? K.amber : K.track;
-			ctx.fillRect( 20, y + 8, 6, 6 );
-			ctx.font = font( 10, on ? 600 : 400 );
-			text( ctx, fit( ctx, s.login, 160 ), 34, y + 12, { size: 10, color: on ? K.bright : K.text, weight: on ? 600 : 400 } );
-			text( ctx, s.why, 34, y + 21, { size: 7, color: K.dim, ls: 0.6 } );
-
-		} );
-		const pages = Math.max( 1, Math.ceil( list.length / ROWS ) );
-		this.page = Math.min( this.page || 0, pages - 1 );
-		ctx.fillStyle = K.panel;
-		ctx.fillRect( 210, 66, 500, ROWS * ROW_H + 8 );
-		if ( ! list.length ) text( ctx, ev.status === 'ok' ? 'no signals on this channel' : ev.list.length ? 'no signals of this kind' : 'awaiting first contact…', 460, 200, { size: 11, color: K.dim, align: 'center' } );
-		list.slice( this.page * ROWS, this.page * ROWS + ROWS ).forEach( ( e, i ) => {
-
-			const y = LIST_Y + i * ROW_H;
-			this.row( 'ev:' + e.repo + ':' + e.at + ':' + i, 212, y - 4, 496, ROW_H - 1, e );
-			if ( m.sel === e ) { ctx.fillStyle = K.amber; ctx.fillRect( 212, y - 4, 2, ROW_H - 1 ); }
-			const [ g, gc ] = kindOf( e.kind );
-			text( ctx, g, 224, y + 11, { size: 12, color: gc, align: 'center', weight: 600 } );
-			ctx.font = font( 10, 500 );
-			text( ctx, fit( ctx, e.name, 120 ), 238, y + 11, { size: 10, color: m.worldOf( e ) ? K.cyan : K.text, weight: 500 } );
-			ctx.font = font( 10 );
-			text( ctx, fit( ctx, e.text, 290 ), 366, y + 11, { size: 10, color: K.bright } );
-			text( ctx, ago( e.at ), 702, y + 11, { size: 9, color: K.dim, align: 'right' } );
-
-		} );
-		text( ctx, `${ list.length } signal${ list.length === 1 ? '' : 's' } · page ${ this.page + 1 }/${ pages }`, 304, H - 14, { size: 9, color: K.dim } );
-		this.button( 'prev' ).disabled = this.page <= 0;
-		this.button( 'next' ).disabled = this.page >= pages - 1;
-
-	}
-
-	press( b ) {
-
-		if ( b.id.startsWith( 'tab:' ) ) { this.page = 0; return this.model.setBand( b.id.slice( 4 ) ); }
-		if ( b.id === 'prev' ) { this.page = Math.max( 0, this.page - 1 ); return { op: 'page' }; }
-		if ( b.id === 'next' ) { this.page ++; return { op: 'page' }; }
-		if ( b.id === 'refresh' ) return this.model.refresh();
-		return null;
-
-	}
-
-	pick( r ) {
-
-		if ( r.id.startsWith( 'src:' ) ) { this.page = 0; return this.model.tune( r.data.login ); }
-		return this.model.pick( r.data );
-
-	}
 
 }

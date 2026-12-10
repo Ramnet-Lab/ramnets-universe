@@ -56,7 +56,7 @@ try {
 	{
 
 		const ids = config.panes.map( ( p ) => p.id ).join( ',' );
-		check( 'layout: three panes ( channels, feed, scope ) and a pad, each with its screen', ids === 'channels,feed,scope' && [ 'channels', 'feed', 'scope', 'pad' ].every( ( k ) => S[ k ] && S[ k ].canvas ), ids );
+		check( 'layout: three panes ( the feed first, channels, scope ) and a pad, each with its screen', ids === 'feed,channels,scope' && [ 'channels', 'feed', 'scope', 'pad' ].every( ( k ) => S[ k ] && S[ k ].canvas ), ids );
 		// a pane's azimuth range over its four corners: it faces the eye, so below eye level its top corners spread wider
 		const span = ( p ) => {
 
@@ -69,7 +69,7 @@ try {
 
 		};
 		const sp = config.panes.map( span );
-		const gaps = [ sp[ 1 ][ 0 ] - sp[ 0 ][ 1 ], sp[ 2 ][ 0 ] - sp[ 1 ][ 1 ] ];
+		const gaps = [ sp[ 0 ][ 0 ] - sp[ 1 ][ 1 ], sp[ 2 ][ 0 ] - sp[ 0 ][ 1 ] ];
 		check( 'layout: the wings clear the feed by 2 degrees or more ( corner azimuths )', gaps.every( ( g ) => g >= 2 ), gaps.map( ( g ) => g.toFixed( 1 ) ).join( ' ' ) );
 		const DESK = - 0.68, BULK = 1.44, BAY = 1.3;
 		const bad = [];
@@ -240,17 +240,6 @@ try {
 
 		check( 'cost: idle for a second, the feed and channels repaint at most twice, the scope about 15 times, the pad never', n.feed <= 2 && n.channels <= 2 && n.scope <= 16 && n.pad === 0, JSON.stringify( n ) );
 		check( 'cost: a second of idle repaints under 60 ms of canvas time', ms < 60, ms.toFixed( 1 ) + ' ms' );
-
-	}
-
-	// ---- the legacy flat monitor still works on its own model
-	{
-
-		const { CommsScreen } = await import( '../src/cockpit/stations/CommsScreen.js' );
-		const old = new CommsScreen( { app } );
-		old.draw();
-		const a = old.press( old.button( 'tab:release' ) );
-		check( 'legacy: the flat monitor still filters', a.op === 'tab' && old.tab === 'release' );
 
 	}
 
