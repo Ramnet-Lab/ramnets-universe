@@ -41,14 +41,13 @@ import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
 import { centerOf, isHoleLogin } from './data/seed.js';
 import { warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
 
-// GPU frame time the adaptive quality aims for (ms). Every step re-creates the internal targets, so it is calm:
+// GPU frame time the adaptive quality aims for (ms). It only changes the tracer's step budget ( see buildLadder ); it is calm:
 // a 2 s window median over 1.3 x target jumps at once to the rung that should fit ( 2 s apart at most ); between 1 x and 1.3 x it takes
 // 3 consecutive windows to step one rung. Back up: a window under half the target jumps up to the rung that should fit ( aiming at
 // 0.7 of the target ), else 2.5 s under 0.6 x target steps one rung; 3 s between changes. ( The climb used to wait for a still
 // camera and take 6 s a rung: in orbit the ship never counts as still, so after a load hitch the picture stayed at the floor. )
 const TARGET_MS = 16.5;
 const JUMP_OVER = 1.3, JUMP_AIM = 0.85, JUMP_GAP_MS = 2000, JUDGE_DELAY_MS = 1000;
-const STEPS_REST = 600, STEPS_MOVING = 300, STEPS_CUT_REST = 450, STEPS_CUT_MOVING = 220; // Trace.js defaults and the last rung's budget
 const PLUNGE_R = 3; // M: an explore camera inside this radius ( the photon sphere region ) hands over to the ship's flight model
 const PLUNGE_BETA_MAX = 0.5; // the camera's speed in c at the handoff is capped here
 const SCALE_MIN = 0.5, SCALE_MAX = 1;
@@ -56,43 +55,19 @@ const SCALE_WINDOW_MS = 2000, SCALE_DOWN_WINDOWS = 3, SCALE_UP_MS = 2500, SCALE_
 const GPU_SAMPLE_EVERY = 4; // frames between GPU time samples
 const GPU_WINDOW = 8; // samples per median ( about 32 frames )
 
-const floor05 = ( v ) => Math.floor( v * 20 + 1e-6 ) / 20;
-// the quality ladder, best first. Desktop ( decoupled ): the output stays at the display's dpr D and the cabin, the craft and the
-// lettering at an internal scale of 1 down to 0.6; the Kerr tracer, the costly pass, runs at its own scale ( trace, of the output ) and
-// gives way first, down to 0.3, then the last rungs cut its step budget. The order follows the cost model below ( measured: per output
-// megapixel the trace about 11 ms, the meshes 4.5 ms ). Touch devices ( coupled: trace = scale ): output dpr D with scale 1 .. 0.5,
-// then dpr 1.5 and dpr 1 ( where D is above them ) from the scale that keeps the internal pixel count continuous, then a last rung
-// at dpr 1, scale 0.5 with the trace's step budget cut. pinned ( ?dpr ): only D.
-const DESKTOP_RUNGS = [ [ 1, 1 ], [ 1, 0.9 ], [ 1, 0.8 ], [ 1, 0.7 ], [ 1, 0.6 ], [ 1, 0.5 ], [ 0.9, 0.5 ], [ 0.9, 0.45 ], [ 0.8, 0.45 ], [ 0.8, 0.4 ],
-	[ 0.7, 0.4 ], [ 0.7, 0.35 ], [ 0.6, 0.35 ], [ 0.6, 0.3 ] ];
-export function buildLadder( D, pinned = false, decoupled = false ) {
+// the quality ladder, best first. Resolution is never traded: every rung draws everything ( the cabin, the craft, the hologram and the
+// Kerr tracer ) at full scale at the display's dpr D ( capped at 2 ). Only the tracer's step budget ( rays cut at this many steps,
+// while still / while moving ) gives way. pinned ( ?dpr ): D as given.
+const STEP_RUNGS = [ [ 600, 300 ], [ 520, 260 ], [ 450, 220 ], [ 380, 190 ], [ 320, 160 ], [ 260, 130 ], [ 200, 100 ] ];
+export function buildLadder( D ) {
 
-	const L = [];
-	if ( decoupled ) {
-
-		for ( const [ scale, trace ] of DESKTOP_RUNGS ) L.push( { dpr: D, scale, trace, cut: false } );
-		L.push( { dpr: D, scale: 0.6, trace: 0.3, cut: true }, { dpr: D, scale: 0.5, trace: 0.25, cut: true } );
-		return L;
-
-	}
-
-	for ( let s = 20; s >= 10; s -- ) L.push( { dpr: D, scale: s / 20, cut: false } );
-	let last = D * 0.5;
-	for ( const d of pinned ? [] : [ 1.5, 1 ].filter( ( x ) => D > x ) ) {
-
-		const s0 = Math.round( Math.min( 1, Math.max( 0.5, floor05( last / d ) ) ) * 20 );
-		for ( let s = s0; s >= 10; s -- ) L.push( { dpr: d, scale: s / 20, cut: false } );
-		last = d * 0.5;
-
-	}
-
-	L.push( { dpr: pinned ? D : 1, scale: 0.5, cut: true } );
-	return L;
+	return STEP_RUNGS.map( ( [ rest, moving ] ) => ( { dpr: D, scale: 1, rest, moving } ) );
 
 }
 
-// relative GPU cost of a rung: trace and mesh pixels weighted by their measured cost per pixel ( test/res-bench.mjs )
-const rungPixels = ( r ) => r.dpr * r.dpr * ( 11 * ( r.trace ?? r.scale ) ** 2 + 4.5 * r.scale ** 2 ) / 15.5;
+// relative GPU cost of a rung: the tracer's share ( about 11 of 16.8 ms per output megapixel, test/res-bench.mjs ) scales with its
+// step budget; the meshes and the post chain stay
+const rungPixels = ( r ) => ( 11 * r.rest / STEP_RUNGS[ 0 ][ 0 ] + 5.8 ) / 16.8;
 const DT_MIN = 1 / 240, DT_MAX = 1 / 20, DT_EMA = 2 / ( 8 + 1 ); // the simulation's smoothed dt: an EMA over about 8 frames
 // simulation time in M per real second
 const TIME_RATE = 10;
@@ -2029,18 +2004,8 @@ export class App {
 
 		const pinned = qs.has( 'dpr' );
 		const D = pinned ? Number( qs.get( 'dpr' ) ) || 1 : Math.min( window.devicePixelRatio || 1, 2 );
-		// decoupled tracer resolution on a desktop ( ?decouple=0 turns it off ): see buildLadder
-		const coarse = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
-		this._ladder = buildLadder( D, pinned, qs.get( 'decouple' ) !== '0' && ! coarse );
-		let rung = 0;
-		// a touch device starts where output dpr x scale is about 1.0: it will not sit at a few fps while the controller finds that out
-		if ( ! qs.has( 'scale' ) && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ) {
-
-			let best = Infinity;
-			this._ladder.forEach( ( r, i ) => { const d = Math.abs( r.dpr * r.scale - 1 ); if ( d < best - 1e-9 ) { best = d; rung = i; } } );
-
-		}
-
+		this._ladder = buildLadder( D );
+		const rung = 0;
 		this._applyRung( rung );
 
 	}
@@ -2051,9 +2016,8 @@ export class App {
 		this._rung = i;
 		if ( r.dpr !== this.engine.renderScale ) this.engine.setRenderScale( r.dpr );
 		if ( r.scale !== this.renderScale ) this.setRenderScale( r.scale );
-		this.post.setTraceScale( r.trace ?? 1 );
-		this.trace.maxStepsRest = r.cut ? STEPS_CUT_REST : STEPS_REST;
-		this.trace.maxStepsMoving = r.cut ? STEPS_CUT_MOVING : STEPS_MOVING;
+		this.trace.maxStepsRest = r.rest;
+		this.trace.maxStepsMoving = r.moving;
 
 	}
 
