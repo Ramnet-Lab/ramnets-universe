@@ -324,12 +324,12 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 		let cover = 3.14159 * 0.0006 * 0.0006 / ( pitch * pitch );
 		let hole = mix( cover, hole0, soft_fade( 0.0012, fp ) ) * insert;
 		slope += hc / pitch * 0.6 * hole0 * insert * soft_fade( 0.0012, fp );
-		let lounge = vec3f( 0.27, 0.16, 0.1 );
+		let lounge = vec3f( 0.225, 0.152, 0.112 ); // deep cognac, chroma held down to sit with the cool grey ship
 		let dark = vec3f( 0.15, 0.15, 0.158 );
 		let cushion = 0.5 + 0.5 * mx_noise_float3( c.hull * 1.3 + 11.0 );
 		var alb = mix( lounge * mix( 0.93, 1.07, cushion ), dark, chair ) * ( 0.82 + 0.36 * L.a );
 		// burnished wear: lighter, less saturated, smoother; the piping a shade darker and glossier
-		alb = mix( alb, alb * vec3f( 1.35, 1.28, 1.2 ), wear * mix( 0.6, 0.35, chair ) );
+		alb = mix( alb, alb * vec3f( 1.3, 1.27, 1.24 ), wear * mix( 0.6, 0.35, chair ) );
 		alb *= 1.0 - 0.08 * pipe;
 		alb = mix( alb, mix( vec3f( 0.46, 0.36, 0.25 ), vec3f( 0.24, 0.24, 0.25 ), chair ), stitch * 0.6 );
 		alb = mix( alb, vec3f( 0.44, 0.34, 0.23 ), row2 * 0.55 );
