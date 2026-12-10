@@ -21,6 +21,7 @@ const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
 const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted )
 const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
+const UPLOADS_PER_FRAME = 1; // screens repainted and uploaded per frame, besides the zoomed one and first pictures ( Cockpit.update )
 
 // a screen's dirty rect ( layout px ) to whole texels of its canvas, clamped; null when it covers the canvas anyway
 function texelRect( s, [ x, y, w, h ] ) {
@@ -702,6 +703,8 @@ export class Cockpit {
 		const sciOn = this.scienceNear;
 		for ( const g of this.holoGroups ) g.on = g.near();
 		this.crew.frame( dt );
+		const due = this._due || ( this._due = [] );
+		due.length = 0;
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
@@ -712,7 +715,26 @@ export class Cockpit {
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
+			due.push( k );
+
+		}
+
+		// at most UPLOADS_PER_FRAME screens repaint and upload in one frame ( the zoomed one and a first picture always do ): each
+		// upload regenerates a mip chain, about a dozen render passes whatever its size, and screens that fell due together
+		// would stack them into one long frame. The rest wait one frame ( never more: a screen held back once goes next frame
+		// whatever the count ), taken round-robin
+		let budget = UPLOADS_PER_FRAME;
+		this._upTurn = ( this._upTurn | 0 ) + 1;
+		const nDue = due.length, start = nDue ? this._upTurn % nDue : 0;
+		for ( let j = 0; j < nDue; j ++ ) {
+
+			const k = due[ ( start + j ) % nDue ], s = this.screens[ k ];
+			const held = this._held || ( this._held = new Set() );
+			const must = this.last[ k ] < 0 || k === this.zoomName || held.has( k );
+			if ( budget <= 0 && ! must ) { held.add( k ); continue; }
+			held.delete( k );
 			if ( ! s.draw() ) continue;
+			if ( ! must ) budget --;
 			const first = this.last[ k ] < 0; // a new texture takes the whole canvas
 			this.last[ k ] = this.time;
 			const r = ! first && s.dirtyRect ? texelRect( s, s.dirtyRect ) : null;
