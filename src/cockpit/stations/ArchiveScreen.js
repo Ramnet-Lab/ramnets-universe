@@ -850,7 +850,7 @@ export class ArchiveStation {
 	paintReleases( ctx, pane, info ) {
 
 		const W = pane.width, rel = info.releases;
-		if ( ! rel ) { txt( ctx, info.fetched ? 'no releases published' : 'awaiting scan', W / 2, 360, { size: 24, color: P.dim, align: 'center' } ); return; }
+		if ( ! rel || ! rel.count ) { txt( ctx, info.fetched ? 'no releases published' : 'awaiting scan', W / 2, 360, { size: 24, color: P.dim, align: 'center' } ); return; }
 		txt( ctx, 'LATEST', 30, 116, { f: MONO, size: 16, color: P.dim } );
 		txt( ctx, rel.tag || '--', 30, 166, { size: 46, w: 600, color: P.bright, max: W - 60 } );
 		txt( ctx, rel.last ? 'published ' + ago( typeof rel.last === 'number' ? rel.last : Date.parse( rel.last ) ) + ' ago' : '', 30, 202, { size: 22, color: P.text } );
