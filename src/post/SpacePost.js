@@ -12,10 +12,17 @@ import { commonModule } from '../engine/render/wgsl/common.js';
 import { Matrix4, Vector2, Vector3, MathUtils } from '../engine/math/index.js';
 import { TemporalUpscale } from './TemporalUpscale.js';
 import { MotionBlur } from './MotionBlur.js';
+import { ScreenOverlay } from './ScreenOverlay.js';
+import { GTAO } from './GTAO.js';
+import { AntiAlias } from './AntiAlias.js';
+import { MARS } from '../cockpit/layout.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
 const SHUTTER_S = 1 / 48;
 const _origin = new Vector3(); // this frame's render origin ( the camera position )
+// ambient occlusion search radius and thickness, world units: the craft is drawn at 1/300 of its metres ( Ship.SHIP_SCALE ), so
+// these are 1.2 m and 1 m, contact scale for the cabin ( corners, seams, under the helm ) and the hull's bays and joints
+const AO_RADIUS = 1.2 / 300, AO_THICKNESS = 1.0 / 300;
 
 // full-screen passes overwrite every pixel: clear instead of load (no tile load of the old contents on
 // tile-based GPUs)
@@ -60,6 +67,94 @@ fn acesFilmicToneMapping( colorIn: vec3f, exposure: f32 ) -> vec3f {
 }
 `;
 
+// shared by the final pass and the crisp screen overlay ( ScreenOverlay.js ): bindings post, postResolved, postPlain,
+// postStreakSrc, postVeilA, postVeilB, postBloom, postExposure
+export const POST_SHARED = ACES + /* wgsl */`
+fn tm( c: vec3f ) -> vec3f { return c / ( max( c.r, max( c.g, c.b ) ) + 1.0 ); }
+// integer hash (per pixel and frame) -> [0, 1)
+fn postHash( p: vec2u, f: u32 ) -> f32 {
+	var x = p.x * 1664525u + p.y * 1013904223u + f * 2654435761u;
+	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
+	return f32( x >> 8u ) / 16777216.0;
+}
+
+fn bloomAt( uv: vec2f ) -> vec3f { return textureSampleLevel( postBloom, smpLinearClamp, uv, 0.0 ).rgb * post.bloom; }
+
+// Lens glare, in HDR before the tonemap. A veil: the two widest thresholded bloom levels, faintly. Streaks: the four arms of a
+// diffraction cross ( up, down, left, right ) gathered from the quarter resolution bloom level, only from sources the picture
+// shows well over white, falling off fast. Low intensity, no ghosts.
+fn glareAt( uv: vec2f ) -> vec3f {
+	let veil = ( textureSampleLevel( postVeilA, smpLinearClamp, uv, 0.0 ).rgb + textureSampleLevel( postVeilB, smpLinearClamp, uv, 0.0 ).rgb ) * 0.5 * post.veil;
+	var arms = vec3f( 0.0 );
+	if ( post.streak > 0.0 ) {
+		let texel = 1.0 / vec2f( textureDimensions( postStreakSrc ) );
+		let e = postExposure[ 0 ];
+		var offs = array<f32, 6>( 1.5, 3.0, 5.0, 8.0, 12.0, 18.0 );
+		for ( var i = 0; i < 6; i++ ) {
+			let o = offs[ i ];
+			let w = exp( - o * 0.2 );
+			let a = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
+			let b = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
+			let c = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( 0.0, o ) * texel, 0.0 ).rgb;
+			let d = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( 0.0, o ) * texel, 0.0 ).rgb;
+			arms += ( a * smoothstep( 1.0, 4.0, luminance( a ) * e ) + b * smoothstep( 1.0, 4.0, luminance( b ) * e )
+				+ c * smoothstep( 1.0, 4.0, luminance( c ) * e ) + d * smoothstep( 1.0, 4.0, luminance( d ) * e ) ) * w;
+		}
+		arms *= post.streak * 0.25;
+	}
+	return veil + arms;
+}
+
+// Filmic tone map with a hue-keeping highlight shoulder. Per channel ACES alone drives every channel of a very bright
+// colour to 1, so a blue-white 15 000 K disk and an orange 4500 K one both end as flat white. Here the ACES curve is also
+// applied to the largest channel only and the colour is scaled to match ( the hue survives ), the two are blended by how
+// bright the pixel is, and the last stretch toward white is a gentle desaturation instead of a clip: a very bright blue-white
+// keeps a blue tint, and the streaks in the hot region stay in the shoulder of the curve.
+fn filmicTone( c: vec3f, exposure: f32 ) -> vec3f {
+	let ch = acesFilmicToneMapping( c, exposure );
+	let n = max( max( c.r, c.g ), c.b );
+	let tn = acesFilmicToneMapping( vec3f( n ), exposure ).x;
+	let hp = c * ( tn / max( n, 1e-6 ) );
+	let k = smoothstep( 0.15, 1.5, n * exposure / 0.6 ) * 0.85;
+	var o = mix( ch, hp, k );
+	let l = luminance( o );
+	o = mix( o, vec3f( l ), 0.22 * smoothstep( 0.7, 1.0, tn ) );
+	return clamp( o, vec3f( 0.0 ), vec3f( 1.0 ) );
+}
+
+// the HUD's own contribution at this pixel ( the resolved image with the HUD minus the one without )
+fn postHudDelta( uv: vec2f ) -> vec3f {
+	let ipx = clamp( vec2i( uv * vec2f( textureDimensions( postResolved ) ) ), vec2i( 0 ), vec2i( textureDimensions( postResolved ) ) - 1 );
+	return textureLoad( postResolved, ipx, 0 ).rgb - textureLoad( postPlain, ipx, 0 ).rgb;
+}
+
+// exposure, grade, vignette, grain, tone map and sRGB of an HDR colour ( the scene, bloom, glare and HUD summed ) at a pixel
+fn postFinish( cIn: vec3f, uv: vec2f, pos: vec2f ) -> vec4f {
+	var c = cIn * postExposure[ 0 ];
+	// white balance nudge + saturation + contrast around mid grey (in linear HDR)
+	c = c * vec3f( 1.0 + post.warmth, 1.0, 1.0 - post.warmth );
+	let l = luminance( c );
+	c = mix( vec3f( l ), c, post.saturation );
+	c = pow( max( c, vec3f( 0.0 ) ) / 0.18, vec3f( post.contrast ) ) * 0.18;
+	// vignette (elliptical, soft)
+	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
+	let v = 1.0 - smoothstep( 0.25, 0.75, length( dv ) ) * post.vignette;
+	c = c * v;
+	// fine film grain (luminance-weighted): triangular white noise on the real pixel grid, new every
+	// frame (a fixed pattern on a fixed grid showed as diagonal hatching in dark gradients)
+	let px = vec2u( pos );
+	let fi = frame.frameIndex;
+	let n = ( postHash( px, fi ) + postHash( px + vec2u( 7919u, 104729u ), fi ) - 1.0 ) * 0.5;
+	c = c + c * ( n * post.grain );
+	// ACES filmic tone mapping with the exposure, sRGB transfer
+	let t = filmicTone( c, frame.exposure );
+	// +-1 LSB triangular dither before the 8-bit output: no banding in the sky gradients
+	let dq = ( postHash( px + vec2u( 31337u, 271u ), fi ) + postHash( px + vec2u( 1013u, 65537u ), fi ) - 1.0 ) / 255.0;
+	return vec4f( linearToSrgb( t ) + vec3f( dq ), 1.0 );
+}
+
+`;
+
 export class SpacePost {
 
 	constructor( { camera, color, depth, velocity } ) {
@@ -85,6 +180,8 @@ export class SpacePost {
 			sharpen: [ 'f32', 0.3 ], // RCAS strength (0 = off, 1 = strong)
 			veil: [ 'f32', 0 ], // soft veiling glare from the two widest bloom levels
 			streak: [ 'f32', 0 ], // 4-point diffraction streaks from the brightest sources (0 = off)
+			aoStrength: [ 'f32', 0.85 ], // ambient occlusion ( GTAO ) on the ship's surfaces, 0 = none
+			aoView: [ 'f32', 0 ], // debug: 1 shows the AO term alone
 		}, { label: 'post' } );
 		this.params = this.uniforms.fields;
 
@@ -107,10 +204,23 @@ export class SpacePost {
 
 		// ---- temporal anti-aliasing + upscale. No water: a constant zero mask
 		this.waterMask = new Texture( { label: 'waterMask (zero)', width: 1, height: 1, format: 'r8unorm', data: new Uint8Array( [ 0 ] ), usage: [ 'sample', 'copyDst' ] } );
-		this.taau = new TemporalUpscale( () => this.color, this.depth, this.velocity, camera, this.waterMask, this.exposure );
+		// ambient occlusion ( GTAO, half the internal resolution ): on by default except on touch devices; ?ao=0 / ?ao=1 overrides.
+		// While it runs the upscale reads the AO composite ( beauty ) instead of the scene colour
+		const coarse = typeof window !== 'undefined' && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches;
+		const qa = typeof location !== 'undefined' ? new URLSearchParams( location.search ).get( 'ao' ) : null;
+		this.aoEnabled = qa !== null ? qa !== '0' : ! coarse;
+		this._aoBuilt = false;
+		this._aoOn = false; // this frame's composite exists
+		this.taau = new TemporalUpscale( () => ( this._aoOn ? this.beauty.texture : this.color ), this.depth, this.velocity, camera, this.waterMask, this.exposure );
 		// the disk gas keeps evolving with no motion vector: 'still pixels keep their history' froze patches of it ( ladders, hard
 		// edged tiles ), so it is off
 		this.taau.settings.staticKeep.value = 0;
+		// anti-aliasing: 'taa' ( the temporal upscale, default ) or a spatial mode, 'smaa' / 'fxaa' / 'none' ( Tidewater's AntiAlias:
+		// no jitter, no history, the internal image filtered and scaled to the output ). Touch devices take SMAA: at their low frame
+		// rates and 2x upscale the temporal upscale never converges and shows blocks; ?aa= picks one
+		const qaa = typeof location !== 'undefined' ? new URLSearchParams( location.search ).get( 'aa' ) : null;
+		this.aaMode = [ 'taa', 'smaa', 'fxaa', 'none' ].includes( qaa ) ? qaa : coarse ? 'smaa' : 'taa';
+		this.aa = new AntiAlias( { src: () => ( this._aoOn ? this.beauty.texture : this.color ), exposure: this.exposure } );
 		// the resolved image without the HUD ( App composites the HUD into taau.texture / output ): the motion blur and the sharpen
 		// read it, so the ink is never blurred, then the HUD's own contribution is added back crisp
 		const resolvedGet = Object.getOwnPropertyDescriptor( Object.getPrototypeOf( this.taau ), 'texture' ).get;
@@ -129,6 +239,118 @@ export class SpacePost {
 		this._buildBloom();
 		this._buildMeter();
 		this._buildFinal();
+
+	}
+
+	// Ground truth ambient occlusion and its composite, after Tidewater's PostFX: a half resolution depth copy, GTAO on it
+	// ( temporally rotated: the upscale accumulates the rotations ), a depth aware 5 + 5 tap blur, then the scene colour times
+	// the AO, upsampled depth aware, into `beauty`. Built on first use ( never on a phone with AO off ).
+	_buildAO() {
+
+		this._aoBuilt = true;
+		this.aoDepth = new RenderTarget( 1, 1, { colors: [ 'r16float' ], label: 'aoDepth' } );
+		this.beauty = new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'beauty (AO)' } );
+		// one texel per AO pixel: the nearest of the 2x2 full resolution depths ( the largest, reversed Z ), so a thin near edge survives
+		this._aoDepthPass = new FullscreenPass( {
+			label: 'AO depth', colorFormats: [ 'r16float' ],
+			bindings: { aoFullDepth: { texture: () => this.depth } },
+			code: /* wgsl */`
+fn fragment( in: FSIn ) -> vec4f {
+	let s = vec2i( textureDimensions( aoFullDepth ) );
+	let p = min( vec2i( in.pos.xy ) * 2, s - 2 );
+	let d = max( max( textureLoad( aoFullDepth, p, 0 ), textureLoad( aoFullDepth, p + vec2i( 1, 0 ), 0 ) ), max( textureLoad( aoFullDepth, p + vec2i( 0, 1 ), 0 ), textureLoad( aoFullDepth, p + vec2i( 1, 1 ), 0 ) ) );
+	return vec4f( d, 0.0, 0.0, 1.0 );
+}
+`,
+		} );
+		const ao = this.gtao = new GTAO( this.aoDepth.texture, this.camera, { samples: 12, depthIsColor: true } );
+		ao.resolutionScale = 0.5;
+		ao.radius.value = AO_RADIUS;
+		ao.thickness.value = AO_THICKNESS;
+		ao.scale.value = 1.3;
+		ao.useTemporalFiltering = true;
+		ao._build();
+		this.aoBlurX = new RenderTarget( 1, 1, { colors: [ 'r16float' ], label: 'aoBlurX' } );
+		this.aoBlurY = new RenderTarget( 1, 1, { colors: [ 'r16float' ], label: 'aoBlurY' } );
+		const aoBlur = ( src, dx, dy ) => {
+
+			let taps = '';
+			for ( let k = - 2; k <= 2; k ++ ) taps += /* wgsl */`
+	{
+		let uvK = in.uv + vec2f( ${ dx * k }.0, ${ dy * k }.0 ) / size;
+		let rel = abs( aoD( uvK ) - dC ) / max( dC, 1e-7 );
+		let w = 1.0 / pow2( rel * 40.0 + 1.0 );
+		sum += textureSampleLevel( aoSrc, smpLinearClamp, uvK, 0.0 ).r * w;
+		wSum += w;
+	}`;
+			return new FullscreenPass( {
+				label: 'AO blur ' + ( dx ? 'x' : 'y' ), colorFormats: [ 'r16float' ],
+				bindings: { aoSrc: { texture: src }, aoDepthC: { texture: () => this.aoDepth.texture } },
+				code: /* wgsl */`
+fn aoD( uv: vec2f ) -> f32 {
+	let s = vec2i( textureDimensions( aoDepthC ) );
+	return textureLoad( aoDepthC, clamp( vec2i( floor( uv * vec2f( s ) ) ), vec2i( 0 ), s - 1 ), 0 ).r;
+}
+fn fragment( in: FSIn ) -> vec4f {
+	let size = vec2f( textureDimensions( aoSrc ) );
+	let dC = aoD( in.uv );
+	var sum = 0.0; var wSum = 0.0;
+${ taps }
+	return vec4f( sum / wSum, 0.0, 0.0, 1.0 );
+}
+`,
+			} );
+
+		};
+
+		this._aoBlurXPass = aoBlur( () => this.gtao.texture, 1, 0 );
+		this._aoBlurYPass = aoBlur( () => this.aoBlurX.texture, 0, 1 );
+		// the composite: the 4 nearest AO texels weighted by bilinear and depth similarity ( no dark halo across a depth edge ), a
+		// multi-bounce curve, and the AO only on what the ambient light carries: bright ( exposed ) pixels, the screens, the light
+		// strips, the sunlit hull, keep most of their value. The sky and the tracer's bodies ( reversed Z ~ 0 ) are left alone
+		this._beautyPass = new FullscreenPass( {
+			label: 'AO composite', colorFormats: [ 'rgba16float' ],
+			bindings: {
+				post: { uniform: this.uniforms },
+				aoScene: { texture: () => this.color },
+				aoSceneDepth: { texture: () => this.depth },
+				aoTex: { texture: () => this.aoBlurY.texture },
+				aoDepthH: { texture: () => this.aoDepth.texture },
+				aoExposure: { storage: this.exposure, access: 'read' },
+			},
+			code: /* wgsl */`
+fn fragment( in: FSIn ) -> vec4f {
+	let s = vec2i( textureDimensions( aoScene ) );
+	let p = min( vec2i( in.pos.xy ), s - 1 );
+	let c = textureLoad( aoScene, p, 0 );
+	let dO = textureLoad( aoSceneDepth, p, 0 );
+	if ( dO < 1e-6 || post.aoStrength <= 0.0 ) { return c; }
+	let aoSizeI = vec2i( textureDimensions( aoTex ) );
+	let pa = in.uv * vec2f( aoSizeI ) - 0.5;
+	let i0 = floor( pa );
+	let fr = pa - i0;
+	var aSum = 0.0; var wSum = 1e-4;
+	for ( var k = 0; k < 4; k++ ) {
+		let o = vec2i( k & 1, k >> 1u );
+		let pT = clamp( vec2i( i0 ) + o, vec2i( 0 ), aoSizeI - 1 );
+		let dT = textureLoad( aoDepthH, pT, 0 ).r;
+		let wBil = select( 1.0 - fr.x, fr.x, o.x == 1 ) * select( 1.0 - fr.y, fr.y, o.y == 1 );
+		let rel = abs( dT - dO ) / max( dO, 1e-7 );
+		let wt = wBil / pow2( rel * 40.0 + 1.0 ) + 1e-5;
+		aSum += textureLoad( aoTex, pT, 0 ).r * wt;
+		wSum += wt;
+	}
+	let a = aSum / wSum;
+	// multi-bounce approximation ( Jimenez 2016 ) for an albedo of about 0.35
+	let aMB = max( a, ( ( a * 0.382 - 1.036 ) * a + 1.654 ) * a );
+	let lum = luminance( c.rgb ) * aoExposure[ 0 ] * frame.exposure;
+	let ambientOnly = 1.0 - smoothstep( 0.15, 1.0, lum );
+	let k = post.aoStrength * mix( 0.3, 1.0, ambientOnly );
+	if ( post.aoView > 0.5 ) { return vec4f( vec3f( a ) * 0.05, c.a ); }
+	return vec4f( c.rgb * mix( 1.0, aMB, k ), c.a );
+}
+`,
+		} );
 
 	}
 
@@ -286,24 +508,40 @@ ${ reduce }
 
 	}
 
+	// what POST_SHARED reads
+	_finishBindings() {
+
+		return {
+			post: { uniform: this.uniforms },
+			postResolved: { texture: () => this.taau.output },
+			postPlain: { texture: this._plain },
+			postStreakSrc: { texture: () => this.bloomDown[ 1 ].texture },
+			postVeilA: { texture: () => this.bloomDown[ 3 ].texture },
+			postVeilB: { texture: () => this.bloomDown[ 4 ].texture },
+			postBloom: { texture: () => this.bloomTex.texture },
+			postExposure: { storage: this.exposure, access: 'read' },
+		};
+
+	}
+
+	// the cockpit's canvas screens, redrawn crisp at output resolution after the upscale ( ScreenOverlay )
+	addCockpitScreens( cockpit ) {
+
+		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: cockpit.quads[ k ], texture: cockpit.tex[ k ], seam: k === 'mars' ? MARS.gap : 0 } );
+
+	}
+
 	_buildFinal() {
+
+		this.screens = new ScreenOverlay( this, POST_SHARED );
 
 		this._finalPass = new FullscreenPass( {
 			label: 'final (grade + tonemap)',
 			colorFormats: [ this.outputFormat ],
 			modules: [ commonModule, this.motionBlur.module ],
-			bindings: {
-				post: { uniform: this.uniforms },
-				postResolved: { texture: () => this.taau.output },
-				postPlain: { texture: this._plain },
-				postStreakSrc: { texture: () => this.bloomDown[ 1 ].texture },
-				postVeilA: { texture: () => this.bloomDown[ 3 ].texture },
-				postVeilB: { texture: () => this.bloomDown[ 4 ].texture },
-				postBloom: { texture: () => this.bloomTex.texture },
-				postExposure: { storage: this.exposure, access: 'read' },
-			},
-			code: ACES + /* wgsl */`
-fn tm( c: vec3f ) -> vec3f { return c / ( max( c.r, max( c.g, c.b ) ) + 1.0 ); }
+			bindings: this._finishBindings(),
+			code: POST_SHARED + /* wgsl */`
+
 fn loadResolved( p: vec2i ) -> vec3f { return textureLoad( postPlain, p, 0 ).rgb; }
 
 // RCAS (AMD FSR1 robust contrast-adaptive sharpening) on the resolved image: TAA converges to a
@@ -330,83 +568,10 @@ fn rcas( uvIn: vec2f ) -> vec3f {
 	return r / max( 1.0 - max( r.r, max( r.g, r.b ) ), 1e-3 );
 }
 
-// integer hash (per pixel and frame) -> [0, 1)
-fn postHash( p: vec2u, f: u32 ) -> f32 {
-	var x = p.x * 1664525u + p.y * 1013904223u + f * 2654435761u;
-	x ^= x >> 16u; x *= 0x7feb352du; x ^= x >> 15u; x *= 0x846ca68bu; x ^= x >> 16u;
-	return f32( x >> 8u ) / 16777216.0;
-}
-
-fn bloomAt( uv: vec2f ) -> vec3f { return textureSampleLevel( postBloom, smpLinearClamp, uv, 0.0 ).rgb * post.bloom; }
-
-// Lens glare, in HDR before the tonemap. A veil: the two widest thresholded bloom levels, faintly. Streaks: the four arms of a
-// diffraction cross ( up, down, left, right ) gathered from the quarter resolution bloom level, only from sources the picture
-// shows well over white, falling off fast. Low intensity, no ghosts.
-fn glareAt( uv: vec2f ) -> vec3f {
-	let veil = ( textureSampleLevel( postVeilA, smpLinearClamp, uv, 0.0 ).rgb + textureSampleLevel( postVeilB, smpLinearClamp, uv, 0.0 ).rgb ) * 0.5 * post.veil;
-	var arms = vec3f( 0.0 );
-	if ( post.streak > 0.0 ) {
-		let texel = 1.0 / vec2f( textureDimensions( postStreakSrc ) );
-		let e = postExposure[ 0 ];
-		var offs = array<f32, 6>( 1.5, 3.0, 5.0, 8.0, 12.0, 18.0 );
-		for ( var i = 0; i < 6; i++ ) {
-			let o = offs[ i ];
-			let w = exp( - o * 0.2 );
-			let a = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
-			let b = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( o, 0.0 ) * texel, 0.0 ).rgb;
-			let c = textureSampleLevel( postStreakSrc, smpLinearClamp, uv + vec2f( 0.0, o ) * texel, 0.0 ).rgb;
-			let d = textureSampleLevel( postStreakSrc, smpLinearClamp, uv - vec2f( 0.0, o ) * texel, 0.0 ).rgb;
-			arms += ( a * smoothstep( 1.0, 4.0, luminance( a ) * e ) + b * smoothstep( 1.0, 4.0, luminance( b ) * e )
-				+ c * smoothstep( 1.0, 4.0, luminance( c ) * e ) + d * smoothstep( 1.0, 4.0, luminance( d ) * e ) ) * w;
-		}
-		arms *= post.streak * 0.25;
-	}
-	return veil + arms;
-}
-
-// Filmic tone map with a hue-keeping highlight shoulder. Per channel ACES alone drives every channel of a very bright
-// colour to 1, so a blue-white 15 000 K disk and an orange 4500 K one both end as flat white. Here the ACES curve is also
-// applied to the largest channel only and the colour is scaled to match ( the hue survives ), the two are blended by how
-// bright the pixel is, and the last stretch toward white is a gentle desaturation instead of a clip: a very bright blue-white
-// keeps a blue tint, and the streaks in the hot region stay in the shoulder of the curve.
-fn filmicTone( c: vec3f, exposure: f32 ) -> vec3f {
-	let ch = acesFilmicToneMapping( c, exposure );
-	let n = max( max( c.r, c.g ), c.b );
-	let tn = acesFilmicToneMapping( vec3f( n ), exposure ).x;
-	let hp = c * ( tn / max( n, 1e-6 ) );
-	let k = smoothstep( 0.15, 1.5, n * exposure / 0.6 ) * 0.85;
-	var o = mix( ch, hp, k );
-	let l = luminance( o );
-	o = mix( o, vec3f( l ), 0.22 * smoothstep( 0.7, 1.0, tn ) );
-	return clamp( o, vec3f( 0.0 ), vec3f( 1.0 ) );
-}
-
 fn fragment( in: FSIn ) -> vec4f {
 	let uv = in.uv;
 	// motion blur on the resolved image without the HUD, the HUD's own contribution added back crisp
-	let ipx = clamp( vec2i( uv * vec2f( textureDimensions( postResolved ) ) ), vec2i( 0 ), vec2i( textureDimensions( postResolved ) ) - 1 );
-	let hudDelta = textureLoad( postResolved, ipx, 0 ).rgb - textureLoad( postPlain, ipx, 0 ).rgb;
-	var c = ( mbApply( rcas( uv ), uv ) + hudDelta + bloomAt( uv ) + glareAt( uv ) ) * postExposure[ 0 ];
-	// white balance nudge + saturation + contrast around mid grey (in linear HDR)
-	c = c * vec3f( 1.0 + post.warmth, 1.0, 1.0 - post.warmth );
-	let l = luminance( c );
-	c = mix( vec3f( l ), c, post.saturation );
-	c = pow( max( c, vec3f( 0.0 ) ) / 0.18, vec3f( post.contrast ) ) * 0.18;
-	// vignette (elliptical, soft)
-	let dv = ( uv - 0.5 ) * vec2f( 1.0, 0.8 );
-	let v = 1.0 - smoothstep( 0.25, 0.75, length( dv ) ) * post.vignette;
-	c = c * v;
-	// fine film grain (luminance-weighted): triangular white noise on the real pixel grid, new every
-	// frame (a fixed pattern on a fixed grid showed as diagonal hatching in dark gradients)
-	let px = vec2u( in.pos.xy );
-	let fi = frame.frameIndex;
-	let n = ( postHash( px, fi ) + postHash( px + vec2u( 7919u, 104729u ), fi ) - 1.0 ) * 0.5;
-	c = c + c * ( n * post.grain );
-	// ACES filmic tone mapping with the exposure, sRGB transfer
-	let t = filmicTone( c, frame.exposure );
-	// +-1 LSB triangular dither before the 8-bit output: no banding in the sky gradients
-	let dq = ( postHash( px + vec2u( 31337u, 271u ), fi ) + postHash( px + vec2u( 1013u, 65537u ), fi ) - 1.0 ) / 255.0;
-	return vec4f( linearToSrgb( t ) + vec3f( dq ), 1.0 );
+	return postFinish( mbApply( rcas( uv ), uv ) + postHudDelta( uv ) + bloomAt( uv ) + glareAt( uv ), uv, in.pos.xy );
 }
 `,
 		} );
@@ -433,10 +598,25 @@ fn fragment( in: FSIn ) -> vec4f {
 		this.velocity.resize( iw, ih );
 		this.depth.resize( iw, ih );
 		this.taau.setSize( ow, oh );
+		if ( this._aoBuilt ) this._sizeAO();
 		this.bloomScales.forEach( ( s, i ) => this.bloomDown[ i ].setSize( Math.round( ow * s ), Math.round( oh * s ) ) );
 		this.bloomScales.slice( 0, 4 ).forEach( ( s, i ) => this.bloomUp[ i ].setSize( Math.round( ow * s ), Math.round( oh * s ) ) );
 		this.meterA.setSize( Math.round( ow * 0.25 ), Math.round( oh * 0.25 ) );
 		this.meterRT.setSize( Math.round( ow * 0.0625 ), Math.round( oh * 0.0625 ) );
+
+	}
+
+	_sizeAO() {
+
+		const aw = Math.max( 1, Math.round( this._inW / 2 ) ), ah = Math.max( 1, Math.round( this._inH / 2 ) );
+		this.gtao.resolutionScale = aw / this._outW;
+		this.gtao.setSize( this._outW, this._outH );
+		this.gtao.target.setSize( aw, ah );
+		this.gtao.uniforms.fields.resolution.value.set( aw, ah );
+		this.aoDepth.setSize( aw, ah );
+		this.aoBlurX.setSize( aw, ah );
+		this.aoBlurY.setSize( aw, ah );
+		this.beauty.setSize( this._inW, this._inH );
 
 	}
 
@@ -473,7 +653,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		setRenderOrigin( _origin.setFromMatrixPosition( cam.matrixWorld ) );
 		this.motionBlur.updateCamera( cam ); // the unjittered camera: the jitter never blurs
 		this.taau.advance();
-		const [ jx, jy ] = this.taau.jitter();
+		const [ jx, jy ] = this.aaMode === 'taa' ? this.taau.jitter() : [ 0, 0 ];
 		// three's setViewOffset( w, h, jx, jy, w, h ) moves the view window by +jx px right / +jy px down,
 		// i.e. a clip-space translation of ( -2 jx / w, +2 jy / h )
 		setFrameCamera( cam, this._inW, this._inH, {
@@ -495,13 +675,37 @@ fn fragment( in: FSIn ) -> vec4f {
 	render() {
 
 		if ( ! this._inW ) this.beginFrame();
-		this.taau.render();
+		this._aoOn = this.aoEnabled && this.params.aoStrength.value > 0;
+		if ( this._aoOn ) {
+
+			if ( ! this._aoBuilt ) { this._buildAO(); this._sizeAO(); }
+			this._aoDepthPass.render( { colorViews: [ this.aoDepth.texture ], clear: CLR } );
+			this.gtao.render();
+			this._aoBlurXPass.render( { colorViews: [ this.aoBlurX.texture ], clear: CLR } );
+			this._aoBlurYPass.render( { colorViews: [ this.aoBlurY.texture ], clear: CLR } );
+			this._beautyPass.render( { colorViews: [ this.beauty.texture ], clear: CLR } );
+
+		}
+
+		if ( this.aaMode === 'taa' ) this.taau.render();
+		else {
+
+			// the spatial modes write the upscale's next history target, so everything downstream ( the HUD composite, the motion
+			// blur, bloom, the final pass ) reads it unchanged; the upscale starts afresh when it comes back
+			const t = this.taau, dst = 1 - t._cur;
+			this.aa.render( this.aaMode, t.history[ dst ].textures[ 0 ] );
+			t._cur = dst;
+			t._needsRestart = true;
+
+		}
+
 		// the shutter is a time, the velocity target is motion per frame: scale by shutter / frame time ( the smoothed dt, capped )
 		this.motionBlur.shutter.value = MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
 		this.motionBlur.compute( this._outW, this._outH );
 		for ( const [ pass, rt ] of this._bloomPasses ) pass.render( { colorViews: [ rt.texture ], clear: CLR } );
 		const out = this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView();
 		this._finalPass.render( { colorViews: [ out ], clear: CLR } );
+		this.screens.render( out, this._outW, this._outH );
 		// meter this frame's image; the result is used from the next frame on
 		this.meterKernel.dispatch( [ 1, 1, 1 ] );
 
@@ -517,10 +721,12 @@ fn fragment( in: FSIn ) -> vec4f {
 	// every pass with its GPU object, for a profiler: [ name, pass ]
 	passes() {
 
-		const list = [ [ 'TAAU', this.taau._resolve[ 0 ] ], [ 'TAAU ', this.taau._resolve[ 1 ] ] ];
+		const list = this._aoBuilt ? [ [ 'AO depth', this._aoDepthPass ], [ 'GTAO', this.gtao._pass ], [ 'AO blur x', this._aoBlurXPass ], [ 'AO blur y', this._aoBlurYPass ], [ 'AO composite', this._beautyPass ] ] : [];
+		list.push( [ 'TAAU', this.taau._resolve[ 0 ] ], [ 'TAAU ', this.taau._resolve[ 1 ] ] );
+		if ( this.aa._passes ) for ( const k in this.aa._passes ) list.push( [ 'AA ' + k, this.aa._passes[ k ] ] );
 		this._bloomPasses.forEach( ( [ p ], i ) => list.push( [ 'bloom ' + i, p ] ) );
 		list.push( [ 'motion blur tiles', this.motionBlur.tileKernel ], [ 'motion blur neighbours', this.motionBlur.neighborKernel ] );
-		list.push( [ 'final', this._finalPass ], [ 'auto exposure', this.meterKernel ] );
+		list.push( [ 'final', this._finalPass ], [ 'crisp screens', this.screens ], [ 'auto exposure', this.meterKernel ] );
 		return list;
 
 	}

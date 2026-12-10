@@ -72,7 +72,7 @@ The repository list and the follow graph are static files in `public/data/`: `ho
 
 Full list in [CREDITS.md](CREDITS.md).
 
-- Engine: [Tidewater](https://github.com/dgreenheck/tidewater) by Dan Greenheck, MIT licence (`third_party/tidewater/LICENSE`).
+- Engine: [Tidewater](https://github.com/dgreenheck/tidewater) by Dan Greenheck, MIT licence (`third_party/tidewater/LICENSE`). `src/engine` is upstream commit `4811ba4` plus our floating-origin blocks, marked `// ramnet: floating origin`; `third_party/tidewater/UPSTREAM` lists the vendored and derived files, and `node tools/tidewater-sync.mjs [ref]` diffs `src/engine` against upstream.
 - NASA SVS Deep Star Maps 2020, public domain: https://svs.gsfc.nasa.gov/4851
 - Yale Bright Star Catalog, 5th revised edition, public domain: http://tdc-www.harvard.edu/catalogs/bsc5.html
 - Music by Kevin MacLeod (incompetech.com), CC BY 4.0: "Immersed", "Mirage", "Eternal Hope".

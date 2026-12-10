@@ -145,7 +145,7 @@ export function holoMaterial( labels, mode = 0 ) {
 	v.worldNormal = vec3f( 0.0, 1.0, 0.0 );
 `,
 		surface: /* wgsl */`
-	let lab = textureSample( holoLabels, smpLinearClamp, in.vs.vUV );
+	let lab = textureSample( holoLabels, smpAnisoClamp, in.vs.vUV ); // anisotropic: the labels lie flat on the table, seen at a slant
 	let kind = in.vs.vKind;
 	let uv = in.vs.vUV;
 	let H = in.vs.vH;

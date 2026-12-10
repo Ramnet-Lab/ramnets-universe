@@ -1,6 +1,7 @@
 // The holographic science HUD, run by test/run.mjs ( node test/run.mjs hud ). Each case boots the real app in a frame:
-//   explore   the HUD is up with orbit lines and rings; hovering a ring shows the popup; a click picks the planet, opens its card and
-//             turns the view until the planet sits near the centre; Esc closes the card; O switches the HUD off and on
+//   explore   the HUD is up with orbit lines and rings; from inside the home system no orbit is a band across the view;
+//             hovering a ring shows the popup; a click picks the planet, opens its card and turns the view until the planet sits
+//             near the centre; Esc closes the card; O switches the HUD off and on
 //   cockpit   a click through the windshield picks a planet, the view turns onto it, the craft stays where it was
 //   embed     this page plays the host: ramnet:info content in the card ( classified styling too ), ramnet:select opens it in the
 //             cockpit, a # link posts ramnet:nav, closing posts ramnet:deselected, a select while paused is applied on resume,
@@ -122,6 +123,42 @@ async function explore() {
 		const hidByPlanet = drawn( 0 ), occP = holo._occ[ 0 ];
 		check( 'explore: an orbit segment behind the hole is not drawn, one in front is', behind === 0 && occB === 0 && front > 0 && occF === 2, `behind: ${ behind } segments ( occ ${ occB } ), in front: ${ front } ( occ ${ occF } )` );
 		check( 'explore: an orbit behind a planet is hidden, behind the disk drawn faint', hidByPlanet === 0 && occP === 0 && occS === 1, `behind a planet: ${ hidByPlanet } segments ( occ ${ occP } ), behind the disk occ ${ occS } at point ${ side }` );
+
+	}
+
+	// orbits that enclose the camera ( the home system from r 38: 28 of its 30 planet orbits are wider ) must not flatten into
+	// horizontal bands across the view: drawn on the HUD's own canvas with the camera there, no row of it ( 3 rows together, a
+	// line of the canvas antialiases over that ) is lit across more than half the width. A selected orbit is drawn in full even
+	// where the base pass would fade it out ( one of radius about 100 to 200 M, well outside the camera )
+	{
+
+		const holo = app.holo, cam = app.camera.clone(), cv = holo.cv;
+		cam.position.set( 0, 6, 38 ); cam.lookAt( 0, 0, 0 ); cam.updateMatrixWorld();
+		const bodies = app.world.bodies;
+		const wide = bodies.findIndex( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' ) && b.params && b.params.orbitRadius > 100 && b.params.orbitRadius < 200 );
+		const draw = ( selected ) => {
+
+			holo.frame( { show: true, camera: cam, width: 1440, height: 900, lens: [ 0, 0 ], bodies, center: app.world.center, rings: [], tagged: new Set(), selected, hover: - 1, target: - 1, avoid: [], dt: 0 } );
+			const d = cv.getContext( '2d' ).getImageData( 0, 0, cv.width, cv.height ).data;
+			const W = cv.width, H = cv.height, lit = new Uint8Array( W * H );
+			let total = 0;
+			for ( let i = 0; i < W * H; i ++ ) if ( d[ i * 4 + 3 ] > 2 ) { lit[ i ] = 1; total ++; }
+			let worst = 0, worstY = - 1;
+			for ( let y = 1; y < H - 1; y ++ ) {
+
+				let n = 0;
+				for ( let x = 0; x < W; x ++ ) if ( lit[ ( y - 1 ) * W + x ] | lit[ y * W + x ] | lit[ ( y + 1 ) * W + x ] ) n ++;
+				if ( n / W > worst ) { worst = n / W; worstY = y; }
+
+			}
+
+			return { worst, worstY, total };
+
+		};
+
+		const plain = draw( - 1 ), sel = wide >= 0 ? draw( wide ) : null;
+		check( 'explore: from inside the home system no orbit draws a band across the view', plain.worst < 0.5, `widest row ${ ( plain.worst * 100 ).toFixed( 0 ) } % of the width at y ${ plain.worstY }` );
+		check( 'explore: a selected orbit the camera sits well inside is still drawn', sel && sel.total > plain.total + 500, sel ? `planet ${ wide } ( r ${ bodies[ wide ].params.orbitRadius.toFixed( 0 ) } M ): ${ sel.total } lit px vs ${ plain.total } without it` : 'no planet with r 100 .. 200 M' );
 
 	}
 
