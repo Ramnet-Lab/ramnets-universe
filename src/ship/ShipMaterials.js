@@ -302,7 +302,7 @@ export function cabinMaterial( kind ) {
 	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door', panel = ! ( quilt || seat || door );
 	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : [ 'soft' ];
 	const textures = Object.assign( {}, ...kinds.map( surfTextures ) );
-	const variant = seat ? 'in.color.r' : quilt ? '8.0' : door ? '3.0' : 'select( 0.0, 1.0, baseNormal.y < -0.7 )';
+	const variant = seat ? 'in.color.r' : quilt ? '8.0' : door ? '3.0' : 'select( select( 0.0, 1.0, baseNormal.y < -0.7 ), 2.0, in.color.r > 1.5 )';
 	const pick = panel ? /* wgsl */`
 	let isFloor = baseNormal.y > 0.7 && p.y < -1.55;
 	var sf: Surf;
@@ -311,7 +311,7 @@ export function cabinMaterial( kind ) {
 	let sf = surf_${ kinds[ 0 ] }( c );
 	let kindId = ${ KINDS.indexOf( kinds[ 0 ] ) };`;
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule, surfaceCoreModule, ...kinds.map( surfKindModule ) ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: true,
 		uniforms: door ? { doorOpenA: [ 'vec4f', [ 0, 0, 0, 0 ] ], doorOpenB: [ 'vec4f', [ 0, 0, 0, 0 ] ] } : {},
 		textures,
 		surface: /* wgsl */`

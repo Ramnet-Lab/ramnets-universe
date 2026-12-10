@@ -1,6 +1,7 @@
 import { ShaderModule } from '../../engine/gpu/Shader.js';
 import { commonModule } from '../../engine/render/wgsl/common.js';
 import { Texture } from '../../engine/gpu/Texture.js';
+import { GPU } from '../../engine/gpu/GPU.js';
 import { FullscreenPass } from '../../engine/render/FullscreenPass.js';
 import { generateMipmaps } from '../../engine/gpu/Mipmaps.js';
 import { CABIN_ROOMS } from '../../cockpit/layout.js';
@@ -44,7 +45,7 @@ import { SEAT } from '../ShipGeometry.js';
 // ---- routing ( which mesh and variant reaches which kind )
 //   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7
 //                1 ceiling plate                  'frame' mesh, n.y < -0.7
-//                2 structural frame or rib        ( reserved: no geometry tags it yet )
+//                2 structural frame or rib        'frame' mesh, vertex colour r = 2 ( the corridor's wall ribs )
 //                3 door or hatch                  the sliding door leaves ( cabinMaterial 'door' )
 //   deck         0 cabin floor                    'frame' mesh, n.y > 0.7 and p.y < -1.55
 //                1 cockpit floor                  dashMaterial vertex colour r = 3
@@ -159,7 +160,7 @@ fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
 	if ( mode == 4 ) { return vec3f( s.rough ); }
 	if ( mode == 5 ) { return vec3f( s.ao ); }
 	if ( mode == 6 ) { return vec3f( s.metal ); }
-	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ]; }
+	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ] * ( 0.45 + 0.55 * fract( c.variant * 0.29 + 0.5 ) ); } // shade by variant
 	if ( mode >= 100 ) { return select( vec3f( 0.02 ), s.albedo, mode - 100 == kind ); }
 	return vec3f( -1.0 );
 }
@@ -316,8 +317,11 @@ function bakeMap( kind, map, half = HALF ) {
 		label: 'surf bake ' + kind + ' ' + map.label, colorFormats: [ format ],
 		code: `${ map.wgsl }\nfn fragment( in: FSIn ) -> vec4f { return ${ fn }( in.uv, ${ Number( map.metres ).toFixed( 6 ) } ); }\n`,
 	} );
-	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ] } );
-	generateMipmaps( tex );
+	// its own encoder, submitted at once: safe even if the first bind happens while a frame's render pass is open
+	const enc = GPU.device.createCommandEncoder( { label: 'surf bake' } );
+	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ], encoder: enc } );
+	generateMipmaps( tex, enc );
+	GPU.queue.submit( [ enc.finish() ] );
 	const bytes = Math.round( width * height * 4 * 4 / 3 );
 	bakeStats.bytes += bytes;
 	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );
