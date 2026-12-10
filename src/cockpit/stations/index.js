@@ -5,7 +5,7 @@
 //   deck.setActive( key, on )   a station ticks and repaints only while someone is at or near its position
 // Each station's own file exports its config ( panes and pad, Stations.js's header ) and its class. A file that does not yet ( one
 // 720 x 400 screen ) stands in as a single pane. The stations read the app read-only and act through its public calls; GitHub data
-// comes from src/science/RepoData.js and ./data.js, unauthenticated and cached.
+// comes from src/science/RepoData.js and ./data.js, through the GitHub relay and cached.
 
 import { STATIONS } from '../layout.js';
 import * as eng from './EngineeringScreen.js';

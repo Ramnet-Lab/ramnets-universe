@@ -7,7 +7,7 @@
 //   anomalies  left wing: this system's wormholes, then the galaxy's black holes, with a cursor and TARGET
 //   pad        on the desk: the scan control pad ( contact step and filters, SCAN and SYSTEM SWEEP, PLOT / CLEAR, range zoom, anomaly
 //              cursor ); the real keyboard does the same while seated ( survey/model.js KEYMAP )
-// State and actions live in survey/model.js, shared by all four; GitHub detail comes through src/science/RepoData.js ( unauthenticated,
+// State and actions live in survey/model.js, shared by all four; GitHub detail comes through src/science/RepoData.js ( through the relay,
 // one request at a time, cached ). SurveyScreen below is the single 720 x 400 screen the older desk mounts, on the same model.
 
 import { CrewScreen, K, H, text, font, fit, num } from './ui.js';

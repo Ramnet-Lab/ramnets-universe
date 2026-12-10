@@ -98,16 +98,16 @@ async function run() {
 		const n = urls.length;
 		requestDetail( repo );
 		await wait( 50 );
-		check( 'fetch: once per repo ( cached ), no token, no other host', urls.length === n && urls.every( ( u ) => /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//.test( u ) ) && ! urls.some( ( u ) => /token/i.test( u ) ), n + ' requests' );
+		check( 'fetch: once per repo ( cached ), no token, no other host', urls.length === n && urls.every( ( u ) => /^https:\/\/(browser\.ultronb\.com\/gh|raw\.githubusercontent\.com)\//.test( u ) ) && ! urls.some( ( u ) => /token/i.test( u ) ), n + ' requests' );
 		// the rate limit
 		_resetForTests();
 		const urls2 = [];
 		let done = 0;
 		onDetail( () => done ++ );
-		setFetch( async ( url ) => { urls2.push( url ); return /api\.github/.test( url ) ? new Response( '', { status: 403, headers: { 'x-ratelimit-reset': String( Math.floor( Date.now() / 1000 ) + 600 ) } } ) : new Response( '', { status: 404 } ); } );
+		setFetch( async ( url ) => { urls2.push( url ); return /browser\.ultronb\.com\/gh\//.test( url ) ? new Response( '', { status: 403, headers: { 'x-ratelimit-reset': String( Math.floor( Date.now() / 1000 ) + 600 ) } } ) : new Response( '', { status: 404 } ); } );
 		requestDetail( { name: 'a', full: 'x/a', language: 'Rust' } );
 		await until( () => done > 0 );
-		const apiCalls = urls2.filter( ( u ) => /api\.github/.test( u ) ).length;
+		const apiCalls = urls2.filter( ( u ) => /browser\.ultronb\.com\/gh\//.test( u ) ).length;
 		const ia = repoInfo( { name: 'a', full: 'x/a', language: 'Rust' } );
 		check( 'fetch: a 403 stops the API calls until the reset; the repo falls back to inferred libraries', apiCalls === 1 && ia.libs.length > 0 && ia.libs.every( ( l ) => l.src === 'inferred' ) && ia.status === 'rate limited', `api calls ${ apiCalls }, status ${ ia.status }, libs ${ ia.libs.map( ( l ) => l.name ).join( ',' ) }` );
 		_resetForTests();

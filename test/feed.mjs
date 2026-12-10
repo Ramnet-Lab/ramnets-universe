@@ -4,6 +4,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildFeed, startFeed } from '../src/data/feed.js';
 import { indexGraph } from '../src/data/galaxy.js';
+import { ghConfig } from '../src/data/gh.js';
 
 const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const home = JSON.parse( readFileSync( resolve( root, 'public/data/home.json' ), 'utf8' ) );
@@ -39,6 +40,7 @@ const wait = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
 
 async function survive( name, response ) {
 
+	ghConfig( {} ); // a fresh relay state: no backoff left by the scenario before
 	let calls = 0;
 	let updates = 0;
 	let last = null;
@@ -56,7 +58,8 @@ async function survive( name, response ) {
 	const settled = calls;
 	await wait( 100 );
 	check( name + ': keeps items', updates >= 1 && last && last.length === feed.length + 0 || ( last && last.length > 0 ), updates + ' updates' );
-	check( name + ': backs off', calls >= 2 && calls <= 6, calls + ' calls in 400 ms' );
+	// an unreachable relay is asked once, then left alone for a minute ( gh.js ); the feed's own backoff covers the rest
+	check( name + ': backs off', calls >= ( response === 'throw' ? 1 : 2 ) && calls <= 6, calls + ' calls in 400 ms' );
 	check( name + ': stop halts polling', calls === settled );
 
 }
@@ -71,6 +74,7 @@ globalThis.fetch = async () => ( { ok: true, status: 200, json: async () => [
 	{ type: 'ForkEvent', created_at: new Date( Date.now() - 120000 ).toISOString(), repo: { name: 'a/b' }, payload: { forkee: { name: 'b' } } },
 	null, { type: 'PushEvent' }
 ] } );
+ghConfig( {} );
 let merged = null;
 const h = startFeed( { home, galaxy, intervalMs: 20, onUpdate: ( f ) => { merged = f; } } );
 await wait( 150 );

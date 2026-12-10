@@ -549,7 +549,7 @@ export class TargetPane extends HoloPane {
 			y += 52;
 
 			// the scan's stages
-			this.section( ctx, 'SCAN', X, y, CW, rateLimited() ? 'API limited' : 'public API · cached' );
+			this.section( ctx, 'SCAN', X, y, CW, rateLimited() ? 'API limited' : 'GitHub relay · cached' );
 			y += 20;
 			const sw = ( CW - 3 * 8 ) / 4;
 			STAGES.forEach( ( s, i ) => {

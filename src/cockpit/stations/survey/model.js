@@ -1,6 +1,6 @@
 // The survey station's state and actions, shared by its three projected panes and its scan pad ( ../SurveyScreen.js ). It reads the app
 // read-only ( world bodies, the ship, the anomalies ) and acts only through the app's public calls ( selectByName, setCourse,
-// setCourseSystem, anomalies.target ) and RepoData's queue ( requestDetail: one unauthenticated request at a time, cached ). No canvas
+// setCourseSystem, anomalies.target ) and RepoData's queue ( requestDetail: one relay request at a time, cached ). No canvas
 // here, so node tests can drive it ( test/survey-unit.mjs ).
 //
 // refresh() rebuilds the contact list ( at the station's tick rate, not per frame ); rev counts changes the panes must repaint for.
