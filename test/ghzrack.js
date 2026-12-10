@@ -90,7 +90,7 @@ async function run() {
 	W.open = ( u, t ) => { opened.push( [ u, t ] ); return null; };
 
 	const q = c.quads.ghz;
-	check( 'app: the rack quad faces the aisle on the forward aft cabinet', q && q.normal.x === - 1 && Math.abs( q.center.z - 3.4 - 3.85 ) < 1e-6 && Math.abs( q.w - 0.9 ) < 1e-9 && Math.abs( q.h - 2.12 ) < 1e-9 && c.meshes.ghz,
+	check( 'app: the rack quad faces the aisle on the forward aft cabinet', q && q.normal.x === - 1 && Math.abs( q.center.z - 3.4 - 8.0 ) < 1e-6 && Math.abs( q.w - 0.9 ) < 1e-9 && Math.abs( q.h - 2.12 ) < 1e-9 && c.meshes.ghz,
 		q && q.center.toArray().map( ( v ) => v.toFixed( 3 ) ).join( ', ' ) );
 	check( 'app: the six console screens are unchanged', [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ].every( ( k ) => c.quads[ k ] === app.ship.cockpitQuads[ k ] ), Object.keys( c.quads ).join( ', ' ) );
 	await wait( 1500 );
@@ -175,19 +175,20 @@ async function run() {
 	// a walker gets from the seat to the front of the rack
 	{
 
-		c._walk = c._walk || app.cockpit._walk;
-		const step = 0.1, start = c._walk.seat, goal = ( x, z ) => Math.abs( z - q.center.z ) < 0.3 && x > q.center.x - 0.6, seen = new Set(), queue = [ [ start[ 0 ], start[ 2 ] ] ];
-		let found = false;
-		while ( queue.length && ! found ) {
-
-			const [ x, z ] = queue.shift(), id = `${ Math.round( x / step ) },${ Math.round( z / step ) }`;
-			if ( seen.has( id ) || ! c._floorAt( x, z ) ) continue;
-			seen.add( id );
-			if ( goal( x, z ) ) found = true;
-			for ( const [ dx, dz ] of [ [ step, 0 ], [ - step, 0 ], [ 0, step ], [ 0, - step ] ] ) queue.push( [ x + dx, z + dz ] );
-
-		}
-		check( 'app: a walker reaches the rack from the seat', found, String( found ) );
+        app.setWalking(true);
+        c.feet.set(...c._walk.seat);
+        let reached = true;
+        // The relocated rack is behind two automatic doors. Exercise their real
+        // controller while traversing the corridor and systems-room threshold.
+        for (const [x,z] of [[-1.3,5.4],[0,5.4],[0,13.5],[2.5,13.5],[2.7,q.center.z]]) {
+            for (let i=0;i<2400 && Math.hypot(c.feet.x-x,c.feet.z-z)>0.045;i++) {
+                app.ship.updateDoors(1/60,c.feet);
+                c.walkYaw=Math.atan2(c.feet.x-x,c.feet.z-z);
+                c.walkStep(1/60,1,0,false,0,0);
+            }
+            reached &&= Math.hypot(c.feet.x-x,c.feet.z-z)<0.05;
+        }
+        check('app: a walker reaches the rack from the seat through both doors', reached, c.feet.toArray().join(', '));
 
 	}
 

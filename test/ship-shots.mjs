@@ -9,11 +9,13 @@ const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 // env: VW / VH viewport (default 1280 x 720), OUT = file prefix (default /tmp/ramnets_ship_), PERF=1 for GPU ms
 const W = +( process.env.VW || 1280 ), H = +( process.env.VH || 720 );
 const PREFIX = process.env.OUT || '/tmp/ramnets_ship_';
+const PORT = Number(process.env.TEST_PORT || 5211);
 // mode, ship = [ x, y, z, yawDeg, pitchDeg, rollDeg ], cam = [ x, y, z ] looking at the craft (explore), throttle, rcs, vel
 const S = [ 0, 4, 40 ];
 const at = ( dx, dy, dz ) => [ S[ 0 ] + dx, S[ 1 ] + dy, S[ 2 ] + dz ];
 const VIEWS = {
 	exterior_hero: { mode:'explore', ship:[...S,0,0,0], cam:at(-0.065,0.033,-0.062), target:at(0,0.002,0.025), throttle:0.35 },
+	exterior_star: { system:'karpathy', mode:'explore', ship:[...S,0,0,0], cam:at(-0.065,0.033,-0.062), target:at(0,0.002,0.025), throttle:0.35 },
 	// Fixed exposure for material inspection; ordinary chase/hero views retain gameplay metering.
 	hull_finish: { mode:'explore', materialReview:true, ship:[...S,0,0,0], cam:at(-0.018,0.022,-0.012), target:at(-0.006,0.005,0.01), throttle:0 },
 	glass_finish: { mode:'explore', materialReview:true, ship:[...S,0,0,0], cam:at(-0.018,0.004,-0.027), target:at(-0.012,0,-0.013), throttle:0 },
@@ -48,7 +50,7 @@ const VIEWS = {
 };
 
 const names = process.argv.slice( 2 );
-const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: 5211, strictPort: true } } );
+const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr:false } } );
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 const gpuErrors=[];
@@ -58,7 +60,7 @@ try {
 	page.on( 'console', ( m ) => { if (/WebGPU:|WGSL error|pipeline.*failed/i.test(m.text())) gpuErrors.push(m.text()); if ( m.type() === 'error' || m.type() === 'warning' ) console.log( `[page ${ m.type() }] ${ m.text() }` ); } );
 	page.on( 'response', ( r ) => { if ( r.status() >= 400 ) console.log( `[http ${ r.status() }] ${ r.url() }` ); } );
 	page.on( 'pageerror', ( e ) => console.log( `[page exception] ${ e.message }` ) );
-	await page.goto( 'http://127.0.0.1:5211/?scale=1&prologue=0' );
+	await page.goto( `http://127.0.0.1:${PORT}/?scale=1&prologue=0` );
 	await page.waitForFunction( () => window.__app && window.__app.engine.frame > 90, null, { timeout: 60000 } );
 	for ( const [ name, v ] of Object.entries( VIEWS ) ) {
 
@@ -79,6 +81,7 @@ try {
 		await page.evaluate( ( v ) => {
 
 			const a = __app, s = a.ship, E = a.fly.camera.rotation.constructor, V = s.position.constructor;
+			a.world.setSystem(v.system || 'Ramnet-Lab');
 			a.post.autoExposure.enabled.value = v.materialReview ? 0 : 1;
 			s.velocity.set( 0, 0, 0 );
 			s.position.set( ...( v.ship || [ 0, 4, 40 ] ).slice( 0, 3 ) );

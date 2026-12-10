@@ -2,7 +2,8 @@ import { Material } from '../engine/render/Material.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { Color } from '../engine/math/index.js';
-import { WINDOW, WIND_R, MARS, screenQuads } from './layout.js';
+import { WINDOW, WIND_R, MARS, screenQuads, DASH_DROP } from './layout.js';
+import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
 
 // Cockpit-only materials (Tidewater PBR surface snippets, like src/ship/ShipMaterials.js). Everything reads the
 // ship-space position `vL` (metres, the eye is the origin) so patterns stay glued to the cabin.
@@ -16,6 +17,7 @@ import { WINDOW, WIND_R, MARS, screenQuads } from './layout.js';
 const f = ( x ) => x.toFixed( 5 );
 const v3 = ( v ) => `vec3f( ${ f( v.x ) }, ${ f( v.y ) }, ${ f( v.z ) } )`;
 const quads = screenQuads();
+for (const [name,q] of Object.entries(quads)) if (name !== 'mars') q.center.y -= DASH_DROP;
 
 // half-plane distance ( degrees ) outside the windshield polygon, unrolled
 function windowEdges() {
@@ -468,18 +470,19 @@ export function letterMaterial( texture ) {
 export function glassMaterial() {
 
 	return new Material( {
-		name: 'cockpit glass', modules: [ cabinModule ], varyings: VARY, vertex: VERT, receiveShadows: false,
+		name: 'cockpit glass', modules: [ cabinModule, interiorLightingModule() ], varyings: VARY, vertex: VERT, receiveShadows: false,
 		lit: false, transparent: true, blending: 'additive', side: 'double', depthWrite: false, velocityWeight: 0,
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let ndv = sat( dot( in.N, in.V ) );
-	let fres = pow( 1.0 - ndv, 3.0 );
-	let low = 1.0 - smoothstep( -30.0, 20.0, degrees( asin( clamp( p.y / ${ f( WIND_R ) }, -1.0, 1.0 ) ) ) );
-	let dust = mx_fractal_noise_float3( p * 5.0, 3, 2.0, 0.5 );
+	let ndv = abs( dot( in.N, in.V ) );
+	let fres = 0.035+0.965*pow( 1.0 - ndv, 5.0 );
+	let rot=cpRot(draw.model);
+	let R=transpose(rot)*reflect(-in.V,in.N);
+	let ghost=cabinDisplayReflection(p,R,0.08);
+	let outside=cabinWindow(p+R*0.08,R);
 	s.albedo = vec3f( 0.0 );
-	let Ls = normalize( transpose( cpRot( draw.model ) ) * frame.sunDir );
-	let warm = exp( ( dot( normalize( p ), Ls ) - 1.0 ) / 0.45 );
-	s.emissive = vec3f( 0.4, 0.5, 0.65 ) * ( 0.0016 + 0.01 * low * ( 0.6 + 0.4 * dust ) + 0.06 * fres ) + frame.sunColor * ( 0.012 * warm + 0.004 );
+	// Clean anti-reflection glass: the panorama stays clear; reflections move with the eye.
+	s.emissive = (ghost+shCelestial(rot*R,0.08)*outside*0.12)*fres + vec3f(0.0003,0.0005,0.0007);
 `,
 	} );
 

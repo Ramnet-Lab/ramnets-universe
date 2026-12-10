@@ -64,7 +64,7 @@ export class Ship {
 		const t0 = performance.now();
 		const blackbody = this.blackbody;
 		const tex = this.textures = bakeShipTextures();
-		this.stats.textureBytes = tex.bytes + Math.round( 1024 * 512 * 4 * 4 / 3 ); // shared marking atlas, including mips
+		this.stats.textureBytes = tex.bytes + Math.round( 1024 * 1024 * 4 * 4 / 3 ); // shared marking atlas, including mips
 		const geo = this.geometry = buildExteriorGeometry();
 		const mat = this.materials = {
 			hull: hullMaterial( tex ), armor: hullMaterial( tex, true ), tiles: tileMaterial( tex ), carbon: carbonMaterial(), edge: edgeMaterial(), glass: glassMaterial(),

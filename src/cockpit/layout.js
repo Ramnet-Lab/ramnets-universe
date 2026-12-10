@@ -6,6 +6,7 @@ import { Vector3 } from '../engine/index.js';
 // boxes onto the dash face, so the 3D view at fov 80 reproduces the mockup's composition.
 
 export const DEG = Math.PI / 180;
+export const DASH_DROP = 0.33; // shared by console geometry, screen glow and reflection proxies
 export const WIND_R = 3.2; // metres: the windshield sits on a sphere around the eye
 
 // windshield opening in angle space ( yaw, elevation ) degrees, counter-clockwise: bottom left, bottom middle,

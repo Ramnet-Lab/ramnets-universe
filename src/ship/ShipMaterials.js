@@ -1,11 +1,12 @@
 import { Material } from '../engine/render/Material.js';
-import { ShaderModule } from '../engine/gpu/Shader.js';
+import { ShaderModule, UniformBlock } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { surfaceModule, SceneLighting } from '../engine/render/wgsl/lighting.js';
 import { Color } from '../engine/math/index.js';
 import { TAIL_Z, NOSE_Z } from '../flight/tide.js';
 import { TOP_MAP, TILE_METRES, GRAD } from './ShipTextures.js';
 import { DOORS } from './ShipDoors.js';
+import { interiorLightingModule } from './ShipInteriorLighting.js';
 import { CABIN_LIGHTS, SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
@@ -155,6 +156,8 @@ export function setTideUniforms( t ) {
 }
 
 const rgb = ( r, g, b ) => new Color().setRGB( r, g, b );
+const spaceLight = new UniformBlock('ShipSpaceLight', { disk: ['f32', 1] });
+export function setSpaceLightShape(flat) { spaceLight.fields.disk.value = flat ? 1 : 0; }
 
 // Upper surfaces: slate ceramic-metal composite from the baked plan-view map ( panel lines, seams, rivets, grime, scorch aft, ambient
 // occlusion ), sampled by ship-space x, z. Steep faces ( the canopy facets seen edge on, the sides ) fall back to a plain
@@ -178,10 +181,14 @@ export function hullMaterial( tex, armor = false ) {
 	var alb2 = vec3f( 0.26, 0.275, 0.285 ) * ( 1.0 - 0.07 * sat( grime * 1.4 + 0.25 ) );
 	alb2 = mix( alb2, alb2 * vec3f( 0.25, 0.25, 0.27 ), panels.x * 0.6 );
 	let g = ( tn.xy - 0.5 ) / ${ GRAD.toFixed( 3 ) };
-	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up );
+	// Baked centimetre-scale wear plus filtered sub-millimetre ceramic grain.
+	let footprint=max(length(dpdx(p)),length(dpdy(p)));
+	let microVisible=1.0-smoothstep(0.001,0.008,footprint);
+	let micro=vec3f(mx_noise_float3(p*210.0),mx_noise_float3(p*210.0+9.0),mx_noise_float3(p*210.0+21.0))*microVisible;
+	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up + (micro-ln*dot(micro,ln))*0.018 );
 	s.normal = shRot( draw.model ) * nc;
 	s.albedo = mix( alb2, ta.rgb, up ) * ${ armor ? 'vec3f(1.12,1.10,1.06)' : 'vec3f(1.0)' };
-	s.roughness = mix( 0.38, ta.a, up );
+	s.roughness = clamp(mix( 0.38, ta.a, up )+micro.x*0.035,0.2,0.9);
 	s.metalness = 0.32;
 	s.clearcoat = 0.32;
 	s.clearcoatRoughness = 0.24;
@@ -307,15 +314,20 @@ export function cabinMaterial( kind ) {
 
 	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door';
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule() ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
         uniforms: door ? {doorOpenA:['vec4f',[0,0,0,0]],doorOpenB:['vec4f',[0,0,0,0]]} : {},
 		surface: /* wgsl */`
 	let p = in.vs.vL;
-	let n = normalize( in.vs.vLN );
+	let baseNormal = normalize( in.vs.vLN );
+    let footprint = max(length(dpdx(p)),length(dpdy(p)));
+    let detail = 1.0-smoothstep(0.0015,0.012,footprint);
+    let grain = vec3f(mx_noise_float3(p*170.0),mx_noise_float3(p*170.0+7.0),mx_noise_float3(p*170.0+17.0));
+    let n = normalize(baseNormal+(grain-baseNormal*dot(grain,baseNormal))*detail*${seat?'0.018':quilt?'0.008':'0.003'});
 	var acc = vec3f( 0.0 );
     var spec = vec3f(0.0);
     let V = transpose(shRot(draw.model))*in.V;
-    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'0.24'};
+    let scuff = smoothstep(0.25,0.60,mx_noise_float3(p*vec3f(2.0,12.0,28.0)));
+    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'0.21'}+scuff*0.035;
 	${ cabinLightWgsl }
 	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
@@ -350,9 +362,17 @@ export function cabinMaterial( kind ) {
       contact*=1.0-ground*0.42*exp(-distance/0.18);
     }`).join('\n')}
     alb*=contact;
+    let rot=shRot(draw.model);
+    let L=transpose(rot)*frame.sunDir;
+    let windowLight=cabinWindow(p,L);
+    let direct=frame.sunColor*windowLight*(0.035+0.32*max(dot(n,L),0.0));
+    let R=reflect(-V,n);
+    let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
+    let outside=cabinWindow(p,R);
+    let reflection=(shCelestial(rot*R,surfaceRoughness)*outside+cabinDisplayReflection(p,R,surfaceRoughness))*fresnel*${seat?'0.08':quilt?'0.06':'0.7'}*contact;
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
-	s.emissive = (alb * ( fill + acc ) + spec * ${seat?'0.2':'1.0'}) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	s.emissive = (alb * ( fill + acc + direct ) + spec * ${seat?'0.2':quilt?'0.15':'1.0'} + reflection) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
 `,
 	} );
 
@@ -605,6 +625,7 @@ export function installSpaceLighting( starfield ) {
 
 	const env = new ShaderModule( {
 		name: 'space environment',
+		uniforms: spaceLight,
 		deps: [ surfaceModule, ...( starfield ? [ starfield.module ] : [] ) ],
 		code: /* wgsl */`
 const SPACE_FILL: vec3f = vec3f( 0.78, 0.86, 1.0 );
@@ -617,18 +638,20 @@ const SPACE_SOFT_KEY: vec3f = vec3f( -0.4364, 0.8729, -0.2182 );
 fn shSky( R: vec3f, roughness: f32 ) -> vec3f {
 	return ${ starfield ? 'starsSample( R, clamp( roughness * 9.0, 0.0, 10.0 ) ) * 1.8' : 'frame.skyIrradiance' };
 }
-fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
+fn shCelestial( R: vec3f, roughness: f32 ) -> vec3f {
 	let L = frame.sunDir;
 	let w = 0.04 + roughness * roughness * 1.5;
 	let lobe = exp( ( dot( R, L ) - 1.0 ) / w );
 	let az = 0.5 + 0.5 * dot( normalize( R.xz + vec2f( 1e-4 ) ), normalize( L.xz + vec2f( 1e-4 ) ) );
 	let dy = R.y - L.y;
 	let band = exp( - dy * dy / ( 0.004 + roughness * roughness * 0.5 ) ) * az * az * az;
-	let star = shSky( R, roughness );
+	return (frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk)+shSky(R,roughness))*frame.envIntensity;
+}
+fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	// Broad cool sky bounce gives curved panels a readable reflection gradient.
 	let softKey = exp( (dot(R,SPACE_SOFT_KEY)-1.0)/(0.055+roughness*roughness*0.7) );
 	let fill = SPACE_FILL * (0.25 * pow( 0.5 + 0.5 * R.y, 2.0 ) + 2.8 * softKey);
-	return ( frame.sunColor * ( 0.5 * lobe + 0.1 * band ) + star + fill ) * frame.envIntensity;
+	return shCelestial(R,roughness) + fill * frame.envIntensity;
 }
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;

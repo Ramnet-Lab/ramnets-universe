@@ -14,7 +14,7 @@ const out = args[ 0 ] && args[ 0 ].includes( '/' ) ? args.shift() : '/tmp';
 mkdirSync( out, { recursive: true } );
 const only = args;
 const EXTRA = process.env.QS || '';
-const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true } } );
+const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr:false } } );
 await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 const VIEWS = { desktop: { w: 1440, h: 900 }, phone: { w: 390, h: 844, touch: true } };
@@ -33,6 +33,7 @@ try {
 		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit${ EXTRA }` );
 		await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 90000 } );
 		await page.waitForTimeout( 1500 );
+		if(process.env.CLEAN) await page.evaluate(()=>__app.ui.setKeys(false,false));
 		await page.screenshot( { path: `${ out }/ck_${ name }_overview_a.png` } );
 		await page.waitForTimeout( 4000 );
 		await page.screenshot( { path: `${ out }/ck_${ name }_overview_b.png` } );
@@ -114,6 +115,7 @@ try {
 				{ name: 'helm_front', feet: [0,-1.66,-3.45], target: [0,-0.75,-0.9] },
 				{ name: 'helm_side', feet: [-1.9,-1.66,-1.6], target: [0,-0.65,-0.3] },
 				{ name: 'chair_rear', feet: [1.65,-1.66,2], target: [0,-0.65,-0.3] },
+				{ name: 'deck_reflections', feet: [-2.4,-1.66,-3.1], target: [0,-1.1,1.8] },
 				{ name: 'mars_near', feet: [0.95,-1.66,0.3], target: [1.15,-0.62,-1.25] },
 				{ name: 'mars_pass', feet: [2.3,-1.66,-2.6], target: [1.9,-1.0,1.6] },
 				{ name: 'mars_from_bow', feet: [0.9,-1.66,-3.1], target: [0.6,-0.9,0.2] },
@@ -158,7 +160,8 @@ try {
                 {name:'corridor',path:[[0,7.5]],yaw:Math.PI},
                 {name:'crew_room',path:[[0,10.1],[-2.5,10.1]],yaw:Math.PI/2},
                 {name:'systems_room',path:[[0,10.1],[2.5,10.1]],yaw:-Math.PI/2},
-                {name:'engineering',path:[[0,10.1],[0,16],[0,19]],yaw:-Math.PI/2},
+                {name:'ghz_rack',path:[[2.7,8]],yaw:-Math.PI/2},
+                {name:'engineering',path:[[2.5,10.1],[0,10.1],[0,16],[0,19]],yaw:-Math.PI/2},
                 {name:'aft_common',path:[[0,22.4]],yaw:0},
             ]){
                 await page.evaluate(v=>{for(const p of v.path)__walkHull(...p);__app.cockpit.walkYaw=v.yaw;__app.cockpit.walkPitch=0;},view);
