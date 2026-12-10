@@ -302,11 +302,15 @@ export function surfKindModule( kind ) {
 const baked = {};
 let bakeStats = { bytes: 0, ms: 0, maps: [] };
 
-function bakeMap( kind, map ) {
+// phones ( coarse pointer ) bake every map at half size ( a quarter of the memory ); ?surfFull=1 overrides
+const HALF = typeof window !== 'undefined' && !! window.matchMedia?.( '(pointer: coarse)' ).matches && ! params.has( 'surfFull' );
 
+function bakeMap( kind, map, half = HALF ) {
+
+	const width = half ? Math.max( 64, map.width >> 1 ) : map.width, height = half ? Math.max( 64, map.height >> 1 ) : map.height;
 	const srgb = map.label.startsWith( 'alb' );
 	const format = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
-	const tex = new Texture( { label: `surf ${ kind } ${ map.label }`, width: map.width, height: map.height, format, usage: [ 'sample', 'render' ], mips: true, sampler: 'aniso16Repeat' } );
+	const tex = new Texture( { label: `surf ${ kind } ${ map.label }`, width, height, format, usage: [ 'sample', 'render', 'copySrc' ], mips: true, sampler: 'aniso16Repeat' } );
 	const fn = `bake_${ kind }_${ map.label }`;
 	const pass = new FullscreenPass( {
 		label: 'surf bake ' + kind + ' ' + map.label, colorFormats: [ format ],
@@ -314,9 +318,9 @@ function bakeMap( kind, map ) {
 	} );
 	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ] } );
 	generateMipmaps( tex );
-	const bytes = Math.round( map.width * map.height * 4 * 4 / 3 );
+	const bytes = Math.round( width * height * 4 * 4 / 3 );
 	bakeStats.bytes += bytes;
-	bakeStats.maps.push( { kind, label: map.label, width: map.width, height: map.height, metres: map.metres, format, bytes } );
+	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );
 	return tex;
 
 }
@@ -349,11 +353,19 @@ export function surfTextures( kind ) {
 
 }
 
+// bake every module's maps now ( Ship.ensureInterior, outside any render pass ); the materials' texture getters then only look up
+export function bakeSurfaces() {
+
+	for ( const kind of KINDS ) for ( const fn of Object.values( surfTextures( kind ) ) ) fn();
+	return surfaceReport();
+
+}
+
 // for harnesses: bake every map of a module object now ( returns { key: Texture } )
 export function bakeKind( mod ) {
 
 	const out = {};
-	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map );
+	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false );
 	return out;
 
 }
