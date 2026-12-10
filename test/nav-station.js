@@ -6,8 +6,10 @@
 //   actions  every pad key, every real key, the pane buttons and a log row work the app's public calls ( and only them ), dimmed keys
 //            do nothing, the pad always answers a tap, a repaint is cheap and happens only while active
 // ?view=1 lays the three canvases out flat on the page for a look ( test/nav-station-shots.mjs ).
-import { config, NavigationStation, KEYMAP, PAD_IDS } from '../src/cockpit/stations/NavigationScreen.js';
+import { config, NavigationStation, KEYMAP, PAD_IDS, LOG_ROWS } from '../src/cockpit/stations/NavigationScreen.js';
 import { logVisit, _resetForTests } from '../src/cockpit/stations/data.js';
+import { paneQuad } from '../src/cockpit/layout.js';
+import { Vector3 } from '../src/engine/index.js';
 
 const checks = [];
 const check = ( name, pass, detail = '' ) => checks.push( { name, pass: !! pass, detail: String( detail ) } );
@@ -35,17 +37,14 @@ function fakeApp() {
 
 }
 
-// a pane's corners, facing the eye ( tilted up at it when below eye level, as the framework mounts it )
+// a pane's corners as the framework mounts it ( layout.js paneQuad: a side pane hinged on the main one faces its own way ), about an
+// eye at the origin looking down +z with +x on its right
+const POSE = { eye: new Vector3(), forward: new Vector3( 0, 0, 1 ), right: new Vector3( 1, 0, 0 ) };
 function paneCorners( p ) {
 
-	const [ cw, ch ] = p.canvas, h = p.w * ch / cw, t = p.yaw * DEG, r = p.dist, y = r * Math.tan( p.elev * DEG );
-	const c = [ r * Math.sin( t ), y, r * Math.cos( t ) ], l = Math.hypot( ...c ), n = c.map( ( v ) => - v / l );
-	const rt = [ Math.cos( t ), 0, - Math.sin( t ) ];
-	const up = [ n[ 1 ] * rt[ 2 ] - n[ 2 ] * rt[ 1 ], n[ 2 ] * rt[ 0 ] - n[ 0 ] * rt[ 2 ], n[ 0 ] * rt[ 1 ] - n[ 1 ] * rt[ 0 ] ];
-	if ( up[ 1 ] < 0 ) for ( let i = 0; i < 3; i ++ ) up[ i ] = - up[ i ];
-	const out = [];
-	for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) out.push( [ 0, 1, 2 ].map( ( i ) => c[ i ] + rt[ i ] * sx * p.w / 2 + up[ i ] * sy * h / 2 ) );
-	return { c, h, out };
+	const q = paneQuad( POSE, p ), out = [];
+	for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) out.push( q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 ).toArray() );
+	return { c: q.center.toArray(), h: q.h, n: q.normal.toArray(), out };
 
 }
 
@@ -54,12 +53,12 @@ function layout() {
 	const yawSpans = [];
 	for ( const p of config.panes ) {
 
-		const { c, out } = paneCorners( p );
+		const { c, n, out } = paneCorners( p );
 		const bad = out.filter( ( q ) => Math.abs( q[ 0 ] ) > G.bay || q[ 2 ] > G.bulkhead - G.wall || q[ 1 ] < G.deskTop + G.clear );
 		check( `layout: pane ${ p.id } in the bay, over the desk by ${ G.clear } m, short of the bulkhead`, ! bad.length, JSON.stringify( out.map( ( q ) => q.map( ( v ) => v.toFixed( 2 ) ) ) ) );
-		// it faces the eye: its normal ( toward the eye ) is the reverse of the eye's line to its centre in plan
-		const n = [ - Math.sin( p.yaw * DEG ), 0, - Math.cos( p.yaw * DEG ) ], dl = Math.hypot( c[ 0 ], c[ 2 ] );
-		check( `layout: pane ${ p.id } faces the seated eye`, Math.abs( n[ 0 ] + c[ 0 ] / dl ) < 1e-6 && Math.abs( n[ 2 ] + c[ 2 ] / dl ) < 1e-6 );
+		// it faces the eye: a hinged side pane turns at most 30 degrees off the line to it ( the framework's checkConfig )
+		const dl = Math.hypot( ...c ), facing = - ( n[ 0 ] * c[ 0 ] + n[ 1 ] * c[ 1 ] + n[ 2 ] * c[ 2 ] ) / dl;
+		check( `layout: pane ${ p.id } faces the seated eye ( ${ facing.toFixed( 3 ) } )`, facing >= Math.cos( 30 * DEG ) - 1e-9 );
 		const az = out.map( ( q ) => Math.atan2( q[ 0 ], q[ 2 ] ) / DEG );
 		yawSpans.push( [ p.id, Math.min( ...az ), Math.max( ...az ) ] );
 		// the smallest lettering ( 14 px ) subtends at least 0.75 degrees from the chair
@@ -71,7 +70,8 @@ function layout() {
 
 	yawSpans.sort( ( a, b ) => a[ 1 ] - b[ 1 ] );
 	let apart = true;
-	for ( let i = 1; i < yawSpans.length; i ++ ) if ( yawSpans[ i ][ 1 ] < yawSpans[ i - 1 ][ 2 ] + 1 ) apart = false;
+	// hinged panes meet at the hinge: no more overlap than the framework's checkConfig allows ( 0.5 degrees )
+	for ( let i = 1; i < yawSpans.length; i ++ ) if ( yawSpans[ i - 1 ][ 2 ] - yawSpans[ i ][ 1 ] > 0.5 ) apart = false;
 	check( 'layout: the panes do not overlap in the seated view', apart, JSON.stringify( yawSpans.map( ( s ) => s.map( ( v ) => typeof v === 'number' ? v.toFixed( 1 ) : v ) ) ) );
 	const route = config.panes.find( ( p ) => p.id === 'route' );
 	check( 'layout: the route chart is straight ahead', route && route.yaw === 0 );
@@ -129,11 +129,14 @@ function actions() {
 	press( 'up' );
 	check( 'pad ▲: stops at the top', st.cursor === 0 && ! st.enabled().up );
 	a = press( 'pgdn' );
-	check( 'pad PAGE ▶: the next page', st.cursor === 11 && st.logPage() === 1 && a.op === 'page' );
-	press( 'pgdn' );
-	check( 'pad PAGE ▶: stops at the last page', st.logPage() === 1 && ! st.enabled().pgdn );
+	check( 'pad PAGE ▶: the next page', st.cursor === LOG_ROWS && st.logPage() === 1 && a.op === 'page' );
+	const lastPage = Math.ceil( st.model().log.length / LOG_ROWS ) - 1;
+	for ( let i = 0; i < lastPage + 2; i ++ ) press( 'pgdn' );
+	check( 'pad PAGE ▶: stops at the last page', lastPage >= 1 && st.logPage() === lastPage && ! st.enabled().pgdn, lastPage );
 	press( 'pgup' );
-	check( 'pad PAGE ◀: the page before', st.cursor === 0 && ! st.enabled().pgup );
+	check( 'pad PAGE ◀: the page before', st.logPage() === lastPage - 1 );
+	for ( let i = 0; i < lastPage + 2; i ++ ) press( 'pgup' );
+	check( 'pad PAGE ◀: stops at the first page', st.cursor === 0 && ! st.enabled().pgup );
 	for ( let i = 0; i < 40; i ++ ) press( 'down' );
 	check( 'pad ▼: stops at the bottom', st.cursor === 17 && ! st.enabled().down, st.cursor );
 
