@@ -658,39 +658,45 @@ export class Cockpit {
 		let n = 0;
 		for ( const win of wins ) {
 
-			const cam = this._winCam || ( this._winCam = [] );
-			cam.length = 0;
-			for ( const p of win.pts ) cam.push( _v.copy( p ).sub( this.eye ).applyQuaternion( _q ).toArray() );
+			// the loop in camera space, flat [ x, y, z, ... ], clipped into a second scratch buffer and back ( no garbage per frame:
+			// emptying a JS array with length = 0 drops its storage, so the clip works on two fixed typed arrays )
+			const cap = 3 * 32 * win.pts.length; // each of the five clips at most doubles the vertex count
+			if ( ! this._winA || this._winA.length < cap ) { this._winA = new Float64Array( cap ); this._winB = new Float64Array( cap ); }
+			let poly = this._winA, next = this._winB, m = 0;
+			for ( const p of win.pts ) { _v.copy( p ).sub( this.eye ).applyQuaternion( _q ); poly[ m ++ ] = _v.x; poly[ m ++ ] = _v.y; poly[ m ++ ] = _v.z; }
 			const loop = out[ n ] || ( out[ n ] = [] );
-			loop.length = 0;
 			// clip to a guard-band frustum: z = -Z_CUT and four side planes at GUARD times the view's half extent. The curved
 			// skylights reach behind the eye, and a loop cut only at the near plane projects to coordinates far off the page,
 			// where a bad winding cancels the other panes in the clip's nonzero union
-			let poly = cam;
-			for ( const [ px, py, pz, d ] of this._clipPlanes( w, h, fov ) ) {
+			const planes = this._clipPlanes( w, h, fov );
+			for ( let pi = 0; pi < planes.length; pi ++ ) {
 
-				const next = [];
-				for ( let k = 0; k < poly.length; k ++ ) {
+				const pl = planes[ pi ], px = pl[ 0 ], py = pl[ 1 ], pz = pl[ 2 ], d = pl[ 3 ];
+				let o = 0;
+				for ( let k = 0; k < m; k += 3 ) {
 
-					const a = poly[ k ], b = poly[ ( k + 1 ) % poly.length ];
-					const da = px * a[ 0 ] + py * a[ 1 ] + pz * a[ 2 ] - d, db = px * b[ 0 ] + py * b[ 1 ] + pz * b[ 2 ] - d;
-					if ( da >= 0 ) next.push( a );
-					if ( ( da >= 0 ) !== ( db >= 0 ) ) { const t = da / ( da - db ); next.push( [ a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * t, a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * t, a[ 2 ] + ( b[ 2 ] - a[ 2 ] ) * t ] ); }
+					const kb = k + 3 < m ? k + 3 : 0;
+					const a0 = poly[ k ], a1 = poly[ k + 1 ], a2 = poly[ k + 2 ], b0 = poly[ kb ], b1 = poly[ kb + 1 ], b2 = poly[ kb + 2 ];
+					const da = px * a0 + py * a1 + pz * a2 - d, db = px * b0 + py * b1 + pz * b2 - d;
+					if ( da >= 0 ) { next[ o ++ ] = a0; next[ o ++ ] = a1; next[ o ++ ] = a2; }
+					if ( ( da >= 0 ) !== ( db >= 0 ) ) { const t = da / ( da - db ); next[ o ++ ] = a0 + ( b0 - a0 ) * t; next[ o ++ ] = a1 + ( b1 - a1 ) * t; next[ o ++ ] = a2 + ( b2 - a2 ) * t; }
 
 				}
 
-				poly = next;
-				if ( poly.length < 3 ) break;
+				const sw = poly; poly = next; next = sw; m = o;
+				if ( m < 9 ) break;
 
 			}
 
-			for ( const p of poly ) loop.push( w / 2 + p[ 0 ] / - p[ 2 ] * f, h / 2 - p[ 1 ] / - p[ 2 ] * f );
+			let c = 0;
+			for ( let k = 0; k < m; k += 3 ) { loop[ c ++ ] = w / 2 + poly[ k ] / - poly[ k + 2 ] * f; loop[ c ++ ] = h / 2 - poly[ k + 1 ] / - poly[ k + 2 ] * f; }
+			if ( loop.length !== c ) loop.length = c;
 
 			if ( loop.length < 6 ) continue;
 			// one winding for all ( the card's corner order's ): the HUD's clip is their nonzero union, opposite loops would cancel
 			let area = 0;
 			for ( let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2 ) area += loop[ j ] * loop[ i + 1 ] - loop[ i ] * loop[ j + 1 ];
-			if ( area < 0 ) for ( let i = 0, j = loop.length - 2; i < j; i += 2, j -= 2 ) { [ loop[ i ], loop[ j ] ] = [ loop[ j ], loop[ i ] ]; [ loop[ i + 1 ], loop[ j + 1 ] ] = [ loop[ j + 1 ], loop[ i + 1 ] ]; }
+			if ( area < 0 ) for ( let i = 0, j = loop.length - 2; i < j; i += 2, j -= 2 ) { const x = loop[ i ], y = loop[ i + 1 ]; loop[ i ] = loop[ j ]; loop[ i + 1 ] = loop[ j + 1 ]; loop[ j ] = x; loop[ j + 1 ] = y; }
 			n ++;
 
 		}
