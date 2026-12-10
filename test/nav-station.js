@@ -35,12 +35,16 @@ function fakeApp() {
 
 }
 
+// a pane's corners, facing the eye ( tilted up at it when below eye level, as the framework mounts it )
 function paneCorners( p ) {
 
 	const [ cw, ch ] = p.canvas, h = p.w * ch / cw, t = p.yaw * DEG, r = p.dist, y = r * Math.tan( p.elev * DEG );
-	const c = [ r * Math.sin( t ), y, r * Math.cos( t ) ], rt = [ Math.cos( t ), 0, - Math.sin( t ) ];
+	const c = [ r * Math.sin( t ), y, r * Math.cos( t ) ], l = Math.hypot( ...c ), n = c.map( ( v ) => - v / l );
+	const rt = [ Math.cos( t ), 0, - Math.sin( t ) ];
+	const up = [ n[ 1 ] * rt[ 2 ] - n[ 2 ] * rt[ 1 ], n[ 2 ] * rt[ 0 ] - n[ 0 ] * rt[ 2 ], n[ 0 ] * rt[ 1 ] - n[ 1 ] * rt[ 0 ] ];
+	if ( up[ 1 ] < 0 ) for ( let i = 0; i < 3; i ++ ) up[ i ] = - up[ i ];
 	const out = [];
-	for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) out.push( [ c[ 0 ] + rt[ 0 ] * sx * p.w / 2, c[ 1 ] + sy * h / 2, c[ 2 ] + rt[ 2 ] * sx * p.w / 2 ] );
+	for ( const sx of [ - 1, 1 ] ) for ( const sy of [ - 1, 1 ] ) out.push( [ 0, 1, 2 ].map( ( i ) => c[ i ] + rt[ i ] * sx * p.w / 2 + up[ i ] * sy * h / 2 ) );
 	return { c, h, out };
 
 }
@@ -56,8 +60,8 @@ function layout() {
 		// it faces the eye: its normal ( toward the eye ) is the reverse of the eye's line to its centre in plan
 		const n = [ - Math.sin( p.yaw * DEG ), 0, - Math.cos( p.yaw * DEG ) ], dl = Math.hypot( c[ 0 ], c[ 2 ] );
 		check( `layout: pane ${ p.id } faces the seated eye`, Math.abs( n[ 0 ] + c[ 0 ] / dl ) < 1e-6 && Math.abs( n[ 2 ] + c[ 2 ] / dl ) < 1e-6 );
-		const half = Math.atan( p.w / 2 / p.dist ) / DEG;
-		yawSpans.push( [ p.id, p.yaw - half, p.yaw + half ] );
+		const az = out.map( ( q ) => Math.atan2( q[ 0 ], q[ 2 ] ) / DEG );
+		yawSpans.push( [ p.id, Math.min( ...az ), Math.max( ...az ) ] );
 		// the smallest lettering ( 14 px ) subtends at least 0.75 degrees from the chair
 		const px = p.w / p.canvas[ 0 ] / p.dist;
 		check( `layout: pane ${ p.id } text readable from the chair ( 14 px = ${ ( 14 * px / DEG ).toFixed( 2 ) }° )`, 14 * px >= 0.75 * DEG );
@@ -225,7 +229,7 @@ function actions() {
 	st.setActive( true );
 	for ( const k in st.screens ) st.screens[ k ].draw();
 	let routeN = 0, logN = 0;
-	for ( let i = 0; i < 120; i ++ ) { st.update( 1 / 60 ); if ( st.screens.route.draw() ) routeN ++; if ( st.screens.log.draw() ) logN ++; }
+	for ( let i = 0; i < 120; i ++ ) { st.update( 1 / 60 ); for ( const k in st.screens ) st.screens[ k ].update( 1 / 60 ); if ( st.screens.route.draw() ) routeN ++; if ( st.screens.log.draw() ) logN ++; }
 	check( `cadence: in 2 s active the route repaints ${ routeN }x, the log ${ logN }x`, routeN <= 10 && routeN >= 6 && logN <= 3 );
 
 }
@@ -279,7 +283,7 @@ async function view() {
 	document.body.appendChild( wrap );
 	const s = st.screens;
 	for ( const k of [ 'route', 'log', 'pad' ] ) { const c = s[ k ].canvas; c.style.width = ( s[ k ].width * ( k === 'log' ? 0.6 : 0.62 ) ) + 'px'; c.style.mixBlendMode = 'screen'; wrap.appendChild( c ); }
-	const tick = () => { st.update( 1 / 30 ); for ( const k in s ) s[ k ].draw(); requestAnimationFrame( tick ); };
+	const tick = () => { st.update( 1 / 30 ); for ( const k in s ) s[ k ].update( 1 / 30 ); for ( const k in s ) s[ k ].draw(); requestAnimationFrame( tick ); };
 	tick();
 	await new Promise( ( r ) => setTimeout( r, 600 ) );
 	window.__view = st;

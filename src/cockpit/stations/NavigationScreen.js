@@ -24,7 +24,7 @@ export const config = {
 		// the route chart fills the view ahead ( it spans about +-39 degrees ), its bottom edge a hand over the desk top
 		{ id: 'route', canvas: [ 1536, 864 ], w: 1.6, yaw: 0, elev: - 6, dist: 1.0 },
 		// the log to the left, clear of the route pane's edge, turned to face the eye
-		{ id: 'log', canvas: [ 768, 960 ], w: 0.7, yaw: - 62, elev: - 6, dist: 0.9 },
+		{ id: 'log', canvas: [ 768, 960 ], w: 0.7, yaw: - 64, elev: - 6, dist: 0.9 },
 	],
 	pad: { canvas: [ 1120, 440 ], w: 0.5, reach: 0.74, x: 0, yaw: 0 },
 };
@@ -599,15 +599,14 @@ export class NavigationStation {
 
 	repaint() { for ( const k in this.screens ) this.screens[ k ].dirty = true; }
 
-	// per frame, cheap: while active the route pane repaints at hz ( its marching leg and pulses ), the log at 1 Hz ( its ages ), the pad
+	// per frame ( the framework, while near ), cheap: while active the route pane repaints at hz ( its marching leg and pulses ), the log at 1 Hz ( its ages ), the pad
 	// while a key glows or the jump is ready ( its pulse )
 	update( dt ) {
 
 		if ( ! this.active ) return;
 		this.t += dt;
 		this._acc += dt; this._logAcc += dt;
-		const s = this.screens;
-		s.pad.update( dt );
+		const s = this.screens; // the cockpit runs each screen's own update ( the pad's glow ): not here, or it would fade twice as fast
 		if ( this._acc >= 1 / this.hz ) {
 
 			this._acc = 0;
