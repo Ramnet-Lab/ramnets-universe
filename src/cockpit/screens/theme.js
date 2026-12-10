@@ -93,7 +93,9 @@ export class Screen {
 		this.canvas.height = ch;
 		this.ctx = this.canvas.getContext( '2d' );
 		this.dirty = true;
-		ready.then( () => { this.dirty = true; } );
+		this.dirtyRect = null; // set by paint() when only part of the canvas changed: [ x, y, w, h ] layout px ( the upload's extent )
+		this._full = true; // the next paint must upload whole ( the first, and after the fonts arrive )
+		ready.then( () => { this.dirty = true; this._full = true; } );
 
 	}
 
@@ -106,7 +108,9 @@ export class Screen {
 		ctx.save();
 		ctx.setTransform( this.res, 0, 0, this.res, 0, 0 );
 		ctx.clearRect( 0, 0, this.width, this.height );
+		this.dirtyRect = null;
 		this.paint( ctx );
+		if ( this._full ) { this._full = false; this.dirtyRect = null; }
 		ctx.restore();
 		return true;
 

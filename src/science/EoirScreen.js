@@ -9,6 +9,7 @@
 // a wormhole a lensed sphere. False-colour palettes, zoom, a crosshair readout.
 
 import { SciScreen, SC, text, font, fit, PALETTES } from './ui.js';
+const _rgb = [ 0, 0, 0 ]; // the palette's scratch colour
 import { fbm, noise3, hash01, activityT, equilibriumT, fmtT, fmtDist, planck } from './physics.js';
 import { LANG_COLOR } from './RepoData.js';
 
@@ -262,7 +263,7 @@ export class EoirScreen extends SciScreen {
 
 				const T = this.temp[ k ];
 				if ( ! Number.isFinite( T ) ) continue;
-				const v = pal( ( T - lo ) / ( hi - lo ) ), o = k * 4;
+				const v = pal( ( T - lo ) / ( hi - lo ), _rgb ), o = k * 4;
 				d[ o ] = v[ 0 ]; d[ o + 1 ] = v[ 1 ]; d[ o + 2 ] = v[ 2 ]; d[ o + 3 ] = 255;
 
 			}

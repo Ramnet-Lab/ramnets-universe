@@ -59,6 +59,10 @@ export class ClocksScreen extends Screen {
 
 	paint( ctx ) {
 
+		// only the numerals changed since the last paint ( the tenths tick ): the upload can skip the rest, which repaints the same
+		const p = this._painted;
+		if ( p && p.warp === this.warp && p.dilation === this.dilation ) this.dirtyRect = [ ( LEFT - 6 ) * 4, 22 * 4, ( RIGHT_X + RIGHT_W - LEFT + 12 ) * 4, this.height - 22 * 4 ];
+		this._painted = { warp: this.warp, dilation: this.dilation };
 		ctx.fillStyle = C.bg;
 		ctx.fillRect( 0, 0, this.width, this.height );
 		ctx.scale( 4, 4 );

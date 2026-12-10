@@ -129,6 +129,11 @@ export class MarsScreen extends Screen {
 
 	}
 
+	// any repaint request but the two below ( the cue light's blink, the poll counter ) is a major one: the whole canvas uploads
+	get dirty() { return this._dirty; }
+	set dirty( v ) { this._dirty = v; if ( v ) this._major = true; }
+	_minor() { this._dirty = true; }
+
 	update( dt ) {
 
 		this.t += dt;
@@ -138,7 +143,7 @@ export class MarsScreen extends Screen {
 		if ( on !== this.blink ) {
 
 			this.blink = on;
-			this.dirty = true;
+			this._minor();
 
 		}
 
@@ -162,7 +167,7 @@ export class MarsScreen extends Screen {
 		if ( secs !== this.pollShown ) {
 
 			this.pollShown = secs;
-			this.dirty = true;
+			this._minor();
 
 		}
 
@@ -199,6 +204,9 @@ export class MarsScreen extends Screen {
 
 	paint( ctx ) {
 
+		// only the cue light or the poll counter changed: the upload covers just them ( the rest repaints the same )
+		if ( ! this._major ) this.dirtyRect = [ ( SET_X - 2 ) * S, 70 * S, 78 * S, 48 * S ];
+		this._major = false;
 		ctx.fillStyle = C.marsBezel;
 		ctx.fillRect( 0, 0, this.width, this.height );
 		ctx.scale( S, S );

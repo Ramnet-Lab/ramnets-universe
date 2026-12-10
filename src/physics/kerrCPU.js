@@ -83,40 +83,92 @@ export function radius( P, par = cpuParams ) {
 
 }
 
-// r, f and the spatial null vector as duals
-function geom( P, par ) {
+// r, f and the spatial null vector as duals. The hot path of every CPU geodesic ( ship flight, orbit prediction, HUD
+// readouts ), so it runs on one preallocated scratch buffer instead of allocating a dual per operation: each slot op
+// below is the matching dXxx above, operand for operand, so the results are bit-identical ( test/kerr-equiv.mjs ).
+const B = new Float64Array( 4 * 32 );
+const S = ( i ) => i * 4; // slot i's offset
+// slots
+const sX = S( 0 ), sY = S( 1 ), sZ = S( 2 ), sZZ = S( 3 ), sT0 = S( 4 ), sT1 = S( 5 ), sW = S( 6 ), sR2 = S( 7 ), sR = S( 8 ), sF = S( 9 ),
+	sInv = S( 10 ), sT2 = S( 11 ), sT3 = S( 12 ), sLX = S( 13 ), sLY = S( 14 ), sLZ = S( 15 ), sC = S( 16 ), sT4 = S( 17 );
+
+function bConst( o, c ) { B[ o ] = c; B[ o + 1 ] = 0; B[ o + 2 ] = 0; B[ o + 3 ] = 0; }
+function bAdd( o, a, b ) { const a0 = B[ a ] + B[ b ], a1 = B[ a + 1 ] + B[ b + 1 ], a2 = B[ a + 2 ] + B[ b + 2 ], a3 = B[ a + 3 ] + B[ b + 3 ]; B[ o ] = a0; B[ o + 1 ] = a1; B[ o + 2 ] = a2; B[ o + 3 ] = a3; }
+function bSub( o, a, b ) { const a0 = B[ a ] - B[ b ], a1 = B[ a + 1 ] - B[ b + 1 ], a2 = B[ a + 2 ] - B[ b + 2 ], a3 = B[ a + 3 ] - B[ b + 3 ]; B[ o ] = a0; B[ o + 1 ] = a1; B[ o + 2 ] = a2; B[ o + 3 ] = a3; }
+function bMul( o, a, b ) {
+
+	const a0 = B[ a ], b0 = B[ b ];
+	const r0 = a0 * b0, r1 = B[ a + 1 ] * b0 + B[ b + 1 ] * a0, r2 = B[ a + 2 ] * b0 + B[ b + 2 ] * a0, r3 = B[ a + 3 ] * b0 + B[ b + 3 ] * a0;
+	B[ o ] = r0; B[ o + 1 ] = r1; B[ o + 2 ] = r2; B[ o + 3 ] = r3;
+
+}
+function bScale( o, a, k ) { B[ o ] = B[ a ] * k; B[ o + 1 ] = B[ a + 1 ] * k; B[ o + 2 ] = B[ a + 2 ] * k; B[ o + 3 ] = B[ a + 3 ] * k; }
+function bDiv( o, a, b ) {
+
+	const inv = 1 / B[ b ];
+	const q = B[ a ] * inv;
+	const r1 = ( B[ a + 1 ] - B[ b + 1 ] * q ) * inv, r2 = ( B[ a + 2 ] - B[ b + 2 ] * q ) * inv, r3 = ( B[ a + 3 ] - B[ b + 3 ] * q ) * inv;
+	B[ o ] = q; B[ o + 1 ] = r1; B[ o + 2 ] = r2; B[ o + 3 ] = r3;
+
+}
+function bSqrt( o, a ) {
+
+	const s = Math.sqrt( Math.max( B[ a ], 1e-300 ) );
+	const k = 0.5 / s;
+	B[ o ] = s; B[ o + 1 ] = B[ a + 1 ] * k; B[ o + 2 ] = B[ a + 2 ] * k; B[ o + 3 ] = B[ a + 3 ] * k;
+
+}
+
+// fills the slots sR, sF, sLX, sLY, sLZ for this point
+function geomB( P, par ) {
 
 	const a = par.spin;
-	const X = [ P[ 0 ], 1, 0, 0 ], Y = [ P[ 1 ], 0, 1, 0 ], Z = [ P[ 2 ], 0, 0, 1 ];
-	const ZZ = dMul( Z, Z );
-	const w = dSub( dAdd( dAdd( dMul( X, X ), dMul( Y, Y ) ), ZZ ), dConst( a * a ) );
-	const r2 = dScale( dAdd( w, dSqrt( dAdd( dMul( w, w ), dScale( ZZ, 4 * a * a ) ) ) ), 0.5 );
-	const r = dSqrt( r2 );
-	const f = dDiv( dScale( dMul( r2, r ), 2 ), dAdd( dMul( r2, r2 ), dScale( ZZ, a * a ) ) );
-	const inv = dDiv( dConst( 1 ), dAdd( r2, dConst( a * a ) ) );
-	// ingoing: s = 1, al = a; outgoing: s = -1, al = -a (l(out) = -l(in) with a -> -a)
+	B[ sX ] = P[ 0 ]; B[ sX + 1 ] = 1; B[ sX + 2 ] = 0; B[ sX + 3 ] = 0;
+	B[ sY ] = P[ 1 ]; B[ sY + 1 ] = 0; B[ sY + 2 ] = 1; B[ sY + 3 ] = 0;
+	B[ sZ ] = P[ 2 ]; B[ sZ + 1 ] = 0; B[ sZ + 2 ] = 0; B[ sZ + 3 ] = 1;
+	bMul( sZZ, sZ, sZ );
+	// w = dSub( dAdd( dAdd( dMul( X, X ), dMul( Y, Y ) ), ZZ ), dConst( a * a ) )
+	bMul( sT0, sX, sX ); bMul( sT1, sY, sY ); bAdd( sT0, sT0, sT1 ); bAdd( sT0, sT0, sZZ ); bConst( sC, a * a ); bSub( sW, sT0, sC );
+	// r2 = dScale( dAdd( w, dSqrt( dAdd( dMul( w, w ), dScale( ZZ, 4 * a * a ) ) ) ), 0.5 )
+	bMul( sT0, sW, sW ); bScale( sT1, sZZ, 4 * a * a ); bAdd( sT0, sT0, sT1 ); bSqrt( sT0, sT0 ); bAdd( sT0, sW, sT0 ); bScale( sR2, sT0, 0.5 );
+	bSqrt( sR, sR2 );
+	// f = dDiv( dScale( dMul( r2, r ), 2 ), dAdd( dMul( r2, r2 ), dScale( ZZ, a * a ) ) )
+	bMul( sT0, sR2, sR ); bScale( sT0, sT0, 2 ); bMul( sT1, sR2, sR2 ); bScale( sT2, sZZ, a * a ); bAdd( sT1, sT1, sT2 ); bDiv( sF, sT0, sT1 );
+	// inv = dDiv( dConst( 1 ), dAdd( r2, dConst( a * a ) ) )
+	bConst( sT0, 1 ); bConst( sC, a * a ); bAdd( sT1, sR2, sC ); bDiv( sInv, sT0, sT1 );
 	const s = par.chart === 'in' ? 1 : - 1, al = s * a;
-	return {
-		r, f,
-		lx: dScale( dMul( dAdd( dMul( r, X ), dScale( Y, al ) ), inv ), s ),
-		ly: dScale( dMul( dSub( dMul( r, Y ), dScale( X, al ) ), inv ), s ),
-		lz: dScale( dDiv( Z, r ), s ),
-	};
+	// lx = dScale( dMul( dAdd( dMul( r, X ), dScale( Y, al ) ), inv ), s )
+	bMul( sT0, sR, sX ); bScale( sT1, sY, al ); bAdd( sT0, sT0, sT1 ); bMul( sT0, sT0, sInv ); bScale( sLX, sT0, s );
+	// ly = dScale( dMul( dSub( dMul( r, Y ), dScale( X, al ) ), inv ), s )
+	bMul( sT0, sR, sY ); bScale( sT1, sX, al ); bSub( sT0, sT0, sT1 ); bMul( sT0, sT0, sInv ); bScale( sLY, sT0, s );
+	// lz = dScale( dDiv( Z, r ), s )
+	bDiv( sT0, sZ, sR ); bScale( sLZ, sT0, s );
+
+}
+
+const slot = ( o ) => [ B[ o ], B[ o + 1 ], B[ o + 2 ], B[ o + 3 ] ];
+
+// the duals as arrays ( for callers off the hot path )
+function geom( P, par ) {
+
+	geomB( P, par );
+	return { r: slot( sR ), f: slot( sF ), lx: slot( sLX ), ly: slot( sLY ), lz: slot( sLZ ) };
 
 }
 
 // f = 2 r^3 / ( r^4 + a^2 Z^2 )
 export function metricF( P, par = cpuParams ) {
 
-	return geom( P, par ).f[ 0 ];
+	geomB( P, par );
+	return B[ sF ];
 
 }
 
 // spatial part of the covariant null vector l_mu = ( 1, lx, ly, lz )
 export function nullVector( P, par = cpuParams ) {
 
-	const g = geom( P, par );
-	return [ g.lx[ 0 ], g.ly[ 0 ], g.lz[ 0 ] ];
+	geomB( P, par );
+	return [ B[ sLX ], B[ sLY ], B[ sLZ ] ];
 
 }
 
@@ -156,17 +208,18 @@ export function hamiltonian( P, p, pt, par = cpuParams ) {
 // pt is conserved (stationary metric) and not integrated.
 export function rhs( P, p, pt, par = cpuParams ) {
 
-	const g = geom( P, par );
-	const l = [ g.lx[ 0 ], g.ly[ 0 ], g.lz[ 0 ] ];
-	const L = - pt + p[ 0 ] * l[ 0 ] + p[ 1 ] * l[ 1 ] + p[ 2 ] * l[ 2 ];
-	const f = g.f[ 0 ];
-	const dP = [ 0, 1, 2 ].map( ( i ) => p[ i ] - f * L * l[ i ] );
-	const dp = [ 1, 2, 3 ].map( ( k ) => {
+	geomB( P, par );
+	const l0 = B[ sLX ], l1 = B[ sLY ], l2 = B[ sLZ ];
+	const L = - pt + p[ 0 ] * l0 + p[ 1 ] * l1 + p[ 2 ] * l2;
+	const f = B[ sF ];
+	const dP = [ p[ 0 ] - f * L * l0, p[ 1 ] - f * L * l1, p[ 2 ] - f * L * l2 ];
+	const dp = [ 0, 0, 0 ];
+	for ( let k = 1; k <= 3; k ++ ) {
 
-		const dL = p[ 0 ] * g.lx[ k ] + p[ 1 ] * g.ly[ k ] + p[ 2 ] * g.lz[ k ];
-		return 0.5 * ( L * L * g.f[ k ] + 2 * f * L * dL );
+		const dL = p[ 0 ] * B[ sLX + k ] + p[ 1 ] * B[ sLY + k ] + p[ 2 ] * B[ sLZ + k ];
+		dp[ k - 1 ] = 0.5 * ( L * L * B[ sF + k ] + 2 * f * L * dL );
 
-	} );
+	}
 	return { dP, dp };
 
 }

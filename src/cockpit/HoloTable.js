@@ -233,41 +233,68 @@ class LabelAtlas {
 
 	}
 
-	// make sure these [ text, style ] pairs are in the atlas; returns the rows by text|style
+	// make sure these [ text, style ] pairs are in the atlas; returns the rows by text|style. The layout is the same pure function of
+	// the list as ever; only the shelves whose contents changed are cleared, redrawn and uploaded ( a readout that ticks touches one
+	// row, not the 1024 x 2240 canvas and its whole mip chain ), so the canvas is what a full redraw would give
 	need( list ) {
 
 		const key = list.map( ( [ t, s ] ) => t + '|' + s ).join( '\n' );
 		if ( key === this.key ) return this.rows;
 		this.key = key;
 		const ctx = this.ctx;
-		ctx.clearRect( 0, 0, ATLAS_W, ROW * ROWS );
 		this.rows.clear();
-		ctx.textBaseline = 'middle';
-		ctx.fillStyle = '#fff';
 		const seen = new Set();
+		const place = []; // [ row, x, text, style ] in drawing order
 		let i = 0, x = 0; // shelves: short strings share a row, left to right
 		for ( const [ text, style ] of list ) {
 
 			const id = text + '|' + style;
 			if ( seen.has( id ) || i >= ROWS ) continue;
 			seen.add( id );
-			ctx.font = style === 'mono' ? "500 30px 'Martian Mono', ui-monospace, monospace" : style === 'wide' ? "400 27px 'Michroma', 'Barlow', sans-serif" : style === 'btn' ? "400 34px 'Michroma', 'Barlow', sans-serif" : "600 36px 'Barlow', system-ui, sans-serif";
-			if ( 'letterSpacing' in ctx ) ctx.letterSpacing = style === 'wide' || style === 'btn' ? '3px' : '0px';
+			atlasFont( ctx, style );
 			let s = text;
 			while ( ctx.measureText( s ).width > ATLAS_W - 16 && s.length > 4 ) s = s.slice( 0, - 2 ) + '…';
 			const w = Math.ceil( ctx.measureText( s ).width ) + 12;
 			if ( x + w > ATLAS_W ) { i ++; x = 0; if ( i >= ROWS ) break; }
-			ctx.fillText( s, x + 6, i * ROW + ROW / 2 + 2 );
+			place.push( [ i, x, s, style ] );
 			this.rows.set( id, { u0: x / ATLAS_W, u1: ( x + w ) / ATLAS_W, v0: i * ROW / ( ROW * ROWS ), v1: ( i + 1 ) * ROW / ( ROW * ROWS ), aspect: w / ROW } );
 			x += w + 8; // a gutter, so a mip level does not bleed a neighbour in
 
 		}
 
-		GPU.queue.copyExternalImageToTexture( { source: this.canvas }, { texture: this.texture.getGPU() }, [ ATLAS_W, ROW * ROWS ] );
-		generateMipmaps( this.texture );
+		// each shelf's contents, to find the ones that changed
+		const sig = new Array( ROWS ).fill( '' );
+		for ( const [ r, px, t, st ] of place ) sig[ r ] += px + ' ' + st + ' ' + t + '\n';
+		const old = this.sig;
+		let lo = ROWS, hi = - 1;
+		for ( let r = 0; r < ROWS; r ++ ) if ( ! old || old[ r ] !== sig[ r ] ) { lo = Math.min( lo, r ); hi = r; }
+		this.sig = sig;
+		if ( hi < 0 ) return this.rows;
+		ctx.clearRect( 0, lo * ROW, ATLAS_W, ( hi - lo + 1 ) * ROW );
+		ctx.textBaseline = 'middle';
+		ctx.fillStyle = '#fff';
+		for ( const [ r, px, t, st ] of place ) {
+
+			if ( r < lo || r > hi ) continue;
+			atlasFont( ctx, st );
+			ctx.fillText( t, px + 6, r * ROW + ROW / 2 + 2 );
+
+		}
+
+		const whole = ! old;
+		const rect = { x: 0, y: lo * ROW, width: ATLAS_W, height: ( hi - lo + 1 ) * ROW };
+		GPU.queue.copyExternalImageToTexture( { source: this.canvas, origin: { x: 0, y: rect.y } }, { texture: this.texture.getGPU(), origin: { x: 0, y: rect.y } }, [ rect.width, rect.height ] );
+		if ( whole ) generateMipmaps( this.texture ); else generateMipmaps( this.texture, undefined, rect );
 		return this.rows;
 
 	}
+
+}
+
+function atlasFont( ctx, style ) {
+
+	ctx.font = style === 'mono' ? "500 30px 'Martian Mono', ui-monospace, monospace" : style === 'wide' ? "400 27px 'Michroma', 'Barlow', sans-serif" : style === 'btn' ? "400 34px 'Michroma', 'Barlow', sans-serif" : "600 36px 'Barlow', system-ui, sans-serif";
+	if ( 'letterSpacing' in ctx ) ctx.letterSpacing = style === 'wide' || style === 'btn' ? '3px' : '0px';
 
 }
 

@@ -21,6 +21,18 @@ const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
 const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted )
 const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
+const UPLOADS_PER_FRAME = 1; // screens repainted and uploaded per frame, besides the zoomed one and first pictures ( Cockpit.update )
+
+// a screen's dirty rect ( layout px ) to whole texels of its canvas, clamped; null when it covers the canvas anyway
+function texelRect( s, [ x, y, w, h ] ) {
+
+	const cw = s.canvas.width, ch = s.canvas.height, k = s.res || 1;
+	const x0 = Math.max( 0, Math.floor( x * k ) ), y0 = Math.max( 0, Math.floor( y * k ) );
+	const x1 = Math.min( cw, Math.ceil( ( x + w ) * k ) ), y1 = Math.min( ch, Math.ceil( ( y + h ) * k ) );
+	if ( x1 <= x0 || y1 <= y0 || ( x0 === 0 && y0 === 0 && x1 === cw && y1 === ch ) ) return null;
+	return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+
+}
 const ZOOM_TIME = 1.2; // s
 const FILL = 0.85; // the zoomed screen fills this share of the view height
 const READ_SCALE = 0.62; // css px per canvas px, at least, for a zoomed screen on a narrow view
@@ -691,6 +703,8 @@ export class Cockpit {
 		const sciOn = this.scienceNear;
 		for ( const g of this.holoGroups ) g.on = g.near();
 		this.crew.frame( dt );
+		const due = this._due || ( this._due = [] );
+		due.length = 0;
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
@@ -701,10 +715,40 @@ export class Cockpit {
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
+			due.push( k );
+
+		}
+
+		// at most UPLOADS_PER_FRAME screens repaint and upload in one frame ( the zoomed one and a first picture always do ): each
+		// upload regenerates a mip chain, about a dozen render passes whatever its size, and screens that fell due together
+		// would stack them into one long frame. The rest wait one frame ( never more: a screen held back once goes next frame
+		// whatever the count ), taken round-robin
+		let budget = UPLOADS_PER_FRAME;
+		this._upTurn = ( this._upTurn | 0 ) + 1;
+		const nDue = due.length, start = nDue ? this._upTurn % nDue : 0;
+		for ( let j = 0; j < nDue; j ++ ) {
+
+			const k = due[ ( start + j ) % nDue ], s = this.screens[ k ];
+			const held = this._held || ( this._held = new Set() );
+			const must = this.last[ k ] < 0 || k === this.zoomName || held.has( k );
+			if ( budget <= 0 && ! must ) { held.add( k ); continue; }
+			held.delete( k );
 			if ( ! s.draw() ) continue;
+			if ( ! must ) budget --;
+			const first = this.last[ k ] < 0; // a new texture takes the whole canvas
 			this.last[ k ] = this.time;
-			GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex[ k ].getGPU() }, [ s.canvas.width, s.canvas.height ] );
-			generateMipmaps( this.tex[ k ] );
+			const r = ! first && s.dirtyRect ? texelRect( s, s.dirtyRect ) : null;
+			if ( r ) { // only the part that changed: the copy and the mip chain's footprint of it ( the rest is as it was )
+
+				GPU.queue.copyExternalImageToTexture( { source: s.canvas, origin: { x: r.x, y: r.y } }, { texture: this.tex[ k ].getGPU(), origin: { x: r.x, y: r.y } }, [ r.width, r.height ] );
+				generateMipmaps( this.tex[ k ], undefined, r );
+
+			} else {
+
+				GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex[ k ].getGPU() }, [ s.canvas.width, s.canvas.height ] );
+				generateMipmaps( this.tex[ k ] );
+
+			}
 			sampleScreen( k, this.tex[ k ] ); // its average colour tints the light it throws ( CabinLights )
 
 		}
@@ -726,39 +770,45 @@ export class Cockpit {
 		let n = 0;
 		for ( const win of wins ) {
 
-			const cam = this._winCam || ( this._winCam = [] );
-			cam.length = 0;
-			for ( const p of win.pts ) cam.push( _v.copy( p ).sub( this.eye ).applyQuaternion( _q ).toArray() );
+			// the loop in camera space, flat [ x, y, z, ... ], clipped into a second scratch buffer and back ( no garbage per frame:
+			// emptying a JS array with length = 0 drops its storage, so the clip works on two fixed typed arrays )
+			const cap = 3 * 32 * win.pts.length; // each of the five clips at most doubles the vertex count
+			if ( ! this._winA || this._winA.length < cap ) { this._winA = new Float64Array( cap ); this._winB = new Float64Array( cap ); }
+			let poly = this._winA, next = this._winB, m = 0;
+			for ( const p of win.pts ) { _v.copy( p ).sub( this.eye ).applyQuaternion( _q ); poly[ m ++ ] = _v.x; poly[ m ++ ] = _v.y; poly[ m ++ ] = _v.z; }
 			const loop = out[ n ] || ( out[ n ] = [] );
-			loop.length = 0;
 			// clip to a guard-band frustum: z = -Z_CUT and four side planes at GUARD times the view's half extent. The curved
 			// skylights reach behind the eye, and a loop cut only at the near plane projects to coordinates far off the page,
 			// where a bad winding cancels the other panes in the clip's nonzero union
-			let poly = cam;
-			for ( const [ px, py, pz, d ] of this._clipPlanes( w, h, fov ) ) {
+			const planes = this._clipPlanes( w, h, fov );
+			for ( let pi = 0; pi < planes.length; pi ++ ) {
 
-				const next = [];
-				for ( let k = 0; k < poly.length; k ++ ) {
+				const pl = planes[ pi ], px = pl[ 0 ], py = pl[ 1 ], pz = pl[ 2 ], d = pl[ 3 ];
+				let o = 0;
+				for ( let k = 0; k < m; k += 3 ) {
 
-					const a = poly[ k ], b = poly[ ( k + 1 ) % poly.length ];
-					const da = px * a[ 0 ] + py * a[ 1 ] + pz * a[ 2 ] - d, db = px * b[ 0 ] + py * b[ 1 ] + pz * b[ 2 ] - d;
-					if ( da >= 0 ) next.push( a );
-					if ( ( da >= 0 ) !== ( db >= 0 ) ) { const t = da / ( da - db ); next.push( [ a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * t, a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * t, a[ 2 ] + ( b[ 2 ] - a[ 2 ] ) * t ] ); }
+					const kb = k + 3 < m ? k + 3 : 0;
+					const a0 = poly[ k ], a1 = poly[ k + 1 ], a2 = poly[ k + 2 ], b0 = poly[ kb ], b1 = poly[ kb + 1 ], b2 = poly[ kb + 2 ];
+					const da = px * a0 + py * a1 + pz * a2 - d, db = px * b0 + py * b1 + pz * b2 - d;
+					if ( da >= 0 ) { next[ o ++ ] = a0; next[ o ++ ] = a1; next[ o ++ ] = a2; }
+					if ( ( da >= 0 ) !== ( db >= 0 ) ) { const t = da / ( da - db ); next[ o ++ ] = a0 + ( b0 - a0 ) * t; next[ o ++ ] = a1 + ( b1 - a1 ) * t; next[ o ++ ] = a2 + ( b2 - a2 ) * t; }
 
 				}
 
-				poly = next;
-				if ( poly.length < 3 ) break;
+				const sw = poly; poly = next; next = sw; m = o;
+				if ( m < 9 ) break;
 
 			}
 
-			for ( const p of poly ) loop.push( w / 2 + p[ 0 ] / - p[ 2 ] * f, h / 2 - p[ 1 ] / - p[ 2 ] * f );
+			let c = 0;
+			for ( let k = 0; k < m; k += 3 ) { loop[ c ++ ] = w / 2 + poly[ k ] / - poly[ k + 2 ] * f; loop[ c ++ ] = h / 2 - poly[ k + 1 ] / - poly[ k + 2 ] * f; }
+			if ( loop.length !== c ) loop.length = c;
 
 			if ( loop.length < 6 ) continue;
 			// one winding for all ( the card's corner order's ): the HUD's clip is their nonzero union, opposite loops would cancel
 			let area = 0;
 			for ( let i = 0, j = loop.length - 2; i < loop.length; j = i, i += 2 ) area += loop[ j ] * loop[ i + 1 ] - loop[ i ] * loop[ j + 1 ];
-			if ( area < 0 ) for ( let i = 0, j = loop.length - 2; i < j; i += 2, j -= 2 ) { [ loop[ i ], loop[ j ] ] = [ loop[ j ], loop[ i ] ]; [ loop[ i + 1 ], loop[ j + 1 ] ] = [ loop[ j + 1 ], loop[ i + 1 ] ]; }
+			if ( area < 0 ) for ( let i = 0, j = loop.length - 2; i < j; i += 2, j -= 2 ) { const x = loop[ i ], y = loop[ i + 1 ]; loop[ i ] = loop[ j ]; loop[ i + 1 ] = loop[ j + 1 ]; loop[ j ] = x; loop[ j + 1 ] = y; }
 			n ++;
 
 		}

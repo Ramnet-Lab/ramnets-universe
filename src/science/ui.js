@@ -160,12 +160,14 @@ export class SciScreen extends Screen {
 
 }
 
-// false-colour palettes: t 0..1 -> [ r, g, b ] 0..255
-const ramp = ( stops ) => ( t ) => {
+// false-colour palettes: t 0..1 -> [ r, g, b ] 0..255 ( into out when given: the per-pixel loops pass one reused array )
+const ramp = ( stops ) => ( t, out ) => {
 
 	t = Math.max( 0, Math.min( 1, t ) ) * ( stops.length - 1 );
 	const i = Math.min( stops.length - 2, Math.floor( t ) ), f = t - i, a = stops[ i ], b = stops[ i + 1 ];
-	return [ a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * f, a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * f, a[ 2 ] + ( b[ 2 ] - a[ 2 ] ) * f ];
+	const o = out || [ 0, 0, 0 ];
+	o[ 0 ] = a[ 0 ] + ( b[ 0 ] - a[ 0 ] ) * f; o[ 1 ] = a[ 1 ] + ( b[ 1 ] - a[ 1 ] ) * f; o[ 2 ] = a[ 2 ] + ( b[ 2 ] - a[ 2 ] ) * f;
+	return o;
 
 };
 
