@@ -1,7 +1,7 @@
 // Interior surface review: node test/surface-core-shots.mjs [outDir]
 //   every room standing, the seated view, and close-ups ( wall, floor, seat, console ) at 1440 x 900, adaptive quality off.
 //   QS='&surf=stub' renders the old look ( before ), QS='&surf=normal' a debug view; TAG suffixes the files; ONLY=a,b picks views.
-//   PERF=1 also prints the median GPU frame time ( __app.gpuMs ) in each view.
+//   PERF=1 also measures one interior render's GPU time ( the ship renderer, by amplification ) in each view.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -71,8 +71,36 @@ try {
 		let perf = '';
 		if ( process.env.PERF ) {
 
-			const ms = await page.evaluate( async () => { const x = []; for ( let i = 0; i < 40; i ++ ) { await new Promise( ( r ) => requestAnimationFrame( r ) ); if ( __app.gpuMs ) x.push( __app.gpuMs ); } x.sort( ( a, b ) => a - b ); return x[ x.length >> 1 ]; } );
-			perf = ` gpu ${ ms?.toFixed?.( 2 ) } ms`;
+			// one interior render in ms by amplification ( as test/cabinlights-shots.mjs ): the ship renderer runs `reps` times a frame,
+			// the median interval between completed frames is fitted against reps; the slope is far above a shared GPU's noise
+			const ms = await page.evaluate( async ( opt ) => {
+
+				const { GPU } = await import( '/src/engine/gpu/GPU.js' );
+				const r = __app.shipRenderer, orig = r.render.bind( r );
+				let reps = 1, done = [];
+				r.render = ( cam, w, h ) => { for ( let i = 0; i < reps; i ++ ) orig( cam, w, h ); GPU.onSubmit( null, () => GPU.queue.onSubmittedWorkDone().then( () => done.push( performance.now() ) ) ); };
+				const med = ( x ) => x.slice().sort( ( p, q ) => p - q )[ x.length >> 1 ];
+				const slopes = [];
+				for ( let round = 0; round < opt.rounds; round ++ ) {
+
+					const pts = [];
+					for ( const k of [ 2, opt.reps ] ) {
+
+						reps = k; done = [];
+						while ( done.length < 40 ) await new Promise( ( res ) => setTimeout( res, 100 ) );
+						const d = []; for ( let i = 8; i < done.length; i ++ ) d.push( done[ i ] - done[ i - 1 ] );
+						pts.push( [ k, med( d ) ] );
+
+					}
+					slopes.push( ( pts[ 1 ][ 1 ] - pts[ 0 ][ 1 ] ) / ( pts[ 1 ][ 0 ] - pts[ 0 ][ 0 ] ) );
+
+				}
+
+				r.render = orig;
+				return med( slopes );
+
+			}, { reps: Number( process.env.REPS || 12 ), rounds: Number( process.env.ROUNDS || 3 ) } );
+			perf = ` interior render ${ ms?.toFixed?.( 3 ) } ms`;
 
 		}
 
