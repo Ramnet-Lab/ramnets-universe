@@ -132,9 +132,11 @@ struct BakeOut { @location( 0 ) a: vec4f, @location( 1 ) n: vec4f }
 	let sc2 = mx_noise_float3( vec3f( p.x * 4.0, p.y * 40.0, 8.8 ) );
 	let scuff = smoothstep( 0.44, 0.62, sc ) + smoothstep( 0.46, 0.66, sc2 );
 	alb *= 1.0 + 0.1 * scuff * ( fine * 0.5 + 0.8 ) * ( 1.0 - 0.8 * aft );
-	var rough = 0.40 + 0.12 * tone + 0.07 * n1 + 0.025 * fine - 0.1 * scuff * 0.5;
+	// Satin ceramic panels alternate with smoother service panels. Wear affects
+	// roughness more than colour, so scuffs emerge as the viewing angle changes.
+	var rough = 0.29 + 0.16 * tone + 0.07 * n1 + 0.025 * fine - 0.11 * scuff;
 	rough = mix( rough, 0.9, g.line * 0.6 );
-	rough = clamp( rough, 0.28, 0.85 );
+	rough = clamp( rough, 0.22, 0.85 );
 
 	// slope of the height field
 	let e = 0.012;

@@ -149,8 +149,12 @@ export function dashMaterial() {
 		surface: PRE + /* wgsl */`
 	cpSun *= 0.18; // shaded helm and chair, with practical/screen bounce retained
 	let variant = in.color.r;
-	let grain = mx_noise_float3( p * 520.0 );
-	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 );
+	// Filter sub-millimetre finish by the pixel footprint. Unfiltered grain
+	// sparkles across the seated console and becomes worse on a phone.
+	let footprint = max( length( dpdx( p ) ), length( dpdy( p ) ) );
+	let grainVis = 1.0 - smoothstep( 0.0007, 0.003, footprint );
+	let grain = mx_noise_float3( p * 520.0 ) * grainVis;
+	let weave = 0.5 + 0.5 * sin( p.x * 2400.0 ) * sin( ( p.y + p.z ) * 2400.0 ) * grainVis;
 	var alb = vec3f( 0.0072, 0.0076, 0.0090 ) * ( 0.94 + 0.07 * grain + 0.05 * weave );
 	var rough = 0.8 + 0.06 * grain;
 	var metal = 0.0;
@@ -169,7 +173,7 @@ export function dashMaterial() {
 	alb = mix( alb, vec3f( 0.006, 0.0062, 0.007 ) * ( 0.6 + 0.8 * rib ), isFloor );
 	rough = mix( rough, 0.55 + 0.25 * rib, isFloor );
 	// seat: matte dark upholstery ( about #1d1f22 .. #2a2c30 ), a fine weave, almost no sheen; the panel and seams a step darker
-	let nap = 0.5 + 0.5 * sin( p.x * 900.0 ) * sin( p.z * 900.0 );
+	let nap = 0.5 + 0.5 * sin( p.x * 900.0 ) * sin( p.z * 900.0 ) * grainVis;
 	let seatAlb = vec3f( 0.0200, 0.0182, 0.0170 ) * ( 0.9 + 0.12 * grain + 0.06 * nap );
 	alb = mix( alb, seatAlb, isSeat );
 	alb = mix( alb, vec3f( 0.0055, 0.0058, 0.0066 ) * ( 0.9 + 0.1 * grain ), isPanel );
@@ -179,7 +183,7 @@ export function dashMaterial() {
 	alb = mix( alb, vec3f( 0.055, 0.060, 0.065 ) * ( 0.7 + 0.5 * rub ), isMetal );
 	rough = mix( rough, 0.46 - 0.2 * rub, isMetal );
 	metal = isKnob * 0.9 + isMetal * 0.6;
-	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ), mx_noise_float3( p * 520.0 + 4.0 ) ) * 0.03 * ( 1.0 - isKnob ) );
+	let nl = normalize( ln + vec3f( grain, mx_noise_float3( p * 520.0 + 9.0 ) * grainVis, mx_noise_float3( p * 520.0 + 4.0 ) * grainVis ) * 0.03 * ( 1.0 - isKnob ) );
 	s.normal = rot * nl;
 	s.albedo = alb;
 	s.roughness = clamp( rough, 0.2, 1.0 );

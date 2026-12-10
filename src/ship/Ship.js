@@ -24,10 +24,10 @@ const _v = new Vector3();
 // torque command in -1..1, each thruster fires when its torque lines up with the command.
 export class Ship {
 
-	constructor( { blackbody } ) {
+	constructor( { blackbody, starfield } ) {
 
 		this.blackbody = blackbody;
-		installSpaceLighting();
+		installSpaceLighting( starfield );
 		this.group = new Group();
 		this.group.name = 'ship';
 		this.group.scale.setScalar( SHIP_SCALE );

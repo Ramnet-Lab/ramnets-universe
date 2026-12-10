@@ -14,6 +14,9 @@ const S = [ 0, 4, 40 ];
 const at = ( dx, dy, dz ) => [ S[ 0 ] + dx, S[ 1 ] + dy, S[ 2 ] + dz ];
 const VIEWS = {
 	exterior_hero: { mode:'explore', ship:[...S,0,0,0], cam:at(-0.065,0.033,-0.062), target:at(0,0.002,0.025), throttle:0.35 },
+	// Fixed exposure for material inspection; ordinary chase/hero views retain gameplay metering.
+	hull_finish: { mode:'explore', materialReview:true, ship:[...S,0,0,0], cam:at(-0.018,0.022,-0.012), target:at(-0.006,0.005,0.01), throttle:0 },
+	glass_finish: { mode:'explore', materialReview:true, ship:[...S,0,0,0], cam:at(-0.018,0.004,-0.027), target:at(-0.012,0,-0.013), throttle:0 },
 	// A tiny Z offset avoids the free camera's exactly vertical look-at singularity.
 	disc_top: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.15,0.0451), target: at(0,0,0.045), throttle: 0 },
 	disc_front: { mode: 'explore', ship: [ ...S, 0, 0, 0 ], cam: at(0,0.012,-0.11), throttle: 0.3 },
@@ -76,6 +79,7 @@ try {
 		await page.evaluate( ( v ) => {
 
 			const a = __app, s = a.ship, E = a.fly.camera.rotation.constructor, V = s.position.constructor;
+			a.post.autoExposure.enabled.value = v.materialReview ? 0 : 1;
 			s.velocity.set( 0, 0, 0 );
 			s.position.set( ...( v.ship || [ 0, 4, 40 ] ).slice( 0, 3 ) );
 			if ( v.ship ) s.quaternion.setFromEuler( new E( v.ship[ 4 ] * Math.PI / 180, v.ship[ 3 ] * Math.PI / 180, v.ship[ 5 ] * Math.PI / 180, 'YXZ' ) );

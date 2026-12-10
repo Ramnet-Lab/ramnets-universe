@@ -181,12 +181,14 @@ export function hullMaterial( tex, armor = false ) {
 	let nc = normalize( ln - vec3f( g.x, 0.0, g.y ) * up );
 	s.normal = shRot( draw.model ) * nc;
 	s.albedo = mix( alb2, ta.rgb, up ) * ${ armor ? 'vec3f(1.12,1.10,1.06)' : 'vec3f(1.0)' };
-	s.roughness = mix( 0.6, ta.a, up );
-	s.metalness = 0.48;
+	s.roughness = mix( 0.38, ta.a, up );
+	s.metalness = 0.32;
+	s.clearcoat = 0.32;
+	s.clearcoatRoughness = 0.24;
+	s.clearcoatNormal = s.normal;
 	s.ao = mix( 1.0 - 0.3 * panels.x, tn.z, up );
-	// a small scattered-glow fill on upward faces, scaled by the key light, so the deck remains legible from behind
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.22 + 0.15 * key ) * ( 0.35 + 0.65 * sat( ln.y ) ) * s.ao + shRim( in.N, in.V, frame.sunDir, key );
+	// Minimal residual bounce; directional environment lighting supplies the shape.
+	s.emissive = s.albedo * 0.025 * s.ao;
 `,
 	} );
 
@@ -231,7 +233,7 @@ export function tileMaterial( tex ) {
 
 }
 
-// Reinforced carbon: the wing and fin leading edges, the canopy frames, the thruster blocks. Dark grey, albedo ~0.12.
+// Reinforced carbon: dark radiator wells and frames, with a satin protective finish.
 export function carbonMaterial() {
 
 	return tideMaterial( {
@@ -240,17 +242,16 @@ export function carbonMaterial() {
 	let p = in.vs.vL;
 	let n = mx_fractal_noise_float3( p * 9.0, 2, 2.0, 0.5 );
 	let big = mx_fractal_noise_float3( p * 0.6, 2, 2.0, 0.5 );
-	s.albedo = vec3f( 0.15, 0.152, 0.158 ) * ( 0.9 + 0.14 * sat( n + 0.5 ) ) * ( 1.0 + 0.2 * big );
-	s.roughness = 0.5 + 0.1 * n;
-	s.metalness = 0.0;
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.5 * key + 0.1 * sat( in.N.y * 0.5 + 0.5 ) ) + shRim( in.N, in.V, frame.sunDir, key );
+	s.albedo = vec3f( 0.038, 0.043, 0.05 ) * ( 0.9 + 0.14 * sat( n + 0.5 ) ) * ( 1.0 + 0.2 * big );
+	s.roughness = 0.38 + 0.1 * n;
+	s.metalness = 0.35;
+	s.emissive = s.albedo * 0.015;
 `,
 	} );
 
 }
 
-// Copper service bands: satin metal with a restrained self-lit edge, readable against the black sky.
+// Copper service bands: metallic reflections carry their warm colour.
 export function edgeMaterial() {
 
 	return tideMaterial( {
@@ -259,10 +260,9 @@ export function edgeMaterial() {
 	let p = in.vs.vL;
 	let n = mx_fractal_noise_float3( p * 14.0, 2, 2.0, 0.5 );
 	s.albedo = vec3f( 0.58, 0.23, 0.085 ) * ( 0.94 + 0.08 * n );
-	s.roughness = 0.5;
-	s.metalness = 0.0;
-	let key = sat( dot( frame.sunColor, vec3f( 0.3, 0.59, 0.11 ) ) / 3.0 );
-	s.emissive = s.albedo * ( 0.16 + 0.35 * key ) + shRim( in.N, in.V, frame.sunDir, key ) + vec3f( 0.01, 0.012, 0.016 );
+	s.roughness = 0.28 + 0.045 * n;
+	s.metalness = 0.88;
+	s.emissive = s.albedo * 0.012;
 `,
 	} );
 
@@ -279,8 +279,15 @@ const cabinLightWgsl = CABIN_LIGHTS.map( ( L ) => {
 		let ab = b - a; let t = clamp( dot( p - a, ab ) / max( dot( ab, ab ), 1e-4 ), 0.0, 1.0 );
 		let d = a + ab * t - p; let l2 = dot( d, d ); let Ld = d * inverseSqrt( l2 + 1e-4 );
 		let lam = 0.12 + 0.88 * max( dot( n, Ld ), 0.0 );
-        let H=normalize(Ld+V);
-        spec+=vec3f(${ L.col.map(fl).join(", ") })*pow(max(dot(n,H),0.0),72.0)*${fl(L.k*0.12)}/(1.0+l2*0.4);
+        // Closest point on the finite lamp to the reflected view ray. This
+        // preserves a strip-shaped highlight as the observer walks past it.
+        let R=reflect(-V,n); let ap=a-p; let ar=dot(ab,R);
+        let rt=clamp((dot(ap,R)*ar-dot(ab,ap))/max(dot(ab,ab)-ar*ar,1e-4),0.0,1.0);
+        let toLamp=ap+ab*rt; let along=max(dot(toLamp,R),0.0);
+        let miss=toLamp-R*along;
+        let spread=0.003+along*along*surfaceRoughness*surfaceRoughness*0.12;
+        let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
+        spec+=vec3f(${ L.col.map(fl).join(', ') })*exp(-dot(miss,miss)/spread)*fresnel*${fl(L.k*3.0)}/(1.0+along*along*0.035);
 		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
 	}`;
 
@@ -308,6 +315,7 @@ export function cabinMaterial( kind ) {
 	var acc = vec3f( 0.0 );
     var spec = vec3f(0.0);
     let V = transpose(shRot(draw.model))*in.V;
+    let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'0.24'};
 	${ cabinLightWgsl }
 	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
@@ -593,13 +601,22 @@ export function throatMaterial() {
 
 // Environment of deep space for the engine's lighting hooks: starlight, a faint cool fill and the
 // glow of the accretion disk toward frame.sunDir (a lobe plus a thin band around the disk plane).
-export function installSpaceLighting() {
+export function installSpaceLighting( starfield ) {
 
 	const env = new ShaderModule( {
 		name: 'space environment',
-		deps: [ surfaceModule ],
+		deps: [ surfaceModule, ...( starfield ? [ starfield.module ] : [] ) ],
 		code: /* wgsl */`
-const SPACE_FILL: vec3f = vec3f( 0.5, 0.62, 1.0 );
+const SPACE_FILL: vec3f = vec3f( 0.78, 0.86, 1.0 );
+// A soft presentation fill keeps the hull readable in otherwise unlit deep
+// space. It is directional radiance, not albedo emission: curved surfaces and
+// material roughness respond to it, and the disk still supplies the key light.
+const SPACE_SOFT_KEY: vec3f = vec3f( -0.4364, 0.8729, -0.2182 );
+// Reuse the tracer's HDR sky and its seed rotation. Mip filtering suppresses star
+// sparkle on satin panels; glass retains the actual Milky Way and bright stars.
+fn shSky( R: vec3f, roughness: f32 ) -> vec3f {
+	return ${ starfield ? 'starsSample( R, clamp( roughness * 9.0, 0.0, 10.0 ) ) * 1.8' : 'frame.skyIrradiance' };
+}
 fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	let L = frame.sunDir;
 	let w = 0.04 + roughness * roughness * 1.5;
@@ -607,14 +624,16 @@ fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	let az = 0.5 + 0.5 * dot( normalize( R.xz + vec2f( 1e-4 ) ), normalize( L.xz + vec2f( 1e-4 ) ) );
 	let dy = R.y - L.y;
 	let band = exp( - dy * dy / ( 0.004 + roughness * roughness * 0.5 ) ) * az * az * az;
-	let star = frame.skyIrradiance * ( 0.7 + 0.3 * R.y );
-	let fill = SPACE_FILL * 0.007 * ( 0.6 + 0.4 * dot( R, -L ) );
+	let star = shSky( R, roughness );
+	// Broad cool sky bounce gives curved panels a readable reflection gradient.
+	let softKey = exp( (dot(R,SPACE_SOFT_KEY)-1.0)/(0.055+roughness*roughness*0.7) );
+	let fill = SPACE_FILL * (0.25 * pow( 0.5 + 0.5 * R.y, 2.0 ) + 2.8 * softKey);
 	return ( frame.sunColor * ( 0.5 * lobe + 0.1 * band ) + star + fill ) * frame.envIntensity;
 }
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;
 	let wrap = pow( sat( dot( N, L ) * 0.5 + 0.5 ), 2.0 );
-	return ( frame.skyIrradiance * ( 0.7 + 0.3 * N.y ) + frame.sunColor * ( 0.02 * INV_PI ) * wrap + SPACE_FILL * ( 0.022 * INV_PI ) * ( 0.6 + 0.4 * dot( N, -L ) ) ) * frame.envIntensity;
+	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.16 + 0.48 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
 }
 `,
 	} );
