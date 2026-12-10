@@ -194,17 +194,33 @@ for ( const [ k, q ] of Object.entries( ck.quads ) ) {
 }
 console.log( 'All screen dimensions ( the science station\'s from its seat ) and unobstructed seat/zoom sightlines pass' );
 
-// A walking observer sees the top of each console wing. Regress the old eye-facing
-// normal heuristic, which culled these surfaces and exposed the instrument backs.
-for (const x of [-0.5,0.5]) {
-	ray.origin.set(x,0.5,-1.08); ray.direction.set(0,-1,0);
-	let top=-Infinity;
-	const p=ck.dash.attributes.position.array;
+// A walking observer sees the top of each console wing pod ( behind its screen, out along its yaw ) and of the binnacle's hood.
+// Regress the old eye-facing normal heuristic, which culled these surfaces and exposed the instrument backs.
+for (const [yaw,s,lo,hi] of [[-35,1.0,-0.7,-0.4],[35,1.0,-0.7,-0.4],[0,1.15,-0.4,-0.2]]) {
+	const t=yaw*Math.PI/180;
+	ray.origin.set(Math.sin(t)*s,0.5,-Math.cos(t)*s); ray.direction.set(0,-1,0);
+	let top=-Infinity, up=0;
+	const p=ck.dash.attributes.position.array, nr=ck.dash.attributes.normal.array;
 	for(let i=0;i<p.length;i+=9) {
 		a.fromArray(p,i);b.fromArray(p,i+3);c.fromArray(p,i+6);
-		if(ray.intersectTriangle(a,b,c,true,hit))top=Math.max(top,hit.y);
+		if(ray.intersectTriangle(a,b,c,false,hit)&&hit.y>top){top=hit.y;up=nr[i+1];}
 	}
-	assert(top>-0.8 && top<-0.5,'closed console wing has an outward upper surface');
+	assert(top>lo && top<hi && up>0.3,`closed console ( yaw ${yaw} ) has an outward upper surface ( ${top.toFixed(2)} m )`);
+}
+// The console stays under the panoramic window band: seen from the seat, every point of it is at least 3 degrees below the
+// sill line of the pane behind it.
+{
+	const p=ck.dash.attributes.position.array;
+	let worst=Infinity;
+	for(let i=0;i<p.length;i+=3) {
+		const x=p[i],y=p[i+1],z=p[i+2], yaw=Math.atan2(x,-z), e=Math.atan2(y,Math.hypot(x,z));
+		if(e<-0.6) continue; // far below any sill: the plinth and cabinets ( and yaws between panes need no sill there )
+		// a yaw through a mullion between two panes takes the nearer pane's sill
+		const sill=[0,0.01,-0.01,0.02,-0.02].map(d=>{try{return sillElevation(yaw+d);}catch{return null;}}).find(v=>v!==null);
+		worst=Math.min(worst,(sill-e)*180/Math.PI);
+	}
+	assert(worst>3,`the console stays below the window sill line ( ${worst.toFixed(1)} degrees clear )`);
+	console.log(`Console tops out ${worst.toFixed(1)} degrees under the window sill line`);
 }
 for(const key of ['dash','seat']) {
 	const p=ck[key].attributes.position.array;

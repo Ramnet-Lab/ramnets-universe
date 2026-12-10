@@ -1,6 +1,6 @@
 import { Vector3, Vector2, RoundedBoxGeometry, BoxGeometry, CylinderGeometry, SphereGeometry, LatheGeometry, Matrix4, mergeGeometries } from '../engine/index.js';
 import { Soup, basisMatrix } from './Soup.js';
-import { WINDOW, WIND_R, dirOf, dashZ0, dashFaceZ, dashNormal, onDash, screenQuads, MARS, LAMPS, LIP_Y, FACE_TOP_Y, FACE_TILT, DASH_DROP, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceArc, scienceQuads } from './layout.js';
+import { WINDOW, WIND_R, DEG, dirOf, helmQuad, HELM, HELM_KEYS, FLOOR_Y, screenQuads, MARS, LAMPS, DASH_DROP, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceArc, scienceQuads } from './layout.js';
 
 // Static geometry of the cockpit, merged per material, in ship space (the eye is the origin):
 //   frame  the windshield bezel, its inner lip and bolts        (painted metal)
@@ -211,84 +211,292 @@ function buildShell() {
 
 }
 
-// ---- dash -----------------------------------------------------------------------------------------
+// ---- the helm console ---------------------------------------------------------------------------------------------------------
+// Authored in final eye space ( layout HELM: the seated eye is the origin, the floor at FLOOR_Y ). The console is a set of hard-edged
+// modules, each a chamfered extrusion: a closed side profile ( s: horizontal distance out from the eye along the module's facing,
+// y: height ), counter-clockwise, swept across the module's width between two capped ends; the chamfer bands are satin trim, so every
+// crease of the silhouette carries a bright edge. The binnacle on the centre line steps up from the worlds desk to the nav facet and
+// the clocks crest, each screen on its own facet; the two wing pods, yawed in toward the seat, carry the flight and galaxy screens
+// over cabinets that run to the plinth. Each screen sits in a raised, stepped bezel on its facet, a little proud of a dark backing.
 
-// profile points ( dz from the plan curve, y )
-const FACE_Y1 = - 0.65;
-const PROFILE = [
-	[ - 0.20, - 0.31 ], // short freestanding helm; the promenade passes in front
-	[ 0.0, LIP_Y ], // lip crest
-	[ 0.022, FACE_TOP_Y + 0.013 ],
-	[ 0.04, FACE_TOP_Y ], // top of the face
-	[ 0.04 + ( FACE_TOP_Y - FACE_Y1 ) * FACE_TILT, FACE_Y1 ],
-	[ 0.04 + ( FACE_TOP_Y + 0.72 ) * FACE_TILT, - 0.72 ],
-];
+const H_BODY = [ 0, 0, 0 ], H_TRIM = [ 1, 0, 0 ], H_KNOB = [ 2, 0, 0 ], H_PANEL = [ 5, 0, 0 ];
+const FACET_BACK = 0.008; // a facet's surface lies this far behind its screen's plane
 
-function dashLoft( soup, x0, x1, col ) {
+// a planar polygon ( fanned from its first point ). detail: the face carries its own coordinates ( metres from its bounding corner,
+// the size in colour g, b ) so the console surface puts screws and an engraved frame on it; otherwise size 0
+function face( soup, pts, n, col, detail = true ) {
 
-	const n = Math.max( 4, Math.round( ( x1 - x0 ) / 0.06 ) );
-	const grid = PROFILE.map( ( q ) => {
+	const u = pts[ 1 ].clone().sub( pts[ 0 ] ).normalize(), v = new Vector3().crossVectors( n, u );
+	let uv = pts.map( ( p ) => { const d = p.clone().sub( pts[ 0 ] ); return [ d.dot( u ), d.dot( v ) ]; } );
+	let c = [ col[ 0 ], 0, 0 ];
+	if ( soup.panel && detail ) {
 
-		const row = [];
-		for ( let i = 0; i <= n; i ++ ) {
+		const mu = Math.min( ...uv.map( ( q ) => q[ 0 ] ) ), mv = Math.min( ...uv.map( ( q ) => q[ 1 ] ) );
+		uv = uv.map( ( q ) => [ q[ 0 ] - mu, q[ 1 ] - mv ] );
+		c = [ col[ 0 ], Math.max( ...uv.map( ( q ) => q[ 0 ] ) ), Math.max( ...uv.map( ( q ) => q[ 1 ] ) ) ];
 
-			const x = x0 + ( x1 - x0 ) * i / n;
-			row.push( V( x, q[ 1 ], dashZ0( x ) + q[ 0 ] ) );
+	}
 
-		}
+	for ( let i = 1; i < pts.length - 1; i ++ ) soup.tri( pts[ 0 ], pts[ i ], pts[ i + 1 ], n, n, n, uv[ 0 ], uv[ i ], uv[ i + 1 ], c, n );
 
-		return row;
+}
+
+// the outward normal of a face from its points, turned to agree with a rough outward direction
+function faceNormal( pts, rough ) {
+
+	const n = new Vector3().crossVectors( pts[ 1 ].clone().sub( pts[ 0 ] ), pts[ pts.length - 1 ].clone().sub( pts[ 0 ] ) ).normalize();
+	return n.dot( rough ) < 0 ? n.negate() : n;
+
+}
+
+// a counter-clockwise 2D polygon with every edge moved in by c ( mitred, the mitre clamped at sharp corners )
+function inset2( P, c ) {
+
+	const n = P.length;
+	return P.map( ( p, i ) => {
+
+		const a = P[ ( i + n - 1 ) % n ], b = P[ ( i + 1 ) % n ];
+		const e1 = [ p[ 0 ] - a[ 0 ], p[ 1 ] - a[ 1 ] ], e2 = [ b[ 0 ] - p[ 0 ], b[ 1 ] - p[ 1 ] ];
+		const l1 = Math.hypot( ...e1 ) || 1, l2 = Math.hypot( ...e2 ) || 1;
+		const n1 = [ e1[ 1 ] / l1, - e1[ 0 ] / l1 ], n2 = [ e2[ 1 ] / l2, - e2[ 0 ] / l2 ];
+		const k = c / Math.max( 0.35, 1 + n1[ 0 ] * n2[ 0 ] + n1[ 1 ] * n2[ 1 ] );
+		return [ p[ 0 ] - ( n1[ 0 ] + n2[ 0 ] ) * k, p[ 1 ] - ( n1[ 1 ] + n2[ 1 ] ) * k ];
 
 	} );
 
-	// open grid in i: build segments with their own normals
-	const t1 = new Vector3(), t2 = new Vector3();
-	for ( let k = 0; k < PROFILE.length - 1; k ++ ) {
+}
 
-		for ( let i = 0; i < n; i ++ ) {
+// ear clipping of a simple counter-clockwise 2D polygon: index triples
+function earcut2( P ) {
 
-			const a = grid[ k ][ i ], b = grid[ k ][ i + 1 ], c = grid[ k + 1 ][ i + 1 ], d = grid[ k + 1 ][ i ];
-			t1.subVectors( b, a );
-			t2.subVectors( d, a );
-			const nn = new Vector3().crossVectors( t1, t2 ).normalize();
-			nn.negate(); // outward normal of the closed profile, including the upper rear slope
-			soup.quad( a, b, c, d, nn, col );
+	const idx = P.map( ( _, i ) => i ), tris = [];
+	const cr = ( a, b, c ) => ( b[ 0 ] - a[ 0 ] ) * ( c[ 1 ] - a[ 1 ] ) - ( b[ 1 ] - a[ 1 ] ) * ( c[ 0 ] - a[ 0 ] );
+	const inside = ( p, a, b, c ) => cr( a, b, p ) >= - 1e-12 && cr( b, c, p ) >= - 1e-12 && cr( c, a, p ) >= - 1e-12;
+	while ( idx.length > 3 ) {
+
+		let cut = false;
+		for ( let i = 0; i < idx.length && ! cut; i ++ ) {
+
+			const ia = idx[ ( i + idx.length - 1 ) % idx.length ], ib = idx[ i ], ic = idx[ ( i + 1 ) % idx.length ];
+			const a = P[ ia ], b = P[ ib ], c = P[ ic ];
+			if ( cr( a, b, c ) <= 1e-12 ) continue;
+			if ( idx.some( ( j ) => j !== ia && j !== ib && j !== ic && inside( P[ j ], a, b, c ) ) ) continue;
+			tris.push( [ ia, ib, ic ] );
+			idx.splice( i, 1 );
+			cut = true;
+
+		}
+
+		if ( ! cut ) throw new Error( 'helm: a module profile is not a simple counter-clockwise polygon' );
+
+	}
+
+	tris.push( idx.slice() );
+	return tris;
+
+}
+
+// a module's frame: s out from the eye along yaw ( degrees, + starboard ), x across it
+function helmFrame( yawDeg ) {
+
+	const t = yawDeg * DEG;
+	return { s: V( Math.sin( t ), 0, - Math.cos( t ) ), x: V( Math.cos( t ), 0, Math.sin( t ) ) };
+
+}
+
+const fAt = ( F, s, y, x ) => V( F.s.x * s + F.x.x * x, y, F.s.z * s + F.x.z * x );
+const edgeOut = ( F, a, b ) => { const ds = b[ 0 ] - a[ 0 ], dy = b[ 1 ] - a[ 1 ], l = Math.hypot( ds, dy ) || 1; return F.s.clone().multiplyScalar( dy / l ).add( V( 0, - ds / l, 0 ) ); };
+
+// A chamfered extrusion. P: the side profile ( counter-clockwise in s, y ); hw( s, y, side ): the half width at a profile point on
+// side -1 or +1 of x0 along F.x; c: the chamfer; col( i ): the face off profile edge i
+function extrude( soup, F, P, hw, c, col = () => H_BODY, x0 = 0 ) {
+
+	const n = P.length, Q = inset2( P, c );
+	const ring = ( pts, side, inset ) => pts.map( ( q, i ) => fAt( F, q[ 0 ], q[ 1 ], x0 + side * ( hw( P[ i ][ 0 ], P[ i ][ 1 ], side ) - inset ) ) );
+	const L0 = ring( Q, - 1, 0 ), L1 = ring( P, - 1, c ), R1 = ring( P, 1, c ), R0 = ring( Q, 1, 0 );
+	for ( let i = 0; i < n; i ++ ) {
+
+		const j = ( i + 1 ) % n;
+		if ( Math.hypot( P[ j ][ 0 ] - P[ i ][ 0 ], P[ j ][ 1 ] - P[ i ][ 1 ] ) < 1e-5 ) continue;
+		const out = edgeOut( F, P[ i ], P[ j ] );
+		face( soup, [ L1[ i ], L1[ j ], R1[ j ], R1[ i ] ], out, col( i ) );
+		for ( const [ A, B, side ] of [ [ L0, L1, - 1 ], [ R1, R0, 1 ] ] ) {
+
+			const pts = [ A[ i ], A[ j ], B[ j ], B[ i ] ];
+			face( soup, pts, faceNormal( pts, out.clone().addScaledVector( F.x, side ) ), H_TRIM, false );
 
 		}
 
 	}
 
-	// Close the rear and underside. The previous mockup only supplied the eye-facing skin.
-	const rearBottom = i => V( grid[ 0 ][ i ].x, -0.72, grid[ 0 ][ i ].z );
-	for ( let i = 0; i < n; i ++ ) {
-		soup.quad( grid[ 0 ][ i ], grid[ 0 ][ i + 1 ], rearBottom( i + 1 ), rearBottom( i ), V( 0, 0, -1 ), col );
-		soup.quad( rearBottom( i ), rearBottom( i + 1 ), grid.at( -1 )[ i + 1 ], grid.at( -1 )[ i ], V( 0, -1, 0 ), col );
-	}
-	for ( const side of [ 0, n ] ) {
-		const cap = [ ...grid.map( row => row[ side ] ), rearBottom( side ) ];
-		const center = cap.reduce( ( v, p ) => v.add( p ), new Vector3() ).multiplyScalar( 1 / cap.length );
-		const normal = V( side === 0 ? -1 : 1, 0, 0 );
-		for ( let i = 0; i < cap.length; i ++ ) soup.tri( center, cap[ i ], cap[ ( i + 1 ) % cap.length ], normal, normal, normal, [0,0], [0,0], [0,0], col, normal );
+	for ( const [ R, side ] of [ [ L0, - 1 ], [ R0, 1 ] ] ) {
+
+		const rough = F.x.clone().multiplyScalar( side );
+		for ( const [ a, b, d ] of earcut2( Q ) ) face( soup, [ R[ a ], R[ b ], R[ d ] ], faceNormal( [ R[ a ], R[ b ], R[ d ] ], rough ), H_BODY, false );
+
 	}
 
 }
 
-function frameRect( soup, q, border, height, col, pad = 0.0 ) {
+// a plan prism ( pts [ x, z ] ) from y0 to y1, its top edge chamfered by c
+function prism( soup, pts, y0, y1, c, colSide, colTop ) {
 
-	const hw = q.w / 2 + pad, hh = q.h / 2 + pad;
-	const half = height / 2;
-	const mk = ( cx, cy, sx, sy ) => {
+	let P = pts.map( ( [ x, z ] ) => [ x, - z ] );
+	let a = 0;
+	for ( let i = 0; i < P.length; i ++ ) { const q = P[ ( i + 1 ) % P.length ]; a += P[ i ][ 0 ] * q[ 1 ] - q[ 0 ] * P[ i ][ 1 ]; }
+	if ( a < 0 ) P = P.reverse();
+	const I = inset2( P, c ), at = ( p, y ) => V( p[ 0 ], y, - p[ 1 ] ), n = P.length;
+	for ( let i = 0; i < n; i ++ ) {
 
-		const c = q.center.clone().addScaledVector( q.right, cx ).addScaledVector( q.up, cy ).addScaledVector( q.normal, half - 0.004 );
-		const g = new RoundedBoxGeometry( sx * 2, sy * 2, half * 2, 1, Math.min( 0.0035, sx, sy, half ) );
-		soup.addGeometry( g, col, basisMatrix( q.right, q.up, q.normal, c ) );
+		const j = ( i + 1 ) % n, du = P[ j ][ 0 ] - P[ i ][ 0 ], dw = P[ j ][ 1 ] - P[ i ][ 1 ], l = Math.hypot( du, dw );
+		const out = V( dw / l, 0, du / l );
+		face( soup, [ at( P[ i ], y0 ), at( P[ j ], y0 ), at( P[ j ], y1 - c ), at( P[ i ], y1 - c ) ], out, colSide );
+		const ch = [ at( P[ i ], y1 - c ), at( P[ j ], y1 - c ), at( I[ j ], y1 ), at( I[ i ], y1 ) ];
+		face( soup, ch, faceNormal( ch, out.clone().add( UP ) ), H_TRIM, false );
+
+	}
+
+	for ( const [ i, j, k ] of earcut2( I ) ) face( soup, [ at( I[ i ], y1 ), at( I[ j ], y1 ), at( I[ k ], y1 ) ], UP, colTop, false );
+
+}
+
+// an inset plate on the face off profile edge a -> b of a module: inset metres in from the edge's ends and from the module's sides
+function plateOn( soup, F, a, b, halfW, inset, col = H_PANEL, x0 = 0, proud = 0.003 ) {
+
+	const A = fAt( F, a[ 0 ], a[ 1 ], x0 ), B = fAt( F, b[ 0 ], b[ 1 ], x0 ), u = B.clone().sub( A ), len = u.length();
+	u.normalize();
+	const n = edgeOut( F, a, b ), c = A.clone().add( B ).multiplyScalar( 0.5 ).addScaledVector( n, proud / 2 );
+	soup.box( c, F.x, u, n, halfW - inset, len / 2 - inset, proud / 2 + 0.001, col );
+
+}
+
+// a trim strip along a module's crease at profile point p ( between the faces off p's two edges ), across its width
+function creaseStrip( soup, F, P, i, halfW, x0 = 0 ) {
+
+	const n = P.length, a = P[ ( i + n - 1 ) % n ], p = P[ i ], b = P[ ( i + 1 ) % n ];
+	const out = edgeOut( F, a, p ).add( edgeOut( F, p, b ) ).normalize();
+	const u = new Vector3().crossVectors( out, F.x ).normalize();
+	soup.box( fAt( F, p[ 0 ], p[ 1 ], x0 ).addScaledVector( out, 0.002 ), F.x, u, out, halfW, 0.006, 0.003, H_TRIM );
+
+}
+
+// a screen's bezel: a stepped frame round the screen, rising from its facet to a satin top a little proud of the glass, with
+// chamfered corners, and the dark backing the glass lies on
+function bezel( soup, q, border = 0.016 ) {
+
+	const steps = [ [ 0.002, - 0.003 ], [ 0.002, 0.010 ], [ border, 0.012 ], [ border + 0.008, - FACET_BACK - 0.001 ] ];
+	const ring = ( o, z ) => {
+
+		const hx = q.w / 2 + o, hy = q.h / 2 + o, k = 0.008 + o * 0.4, pts = [];
+		for ( const [ sx, sy ] of [ [ 1, 1 ], [ - 1, 1 ], [ - 1, - 1 ], [ 1, - 1 ] ] ) {
+
+			// two points per corner, counter-clockwise
+			const c1 = sx * sy > 0 ? [ sx * hx, sy * ( hy - k ) ] : [ sx * ( hx - k ), sy * hy ];
+			const c2 = sx * sy > 0 ? [ sx * ( hx - k ), sy * hy ] : [ sx * hx, sy * ( hy - k ) ];
+			for ( const [ x, y ] of [ c1, c2 ] ) pts.push( q.center.clone().addScaledVector( q.right, x ).addScaledVector( q.up, y ).addScaledVector( q.normal, z ) );
+
+		}
+
+		return pts;
 
 	};
 
-	mk( 0, hh + border / 2, hw + border, border / 2 );
-	mk( 0, - hh - border / 2, hw + border, border / 2 );
-	mk( - hw - border / 2, 0, border / 2, hh );
-	mk( hw + border / 2, 0, border / 2, hh );
+	const R = steps.map( ( [ o, z ] ) => ring( o, z ) );
+	loftRings( soup, R, ( k ) => [ H_KNOB, H_TRIM, H_TRIM ][ k ], [ false, false, false, false ], q.center.clone().addScaledVector( q.normal, 1 ) );
+	const back = [ [ 1, 1 ], [ - 1, 1 ], [ - 1, - 1 ], [ 1, - 1 ] ].map( ( [ x, y ] ) => q.center.clone().addScaledVector( q.right, x * ( q.w / 2 + 0.003 ) ).addScaledVector( q.up, y * ( q.h / 2 + 0.003 ) ).addScaledVector( q.normal, - 0.003 ) );
+	face( soup, back, q.normal, H_KNOB, false );
+
+}
+
+// the plinth's plan ( eye space x, z ): round the pedestal and the wing cabinets, open at the front between the wings for the feet
+const PLINTH = [ [ - 0.27, - 0.92 ], [ - 0.33, - 0.66 ], [ - 0.66, - 0.44 ], [ - 0.98, - 0.76 ], [ - 0.66, - 1.06 ], [ - 0.34, - 1.40 ], [ 0.34, - 1.40 ], [ 0.66, - 1.06 ], [ 0.98, - 0.76 ], [ 0.66, - 0.44 ], [ 0.33, - 0.66 ], [ 0.27, - 0.92 ] ];
+
+function buildHelm( dash ) {
+
+	const Q = {};
+	for ( const k of HELM_KEYS ) Q[ k ] = helmQuad( k );
+	const FL = FLOOR_Y + 0.075; // the plinth's top
+	// a point on screen q's facet, t metres along its up axis from its centre, in frame F's ( s, y )
+	const fp = ( F, q, t ) => { const p = q.center.clone().addScaledVector( q.up, t ).addScaledVector( q.normal, - FACET_BACK ); return [ p.dot( F.s ), p.y ]; };
+	const nrm2 = ( F, q ) => [ q.normal.dot( F.s ), q.normal.y ]; // a screen's normal in F's ( s, y )
+	const plus = ( p, d, k = 1 ) => [ p[ 0 ] + d[ 0 ] * k, p[ 1 ] + d[ 1 ] * k ];
+
+	prism( dash, PLINTH, FLOOR_Y, FL, 0.012, H_KNOB, H_BODY );
+
+	// the pedestal under the binnacle: leaning back from the knees, a kick step at its foot
+	const F0 = helmFrame( 0 );
+	{
+
+		const P = [ [ 1.0, FL ], [ 1.32, FL ], [ 1.28, - 0.79 ], [ 0.93, - 0.79 ], [ 0.965, - 1.49 ] ];
+		extrude( dash, F0, P, ( s, y ) => 0.215 + 0.035 * ( y - FL ) / ( - 0.79 - FL ), 0.018 );
+		plateOn( dash, F0, P[ 3 ], P[ 4 ], 0.23, 0.05 );
+		for ( let i = 0; i < 6; i ++ ) {
+
+			// vent slats low on the front plate
+			const t = 0.62 + i * 0.045, a = plus( P[ 3 ], [ P[ 4 ][ 0 ] - P[ 3 ][ 0 ], P[ 4 ][ 1 ] - P[ 3 ][ 1 ] ], t ), b = plus( a, [ P[ 4 ][ 0 ] - P[ 3 ][ 0 ], P[ 4 ][ 1 ] - P[ 3 ][ 1 ] ], 0.012 );
+			plateOn( dash, F0, a, b, 0.14, 0, H_KNOB, 0, 0.007 );
+
+		}
+
+	}
+
+	// the binnacle: lip, worlds desk, nav facet, clocks crest under a short visor, the hood running back to the rear face
+	{
+
+		const W = Q.worlds, N = Q.nav, C = Q.clocks;
+		const W0 = fp( F0, W, - W.h / 2 - 0.062 ), W1 = fp( F0, W, W.h / 2 + 0.03 );
+		const N0 = fp( F0, N, - N.h / 2 - 0.03 ), N1 = fp( F0, N, N.h / 2 + 0.03 );
+		const C0 = fp( F0, C, - C.h / 2 - 0.03 ), C1 = fp( F0, C, C.h / 2 + 0.02 );
+		const V1 = plus( C1, nrm2( F0, C ), 0.018 ); // the visor's lip
+		const K = [ V1[ 0 ] + 0.045, V1[ 1 ] - 0.006 ];
+		const Hb = [ 1.17, K[ 1 ] - 0.03 ], R1 = [ 1.30, K[ 1 ] - 0.10 ], R2 = [ 1.33, - 0.70 ];
+		const L1 = [ W0[ 0 ] - 0.022, W0[ 1 ] - 0.02 ], L2 = [ W0[ 0 ] - 0.012, W0[ 1 ] - 0.075 ];
+		// the desk: lip, worlds facet, and a hood that runs back inside the head
+		const D = [ [ L2[ 0 ] + 0.15, - 0.80 ], [ 1.24, - 0.80 ], R2, [ 1.30, N0[ 1 ] - 0.06 ], [ N0[ 0 ] + 0.04, N0[ 1 ] - 0.02 ], W1, W0, L1, L2 ];
+		extrude( dash, F0, D, () => 0.235, 0.02 );
+		creaseStrip( dash, F0, D, 7, 0.215 );
+		plateOn( dash, F0, D[ 2 ], D[ 3 ], 0.235, 0.05 ); // the rear access cover
+		plateOn( dash, F0, D[ 0 ], D[ 1 ], 0.235, 0.05 ); // the underside
+		// the head over it, wider: the nav facet, the clocks crest under a short visor, the hood back to the rear face
+		const Hd = [ [ N0[ 0 ] + 0.02, N0[ 1 ] - 0.05 ], [ R1[ 0 ] - 0.02, N0[ 1 ] - 0.09 ], R1, Hb, K, V1, C1, C0, N1, N0 ];
+		extrude( dash, F0, Hd, () => 0.30, 0.02 );
+		for ( const i of [ 4, 5 ] ) creaseStrip( dash, F0, Hd, i, 0.28 );
+		plateOn( dash, F0, Hd[ 1 ], Hd[ 2 ], 0.30, 0.045 );
+		// the spine: a low ridge down the middle of the hood, from the crest to the rear face
+		const S = [ [ K[ 0 ] + 0.03, K[ 1 ] - 0.012 ], [ R1[ 0 ] - 0.01, R1[ 1 ] - 0.01 ], [ R1[ 0 ] - 0.03, R1[ 1 ] + 0.02 ], [ Hb[ 0 ], Hb[ 1 ] + 0.012 ], [ K[ 0 ] + 0.07, K[ 1 ] - 0.002 ] ];
+		extrude( dash, F0, S, () => 0.05, 0.008 );
+
+	}
+
+	// the wing pods: a cabinet from the plinth up to the screen's facet, a visor over it, an outer cheek that wraps toward the seat
+	for ( const k of [ 'flight', 'galaxy' ] ) {
+
+		const q = Q[ k ], F = helmFrame( HELM[ k ][ 0 ] ), out = Math.sign( HELM[ k ][ 0 ] ); // the outer side along F.x
+		// no visor here: Mars' screen, docked beside the starboard wing, is seen over its top edge
+		const F0p = fp( F, q, - q.h / 2 - 0.065 ), F1p = fp( F, q, q.h / 2 + 0.024 ), V1 = plus( F1p, nrm2( F, q ), 0.008 );
+		const K = [ V1[ 0 ] + 0.03, V1[ 1 ] - 0.006 ], Hb = [ K[ 0 ] + 0.12, K[ 1 ] - 0.075 ];
+		const L1 = [ F0p[ 0 ] - 0.02, F0p[ 1 ] - 0.02 ], L2 = [ F0p[ 0 ] - 0.01, F0p[ 1 ] - 0.07 ];
+		const P = [ [ 0.82, FL ], [ 1.13, FL ], [ 1.15, - 0.70 ], [ 1.13, Hb[ 1 ] - 0.08 ], Hb, K, V1, F1p, F0p, L1, L2, [ 0.75, - 0.86 ], [ 0.75, - 1.47 ], [ 0.82, - 1.51 ] ];
+		const hw = ( s, y, side ) => side === out ? ( s < 0.72 ? 0.225 : 0.25 ) : ( y > - 0.82 ? 0.215 : 0.12 );
+		extrude( dash, F, P, hw, 0.02 );
+		for ( const i of [ 5, 9 ] ) creaseStrip( dash, F, P, i, 0.19 );
+		plateOn( dash, F, P[ 11 ], P[ 12 ], 0.17, 0.05, H_PANEL, out * 0.05 ); // the cabinet front
+		plateOn( dash, F, P[ 1 ], P[ 2 ], 0.18, 0.06, H_PANEL, out * 0.035 ); // the cabinet back
+		// the outer cheek: a blade standing proud of the cabinet's end, swept forward over the screen's outer edge
+		const B = [ [ 0.72, - 0.86 ], [ 1.10, - 0.78 ], [ 1.08, - 0.54 ], [ K[ 0 ] + 0.02, K[ 1 ] - 0.03 ], [ V1[ 0 ] - 0.015, V1[ 1 ] - 0.03 ], [ 0.70, - 0.56 ] ];
+		extrude( dash, F, B, () => 0.013, 0.005, () => H_TRIM, out * 0.262 );
+		// two knobs at the ends of the lamp row under the screen
+		const knob = new CylinderGeometry( 0.012, 0.013, 0.016, 12, 1 ).rotateX( Math.PI / 2 );
+		for ( const x of [ - 0.16, 0.16 ] ) {
+
+			const c = q.center.clone().addScaledVector( q.right, x ).addScaledVector( q.up, - q.h / 2 - 0.042 ).addScaledVector( q.normal, - FACET_BACK + 0.008 );
+			dash.addGeometry( knob, H_KNOB, basisMatrix( q.right, q.up, q.normal, c ) );
+
+		}
+
+	}
+
+	for ( const k of HELM_KEYS ) bezel( dash, Q[ k ], k === 'clocks' ? 0.014 : 0.018 );
 
 }
 
@@ -296,7 +504,6 @@ function buildDash( quads ) {
 
 	const dash = new Soup(), seat = new Soup();
 	dash.panel = true; // flat faces carry their own coordinates for the console surface ( SurfCtx.panel )
-	const TRIM = [ 1, 0, 0 ], BODY = [ 0, 0, 0 ], KNOB = [ 2, 0, 0 ];
 
 	// Complete pilot chair, authored in eye space. Rounded cushions sit on an independent
 	// composite shell; controls stay below the screen sightlines and all sides are closed.
@@ -341,89 +548,8 @@ function buildDash( quads ) {
 		pad(0,-1.45,-0.37,0.62,0.055,0.14,0.02,METAL);
 	}
 
-	// the centre stack column, from the mockup box, in front of the dash plane
-	const s0 = onDash( 669, 420 ), s1 = onDash( 923, 420 );
-	const xl = s0.x, xr = s1.x;
-	dashLoft( dash, - 0.72, xl, BODY );
-	dashLoft( dash, xr, 0.72, BODY );
-	// the stack: front on the dash plane, top at the mockup's top edge, deep behind
-	const depth = 0.20;
-	const front = [ s0, s1, V(xr,-0.79,dashFaceZ(xr,-0.79)), V(xl,-0.79,dashFaceZ(xl,-0.79)) ];
-	const back = front.map( ( p ) => V( p.x, p.y, p.z - depth ) );
-	// the front follows the dash surface exactly ( strips along x ), so the screens sit on it
-	const yt = s0.y, yb = - 0.79, ns = 10;
-	for ( let i = 0; i < ns; i ++ ) {
-
-		const xa = xl + ( xr - xl ) * i / ns, xb = xl + ( xr - xl ) * ( i + 1 ) / ns;
-		const a = V( xa, yt, dashFaceZ( xa, yt ) ), b = V( xb, yt, dashFaceZ( xb, yt ) ), cc = V( xb, yb, dashFaceZ( xb, yb ) ), d = V( xa, yb, dashFaceZ( xa, yb ) );
-		const n = dashNormal( ( xa + xb ) / 2, ( yt + yb ) / 2 );
-		dash.quad( a, b, cc, d, n, BODY );
-
-	}
-
-	dash.quad( front[ 0 ], front[ 1 ], back[ 1 ], back[ 0 ], UP, BODY ); // top
-	dash.quad( front[ 0 ], back[ 0 ], back[ 3 ], front[ 3 ], V( - 1, 0, 0 ), BODY ); // left
-	dash.quad( front[ 1 ], back[ 1 ], back[ 2 ], front[ 2 ], V( 1, 0, 0 ), BODY ); // right
-
-	dash.quad( back[1],back[0],back[3],back[2],V(0,0,-1),BODY );
-	dash.quad( front[3],front[2],back[2],back[3],V(0,-1,0),BODY );
-	// Continuous plinth and layered access covers make the helm read as a built object from the promenade.
-	const block = (x,y,z,w,h,d,col=BODY) => dash.addGeometry(new RoundedBoxGeometry(w,h,d,1,Math.min(0.025,h/4,d/4)),col,new Matrix4().makeTranslation(x,y,z));
-	block(0,-1.285,-1.05,1.02,0.09,0.66,TRIM);
-	block(0,-1.02,-1.05,0.46,0.48,0.36,BODY);
-	block(0,-0.79,-1.05,1.4,0.07,0.24,TRIM);
-	block(0,-0.41,-1.253,0.40,0.62,0.028,TRIM);
-	block(0,-0.32,-1.272,0.31,0.32,0.018,BODY);
-	for(let i=0;i<5;i++) block(0,-0.55-i*0.026,-1.274,0.26,0.008,0.015,KNOB);
-	for(const x of [-0.49,0.49]) {
-		const z=dashZ0(x)-0.214;
-		block(x,-0.51,z,0.34,0.31,0.025,TRIM);
-		for(let i=0;i<5;i++) block(x,-0.43-i*0.027,z-0.017,0.25,0.009,0.012,KNOB);
-		block(x,-0.68,z-0.017,0.09,0.018,0.025,KNOB);
-		for(const dx of [-0.14,0.14]) for(const y of [-0.38,-0.63]) dash.addGeometry(new CylinderGeometry(0.007,0.007,0.005,6).rotateX(Math.PI/2),[6,0,0],new Matrix4().makeTranslation(x+dx,y,z-0.018));
-	}
-	// Shoulder caps and inset service seams add thickness around the freestanding control wings.
-	for(const sx of [-1,1]) {
-		block(sx*0.713,-0.51,-0.99,0.025,0.39,0.26,TRIM);
-		block(sx*0.731,-0.51,-0.99,0.012,0.25,0.16,KNOB);
-	}
-
-	// screen bezels
-	for ( const k of [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ] ) frameRect( dash, quads[ k ], k === 'worlds' ? 0.016 : 0.012, 0.014, TRIM, 0.004 );
-
-	// recessed plates behind each screen, so a dead screen is a dark glass slab
-	for ( const k of [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ] ) {
-
-		const q = quads[ k ];
-		const c = q.center.clone().addScaledVector( q.normal, - 0.0055 );
-		dash.box( c, q.right, q.up, q.normal, q.w / 2 + 0.004, q.h / 2 + 0.004, 0.003, KNOB );
-
-	}
-
-	// knobs, left panel and the stack's lower row
-	const knobG = new CylinderGeometry( 0.011, 0.012, 0.016, 14, 1 ).rotateX( Math.PI / 2 );
-	const knobs = [ [ 505, 640 ], [ 521, 640 ], [ 505, 657 ], [ 521, 657 ], [ 505, 675 ], [ 521, 675 ], [ 688, 674 ], [ 708, 674 ], [ 727, 674 ], [ 855, 674 ], [ 875, 674 ], [ 893, 674 ] ];
-	for ( const [ px, py ] of knobs ) {
-
-		const c = onDash( px, py );
-		const n = dashNormal( c.x, c.y );
-		const r = new Vector3().crossVectors( UP, n ).normalize();
-		const u = new Vector3().crossVectors( n, r );
-		dash.addGeometry( knobG, KNOB, basisMatrix( r, u, n, c.addScaledVector( n, 0.007 ) ) );
-
-	}
-
-	// a dark inset on the stack's lower panel
-	{
-
-		const a = onDash( 750, 668 ), b = onDash( 815, 695 );
-		const n = dashNormal( a.x, a.y );
-		const r = new Vector3().crossVectors( UP, n ).normalize();
-		const u = new Vector3().crossVectors( n, r );
-		const c = a.clone().add( b ).multiplyScalar( 0.5 ).addScaledVector( n, 0.002 );
-		dash.box( c, r, u, n, a.distanceTo( b ) * 0.42, 0.017, 0.004, KNOB );
-
-	}
+	// the console itself ( the chair above is its own block )
+	buildHelm( dash );
 
 	dash.seat = seat;
 	return dash;
@@ -437,19 +563,16 @@ function buildLamps() {
 	const rnd = () => ( seed = ( seed * 16807 ) % 2147483647 ) / 2147483647;
 	for ( const L of LAMPS ) {
 
+		const q = helmQuad( L.on );
 		for ( let r = 0; r < L.rows; r ++ ) {
 
 			for ( let c = 0; c < L.cols; c ++ ) {
 
-				const px = L.x + c * ( L.pitchPx || 14.5 ), py = L.y + r * 15;
-				const p = onDash( px, py );
-				const n = dashNormal( p.x, p.y );
-				const rt = new Vector3().crossVectors( UP, n ).normalize();
-				const up = new Vector3().crossVectors( n, rt );
+				const p = q.center.clone().addScaledVector( q.right, L.x + c * L.pitch ).addScaledVector( q.up, L.y - r * L.pitch ).addScaledVector( q.normal, - FACET_BACK + 0.002 );
 				const roll = rnd();
 				const bright = roll < 0.18 ? 0.06 : roll < 0.5 ? 0.45 : 1;
 				const blink = rnd() < 0.15 ? 1 : 0;
-				lamps.box( p.addScaledVector( n, 0.003 ), rt, up, n, 0.0072, 0.0036, 0.0025, [ bright, rnd() * 6.28, blink ] );
+				lamps.box( p, q.right, q.up, q.normal, 0.0072, 0.0036, 0.0025, [ bright, rnd() * 6.28, blink ] );
 
 			}
 
@@ -508,7 +631,7 @@ export function buildCockpitGeometry( canopy = null ) {
 	const quads = screenQuads();
 	const shell = canopy ? { frame: { toGeometry: () => canopy.frame }, wall: { toGeometry: () => canopy.wall }, glass: { toGeometry: () => canopy.glass } } : buildShell();
 	const dash = buildDash( quads );
-	// Build the bezels in the same frame as the unshifted console, then lower both once.
+	// screenQuads hands the helm quads back DASH_DROP high ( its contract with the lights ); the console is built at final height
 	for ( const k in quads ) if ( k !== 'mars' ) quads[ k ].center.y -= DASH_DROP;
 	const lamps = buildLamps();
 	const mars = buildMars();
@@ -519,10 +642,10 @@ export function buildCockpitGeometry( canopy = null ) {
 		frame: shell.frame.toGeometry(),
 		wall: shell.wall.toGeometry(),
 		glass: shell.glass.toGeometry(),
-		dash: dash.toGeometry().translate( 0, - DASH_DROP, 0 ),
+		dash: dash.toGeometry(),
 		scienceFrame: sci.dash.toGeometry(), // the science station's body: the cabin's panel material ( ShipGeometry merges it into cabin.frame )
 		seat: mergeGeometries( [ dash.seat.toGeometry(), sci.seat.toGeometry() ] ),
-		lamps: mergeGeometries( [ lamps.toGeometry().translate( 0, - DASH_DROP, 0 ), sci.lamps.toGeometry() ] ),
+		lamps: mergeGeometries( [ lamps.toGeometry(), sci.lamps.toGeometry() ] ),
 		mars: mars.toGeometry(),
 	};
 
