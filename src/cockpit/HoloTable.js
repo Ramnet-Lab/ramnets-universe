@@ -1262,6 +1262,42 @@ export class HoloTable {
 		if ( sel >= 0 && sel !== here ) { B.sprite( pt( sel ), 0.044, 4, col( AMBER, 2 ) ); tags.push( [ sel, g.logins[ sel ], AMBER, 2 ] ); }
 		if ( dest >= 0 && dest !== sel ) { B.sprite( pt( dest ), 0.05, 4, col( AMBER, 1.5 + Math.sin( t * 8 ) ) ); }
 		if ( hov >= 0 && hov !== sel && hov !== here && hov !== home ) { B.sprite( pt( hov ), 0.036, 4, col( WHITE, 1.2 ) ); tags.push( [ hov, g.logins[ hov ], WHITE, 2 ] ); }
+		// the galaxy course: the route from here through each wormhole hop to the destination, mint, with a bead running along it
+		// toward the next hop; one dashed leg when there is no wormhole route ( a direct jump )
+		const route = app.courseSystem && app.courseRoute ? app.courseRoute.map( idx ) : null;
+		let courseL = null;
+		this.stats.courseHops = 0;
+		if ( route && route.length > 1 && route.every( ( i ) => i >= 0 ) ) {
+
+			const direct = !! app.courseDirect;
+			for ( let k = 0; k < route.length - 1; k ++ ) {
+
+				const a = pt( route[ k ] ), b = pt( route[ k + 1 ] ), next = k === 0;
+				const n = direct ? 14 : 1;
+				for ( let j = 0; j < n; j ++ ) {
+
+					if ( direct && j % 2 ) continue;
+					const u0 = j / n, u1 = ( j + 1 ) / n;
+					const p0 = a.map( ( v, m ) => v + ( b[ m ] - v ) * u0 ), p1 = a.map( ( v, m ) => v + ( b[ m ] - v ) * u1 );
+					B.seg( p0, p1, 0.011, col( SHIP_C, next ? 0.14 : 0.07 ) );
+					B.seg( p0, p1, 0.0032, col( SHIP_C, next ? 1.8 : 1.0 ) );
+
+				}
+
+				if ( next ) { const u = ( t * 0.35 ) % 1; B.sprite( a.map( ( v, m ) => v + ( b[ m ] - v ) * u ), 0.03, 2, col( SHIP_C, 2.2 ) ); }
+				if ( k > 0 ) { B.sprite( a, 0.04, 7, col( SHIP_C, 1.6 ) ); tags.push( [ route[ k ], `${ k }  ${ g.logins[ route[ k ] ] }`, SHIP_C, 1.6 ] ); }
+
+			}
+
+			const d = route[ route.length - 1 ], hops = route.length - 1;
+			B.sprite( pt( d ), 0.06 + 0.008 * Math.sin( t * 3 ), 4, col( SHIP_C, 2.2 ) );
+			courseL = `COURSE  ${ g.logins[ d ] }  ${ direct ? 'DIRECT JUMP' : `${ hops } JUMP${ hops === 1 ? '' : 'S' }` }`;
+			for ( let k = tags.length - 1; k >= 0; k -- ) if ( tags[ k ][ 0 ] === d && tags[ k ][ 1 ] === g.logins[ d ] ) tags.splice( k, 1 ); // the course tag names it
+			tags.push( [ d, courseL, SHIP_C, 2 ] );
+			this.stats.courseHops = hops;
+
+		}
+
 		for ( const [ , s ] of tags ) want.push( [ s, 'name' ] );
 		// the picked system's card: followers, its centre, how it is reached
 		let info = null;
@@ -1292,7 +1328,7 @@ export class HoloTable {
 		if ( STRIP_IDS.has( slot ) ) return this.layer === 'system' && ! this.charting && ! this._openingNow ? slot : null; // the strip: the system's plan only
 		if ( slot[ 0 ] !== 'a' || slot === 'anom' ) return slot;
 		const i = Number( slot[ 1 ] );
-		return ( this.layer === 'system' ? [ 'target', 'plot', 'engage', 'warp', 'cancel' ] : [ 'jump', 'back', null, null, null ] )[ i ];
+		return ( this.layer === 'system' ? [ 'target', 'plot', 'engage', 'warp', 'cancel' ] : [ 'jump', 'back', 'course', 'courseNext', null ] )[ i ];
 
 	}
 
@@ -1320,6 +1356,12 @@ export class HoloTable {
 		const here = app.world.login;
 		set( 'jump', 'JUMP', this.gSel && this.gSel !== here && ! busy, !! this._jumpTo, 'act' );
 		set( 'back', 'BACK', ! opening, false, 'view' );
+		// the galaxy course ( App.setCourseSystem, shared with the galaxy screen ): laid to the picked system, or cleared when that is
+		// the course; NEXT JUMP takes the route's next throat and goes on hop by hop ( App.courseJump )
+		const onCourse = !! app.courseSystem && this.gSel === app.courseSystem;
+		set( 'course', onCourse ? 'CLEAR' : 'COURSE', ! opening && typeof app.setCourseSystem === 'function' && ( onCourse || ( !! this.gSel && this.gSel !== here ) ), onCourse, onCourse ? 'danger' : 'act' );
+		const gs = typeof app.galaxyState === 'function' && app.courseSystem ? app.galaxyState() : null;
+		set( 'courseNext', 'NEXT JUMP', ! busy && !! gs && gs.canJump && ! gs.loading, !! app._courseAuto && !! app._travel, 'act' );
 		set( 'anom', 'ANOMALIES', an && ! opening, this.anom && an, 'anom' );
 		// the flight-plan strip: the orbit game's node and its burn, as the NAV screen works them ( one plan, OrbitGame )
 		const live = !! ( o && o.active ) && ! busy, xfer = !! ( ap && ap.active && ap.kind === 'transfer' ), node = o ? o.node : null;
@@ -1833,6 +1875,8 @@ export class HoloTable {
 			case 'reset': this.resetView( view, world ); return null;
 			case 'anom': this.anom = ! this.anom; return null;
 			case 'jump': this._jumpTo = this.gSel; this._jumpSeen = false; return { type: 'jump', login: this.gSel };
+			case 'course': return { type: 'course', login: app && app.courseSystem && this.gSel === app.courseSystem ? null : this.gSel };
+			case 'courseNext': return { type: 'courseNext' };
 			case 'target': case 'plot': case 'engage': return { type: id, name: this._selName };
 			case 'warp': case 'cancel': return { type: id, name: this._selName };
 			case 'sNode': return { type: 'orbit', op: 'node' };

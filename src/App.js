@@ -903,6 +903,8 @@ export class App {
 				this._holoEngage = { name: a.name, t: 0 };
 				break;
 			case 'orbit': if ( o ) o.action( a ); break; // the table's flight-plan strip: NODE, BURN, DEL, the node's delta-v, a pick on the path
+			case 'course': if ( typeof this.setCourseSystem === 'function' ) this.setCourseSystem( a.login || null ); break;
+			case 'courseNext': if ( typeof this.courseJump === 'function' ) this.courseJump(); break;
 			case 'autoWarp': if ( tw ) tw.setAuto( ! tw.auto ); break;
 			case 'warp': if ( tw ) { const L = tw.levels, i = L.indexOf( tw.level ); tw.set( L[ ( i + 1 ) % L.length ] ); } break;
 			case 'cancel':
