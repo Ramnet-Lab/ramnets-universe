@@ -52,6 +52,17 @@ try {
 		await page.waitForTimeout( 800 );
 		await look( 'galaxy' ); await page.waitForTimeout( 1200 );
 		await shot( '4_screen_route' );
+		// cost: the feed's galaxy update with a course, and a chart redraw with a selection and its route, in ms
+		console.log( 'perf', JSON.stringify( await page.evaluate( () => {
+
+			const f = __app._ckFeed, sc = __app.cockpit.screens, N = 400;
+			let t = performance.now(); for ( let i = 0; i < N; i ++ ) f._galaxy( sc.galaxy, sc.nav ); const feed = ( performance.now() - t ) / N;
+			const ch = __app.ui.chart; ch.active = true; ch._size(); const keep = __app.courseSystem; ch.selected = null; const st0 = __app.courseSystem; __app.courseSystem = null; t = performance.now(); for ( let i = 0; i < 40; i ++ ) ch.redraw(); const base = ( performance.now() - t ) / 40; __app.courseSystem = st0; ch.select( keep );
+			t = performance.now(); for ( let i = 0; i < 40; i ++ ) ch.redraw(); const draw = ( performance.now() - t ) / 40;
+			ch.active = false;
+			return { feedMs: +feed.toFixed( 4 ), chartRedrawBaseMs: +base.toFixed( 3 ), chartRedrawMs: +draw.toFixed( 3 ), ckFeedMs: +( f.ms || 0 ).toFixed( 3 ), screensMs: +__app.cockpit.ms.toFixed( 3 ) };
+
+		} ) ) );
 		await look( 'nav' ); await page.waitForTimeout( 1200 );
 		await shot( '5_nav_route' );
 		// the jump: the panel's JUMP, which chains through every hop
@@ -59,6 +70,7 @@ try {
 		await page.evaluate( () => __app._cockpitAction( { type: 'courseJump' } ) );
 		await page.waitForTimeout( 1200 );
 		await shot( '5b_in_jump' );
+		await screens( '5c_mid' );
 		await page.waitForFunction( ( d ) => __app.world.login === d && ! __app._travel, dest, { timeout: 120000 } );
 		await page.waitForTimeout( 800 );
 		await look( 'galaxy' ); await page.waitForTimeout( 1500 );
