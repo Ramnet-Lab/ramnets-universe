@@ -548,10 +548,10 @@ function padItems() {
 	key( 'CH_NEXT', 'CH ▶', 160, 318, 124, 56 );
 	it.push( { type: 'text', text: 'BAND', x: 312, y: 18, size: 13, align: 'left' } );
 	BANDS.forEach( ( [ id, label ], i ) => key( 'BAND_' + id, label, 312 + ( i % 3 ) * 104, 26 + Math.floor( i / 3 ) * 66, 96, 56, { band: id } ) );
-	key( 'PageUp', 'PG ▲', 312, 158, 48, 56 );
-	key( 'ArrowUp', '▲', 364, 158, 96, 56 );
-	key( 'PageDown', 'PG ▼', 464, 158, 48, 56 );
-	key( 'ArrowDown', '▼', 364, 220, 96, 56 );
+	key( 'PageUp', 'PG ▲', 312, 158, 96, 56 );
+	key( 'ArrowUp', '▲', 416, 158, 96, 56 );
+	key( 'PageDown', 'PG ▼', 312, 220, 96, 56 );
+	key( 'ArrowDown', '▼', 416, 220, 96, 56 );
 	key( 'Tab', 'BAND ▶', 520, 158, 96, 56 );
 	key( 'Delete', 'CLEAR', 520, 220, 96, 56 );
 	key( 'SCAN', '⟳ SCAN', 312, 318, 96, 56 );
@@ -633,23 +633,39 @@ export class CommsPad extends KeyPad {
 
 		}
 
+		if ( it.type === 'dial' ) { this.paintDial( ctx, it ); return; }
 		super.paintItem( ctx, it );
 		if ( it.primary ) { ctx.strokeStyle = 'rgba(255,193,99,0.7)'; ctx.lineWidth = 2; rr( ctx, it.x, it.y, it.w, it.h, 9 ); ctx.stroke(); }
-		if ( it.type === 'dial' ) {
 
-			const n = it.max - it.min;
-			for ( let i = 0; i < n; i ++ ) {
+	}
 
-				const a = Math.PI * 0.75 + Math.PI * 1.5 * i / Math.max( 1, n - 1 + ( it.wrap ? 1 : 0 ) ), on = i + 1 === it.value;
-				ctx.fillStyle = on ? '#ffc163' : 'rgba(160,235,255,0.7)';
-				ctx.beginPath(); ctx.arc( it.x + Math.cos( a ) * ( it.r + 2 ), it.y + Math.sin( a ) * ( it.r + 2 ), on ? 6 : 3.5, 0, Math.PI * 2 ); ctx.fill();
+	// the tuner: a scale ring, a numbered stop per channel round it ( the tuned one amber ), a needle, the channel and its login
+	paintDial( ctx, it ) {
 
-			}
+		const glow = ( this.lit.get( it.id ) || 0 ) / 0.35, hov = this.hoverId === it.id, n = it.max - it.min, r = it.r;
+		ctx.fillStyle = `rgba(40,140,190,${ 0.10 + 0.3 * glow + ( hov ? 0.08 : 0 ) })`;
+		ctx.beginPath(); ctx.arc( it.x, it.y, r, 0, Math.PI * 2 ); ctx.fill();
+		ctx.strokeStyle = hov || glow ? 'rgba(200,250,255,0.9)' : 'rgba(110,205,245,0.55)'; ctx.lineWidth = 2; ctx.stroke();
+		ctx.beginPath(); ctx.arc( it.x, it.y, r * 0.55, 0, Math.PI * 2 ); ctx.stroke();
+		ctx.strokeStyle = 'rgba(110,205,245,0.35)'; ctx.lineWidth = 1.5;
+		for ( let i = 0; i < 60; i ++ ) { const a = i / 60 * Math.PI * 2, r0 = r - ( i % 5 ? 6 : 12 ); ctx.beginPath(); ctx.moveTo( it.x + Math.sin( a ) * r0, it.y - Math.cos( a ) * r0 ); ctx.lineTo( it.x + Math.sin( a ) * r, it.y - Math.cos( a ) * r ); ctx.stroke(); }
+		ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+		for ( let i = 0; i < n; i ++ ) {
 
-			ctx.font = MONO( 12, 500 ); ctx.fillStyle = 'rgba(160,220,240,0.7)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-			ctx.fillText( 'CH', it.x, it.y - 24 );
+			const a = i / n * Math.PI * 2, x = it.x + Math.sin( a ) * r * 0.78, y = it.y - Math.cos( a ) * r * 0.78, on = i + 1 === it.value;
+			ctx.fillStyle = on ? 'rgba(255,193,99,0.55)' : 'rgba(60,170,220,0.28)';
+			ctx.beginPath(); ctx.arc( x, y, 14, 0, Math.PI * 2 ); ctx.fill();
+			ctx.strokeStyle = on ? '#ffc163' : 'rgba(160,235,255,0.75)'; ctx.lineWidth = 2; ctx.stroke();
+			ctx.font = MONO( 13, 600 ); ctx.fillStyle = on ? '#fff4dc' : '#bdeeff'; ctx.fillText( String( i + 1 ), x, y + 1 );
 
 		}
+
+		const a = ( it.value - 1 ) / Math.max( 1, n ) * Math.PI * 2;
+		ctx.strokeStyle = '#ffc163'; ctx.lineWidth = 3;
+		ctx.beginPath(); ctx.moveTo( it.x + Math.sin( a ) * r * 0.55, it.y - Math.cos( a ) * r * 0.55 ); ctx.lineTo( it.x + Math.sin( a ) * r * 0.66, it.y - Math.cos( a ) * r * 0.66 ); ctx.stroke();
+		ctx.font = MONO( 22, 600 ); ctx.fillStyle = '#ffc163'; ctx.fillText( 'CH ' + String( it.value ).padStart( 2, '0' ), it.x, it.y - 8 );
+		ctx.font = SANS( 16, 600 ); ctx.fillStyle = '#bdeeff'; ctx.fillText( fit( ctx, it.label || '', r * 1.0 ), it.x, it.y + 18 );
+		ctx.font = MONO( 11, 500 ); ctx.fillStyle = 'rgba(160,220,240,0.7)'; ctx.fillText( '◀  TAP  ▶', it.x, it.y + 40 );
 
 	}
 
