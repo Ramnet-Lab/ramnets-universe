@@ -2,6 +2,8 @@
 // home snapshot, the galaxy graph, and the public GitHub events of the account. Nothing is invented,
 // apart from at most two static quips at the end.
 
+import { ghFetch } from './gh.js';
+
 const MAX_ITEMS = 40;
 const MAX_TEXT = 34;
 const MAX_NAME = 18;
@@ -203,7 +205,7 @@ export function startFeed( { home, galaxy, onUpdate, onPoll, intervalMs = 300000
 
 		try {
 
-			const res = await globalThis.fetch( 'https://api.github.com/users/' + encodeURIComponent( login ) + '/events/public?per_page=30', { headers: { Accept: 'application/vnd.github+json' } } );
+			const res = await ghFetch( 'users/' + encodeURIComponent( login ) + '/events/public?per_page=30', { headers: { Accept: 'application/vnd.github+json' } } );
 			if ( ! res.ok ) throw new Error( 'HTTP ' + res.status );
 			const json = await res.json();
 			if ( ! Array.isArray( json ) ) throw new Error( 'bad payload' );

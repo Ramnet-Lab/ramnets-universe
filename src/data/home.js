@@ -1,15 +1,18 @@
 // Home account: bundled snapshot, refreshed by one unauthenticated live call.
 
-const LIVE_URL = 'https://api.github.com/users/Ramnet-Lab/repos?per_page=100&type=owner&sort=pushed';
+import { ghFetch } from './gh.js';
 
-async function fetchJson( url, timeoutMs ) {
+const LIVE_PATH = 'users/Ramnet-Lab/repos?per_page=100&type=owner&sort=pushed';
+
+async function fetchJson( url, timeoutMs, gh = false ) {
 
 	const ctl = new AbortController();
 	const timer = setTimeout( () => ctl.abort(), timeoutMs );
 
 	try {
 
-		const res = await fetch( url, { signal: ctl.signal, headers: { 'Accept': 'application/vnd.github+json' } } );
+		const init = { signal: ctl.signal, headers: { 'Accept': 'application/vnd.github+json' } };
+		const res = await ( gh ? ghFetch( url, init ) : fetch( url, init ) );
 		if ( ! res.ok ) throw new Error( 'HTTP ' + res.status );
 		return await res.json();
 
@@ -29,7 +32,7 @@ export async function loadHome() {
 
 	try {
 
-		const list = await fetchJson( LIVE_URL, 6000 );
+		const list = await fetchJson( LIVE_PATH, 6000, true );
 
 		for ( const r of list ) {
 
