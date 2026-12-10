@@ -1,5 +1,6 @@
 import { Mesh, Vector3, Matrix4, BoxGeometry, CylinderGeometry, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
 import { Material } from '../engine/render/Material.js';
+import { readBuffer } from '../engine/gpu/Readback.js';
 import { Soup, basisMatrix } from './Soup.js';
 import { swivelChair } from './CockpitBuild.js';
 import { HOLO_BROWSER, browserFrame, browserQuads, CABIN_PRACTICALS } from './layout.js';
@@ -141,9 +142,13 @@ export function buildHoloBrowserDesk() {
 
 // a canvas on a quad as a hologram: additive light, the canvas' alpha its strength, a slow scan band and a faint flicker; dimmer from
 // behind ( the pane can be walked round ). kind 0: the pane; 1: the keyboard on the desk ( no scan band: light on a surface )
+// the auto exposure the hologram's gains are set for ( HoloBrowser._adapt )
+const AE_REF = 2.0;
+const baseGain = ( m ) => { m.baseGain = m.uniforms.gain.value; return m; };
+
 export function holoCanvasMaterial( name, texture, kind = 0 ) {
 
-	return new Material( {
+	return baseGain( new Material( {
 		name: 'holo browser ' + name, lit: false, transparent: true, blending: 'additive', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
 		textures: { hbTex: texture },
 		uniforms: { gain: [ 'f32', kind ? 1.25 : 1.35 ], hbKind: [ 'f32', kind ] },
@@ -161,14 +166,14 @@ export function holoCanvasMaterial( name, texture, kind = 0 ) {
 	s.emissive = tx.rgb * tx.a * mat.gain * scan * flick * face / max( 1.0, frame.exposure ); // as the cabin's screens: dark-adapted while the opening lifts the exposure
 	s.alpha = 1.0;
 `,
-	} );
+	} ) );
 
 }
 
 // the beam: a sheet of faint light from the projector bar up to the pane's lower edge, brightest at the bar
 function beamMaterial() {
 
-	return new Material( {
+	return baseGain( new Material( {
 		name: 'holo browser beam', lit: false, transparent: true, blending: 'additive', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
 		uniforms: { gain: [ 'f32', 1 ] },
 		surface: /* wgsl */`
@@ -182,7 +187,7 @@ function beamMaterial() {
 	s.emissive = vec3f( 0.25, 0.75, 1.0 ) * ( 0.05 * fall * rays + lens * 0.12 ) * edge * mat.gain / max( 1.0, frame.exposure ); // as the cabin's screens: dark-adapted while the opening lifts the exposure
 	s.alpha = 1.0;
 `,
-	} );
+	} ) );
 
 }
 
@@ -234,6 +239,7 @@ export class HoloBrowser {
 		const g = buildHoloBrowserDesk();
 		const frameMat = ship.parts.cabin_frame?.material, seatMat = ship.parts.cockpit_seat?.material, lampMat = ship.cockpitMaterials?.lamps;
 		this.meshes = [];
+		this.exposure = 1; this.adapt = 1; // the auto exposure last read back, and the hologram's gain scale for it ( _adapt )
 		if ( frameMat ) this.meshes.push( ship.addInterior( 'holo_browser_desk', new Mesh( g.frame, frameMat ) ) );
 		if ( seatMat ) this.meshes.push( ship.addInterior( 'holo_browser_chair', new Mesh( g.seat, seatMat ) ) );
 		if ( lampMat ) this.meshes.push( ship.addInterior( 'holo_browser_lamps', new Mesh( g.lamps, lampMat ) ) );
@@ -300,11 +306,32 @@ export class HoloBrowser {
 
 	}
 
-	frame() {
+	frame( dt = 0 ) {
 
 		const c = this.cockpit, near = c.browserNear;
 		if ( near && ! this.pane.started ) this.pane.start();
 		this.pane.direct = this.seated || ( c.zoomName === 'web_pane' && c.zoomDir > 0 );
+		if ( near ) this._adapt( dt );
+
+	}
+
+	// the eye adapts to the dim cabin ( auto exposure up to 6 or so in the corner ), which would flood the additive hologram: read the
+	// exposure back from the GPU a few times a second while near, and scale the hologram's gain so its exposed brightness holds at what
+	// it shows under an exposure of AE_REF ( and never brighter than its base )
+	_adapt( dt ) {
+
+		const post = this.app.post;
+		if ( ! post || ! post.exposure ) return;
+		this._aeT = ( this._aeT || 0 ) - dt;
+		if ( this._aeT <= 0 && ! this._aeBusy ) {
+
+			this._aeT = 0.25; this._aeBusy = true;
+			readBuffer( post.exposure, 4 ).then( ( b ) => { const e = new Float32Array( b )[ 0 ]; if ( e > 0 && isFinite( e ) ) this.exposure = e; } ).catch( () => {} ).finally( () => { this._aeBusy = false; } );
+
+		}
+		const want = Math.min( 1, AE_REF / Math.max( 1e-3, this.exposure || 1 ) );
+		this.adapt += ( want - this.adapt ) * Math.min( 1, dt * 4 );
+		for ( const m of this.holo ) m.material.set( 'gain', m.material.baseGain * this.adapt );
 
 	}
 

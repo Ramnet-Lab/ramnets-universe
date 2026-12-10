@@ -1,6 +1,6 @@
 // Review screenshots of the holo browser desk ( port of the helm ): the pilot's forward view, the pilot's head turned to port,
 // walking up to it, seated at it, typing, a repo, a file. GitHub is mocked ( test/holo-browser-mock.mjs ): no network.
-// OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ).
+// OUT=/path ( default /tmp/holo-browser ), TEST_PORT, QS=&scale=1, VW, VH ( viewport ), PHONE=1, ONLY=prefix ( the shots to save ).
 import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { mkdir } from 'node:fs/promises';
@@ -16,7 +16,7 @@ await server.listen();
 const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 try {
 
-	const page = await browser.newPage( { viewport: { width: VW, height: VH } } );
+	const page = await browser.newPage( process.env.PHONE ? { viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: VW, height: VH } } ); // PHONE=1: a phone held sideways
 	page.on( 'pageerror', ( e ) => console.log( 'pageerror', e.message ) );
 	page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( 'console', m.text().slice( 0, 200 ) ); } );
 	await page.route( /^https:\/\/(api\.github\.com|raw\.githubusercontent\.com)\//, ( r ) => { const a = ghMock( r.request().url() ); r.fulfill( { status: a.status, body: a.body, headers: a.headers } ); } );
@@ -25,7 +25,7 @@ try {
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
 	await page.evaluate( () => { __app.setHolo( false ); } );
 	await page.waitForTimeout( 2500 );
-	const shot = async ( name, ms = 1200 ) => { if ( ONLY && ! name.startsWith( ONLY ) ) return; await page.waitForTimeout( ms ); await page.screenshot( { path: `${ out }/${ name }.png`, timeout: 120000 } ); };
+	const shot = async ( name, ms = 1200 ) => { if ( ONLY && ! name.startsWith( ONLY ) ) return; await page.waitForTimeout( ms ); if ( process.env.EXPOSURE ) console.log( name, 'exposure', await page.evaluate( async () => { const { readBuffer } = await import( '/src/engine/gpu/Readback.js' ); return new Float32Array( await readBuffer( __app.post.exposure, 4 ) )[ 0 ].toFixed( 3 ); } ) ); await page.screenshot( { path: `${ out }/${ name }.png`, timeout: 120000 } ); };
 	const head = ( yawDeg, pitchDeg = 0 ) => page.evaluate( ( [ y, p ] ) => { const c = __app.cockpit; c.yaw = c.yawT = y * Math.PI / 180; c.pitch = c.pitchT = p * Math.PI / 180; }, [ yawDeg, pitchDeg ] );
 	await shot( 'pilot_forward' );
 	await head( 60 ); await shot( 'pilot_port60' );

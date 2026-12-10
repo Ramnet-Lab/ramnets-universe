@@ -628,7 +628,7 @@ export class Cockpit {
 
 			const s = this.screens[ k ];
 			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
-			if ( k.startsWith( 'web_' ) && ! webOn ) continue;
+			if ( k.startsWith( 'web_' ) && ! webOn && this.last[ k ] >= 0 ) continue; // the holo browser's too ( after its standby picture )
 			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
