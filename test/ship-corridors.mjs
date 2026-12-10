@@ -18,7 +18,10 @@ const move=(x,z)=>{
  assert(walk.feet.distanceTo(target)<0.05,`reachable hull waypoint ${x}, ${z}: ${walk.feet.toArray()}`);
  assert.equal(walk.feet.y,CABIN_WALK.floor,'continuous floor');
 };
-for(const p of [[-1.3,2],[0,2],[0,7.5],[0,10.1],[-2.6,10.1],[0,10.1],[2.6,10.1],[0,10.1],[0,16],[0,19],[0,22.4],[-2,22.4],[2,22.4],[0,22.4],[0,19],[0,7.5],[0,2],[-1.3,2],[-1.3,-3.2]])move(...p);
+// From the seat the route rounds the cartography table by the starboard aisle ( the table's walk box spans |x| < 1.62, so the old
+// straight leg up x = -1.3 ran into it ); the port side beside the seat belongs to the holo browser desk.
+const ROUND_TABLE=[[-1.3,-1.5],[1.9,-1.5],[1.9,1.4]];
+for(const p of [...ROUND_TABLE,[0,2],[0,7.5],[0,10.1],[-2.6,10.1],[0,10.1],[2.6,10.1],[0,10.1],[0,16],[0,19],[0,22.4],[-2,22.4],[2,22.4],[0,22.4],[0,19],[0,7.5],[0,2],...ROUND_TABLE.slice().reverse(),[-1.3,-3.2]])move(...p);
 console.log('PASS: walk from pilot through bridge door, crew room, systems room, engineering and aft common; return to seat');
 
 for(const [i,d] of DOORS.entries()){
