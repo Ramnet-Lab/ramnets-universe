@@ -1,0 +1,390 @@
+import { ShaderModule } from '../../engine/gpu/Shader.js';
+import { commonModule } from '../../engine/render/wgsl/common.js';
+import { Texture } from '../../engine/gpu/Texture.js';
+import { GPU } from '../../engine/gpu/GPU.js';
+import { FullscreenPass } from '../../engine/render/FullscreenPass.js';
+import { generateMipmaps } from '../../engine/gpu/Mipmaps.js';
+import { CABIN_ROOMS } from '../../cockpit/layout.js';
+import { SEAT } from '../ShipGeometry.js';
+
+// Surface core of the Asterline's interior: one contract between the cabin's lighting ( ShipMaterials cabinMaterial,
+// CockpitMaterials dashMaterial ) and the surface modules that describe what each surface is made of.
+//
+// ---- the contract
+//
+// A surface module is a JS file in this folder ( metal.js, deck.js, soft.js, console.js ) exporting one or more
+// objects { kind, maps, wgsl }:
+//   maps: [ { label, width, height, metres, wgsl } ]. Each map's wgsl defines its own helpers ( prefixed by the kind )
+//         and `fn bake_<kind>_<label>( uv: vec2f /* 0..1 over the tile */, m: f32 /* = metres */ ) -> vec4f`. Core
+//         bakes it once on the GPU into a repeating tile of `metres` x `metres` metres ( FullscreenPass with
+//         commonModule ), mipmaps it and binds it as `t_<kind>_<label>`. Labels starting with 'alb' are stored
+//         rgba8unorm-srgb ( write linear colour ), everything else rgba8unorm. Bakes must tile seamlessly.
+//   wgsl: defines `fn surf_<kind>( c: SurfCtx ) -> Surf` plus helpers prefixed by the kind.
+//
+// surf_<kind> may run in non-uniform control flow ( core picks the kind per pixel, e.g. floor or wall on the same
+// mesh ), so it must not use textureSample, dpdx, dpdy or fwidth. Sample with sxTex / sxTexUV ( textureSampleGrad
+// with gradients core took in uniform flow, sampler sAniso: 16x anisotropic, trilinear, repeat ) and filter analytic
+// detail with c.footprint.
+//
+// SurfCtx ( all cabin-local, the eye frame: ship metres with the pilot's eye at the origin; hull = p + SEAT ):
+//   p, n          position and geometric normal
+//   uv            metres on the dominant plane ( shPlane: a z-facing face uses p.xy, x-facing p.zy, y-facing p.xz )
+//   footprint     metres per pixel at p
+//   variant       see the routing table below
+//   room          see ROOMS below ( -1 outside every room )
+//   duvdx, duvdy  screen derivatives of uv ( sxTex uses them )
+//   t, b          cabin-local directions of +uv.x and +uv.y on the face; the shading normal is
+//                 normalize( t * nT.x + b * nT.y + n * nT.z ), so encode nT = normalize( -dh/du, -dh/dv, 1 ) and the
+//                 sign is right on every face ( the frame is left-handed on some faces: do not flip anything )
+//   curv          curvature estimate of the interpolated normal, 1/m ( 0 on flat faces; bevels, piping, rounded edges )
+//   hull          hull-frame position ( layout.js numbers: floor y -0.95, hand height y 0.0 .. 0.6 )
+// Surf: albedo ( linear, physically plausible: painted grey 0.25-0.45, dark rubber 0.04; metals use metal = 1 and
+//   albedo as F0 ), rough, metal, nT ( tangent space, z out ), ao ( cavity, 0..1 ). Core scales albedo per lighting
+//   path ( PATH_GAIN ) so the cabin keeps its exposure.
+//
+// ---- routing ( which mesh and variant reaches which kind )
+//   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7
+//                1 ceiling plate                  'frame' mesh, n.y < -0.7
+//                2 structural frame or rib        'frame' mesh, vertex colour r = 2 ( the corridor's wall ribs )
+//                3 door or hatch                  the sliding door leaves ( cabinMaterial 'door' )
+//   deck         0 cabin floor                    'frame' mesh, n.y > 0.7 and p.y < -1.55
+//                1 cockpit floor                  dashMaterial vertex colour r = 3
+//   soft         0 lounge cushions, aft bench     cockpit_seat mesh ( cabinMaterial 'seat' ), colour r passed through:
+//                4 chair pad, 5 chair shell, 6 chair metal
+//                8 quilted insulation wall         cabin 'wall' mesh ( cabinMaterial 'quilt' )
+//   console      dashMaterial vertex colour r: 0 body, 1 trim, 2 knob, 4 seat, 5 panel, 6 metal ( 3 goes to deck 1 )
+//                10 reserved ( Mars panel; marsMaterial is not routed yet )
+//   Everything else ( screens, lamps, glass, labels, Mars ) keeps its own material.
+
+export const ROOMS = [ 'bridge', 'corridor', 'crew', 'systems', 'portStore', 'stbdStore', 'engineering', 'aft' ];
+export const KINDS = [ 'metal_panel', 'deck', 'soft', 'console' ];
+// albedo scale per lighting path: the cabin's emissive-only path and the dash's lit path ( which runs darker )
+export const PATH_GAIN = { cabin: 0.38, dash: 0.11 };
+
+const f = ( x ) => x.toFixed( 4 );
+
+// ---- the modules present in this folder ( a missing file simply leaves its kind on the stub )
+const found = import.meta.glob( [ './metal.js', './deck.js', './soft.js', './console.js' ], { eager: true } );
+const MODULES = {};
+for ( const path in found ) {
+
+	for ( const v of Object.values( found[ path ] ) ) {
+
+		for ( const m of Array.isArray( v ) ? v : [ v ] ) {
+
+			if ( m && typeof m === 'object' && typeof m.kind === 'string' && typeof m.wgsl === 'string' && KINDS.includes( m.kind ) ) MODULES[ m.kind ] = m;
+
+		}
+
+	}
+
+}
+
+// ?surf=stub forces every kind onto its stub ( today's look ), for before / after comparisons
+const params = typeof location !== 'undefined' ? new URLSearchParams( location.search ) : new URLSearchParams();
+const FORCE_STUB = params.get( 'surf' ) === 'stub';
+export const surfModule = ( kind ) => FORCE_STUB ? null : MODULES[ kind ] || null;
+
+// ?surf=<kind>|uv|normal|albedo|rough|ao: debug view, decoded by surfDebug ( 0 off )
+const DEBUG_MODES = { off: 0, uv: 1, normal: 2, albedo: 3, rough: 4, ao: 5, metal: 6, kind: 7 };
+const dbgParam = params.get( 'surf' ) || 'off';
+export const SURF_DEBUG = DEBUG_MODES[ dbgParam ] ?? ( KINDS.includes( dbgParam ) ? 100 + KINDS.indexOf( dbgParam ) : 0 );
+
+// ---- the shared WGSL: structs, the context builder ( uniform flow ), sampling helpers
+export const surfaceCoreModule = new ShaderModule( {
+	name: 'surfaceCore',
+	deps: [ commonModule ],
+	code: /* wgsl */`
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32 }
+struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
+const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
+fn sxRoom( h: vec3f ) -> f32 {
+${ ROOMS.map( ( r, i ) => { const b = CABIN_ROOMS[ r ]; return `	if ( h.x >= ${ f( b[ 0 ] ) } && h.x <= ${ f( b[ 2 ] ) } && h.z >= ${ f( b[ 1 ] ) } && h.z <= ${ f( b[ 3 ] ) } ) { return ${ i }.0; }`; } ).join( '\n' ) }
+	return -1.0;
+}
+// call in uniform control flow ( it takes derivatives ): p, n cabin-local, n normalized
+fn sxCtx( p: vec3f, n: vec3f, variant: f32 ) -> SurfCtx {
+	var c: SurfCtx;
+	let a = abs( n );
+	let useY = a.y >= a.x && a.y >= a.z;
+	let useX = a.x >= a.z;
+	c.p = p;
+	c.n = n;
+	c.uv = select( select( p.xy, p.zy, useX ), p.xz, useY );
+	c.t = select( select( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ), useX ), vec3f( 1.0, 0.0, 0.0 ), useY );
+	c.b = select( vec3f( 0.0, 1.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ), useY );
+	// the derivatives of uv straight from p ( continuous across the plane switch, unlike dpdx( uv ) )
+	let px = dpdx( p );
+	let py = dpdy( p );
+	c.duvdx = vec2f( dot( px, c.t ), dot( px, c.b ) );
+	c.duvdy = vec2f( dot( py, c.t ), dot( py, c.b ) );
+	c.footprint = max( length( px ), length( py ) );
+	c.variant = variant;
+	c.hull = p + SX_SEAT;
+	c.room = sxRoom( c.hull );
+	c.curv = length( fwidth( n ) ) / max( c.footprint, 1e-5 );
+	return c;
+}
+fn sxTexUV( t: texture_2d<f32>, uv: vec2f, c: SurfCtx, metres: f32 ) -> vec4f {
+	return textureSampleGrad( t, sAniso, uv / metres, c.duvdx / metres, c.duvdy / metres );
+}
+fn sxTex( t: texture_2d<f32>, c: SurfCtx, metres: f32 ) -> vec4f { return sxTexUV( t, c.uv, c, metres ); }
+// shading normal ( cabin-local ) from a Surf
+fn sxNormal( c: SurfCtx, s: Surf ) -> vec3f {
+	let nt = s.nT / max( length( s.nT ), 1e-4 );
+	let N = normalize( c.t * nt.x + c.b * nt.y + c.n * nt.z );
+	// never let a bump turn the normal past the face
+	return normalize( N + c.n * max( 0.0, 0.05 - dot( N, c.n ) ) );
+}
+// antialiased line helper for analytic detail: 1 inside a band of half width w around d = 0, filtered by the footprint
+fn sxBand( d: f32, w: f32, c: SurfCtx ) -> f32 {
+	let aa = c.footprint * 0.75 + 1e-5;
+	return 1.0 - smoothstep( w - aa, w + aa, abs( d ) );
+}
+// 1 while a feature of size s metres is resolved ( more than about 3 pixels ), fading to 0 below about 1 pixel
+fn sxVisible( s: f32, c: SurfCtx ) -> f32 { return smoothstep( 1.0, 3.0, s / max( c.footprint, 1e-6 ) ); }
+fn sxSurf() -> Surf {
+	var s: Surf;
+	s.albedo = vec3f( 0.3 );
+	s.rough = 0.5;
+	s.metal = 0.0;
+	s.nT = vec3f( 0.0, 0.0, 1.0 );
+	s.ao = 1.0;
+	return s;
+}
+// the debug views ( ?surf=uv|normal|albedo|rough|ao|metal|kind ): colour to show, or a negative red channel for none
+fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
+	if ( mode == 1 ) { let g = fract( c.uv ); let l = max( sxBand( g.x - 0.5, 0.49, c ), 0.0 ); return vec3f( g, 0.3 ) * ( 0.4 + 0.6 * l ); }
+	if ( mode == 2 ) { return N * 0.5 + 0.5; }
+	if ( mode == 3 ) { return s.albedo; }
+	if ( mode == 4 ) { return vec3f( s.rough ); }
+	if ( mode == 5 ) { return vec3f( s.ao ); }
+	if ( mode == 6 ) { return vec3f( s.metal ); }
+	if ( mode == 7 ) { return array<vec3f, 4>( vec3f( 0.8, 0.3, 0.2 ), vec3f( 0.2, 0.7, 0.3 ), vec3f( 0.3, 0.4, 0.9 ), vec3f( 0.9, 0.8, 0.2 ) )[ clamp( kind, 0, 3 ) ] * ( 0.45 + 0.55 * fract( c.variant * 0.29 + 0.5 ) ); } // shade by variant
+	if ( mode >= 100 ) { return select( vec3f( 0.02 ), s.albedo, mode - 100 == kind ); }
+	return vec3f( -1.0 );
+}
+`,
+} );
+
+// ---- the stubs: today's look ( before this pass ), so a kind without a module renders as it did
+const STUB = {
+	metal_panel: /* wgsl */`
+fn surf_metal_panel( c: SurfCtx ) -> Surf {
+	var s = sxSurf();
+	let fine = mx_noise_float3( c.p * 40.0 );
+	let cell = select( vec2f( 1.2, 0.8 ), vec2f( 0.42, 0.65 ), c.variant > 2.5 );
+	let d = abs( fract( c.uv / cell + 0.5 ) - 0.5 ) * cell;
+	let g = max( sxBand( d.x, 0.0025, c ), sxBand( d.y, 0.0025, c ) );
+	var alb = vec3f( 0.105, 0.12, 0.13 ) * ( 0.93 + 0.07 * fine );
+	alb = mix( alb, alb * 0.35, g * 0.8 );
+	alb *= mix( 1.0, 0.66, smoothstep( 0.8, 0.95, - c.n.y ) );
+	if ( c.variant > 2.5 ) {
+		let brushed = mx_noise_float3( c.p * vec3f( 120.0, 2.0, 120.0 ) );
+		alb = vec3f( 0.20, 0.225, 0.24 ) * ( 0.96 + 0.04 * brushed ) * ( 1.0 - g * 0.32 );
+	}
+	let scuff = smoothstep( 0.25, 0.60, mx_noise_float3( c.p * vec3f( 2.0, 12.0, 28.0 ) ) );
+	s.albedo = alb / ${ f( PATH_GAIN.cabin ) };
+	s.rough = select( mix( 0.38, 0.55, max( - c.n.y, 0.0 ) ), 0.3, c.variant > 2.5 ) + scuff * 0.035;
+	s.nT = sxStubGrain( c, 0.003 );
+	return s;
+}
+`,
+	deck: /* wgsl */`
+fn surf_deck( c: SurfCtx ) -> Surf {
+	var s = sxSurf();
+	if ( c.variant > 0.5 ) {
+		let rib = smoothstep( 0.2, 0.5, abs( fract( c.p.x * 14.0 ) - 0.5 ) ) * 0.6 + smoothstep( 0.2, 0.5, abs( fract( c.p.z * 14.0 ) - 0.5 ) ) * 0.4;
+		s.albedo = vec3f( 0.006, 0.0062, 0.007 ) * ( 0.6 + 0.8 * rib ) / ${ f( PATH_GAIN.dash ) };
+		s.rough = 0.55 + 0.25 * rib;
+		s.nT = sxStubGrain( c, 0.03 );
+		return s;
+	}
+	let fine = mx_noise_float3( c.p * 40.0 );
+	let d = abs( fract( c.uv / vec2f( 1.2, 0.8 ) + 0.5 ) - 0.5 ) * vec2f( 1.2, 0.8 );
+	let g = max( sxBand( d.x, 0.0025, c ), sxBand( d.y, 0.0025, c ) );
+	var alb = vec3f( 0.105, 0.12, 0.13 ) * ( 0.93 + 0.07 * fine ) * 0.6;
+	alb = mix( alb, alb * 0.35, g * 0.8 );
+	let scuff = smoothstep( 0.25, 0.60, mx_noise_float3( c.p * vec3f( 2.0, 12.0, 28.0 ) ) );
+	s.albedo = alb / ${ f( PATH_GAIN.cabin ) };
+	s.rough = 0.21 + scuff * 0.035;
+	s.nT = sxStubGrain( c, 0.003 );
+	return s;
+}
+`,
+	soft: /* wgsl */`
+fn surf_soft( c: SurfCtx ) -> Surf {
+	var s = sxSurf();
+	let fine = mx_noise_float3( c.p * 40.0 );
+	if ( c.variant > 7.5 ) {
+		let cell = vec2f( 0.8, 0.55 );
+		let d = abs( fract( c.uv / cell + 0.5 ) - 0.5 ) * cell;
+		let panels = max( sxBand( d.x, 0.0025, c ), sxBand( d.y, 0.0025, c ) );
+		let weave = mx_noise_float3( c.p * vec3f( 90.0, 150.0, 90.0 ) );
+		let perf = length( fract( c.uv * 70.0 ) - 0.5 );
+		let micro = ( 1.0 - smoothstep( 0.10, 0.17, perf ) ) * ( 1.0 - smoothstep( 0.006, 0.02, c.footprint * 70.0 ) );
+		var alb = vec3f( 0.14, 0.15, 0.155 ) * ( 0.97 + 0.03 * weave ) * ( 1.0 - micro * 0.25 );
+		alb *= 1.0 - panels * 0.45;
+		s.albedo = alb / ${ f( PATH_GAIN.cabin ) };
+		s.rough = 0.8;
+		s.nT = sxStubGrain( c, 0.008 );
+		return s;
+	}
+	var alb = mix( vec3f( 0.13, 0.125, 0.12 ), vec3f( 0.07, 0.07, 0.075 ), step( 4.5, c.variant ) );
+	alb = mix( alb, vec3f( 0.5, 0.48, 0.45 ), step( 5.5, c.variant ) ) * ( 0.94 + 0.06 * fine );
+	s.albedo = alb / ${ f( PATH_GAIN.cabin ) };
+	s.rough = 0.65;
+	s.nT = sxStubGrain( c, 0.018 );
+	return s;
+}
+`,
+	console: /* wgsl */`
+fn surf_console( c: SurfCtx ) -> Surf {
+	var s = sxSurf();
+	let v = c.variant;
+	let grainVis = 1.0 - smoothstep( 0.0007, 0.003, c.footprint );
+	let grain = mx_noise_float3( c.p * 520.0 ) * grainVis;
+	let weave = 0.5 + 0.5 * sin( c.p.x * 2400.0 ) * sin( ( c.p.y + c.p.z ) * 2400.0 ) * grainVis;
+	var alb = vec3f( 0.0072, 0.0076, 0.0090 ) * ( 0.94 + 0.07 * grain + 0.05 * weave );
+	var rough = 0.8 + 0.06 * grain;
+	let isTrim = step( 0.5, v ) * step( v, 1.5 );
+	let isKnob = step( 1.5, v ) * step( v, 2.5 );
+	let isSeat = step( 3.5, v ) * step( v, 4.5 );
+	let isPanel = step( 4.5, v ) * step( v, 5.5 );
+	let isMetal = step( 5.5, v );
+	alb = mix( alb, vec3f( 0.016, 0.0165, 0.019 ) * ( 0.96 + 0.06 * grain ), isTrim );
+	rough = mix( rough, 0.42 + 0.05 * grain, isTrim );
+	alb = mix( alb, vec3f( 0.004, 0.0045, 0.0055 ), isKnob );
+	rough = mix( rough, 0.32 + 0.1 * grain, isKnob );
+	let nap = 0.5 + 0.5 * sin( c.p.x * 900.0 ) * sin( c.p.z * 900.0 ) * grainVis;
+	alb = mix( alb, vec3f( 0.0200, 0.0182, 0.0170 ) * ( 0.9 + 0.12 * grain + 0.06 * nap ), isSeat );
+	alb = mix( alb, vec3f( 0.0055, 0.0058, 0.0066 ) * ( 0.9 + 0.1 * grain ), isPanel );
+	rough = mix( rough, 0.94, max( isSeat, isPanel ) );
+	let rub = sat( ( mx_noise_float3( c.p * 90.0 + 3.0 ) * 0.5 + 0.5 ) * 1.3 - 0.3 );
+	alb = mix( alb, vec3f( 0.055, 0.060, 0.065 ) * ( 0.7 + 0.5 * rub ), isMetal );
+	rough = mix( rough, 0.46 - 0.2 * rub, isMetal );
+	s.albedo = alb / ${ f( PATH_GAIN.dash ) };
+	s.rough = clamp( rough, 0.2, 1.0 );
+	s.metal = isKnob * 0.9 + isMetal * 0.6;
+	s.nT = sxStubGrain( c, 0.03 * ( 1.0 - isKnob ) * grainVis / max( grainVis, 1e-3 ) );
+	return s;
+}
+`,
+};
+
+// fine isotropic grain of the old materials, as a tangent-space normal ( faded by the footprint )
+const stubHelpers = new ShaderModule( {
+	name: 'surfaceStubHelpers',
+	deps: [ surfaceCoreModule ],
+	code: /* wgsl */`
+fn sxStubGrain( c: SurfCtx, w: f32 ) -> vec3f {
+	let detail = 1.0 - smoothstep( 0.0015, 0.012, c.footprint );
+	let g = vec3f( mx_noise_float3( c.p * 170.0 ), mx_noise_float3( c.p * 170.0 + 7.0 ), mx_noise_float3( c.p * 170.0 + 17.0 ) );
+	return normalize( vec3f( dot( g, c.t ), dot( g, c.b ), 1.0 / max( w * detail, 1e-4 ) ) );
+}
+`,
+} );
+
+// one ShaderModule per kind: the module's surf_ function, or the stub
+const kindModules = {};
+export function surfKindModule( kind ) {
+
+	if ( kindModules[ kind ] ) return kindModules[ kind ];
+	const m = surfModule( kind );
+	return kindModules[ kind ] = new ShaderModule( {
+		name: 'surf_' + kind + ( m ? '' : '_stub' ),
+		deps: [ surfaceCoreModule, stubHelpers ],
+		code: m ? m.wgsl : STUB[ kind ],
+	} );
+
+}
+
+// ---- the baked maps: once, on first use, on the GPU
+const baked = {};
+let bakeStats = { bytes: 0, ms: 0, maps: [] };
+
+// phones ( coarse pointer ) bake every map at half size ( a quarter of the memory ); ?surfFull=1 overrides
+const HALF = typeof window !== 'undefined' && !! window.matchMedia?.( '(pointer: coarse)' ).matches && ! params.has( 'surfFull' );
+
+function bakeMap( kind, map, half = HALF ) {
+
+	const width = half ? Math.max( 64, map.width >> 1 ) : map.width, height = half ? Math.max( 64, map.height >> 1 ) : map.height;
+	const srgb = map.label.startsWith( 'alb' );
+	const format = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
+	const tex = new Texture( { label: `surf ${ kind } ${ map.label }`, width, height, format, usage: [ 'sample', 'render', 'copySrc' ], mips: true, sampler: 'aniso16Repeat' } );
+	const fn = `bake_${ kind }_${ map.label }`;
+	const pass = new FullscreenPass( {
+		label: 'surf bake ' + kind + ' ' + map.label, colorFormats: [ format ],
+		code: `${ map.wgsl }\nfn fragment( in: FSIn ) -> vec4f { return ${ fn }( in.uv, ${ Number( map.metres ).toFixed( 6 ) } ); }\n`,
+	} );
+	// its own encoder, submitted at once: safe even if the first bind happens while a frame's render pass is open
+	const enc = GPU.device.createCommandEncoder( { label: 'surf bake' } );
+	pass.render( { colorViews: [ tex ], clear: [ 0, 0, 0, 0 ], encoder: enc } );
+	generateMipmaps( tex, enc );
+	GPU.queue.submit( [ enc.finish() ] );
+	const bytes = Math.round( width * height * 4 * 4 / 3 );
+	bakeStats.bytes += bytes;
+	bakeStats.maps.push( { kind, label: map.label, width, height, metres: map.metres, format, bytes } );
+	return tex;
+
+}
+
+// the bindings a material needs for a kind: { t_<kind>_<label>: () => Texture } ( baked lazily, at first bind )
+export function surfTextures( kind ) {
+
+	const m = surfModule( kind );
+	const out = {};
+	for ( const map of m?.maps || [] ) {
+
+		const key = `t_${ kind }_${ map.label }`;
+		out[ key ] = () => {
+
+			if ( ! baked[ key ] ) {
+
+				const t0 = performance.now();
+				baked[ key ] = bakeMap( kind, map );
+				bakeStats.ms += performance.now() - t0;
+
+			}
+
+			return baked[ key ];
+
+		};
+
+	}
+
+	return out;
+
+}
+
+// bake every module's maps now ( Ship.ensureInterior, outside any render pass ); the materials' texture getters then only look up
+export function bakeSurfaces() {
+
+	for ( const kind of KINDS ) for ( const fn of Object.values( surfTextures( kind ) ) ) fn();
+	return surfaceReport();
+
+}
+
+// for harnesses: bake every map of a module object now ( returns { key: Texture } )
+export function bakeKind( mod ) {
+
+	const out = {};
+	for ( const map of mod.maps || [] ) out[ `t_${ mod.kind }_${ map.label }` ] = bakeMap( mod.kind, map, false );
+	return out;
+
+}
+
+// texture memory report ( window.__surf in the app ): bytes include mips
+export function surfaceReport() {
+
+	return {
+		modules: Object.fromEntries( KINDS.map( ( k ) => [ k, surfModule( k ) ? 'module' : 'stub' ] ) ),
+		maps: bakeStats.maps.slice(),
+		bytes: bakeStats.bytes,
+		mib: + ( bakeStats.bytes / 1048576 ).toFixed( 2 ),
+		bakeRecordMs: + bakeStats.ms.toFixed( 2 ),
+		debug: dbgParam,
+	};
+
+}
+if ( typeof window !== 'undefined' ) window.__surf = surfaceReport;

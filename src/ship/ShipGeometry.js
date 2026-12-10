@@ -557,7 +557,7 @@ function holoTable( frame, wall, lights ) {
 }
 
 export function buildInteriorGeometry() {
- const s=shell(true), frame=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher(), upholstery=new Mesher();
+ const s=shell(true), frame=new Mesher(), ribs=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher(), upholstery=new Mesher();
  // A continuous low observation rail leaves the full panoramic upper glass clear.
  for(const w of panes) {
   const [a,b]=w.pts;
@@ -606,8 +606,8 @@ export function buildInteriorGeometry() {
    lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
   }
   for(let z=6.7;z<23;z+=2.2){
-   frame.bevelBox(V3(sx*1.4,0.15,z),0.035,1.04,0.035,0.02);
-   frame.box(V3(sx*1.39,-0.7,z),0.018,0.05,0.5);
+   ribs.bevelBox(V3(sx*1.4,0.15,z),0.035,1.04,0.035,0.02); // vertex colour r = 2: structural frame ( src/ship/interior/surface.js )
+   ribs.box(V3(sx*1.39,-0.7,z),0.018,0.05,0.5);
   }
  }
  // Mars docking cradle beside the helm, aligned to the same basis as the animated slabs and clickable display.
@@ -661,7 +661,7 @@ export function buildInteriorGeometry() {
  holoTable(frame,wall,lights);
  const shellGeo={frame:toEye(colored(s.frame)),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
- geo.cabin={frame:merge([toEye(colored(frame)),geo.scienceFrame]),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
+ geo.cabin={frame:merge([toEye(colored(frame)),toEye(colored(ribs,[2,0,0])),geo.scienceFrame]),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};
  geo.seat=merge([geo.seat,toEye(colored(upholstery))]);
  geo.doors=toEye(merge(leaves));
  return geo;
