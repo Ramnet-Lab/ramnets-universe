@@ -3,7 +3,8 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS } from './layout.js';
+import { CrewStations } from './Stations.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
@@ -141,6 +142,7 @@ export class Cockpit {
 
 		this._buildMarsSlabs();
 		this._buildDish();
+		this.crew = new CrewStations( this ); // the crew positions round the aft perimeter: their desk now, their screens on the first approach
 		this._updateHead( 0 );
 
 	}
@@ -421,11 +423,11 @@ export class Cockpit {
 		const k = dt > 0 ? 1 - Math.exp( - dt * 12 ) : 1;
 		this.yaw += ( this.yawT - this.yaw ) * k;
 		this.pitch += ( this.pitchT - this.pitch ) * k;
-		const sci = this.station === 'science';
-		this.seatQuat.setFromEuler( _e.set( this.pitch + cockpitView( this.aspect ).pitch + ( sci ? SCIENCE_STATION.pitch : 0 ), this.yaw + ( sci ? this.sci.yaw : 0 ), 0 ) );
+		const seat = this._seatPose();
+		this.seatQuat.setFromEuler( _e.set( this.pitch + cockpitView( this.aspect ).pitch + seat.pitch, this.yaw + seat.yaw, 0 ) );
 		const z = ease( this.zoomK );
 		this.headQuat.copy( this.seatQuat );
-		this.eye.copy( sci ? this.sci.eye : COCKPIT_EYE );
+		this.eye.copy( seat.eye );
 		// fov eased in log space, so the screen grows at a steady rate
 		const ts = this._seatTh();
 		this.th = this.zoomName !== null && z > 0 ? ts * Math.pow( this.zoomTh / ts, z ) : ts;
@@ -442,6 +444,16 @@ export class Cockpit {
 
 	}
 
+	// the seat the pilot is in: its eye, the head's rest yaw and pitch, and the head's turn limits about that rest
+	_seatPose() {
+
+		if ( this.station === 'science' ) { const S = SCIENCE_STATION; return { eye: this.sci.eye, yaw: this.sci.yaw, pitch: S.pitch, yl: S.yawLim, p0: S.pitchMin, p1: S.pitchMax }; }
+		const c = this.station.startsWith( 'crew:' ) && this.crew.poses[ this.station.slice( 5 ) ];
+		if ( c ) return { eye: c.eye, yaw: c.yaw, pitch: c.pitch, yl: STATIONS.yawLim * DEG, p0: STATIONS.pitchMin * DEG, p1: STATIONS.pitchMax * DEG };
+		return { eye: COCKPIT_EYE, yaw: 0, pitch: 0, yl: YAW_LIM, p0: PITCH_MIN, p1: PITCH_MAX };
+
+	}
+
 	// stand up from the seat and walk the cabin, or sit back down facing the seat's own forward. station: the seat to sit in, 'helm',
 	// 'science', or 'auto' ( the science station when standing beside it, else the helm )
 	setWalking( on, station = 'auto' ) {
@@ -449,7 +461,14 @@ export class Cockpit {
 		on = !! on && this.active;
 		if ( on === this.walking ) return;
 		const from = this.station;
-		if ( ! on ) this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : 'helm' ) : station === 'science' ? 'science' : 'helm';
+		if ( ! on ) {
+
+			// 'auto': the science station or a crew position when standing beside it, else the helm
+			const crew = this.walking && this.crew.seatNear( this.feet );
+			this.station = station === 'auto' ? ( this.atScienceSeat ? 'science' : crew ? 'crew:' + crew : 'helm' )
+				: station === 'science' || ( station.startsWith( 'crew:' ) && this.crew.poses[ station.slice( 5 ) ] ) ? station : 'helm';
+
+		}
 		this.walking = on;
 		this.down = null;
 		this.zoomName = null; this.zoomDir = 0; this.zoomK = 0;
@@ -462,6 +481,13 @@ export class Cockpit {
 				const p = scienceFrame().at( 0, 0, 0.95 );
 				this.feet.set( p.x, w.seat[ 1 ], p.z );
 				this.walkYaw = this.sci.yaw + this.yaw;
+
+			} else if ( from.startsWith( 'crew:' ) ) {
+
+				// up from a crew position: a step back from it ( behind the stool ), facing the desk
+				const c = this.crew.poses[ from.slice( 5 ) ];
+				this.feet.set( c.base.x - c.forward.x * 0.8, w.seat[ 1 ], c.base.z - c.forward.z * 0.8 );
+				this.walkYaw = c.yaw + this.yaw;
 
 			} else {
 
@@ -557,10 +583,12 @@ export class Cockpit {
 
 		const t0 = performance.now();
 		const sciOn = this.scienceNear;
+		this.crew.frame( dt );
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
 			if ( k.startsWith( 'sci_' ) && ! sciOn ) continue; // the station's screens keep their last picture until someone is near
+			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
@@ -845,8 +873,7 @@ export class Cockpit {
 			if ( ! this.zoomName && ! this.walking && d.moved >= 3 ) {
 
 				// grab the view: dragging right turns the head left, like a panorama
-				const sci = this.station === 'science', S = SCIENCE_STATION;
-				const yl = sci ? S.yawLim : YAW_LIM, p0 = sci ? S.pitchMin : PITCH_MIN, p1 = sci ? S.pitchMax : PITCH_MAX;
+				const { yl, p0, p1 } = this._seatPose();
 				this.yawT = Math.min( yl, Math.max( - yl, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
 				this.pitchT = Math.min( p1, Math.max( p0, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
 
@@ -902,6 +929,7 @@ export class Cockpit {
 				if ( action.zoom && ! zoomed ) this.zoomTo( hit.name );
 				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
 				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
+				if ( hit.name.startsWith( 'crew_' ) ) return { action: null, crew: action, consumed: true }; // and so do the crew stations
 				return { action, consumed: true };
 
 			}
@@ -921,7 +949,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
-		if ( hit && hit.name.startsWith( 'sci_' ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
+		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;
