@@ -1,5 +1,7 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3, Mesh } from '../engine/index.js';
-import { STATIONS, stationPose, stationQuads, CABIN_PRACTICALS, DEG } from './layout.js';
+import { Material } from '../engine/render/Material.js';
+import { ShaderModule } from '../engine/gpu/Shader.js';
+import { STATIONS, stationPose, paneQuad, padQuad, GLASS_LIFT, CABIN_PRACTICALS, DEG } from './layout.js';
 import { CABIN_WALK } from '../ship/ShipGeometry.js';
 import { cabinMaterial } from '../ship/ShipMaterials.js';
 import { propLedMaterial } from '../ship/BridgeProps.js';
@@ -8,29 +10,40 @@ import { logVisit } from './stations/data.js';
 // The crew stations: one continuous desk round the aft half of the bridge ( layout STATIONS ), and the working positions along it.
 // Each side leaves the door frame along the aft bulkhead as a standing-height workstation, turns the corner on a fillet and runs
 // forward along the glass as a low console under the sill. Its cross-section is swept along that path and eased between the two
-// heights through the corner, so it reads as one sculpted piece: a toe kick with an amber floor wash, a white ceramic front, a steel
-// nosing over a cyan keyline that runs the whole length, a graphite work top and a raised cable spine at the back.
-// Along it: four bulkhead positions ( a crew stool, a monitor on the bulkhead, a lit control pad inlaid in the desk ) and a standing
-// position at the starboard glass with its screen laid back into the desk.
+// heights through the corner, so it reads as one sculpted piece in the holo browser's idiom: a graphite body with a smoked glass band
+// down its front under a faint seam, a steel nosing over a cyan keyline, a top of dark projection glass ( lit edges, a faint grid, light
+// spilling round each pad ) the whole run, and a projector rail along its back with a backsplash against the bulkhead. No monitors:
+// at each position the rail's lens lights over the bay, with an emitter pod at each end, and the station's panes float over the desk
+// as holograms, its control pad projected on the glass in front of the operator, who sits on a stool.
 //
-// Two static meshes, two draws ( the desk, stools and housings in cabinMaterial( 'props' ); the keylines, pads and light bars in the
-// props' emitter material ), plus one screen quad per position once someone comes near ( src/cockpit/stations: the screens'
-// painters ). The walk boxes and four task lights join CABIN_WALK and CABIN_PRACTICALS when this module loads.
+// Each station ( src/cockpit/stations/*, its member's file ) exports a config and a class:
+//   export const config = { panes: [ { id, canvas: [ w, h ], w, yaw, elev, dist, tilt? } ], pad?: { canvas, w, reach, x?, yaw? } }
+//     ( degrees and metres about the seated eye: layout paneQuad and padQuad; checkConfig says what breaks the clearances )
+//   station.screens = { <pane id>..., pad }   canvases with update, hover, hit, wheel, key, ( pad ) light: cockpit screens
+//                                              'crew_' + key + '_' + id
+//   station.setActive( on ), station.key( e ) -> bool ( the real keyboard while seated there ), station.update?( dt )
+// stations/index.js gathers them as deck.stations.
+//
+// Static: three meshes, three draws ( the desk and stools in cabinMaterial( 'props' ); the light lines and lenses in the props'
+// emitter material; the glass ). The holograms mount on the first stand-up ( one quad per pane and pad, through the post's hologram
+// overlay ) and tick only near their position. The walk boxes and five task lights join CABIN_WALK and CABIN_PRACTICALS when this
+// module loads.
 //
 //   const crew = new CrewStations( cockpit )   in the Cockpit's constructor: adds the meshes
-//   crew.setApp( app )                         the screens' data source ( read-only, plus its public course / select calls )
-//   crew.frame( dt )                           per cockpit frame: mounts the screens on the first approach, runs the near ones, logs
-//                                              the systems entered ( stations/data.js missionLog )
+//   crew.setApp( app )                         the stations' data source ( read-only, plus its public calls )
+//   crew.frame( dt )                           per cockpit frame: mounts on the first approach, runs the near stations, adapts the
+//                                              holograms' gain, logs the systems entered ( stations/data.js missionLog )
 //   crew.seatNear( feet ) -> station | null    the position F sits at, on foot within STATIONS.sitR of it
-//   crew.isNear( key )                         its screen runs ( seated there, or on foot within STATIONS.nearR )
+//   crew.isNear( key )                         its screens run ( seated there, or on foot within STATIONS.nearR )
+//   crew.act( action )                         what a click on a pane returned ( a real tab for { open } )
 
 const S = STATIONS, F = S.floor, V = ( x, y, z ) => new Vector3( x, y, z );
 const SEAT = V( ...S.seat );
 
 // palette ids ( ShipMaterials PROP_PALETTE )
-const ORANGE = 1, GRAPHITE = 2, WHITE = 5, BLUE = 6, GLASS = 7, STEEL = 8, RUBBER = 11, TEAL = 12;
+const GRAPHITE = 2, BLUE = 6, GLASS = 7, STEEL = 8, RUBBER = 11;
 // emitter colours, linear ( a negative colour blinks, uv.x its phase )
-const L_CYAN = [ 0.12, 0.75, 1.25 ], L_AMBER = [ 1.1, 0.42, 0.05 ], L_WARM = [ 1.6, 1.25, 0.9 ], L_PAD = [ 0.1, 0.55, 0.9 ], L_GREEN = [ 0.2, 1.3, 0.4 ];
+const L_CYAN = [ 0.12, 0.75, 1.25 ], L_AMBER = [ 1.1, 0.42, 0.05 ];
 
 class Mesher {
 
@@ -159,8 +172,6 @@ export function deskPath( sx ) {
 
 }
 
-// the desk's cross-section at mix s: [ d ( outward from the front edge ), y ( over the floor ), palette ] from the floor at the toe kick,
-// up the front, over the nosing and the top, to the spine at the back. A segment takes the palette of its first point.
 // the desk's depth at mix s: deeper through the corner, so its back reaches into the angle of the bulkhead and the glass
 export const deskDepth = ( s ) => S.desk.aftDepth + ( S.desk.sideDepth - S.desk.aftDepth ) * s + 0.55 * Math.sin( Math.PI * s );
 
@@ -168,22 +179,32 @@ export const deskDepth = ( s ) => S.desk.aftDepth + ( S.desk.sideDepth - S.desk.
 // corner before the glass ( never quite zero, so the profile keeps its faces )
 const splash = ( s ) => 0.004 + S.desk.splash * Math.max( 0, 1 - s / 0.4 ) ** 2;
 
+// the projector rail along the desk's back: its height over the top, its depth ( front of its lens face to its back ), and the strip
+// behind it to the desk's back edge ( the backsplash stands there )
+const RAIL = { h: 0.065, depth: 0.16, back: 0.07 };
+const topAt = ( s ) => S.desk.aftTop + ( S.desk.sideTop - S.desk.aftTop ) * s;
+// the projection glass over the desk top: from just behind the nosing to just before the rail's lens face ( d, outward )
+export const GLASS_FRONT = 0.035;
+export const glassBack = ( s ) => deskDepth( s ) - RAIL.back - RAIL.depth - 0.02;
+
 function profile( s ) {
 
-	const D = S.desk, T = D.aftTop + ( D.sideTop - D.aftTop ) * s, B = deskDepth( s );
-	const spine = 0.1 - 0.04 * s, up = splash( s );
+	const T = topAt( s ), B = deskDepth( s ), up = splash( s ), r0 = B - RAIL.back - RAIL.depth;
 	return [
-		[ 0.13, 0, RUBBER ], [ 0.13, 0.09, GRAPHITE ], [ 0.04, 0.09, GRAPHITE ], [ 0, 0.14, WHITE ], [ 0, T - 0.1, STEEL ],
-		[ - 0.03, T - 0.075, STEEL ], [ - 0.03, T - 0.03, STEEL ], [ - 0.008, T, GRAPHITE ], [ B - 0.2, T, GRAPHITE ],
-		[ B - 0.15, T + spine, TEAL ], [ B - 0.07, T + spine, GRAPHITE ], [ B - 0.07, T + spine + up, WHITE ], [ B, T + spine + up, GRAPHITE ],
+		[ 0.13, 0, RUBBER ], [ 0.13, 0.09, GRAPHITE ], [ 0.04, 0.09, GRAPHITE ], [ 0.02, 0.14, GRAPHITE ], [ 0.015, 0.2, GLASS ],
+		[ 0.004, T - 0.16, GRAPHITE ], [ 0, T - 0.1, STEEL ], [ - 0.03, T - 0.075, STEEL ], [ - 0.03, T - 0.03, STEEL ], [ - 0.008, T, GRAPHITE ],
+		[ r0 - 0.012, T, STEEL ], [ r0, T + 0.02, GLASS ], [ r0 + 0.04, T + RAIL.h, GRAPHITE ], [ B - RAIL.back, T + RAIL.h, GRAPHITE ],
+		[ B - RAIL.back, T + RAIL.h + up, GRAPHITE ], [ B, T + RAIL.h + up, GRAPHITE ],
 	];
 
 }
 
-// the keyline under the nosing and the toe kick wash: [ d, y0, y1 ] at mix s, emitters
-const KEYLINE = ( s ) => { const T = S.desk.aftTop + ( S.desk.sideTop - S.desk.aftTop ) * s; return [ - 0.031, T - 0.07, T - 0.058 ]; };
+// the light lines along the run: [ d, y0, y1 ] at mix s, emitters. The keyline under the nosing, the seam over the front's smoked glass
+// band and the toe kick's floor wash ( nothing at eye level behind the panes )
+const KEYLINE = ( s ) => { const T = topAt( s ); return [ - 0.031, T - 0.07, T - 0.058 ]; };
+const SEAM = ( s ) => { const T = topAt( s ); return [ 0.002, T - 0.168, T - 0.162 ]; };
 const KICK = [ 0.125, 0.01, 0.035 ];
-const SPLASH = ( s ) => { const D = S.desk, T = D.aftTop + ( D.sideTop - D.aftTop ) * s, y = T + 0.1 - 0.04 * s + splash( s ); return [ deskDepth( s ) - 0.071, y - 0.035, y - 0.02 ]; };
+const L_SEAM = [ 0.05, 0.32, 0.55 ];
 
 function sweep( m, led, path ) {
 
@@ -205,11 +226,9 @@ function sweep( m, led, path ) {
 
 		}
 
-		// the emitters: the keyline faces the room and a little down, the wash faces the room at the floor
-		for ( const [ band, col ] of [ [ KEYLINE, L_CYAN ], [ () => KICK, L_AMBER ], [ SPLASH, L_CYAN ] ] ) {
+		for ( const [ band, col ] of [ [ KEYLINE, L_CYAN ], [ SEAM, L_SEAM ], [ () => KICK, L_AMBER ] ] ) {
 
 			const [ da, y0a, y1a ] = band( A.q.s ), [ db, y0b, y1b ] = band( B.q.s );
-			if ( band === SPLASH && A.q.s >= 0.4 ) continue; // the backsplash's strip ends with it
 			led.pal = col;
 			led.quad( at( A.q, da, y0a ), at( B.q, db, y0b ), at( B.q, db, y1b ), at( A.q, da, y1a ), { n: A.q.n.clone().negate() } );
 
@@ -221,8 +240,8 @@ function sweep( m, led, path ) {
 	for ( const i of [ 0, rows.length - 1 ] ) {
 
 		const { q, pr } = rows[ i ], k = i ? rows.length - 2 : 1, along = rows[ k ].q.p.clone().sub( q.p ).normalize().multiplyScalar( - 1 );
-		const last = pr[ pr.length - 1 ], hub = at( q, last[ 0 ] - 0.05, ( pr[ 8 ][ 1 ] ) * 0.5 );
-		m.pal = WHITE;
+		const last = pr[ pr.length - 1 ], hub = at( q, last[ 0 ] - 0.05, topAt( q.s ) * 0.5 );
+		m.pal = GRAPHITE;
 		for ( let j = 0; j + 1 < pr.length; j ++ ) m.tri( hub, at( q, pr[ j ][ 0 ], pr[ j ][ 1 ] ), at( q, pr[ j + 1 ][ 0 ], pr[ j + 1 ][ 1 ] ), { n: along } );
 		m.tri( hub, at( q, last[ 0 ], last[ 1 ] ), at( q, last[ 0 ], 0 ), { n: along } );
 		m.tri( hub, at( q, last[ 0 ], 0 ), at( q, pr[ 0 ][ 0 ], 0 ), { n: along } );
@@ -231,10 +250,11 @@ function sweep( m, led, path ) {
 
 }
 
-// a crew stool: a five-star steel base on a column, a padded seat and a low curved back ( facing +z, at the swivel point c )
-function stool( m, c, yaw ) {
+// a crew stool: a five-star steel base on a column, a padded seat ( its top seatH over the floor ) and a low curved back, facing yaw
+// ( 0: +z ) at the swivel point c
+function stool( m, c, yaw, seatH = 0.7 ) {
 
-	const fwd = V( Math.sin( yaw ), 0, Math.cos( yaw ) ), side = V( Math.cos( yaw ), 0, - Math.sin( yaw ) ), up = V( 0, 1, 0 );
+	const fwd = V( Math.sin( yaw ), 0, Math.cos( yaw ) ), side = V( Math.cos( yaw ), 0, - Math.sin( yaw ) ), up = V( 0, 1, 0 ), dy = seatH - 0.7;
 	m.pal = STEEL;
 	for ( let i = 0; i < 5; i ++ ) {
 
@@ -245,19 +265,18 @@ function stool( m, c, yaw ) {
 	}
 
 	m.cyl( c.clone().setY( F + 0.06 ), 0.045, 0.045, 0.06, 12 );
-	m.cyl( c.clone().setY( F + 0.12 ), 0.028, 0.028, 0.5, 12 );
-	m.pal = GRAPHITE; m.cyl( c.clone().setY( F + 0.6 ), 0.2, 0.2, 0.03, 20 );
-	m.pal = BLUE; m.cyl( c.clone().setY( F + 0.63 ), 0.2, 0.19, 0.07, 20 );
-	// the back: a curved shell behind the seat, on a steel spine
+	m.cyl( c.clone().setY( F + 0.12 ), 0.028, 0.028, 0.5 + dy, 12 );
+	m.pal = GRAPHITE; m.cyl( c.clone().setY( F + 0.6 + dy ), 0.2, 0.2, 0.03, 20 );
+	m.pal = BLUE; m.cyl( c.clone().setY( F + 0.63 + dy ), 0.2, 0.19, 0.07, 20 );
 	m.pal = STEEL;
 	const sp = c.clone().addScaledVector( fwd, - 0.19 );
-	m.obox( sp.clone().setY( F + 0.78 ), side, up, fwd, 0.02, 0.1, 0.012 );
+	m.obox( sp.clone().setY( F + 0.78 + dy ), side, up, fwd, 0.02, 0.1, 0.012 );
 	m.pal = BLUE;
 	const seg = 8;
 	for ( let i = 0; i < seg; i ++ ) {
 
 		const a0 = ( i / seg - 0.5 ) * 1.6, a1 = ( ( i + 1 ) / seg - 0.5 ) * 1.6;
-		const p = ( a, r, y ) => c.clone().addScaledVector( fwd, - Math.cos( a ) * r ).addScaledVector( side, Math.sin( a ) * r ).setY( F + y );
+		const p = ( a, r, y ) => c.clone().addScaledVector( fwd, - Math.cos( a ) * r ).addScaledVector( side, Math.sin( a ) * r ).setY( F + y + dy );
 		const n = ( a ) => fwd.clone().multiplyScalar( Math.cos( a ) ).addScaledVector( side, - Math.sin( a ) );
 		for ( const [ r, y0, y1, s ] of [ [ 0.2, 0.84, 1.02, 1 ], [ 0.23, 0.84, 1.02, - 1 ] ] ) {
 
@@ -274,97 +293,55 @@ function stool( m, c, yaw ) {
 	for ( const s of [ - 1, 1 ] ) {
 
 		const a = s * 0.8, n = side.clone().multiplyScalar( s );
-		const p = ( r, y ) => c.clone().addScaledVector( fwd, - Math.cos( a ) * r ).addScaledVector( side, Math.sin( a ) * r ).setY( F + y );
+		const p = ( r, y ) => c.clone().addScaledVector( fwd, - Math.cos( a ) * r ).addScaledVector( side, Math.sin( a ) * r ).setY( F + y + dy );
 		m.quad( p( 0.2, 0.84 ), p( 0.23, 0.84 ), p( 0.23, 1.02 ), p( 0.2, 1.02 ), { n } );
 
 	}
 
 }
 
-// a monitor on its quad: a graphite housing behind the glass with a bevelled lip, a light bar on its top edge ( a wall one hangs from
-// two steel arms off the bulkhead; a glass one sits in a wedge plinth on the desk )
-function housing( m, led, st, pose ) {
+// ---- a position on the desk: its mix ( 0 bulkhead, 1 glass ), and a point on the desk at u along it ( m, + the operator's right ), d
+// outward from its front edge and y over the floor ( hull metres ). Along the glass the run is an arc: u follows it
+export const stationMix = ( st ) => st.kind === 'wall' ? 0 : 1;
+export function deskPoint( st, u, d, y ) {
 
-	const q = pose.quad, back = q.normal.clone().negate();
-	const c = q.center.clone().addScaledVector( back, 0.03 );
-	m.pal = GRAPHITE;
-	m.obox( c, q.right, q.up, back, q.w / 2 + 0.03, q.h / 2 + 0.03, 0.028 );
-	m.pal = STEEL;
-	m.obox( q.center.clone().addScaledVector( q.up, - q.h / 2 - 0.022 ).addScaledVector( back, 0.002 ), q.right, q.up, back, q.w / 2 + 0.032, 0.008, 0.032 );
-	// the light bar along the top edge, facing down and out
-	led.pal = L_WARM;
-	const top = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.03 ).addScaledVector( q.normal, 0.004 );
-	led.quad( top.clone().addScaledVector( q.right, - q.w * 0.4 ), top.clone().addScaledVector( q.right, q.w * 0.4 ), top.clone().addScaledVector( q.right, q.w * 0.4 ).addScaledVector( q.up, - 0.012 ), top.clone().addScaledVector( q.right, - q.w * 0.4 ).addScaledVector( q.up, - 0.012 ), { n: q.normal } );
-	if ( st.kind === 'wall' ) {
+	if ( st.kind === 'wall' ) return V( st.x - u, F + y, S.desk.front + d ); // facing +z: the operator's right is -x
+	const [ ox, oz ] = S.centre, r = S.desk.r + d, a = st.deg * DEG + u / r;
+	return V( ox + r * Math.sin( a ), F + y, oz - r * Math.cos( a ) );
 
-		// the position's console tower: a graphite panel on the bulkhead framing the screen, steel-edged, lit up both sides
-		const tw = q.w / 2 + 0.16, tc = V( st.x, q.center.y + 0.02, S.wall - 0.02 ), th = Math.min( q.h / 2 + 0.11, F + 1.92 - tc.y ), tb = F + S.desk.aftTop + 0.1;
-		const t0 = Math.min( tc.y - th, tb ), tcy = ( tc.y + th + t0 ) / 2, thh = ( tc.y + th - t0 ) / 2;
-		m.pal = GRAPHITE;
-		m.obox( V( st.x, tcy, S.wall - 0.02 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), tw, thh, 0.02 );
-		m.pal = STEEL;
-		for ( const s of [ - 1, 1 ] ) m.obox( V( st.x + s * ( tw + 0.012 ), tcy, S.wall - 0.03 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), 0.014, thh + 0.012, 0.03 );
-		m.obox( V( st.x, tcy + thh + 0.008, S.wall - 0.03 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), tw + 0.026, 0.008, 0.03 );
-		led.pal = L_CYAN;
-		for ( const s of [ - 1, 1 ] ) {
+}
+// the eye's distance behind the desk's front edge ( m )
+export const eyeToFront = ( st ) => st.kind === 'wall' ? S.desk.front - S.stool.z : S.stool.inboard;
+const LENS_HALF = 0.82, POD = 0.9;
 
-			const x = st.x + s * ( tw - 0.03 ), z = S.wall - 0.041;
-			led.quad( V( x - 0.006, t0 + 0.06, z ), V( x + 0.006, t0 + 0.06, z ), V( x + 0.006, tcy + thh - 0.04, z ), V( x - 0.006, tcy + thh - 0.04, z ), { n: V( 0, 0, - 1 ) } );
+// a position's projector: a lit lens line along the rail's sloped face over its bay, and an emitter pod at each end on the rail's top
+function projector( m, led, st ) {
 
-		}
+	const s = stationMix( st ), T = topAt( s ), B = deskDepth( s ), r0 = B - RAIL.back - RAIL.depth;
+	led.pal = L_CYAN;
+	const N = st.kind === 'wall' ? 1 : 12;
+	for ( let i = 0; i < N; i ++ ) {
 
-		m.pal = STEEL;
-		for ( const s of [ - 1, 1 ] ) {
-
-			const a = c.clone().addScaledVector( q.right, s * q.w * 0.3 ).addScaledVector( back, 0.02 ), b = a.clone().setZ( S.wall );
-			m.obox( a.clone().add( b ).multiplyScalar( 0.5 ), V( 1, 0, 0 ), V( 0, 1, 0 ), V( 0, 0, 1 ), 0.025, 0.05, Math.abs( b.z - a.z ) / 2 + 0.005 );
-
-		}
-
-		return;
+		const u0 = - LENS_HALF + 2 * LENS_HALF * i / N, u1 = - LENS_HALF + 2 * LENS_HALF * ( i + 1 ) / N;
+		// mid-face, a millimetre proud of it
+		const p = ( u, k ) => deskPoint( st, u, r0 + 0.019 + 0.002 * k - 0.001, T + 0.041 + 0.0022 * k + 0.001 );
+		led.quad( p( u0, 0 ), p( u1, 0 ), p( u1, 1 ), p( u0, 1 ), { n: deskPoint( st, 0, - 1, T + 1 ).sub( deskPoint( st, 0, 0, T ) ) } );
 
 	}
 
-	// the glass position's plinth: a wedge from the desk top up under the laid-back screen
-	const T = S.desk.sideTop, lo = q.center.clone().addScaledVector( q.up, - q.h / 2 - 0.03 ), hi = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.03 );
-	m.pal = GRAPHITE;
-	for ( const s of [ - 1, 1 ] ) {
+	for ( const u of [ - POD, POD ] ) {
 
-		const w = q.right.clone().multiplyScalar( s * ( q.w / 2 + 0.03 ) ), b = back.clone().multiplyScalar( 0.058 );
-		const pts = [ lo.clone().add( w ).add( b ), hi.clone().add( w ).add( b ), hi.clone().add( w ).setY( F + T ), lo.clone().add( w ).setY( F + T ) ];
-		m.quad( ...pts, { n: q.right.clone().multiplyScalar( s ) } );
+		const c = deskPoint( st, u, r0 + 0.1, T + RAIL.h );
+		m.pal = STEEL; m.cyl( c, 0.034, 0.03, 0.028, 14 );
+		m.pal = GLASS; m.cyl( c.clone().setY( c.y + 0.028 ), 0.021, 0.019, 0.006, 12 );
+		led.pal = L_CYAN; const y = c.y + 0.0345, k = 0.007;
+		led.quad( V( c.x - k, y, c.z - k ), V( c.x + k, y, c.z - k ), V( c.x + k, y, c.z + k ), V( c.x - k, y, c.z + k ), { n: V( 0, 1, 0 ) } );
 
 	}
-
-	const w = q.right.clone().multiplyScalar( q.w / 2 + 0.03 ), b = back.clone().multiplyScalar( 0.058 );
-	m.quad( hi.clone().sub( w ).add( b ), hi.clone().add( w ).add( b ), hi.clone().add( w ).setY( F + T ), hi.clone().sub( w ).setY( F + T ), { n: pose.forward } );
 
 }
 
-// the control pad inlaid in the desk top in front of a wall position's screen: a lit grid of keys, a slider track and a status row
-function pad( m, led, st, pose ) {
-
-	const T = S.desk.aftTop, y = F + T + 0.004, z0 = S.desk.front + 0.16, cx = st.x;
-	m.pal = GLASS;
-	m.quad( V( cx - 0.36, y - 0.002, z0 ), V( cx + 0.36, y - 0.002, z0 ), V( cx + 0.36, y - 0.002, z0 + 0.22 ), V( cx - 0.36, y - 0.002, z0 + 0.22 ), { n: V( 0, 1, 0 ) } );
-	const key = ( x, z, w, d, col, ph = 0 ) => { led.pal = col; led.phase = ph; led.quad( V( x - w, y, z - d ), V( x + w, y, z - d ), V( x + w, y, z + d ), V( x - w, y, z + d ), { n: V( 0, 1, 0 ) } ); };
-	let seed = Math.abs( st.x * 7.3 ) % 1;
-	const rnd = () => ( seed = ( seed * 9301 + 0.49297 ) % 1 );
-	for ( let r = 0; r < 3; r ++ ) for ( let k = 0; k < 9; k ++ ) {
-
-		const lit = rnd();
-		key( cx - 0.32 + k * 0.05, z0 + 0.035 + r * 0.04, 0.019, 0.014, lit > 0.82 ? L_AMBER.map( ( v ) => v * 0.6 ) : L_PAD.map( ( v ) => v * ( 0.25 + 0.35 * lit ) ) );
-
-	}
-
-	key( cx + 0.22, z0 + 0.075, 0.1, 0.006, L_PAD.map( ( v ) => v * 0.3 ) ); // the slider's track
-	key( cx + 0.17, z0 + 0.075, 0.012, 0.018, L_CYAN );
-	for ( let k = 0; k < 6; k ++ ) key( cx + 0.15 + k * 0.03, z0 + 0.165, 0.008, 0.008, k === 0 ? L_GREEN.map( ( v ) => - v ) : L_GREEN.map( ( v ) => v * 0.4 ), rnd() );
-	led.phase = 0;
-
-}
-
-// the walk boxes ( eye frame, grown by the body radius like CABIN_WALK's ): the desk along its path, a stool per wall position
+// the walk boxes ( eye frame, grown by the body radius like CABIN_WALK's ): the desk along its path, a stool per position
 export function stationObstacles() {
 
 	const R = 0.23, out = [];
@@ -389,22 +366,95 @@ export function stationObstacles() {
 
 	}
 
-	for ( const st of S.list ) if ( st.kind === 'wall' ) { const r = S.stool.r; box( st.x - r, S.stool.z - r, st.x + r, S.stool.z + r ); }
+	for ( const st of S.list ) { const b = stationPose( st ).base, r = S.stool.r; box( b.x - r, b.z - r, b.x + r, b.z + r ); }
 	return out;
 
 }
 
-// the task lights: a warm bar over each wall position's desk ( from its monitor's top edge ), a cool lamp over the glass position
+// the task lights: each position's projector rail throws a little cyan light up and back over the desk and the operator
 export function stationPracticals() {
 
 	return S.list.map( ( st ) => {
 
-		const q = stationPose( st ).quad, top = q.center.clone().addScaledVector( q.up, q.h / 2 + 0.03 ).addScaledVector( q.normal, 0.03 );
-		const a = top.clone().addScaledVector( q.right, - q.w * 0.4 ), b = top.clone().addScaledVector( q.right, q.w * 0.4 );
-		const n = q.normal.clone().setY( 0 ).normalize().setY( st.kind === 'wall' ? - 1.2 : 0.4 ).normalize();
-		return { a: a.toArray(), b: b.toArray(), col: st.kind === 'wall' ? [ 1, 0.8, 0.56 ] : [ 0.55, 0.8, 1 ], k: 0.3, n: n.toArray(), soft: 0.05, range: 2.0 };
+		const s = stationMix( st ), T = topAt( s ), d = deskDepth( s ) - RAIL.back - RAIL.depth + 0.02;
+		const a = deskPoint( st, - 0.7, d, T + 0.05 ), b = deskPoint( st, 0.7, d, T + 0.05 );
+		const n = stationPose( st ).forward.clone().multiplyScalar( - 0.6 ).add( V( 0, 1, 0 ) ).normalize();
+		return { a: a.toArray(), b: b.toArray(), col: [ 0.25, 0.75, 1.0 ], k: 0.32, n: n.toArray(), soft: 0.08, range: 2.4 };
 
 	} );
+
+}
+
+// the projection glass: a band over the desk top the whole run, both sides ( eye frame ). uv: ( d from its front edge, d to its back
+// edge ), aEnd: ( metres along from its door end, metres to its forward end )
+export function buildGlass() {
+
+	const P = [], UV = [], E = [], N = [];
+	for ( const sx of [ - 1, 1 ] ) {
+
+		const path = deskPath( sx ), along = [ 0 ];
+		for ( let i = 1; i < path.length; i ++ ) along.push( along[ i - 1 ] + path[ i ].p.distanceTo( path[ i - 1 ].p ) );
+		const total = along[ along.length - 1 ];
+		const row = ( i ) => { const q = path[ i ], d1 = glassBack( q.s ), y = F + topAt( q.s ) + GLASS_LIFT; return [ [ q.p.clone().addScaledVector( q.n, GLASS_FRONT ).setY( y ), 0, d1 - GLASS_FRONT ], [ q.p.clone().addScaledVector( q.n, d1 ).setY( y ), d1 - GLASS_FRONT, 0 ] ]; };
+		for ( let i = 0; i + 1 < path.length; i ++ ) {
+
+			const [ a0, a1 ] = row( i ), [ b0, b1 ] = row( i + 1 );
+			const v = ( [ p, u0, u1 ], k ) => { P.push( p.x - SEAT.x, p.y - SEAT.y, p.z - SEAT.z ); UV.push( u0, u1 ); E.push( along[ k ], total - along[ k ] ); N.push( 0, 1, 0 ); };
+			for ( const [ x, k ] of [ [ a0, i ], [ b0, i + 1 ], [ b1, i + 1 ], [ a0, i ], [ b1, i + 1 ], [ a1, i ] ] ) v( x, k );
+
+		}
+
+	}
+
+	const g = new BufferGeometry();
+	g.setAttribute( 'position', new Float32BufferAttribute( new Float32Array( P ), 3 ) );
+	g.setAttribute( 'normal', new Float32BufferAttribute( new Float32Array( N ), 3 ) );
+	g.setAttribute( 'uv', new Float32BufferAttribute( new Float32Array( UV ), 2 ) );
+	g.setAttribute( 'aEnd', new Float32BufferAttribute( new Float32Array( E ), 2 ) );
+	g.userData.keepUV = true;
+	return g;
+
+}
+
+// dark smoked glass, its edges lit cyan, a faint 5 cm grid, and a spill of light round each pad ( the pads' rectangles, eye frame plan:
+// p0..p4 ( centre x, z, half width, half depth ), q0..q4 ( the pad's right in plan x, z, on ) ). Unlit, a fixed radiance: its gain follows
+// the auto exposure as the holograms' do
+const MAX_PADS = 5;
+const PAD_SPILL = new ShaderModule( { name: 'crewPadSpill', code: /* wgsl */`
+fn padSpill( p: vec2f, r: vec4f, a: vec4f ) -> f32 {
+	if ( a.z < 0.5 ) { return 0.0; }
+	let d0 = p - r.xy;
+	let l = vec2f( dot( d0, a.xy ), dot( d0, vec2f( a.y, - a.x ) ) );
+	let q = abs( l ) - r.zw;
+	let d = length( max( q, vec2f( 0.0 ) ) ) + min( max( q.x, q.y ), 0.0 );
+	return select( exp( - d * 16.0 ), 1.0, d < 0.0 );
+}
+` } );
+export function glassMaterial() {
+
+	const uniforms = { gain: [ 'f32', 1 ] };
+	for ( let i = 0; i < MAX_PADS; i ++ ) { uniforms[ 'p' + i ] = [ 'vec4f', [ 0, 0, 0, 0 ] ]; uniforms[ 'q' + i ] = [ 'vec4f', [ 1, 0, 0, 0 ] ]; }
+	const pads = Array.from( { length: MAX_PADS }, ( _, i ) => `spill = max( spill, padSpill( in.vs.vL.xz, mat.p${ i }, mat.q${ i } ) );` ).join( '\n\t' );
+	const m = new Material( {
+		name: 'crew desk glass', lit: false, transparent: true, blending: 'normal', depthWrite: false, side: 'front', receiveShadows: false, velocityWeight: 0,
+		uniforms, varyings: { vL: 'vec3f', vEnd: 'vec2f' }, attributes: { aEnd: 'vec2f' },
+		vertex: 'o.vL = v.position; o.vEnd = v.aEnd;',
+		modules: [ PAD_SPILL ],
+		surface: /* wgsl */`
+	var spill = 0.0;
+	${ pads }
+	let gp = abs( fract( in.vs.vL.xz / 0.05 ) - 0.5 );
+	let grid = ( 1.0 - smoothstep( 0.0, 0.02, min( gp.x, gp.y ) ) ) * ( 1.0 - spill );
+	let edge = min( min( in.uv.x, in.uv.y ), min( in.vs.vEnd.x, in.vs.vEnd.y ) );
+	let rim = 0.4 * exp( - edge * 700.0 ) + 0.03 * exp( - edge * 60.0 );
+	let glow = vec3f( 0.18, 0.62, 1.0 ) * ( 0.03 * spill + 0.004 * grid + rim );
+	s.albedo = vec3f( 0.004, 0.008, 0.011 ) * mat.gain;
+	s.emissive = glow * mat.gain / max( 1.0, frame.exposure );
+	s.alpha = 0.92;
+`,
+	} );
+	m.baseGain = 1;
+	return m;
 
 }
 
@@ -415,12 +465,54 @@ export function buildStations() {
 	for ( const st of S.list ) {
 
 		const pose = stationPose( st );
-		housing( m, led, st, pose );
-		if ( st.kind === 'wall' ) { stool( m, pose.base.clone().setY( F ), 0 ); pad( m, led, st, pose ); }
+		projector( m, led, st );
+		stool( m, pose.base.clone().setY( F ), Math.atan2( pose.forward.x, pose.forward.z ), st.kind === 'wall' ? 0.7 : 0.46 );
 
 	}
 
-	return { desk: m.geometry(), leds: led.geometry(), triangles: m.triangles + led.triangles, deskTris: m.triangles, ledTris: led.triangles };
+	return { desk: m.geometry(), leds: led.geometry(), glass: buildGlass(), triangles: m.triangles + led.triangles, deskTris: m.triangles, ledTris: led.triangles };
+
+}
+
+// ---- a station's config ( src/cockpit/stations/*: its panes and pad ) against its position: what breaks the desk's clearances ( [] when
+// none ). Panes inside the bay, their lower edge over the desk top, short of the desk's back, not over each other; the pad on the glass
+export function checkConfig( st, config ) {
+
+	const pose = stationPose( st ), s = stationMix( st ), top = F + topAt( s ), bad = [];
+	const fwd = ( p ) => p.clone().sub( pose.eye ).dot( pose.forward ), lat = ( p ) => p.clone().sub( pose.eye ).dot( pose.right );
+	const front = eyeToFront( st ), back = front + deskDepth( s );
+	const corners = ( q ) => [ [ - 1, - 1 ], [ 1, - 1 ], [ 1, 1 ], [ - 1, 1 ] ].map( ( [ a, b ] ) => q.center.clone().addScaledVector( q.right, a * q.w / 2 ).addScaledVector( q.up, b * q.h / 2 ) );
+	const spans = [];
+	for ( const p of config.panes || [] ) {
+
+		const q = paneQuad( pose, p ), c = corners( q );
+		if ( c.some( ( v ) => Math.abs( lat( v ) ) > S.bay ) ) bad.push( `${ p.id }: outside the bay ( +-${ S.bay } m )` );
+		if ( c.some( ( v ) => v.y < top + 0.08 ) ) bad.push( `${ p.id }: lower edge ${ ( Math.min( ...c.map( ( v ) => v.y ) ) - top ).toFixed( 3 ) } m over the desk ( >= 0.08 )` );
+		if ( c.some( ( v ) => fwd( v ) > back - 0.05 ) ) bad.push( `${ p.id }: past the desk's back` );
+		// seen from the seat, the lower edge stays clear above the rail's lit lens line ( a degree ), so the line never cuts the pane
+		const lens = deskPoint( st, 0, deskDepth( s ) - RAIL.back - RAIL.depth + 0.02, topAt( s ) + 0.043 ), el = ( v ) => Math.atan2( v.y - pose.eye.y, Math.max( 1e-6, fwd( v ) ) ) / DEG;
+		if ( Math.abs( q.right.dot( pose.right ) ) > 0.7 && Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ) < el( lens ) + 1 ) bad.push( `${ p.id }: lower edge ( ${ Math.min( el( c[ 0 ] ), el( c[ 1 ] ) ).toFixed( 1 ) } deg ) not clear of the projector's lens line ( ${ el( lens ).toFixed( 1 ) } deg )` );
+		const az = c.map( ( v ) => Math.atan2( lat( v ), fwd( v ) ) / DEG );
+		spans.push( [ p.id, Math.min( ...az ), Math.max( ...az ) ] );
+
+	}
+
+	for ( let i = 0; i < spans.length; i ++ ) for ( let j = i + 1; j < spans.length; j ++ ) {
+
+		const [ a, a0, a1 ] = spans[ i ], [ b, b0, b1 ] = spans[ j ];
+		if ( Math.min( a1, b1 ) - Math.max( a0, b0 ) > 0.5 ) bad.push( `${ a } ( ${ a0.toFixed( 1 ) }..${ a1.toFixed( 1 ) } deg ) and ${ b } ( ${ b0.toFixed( 1 ) }..${ b1.toFixed( 1 ) } deg ) overlap` );
+
+	}
+
+	if ( config.pad ) {
+
+		const q = padQuad( pose, config.pad ), c = corners( q ), f0 = front + GLASS_FRONT, f1 = front + glassBack( s );
+		if ( c.some( ( v ) => fwd( v ) < f0 - 1e-6 || fwd( v ) > f1 + 1e-6 ) ) bad.push( `pad: off the glass ( ${ f0.toFixed( 2 ) } to ${ f1.toFixed( 2 ) } m ahead )` );
+		if ( c.some( ( v ) => Math.abs( lat( v ) ) > S.bay ) ) bad.push( 'pad: outside the bay' );
+
+	}
+
+	return bad;
 
 }
 
@@ -436,6 +528,7 @@ export function registerStations() {
 }
 registerStations();
 
+
 export class CrewStations {
 
 	constructor( cockpit ) {
@@ -444,12 +537,13 @@ export class CrewStations {
 		this.app = null;
 		this.deck = null;
 		this._loading = false;
-		this.quads = stationQuads();
+		this.holo = []; // the hologram meshes ( panes, pads ) once mounted, and the glass: their gains follow the exposure
+		this.exposure = 1; this.adapt = 1;
 		this.poses = {};
 		for ( const st of S.list ) {
 
 			const p = stationPose( st );
-			this.poses[ st.key ] = { st, eye: p.eye.clone().sub( SEAT ), base: p.base.clone().sub( SEAT ), yaw: p.yaw, pitch: st.pitch * DEG, forward: p.forward };
+			this.poses[ st.key ] = { st, eye: p.eye.clone().sub( SEAT ), base: p.base.clone().sub( SEAT ), yaw: p.yaw, pitch: st.pitch * DEG, forward: p.forward, right: p.right };
 
 		}
 
@@ -458,7 +552,10 @@ export class CrewStations {
 		const ship = cockpit.ship;
 		ship.addInterior( 'crew_desk', new Mesh( g.desk, cabinMaterial( 'props' ) ) );
 		ship.addInterior( 'crew_leds', new Mesh( g.leds, propLedMaterial() ) );
-		Object.assign( cockpit.quads, this.quads );
+		this.glass = ship.addInterior( 'crew_glass', new Mesh( g.glass, glassMaterial() ) );
+		this.glass.castShadow = false;
+		this._onKey = ( e ) => this._keydown( e );
+		if ( typeof window !== 'undefined' ) window.addEventListener( 'keydown', this._onKey, true );
 
 	}
 
@@ -479,13 +576,13 @@ export class CrewStations {
 
 	}
 
-	// the station's screen runs: seated or standing there, or on foot within nearR of it
+	// the station's screens run: seated there, or on foot within nearR of it. key: the station, or one of its screens ( 'comms_feed' )
 	isNear( key ) {
 
-		const c = this.cockpit;
-		if ( ! c.active ) return false;
-		if ( ! c.walking ) return c.station === 'crew:' + key;
-		const p = this.poses[ key ].base;
+		const c = this.cockpit, k = key.split( '_' )[ 0 ];
+		if ( ! c.active || ! this.poses[ k ] ) return false;
+		if ( ! c.walking ) return c.station === 'crew:' + k;
+		const p = this.poses[ k ].base;
 		return Math.hypot( c.feet.x - p.x, c.feet.z - p.z ) < S.nearR;
 
 	}
@@ -497,11 +594,66 @@ export class CrewStations {
 
 	}
 
-	frame() {
+	// seated at a crew position: its station key, else null
+	get seated() {
+
+		const c = this.cockpit, app = this.app;
+		if ( ! c.active || c.walking || ! c.station.startsWith( 'crew:' ) || ( app && app.mode !== 'cockpit' ) ) return null;
+		return c.station.slice( 5 );
+
+	}
+
+	frame( dt = 0 ) {
 
 		if ( ! this.deck && ! this._loading && this.app && ( this.cockpit.walking || this.anyNear ) ) this._mount(); // once anyone is up on the bridge
-		if ( this.deck ) for ( const k in this.poses ) this.deck.setActive( k, this.isNear( k ) );
+		let near = false;
+		if ( this.deck ) for ( const k in this.poses ) {
+
+			const on = this.isNear( k ), st = this.deck.stations[ k ];
+			near ||= on;
+			this.deck.setActive( k, on );
+			if ( on && st && st.update ) st.update( dt ); // a station that drives its screens as one ( its screens' own updates run as well )
+
+		}
+
+		if ( near ) this._adapt( dt );
 		this._log();
+
+	}
+
+	// what a click on a station's pane or pad returned ( Cockpit.pointerUp's crew, App ): a real tab when asked, inside the click
+	act( a ) {
+
+		if ( ! a || ! a.open || ! /^(https?:\/\/|mailto:)/i.test( a.open ) ) return;
+		try { window.open( a.open, '_blank', 'noopener,noreferrer' ); } catch { /* blocked */ }
+
+	}
+
+	// the real keyboard while seated at a position: its pad lights the key, the station takes what it wants ( Esc too, when it has
+	// something to clear ); the rest goes on to the app ( F stands up, Esc unzooms and stands up )
+	_keydown( e ) {
+
+		const k = this.seated, st = k && this.deck && this.deck.stations[ k ];
+		if ( ! st ) return;
+		const t = e.target;
+		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
+		if ( /^F\d{1,2}$/.test( e.key ) ) return;
+		const pad = st.screens.pad;
+		if ( pad && pad.light ) pad.light( e.code );
+		const ev = { key: e.key, code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, repeat: e.repeat };
+		let used = false;
+		try { used = !! ( st.key && st.key( ev ) ); } catch ( err ) { console.error( 'crew station key:', err ); }
+		if ( used ) { e.preventDefault(); e.stopImmediatePropagation(); }
+
+	}
+
+	// the eye adapts to the dim cabin: the holo kit's one shared exposure readback ( holo/exposure.js ), stepped while a crew position
+	// is near; each hologram, scrim and the glass keep their exposed brightness
+	_adapt( dt ) {
+
+		if ( ! this.kit ) return;
+		this.adapt = this.kit.adapt( this.app, dt );
+		for ( const m of [ ...this.holo, this.glass ] ) if ( m && m.material.baseGain !== undefined ) m.material.set( 'gain', m.material.baseGain * this.adapt );
 
 	}
 
@@ -518,24 +670,65 @@ export class CrewStations {
 	_mount() {
 
 		this._loading = true;
-		// the screens' painters, loaded once someone first stands up on the bridge ( each paints one picture, then runs while near )
-		import( './stations/index.js' ).then( ( mod ) => {
+		// the stations, loaded once someone first stands up on the bridge: each one's panes over its desk and its pad on the glass, as
+		// holograms ( the holo kit's, src/cockpit/holo ), drawn crisp at output resolution by the post's hologram overlay; each pane with a
+		// scrim behind it ( in the scene: it darkens the bulkhead so the additive pane reads ) and a beam up from its projector
+		Promise.all( [ import( './stations/index.js' ), import( './holo/index.js' ) ] ).then( ( [ mod, kit ] ) => {
 
+			this.kit = kit;
 			const deck = this.deck = new mod.StationDeck( this.app );
-			const c = this.cockpit;
+			const c = this.cockpit, seat = new Vector3( ...S.seat ), eyeFrame = ( q ) => ( { ...q, center: q.center.clone().sub( seat ) } );
+			const added = [], pads = [];
 			for ( const st of S.list ) {
 
-				const k = 'crew_' + st.key, s = deck.screens[ st.key ];
-				if ( ! s ) continue;
-				c.screens[ k ] = s;
-				c._addScreen( k );
-				s.dirty = true;
-				const post = this.app && this.app.post;
-				if ( post && post.screens ) post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
+				const station = deck.stations[ st.key ];
+				if ( ! station ) continue;
+				const cfg = station.config, pose = stationPose( st ), bad = checkConfig( st, cfg );
+				if ( bad.length ) console.warn( `crew station ${ st.key }: ${ bad.join( '; ' ) }` );
+				const surfaces = ( cfg.panes || [] ).map( ( p ) => [ p.id, paneQuad( pose, p ), 0 ] );
+				if ( cfg.pad && station.screens.pad ) { const q = padQuad( pose, cfg.pad ); surfaces.push( [ 'pad', q, 1 ] ); pads.push( eyeFrame( q ) ); }
+				const lens = ( u ) => deskPoint( st, u, deskDepth( stationMix( st ) ) - RAIL.back - RAIL.depth + 0.02, topAt( stationMix( st ) ) + 0.043 ).sub( seat );
+				for ( const [ id, q, kind ] of surfaces ) {
+
+					const s = station.screens[ id ];
+					if ( ! s || ! s.canvas ) continue;
+					const k = 'crew_' + st.key + '_' + id;
+					c.screens[ k ] = s;
+					c.quads[ k ] = eyeFrame( q );
+					c._addScreen( k, ( name, tex ) => kit.holoMaterial( name, tex, { desk: kind === 1 } ) );
+					s.dirty = true;
+					added.push( c.meshes[ k ] );
+					if ( kind === 1 ) continue;
+					// the scrim: near opaque at the wall positions, where the sunlit white bulkhead stands behind the panes ( the browser's has space )
+					const eq = c.quads[ k ], scrim = c.ship.addInterior( k + '_scrim', new Mesh( kit.scrimGeometry( eq ), kit.scrimMaterial( { dark: st.kind === 'wall' ? 0.97 : 0.85 } ) ) );
+					scrim.castShadow = false; this.holo.push( scrim );
+					// the beam: from the lens line under a pane that faces the seat ( as wide as the pane ), else from the pod on its side
+					const half = Math.min( LENS_HALF, q.w / 2 ), side = Math.sign( ( cfg.panes.find( ( p ) => p.id === id ).yaw ) || 0 );
+					const ab = Math.abs( q.right.dot( pose.right ) ) > 0.7 ? [ lens( - half ), lens( half ) ] : [ lens( side * POD - 0.06 ), lens( side * POD + 0.06 ) ];
+					added.push( c.ship.addInterior( k + '_beam', new Mesh( kit.beamGeometry( ab[ 0 ], ab[ 1 ], eq ), kit.beamMaterial() ) ) );
+
+				}
 
 			}
 
+			pads.slice( 0, MAX_PADS ).forEach( ( q, i ) => {
+
+				const g = this.glass.material;
+				g.set( 'p' + i, [ q.center.x, q.center.z, q.w / 2 + 0.01, q.h / 2 + 0.01 ] );
+				g.set( 'q' + i, [ q.right.x, q.right.z, 1, 0 ] );
+
+			} );
+			this.holo.push( ...added );
+			const post = this.app && this.app.post;
+			if ( post && post.holo && post.holo.add ) post.holo.add( added );
+
 		} ).catch( ( e ) => console.error( 'crew stations:', e ) );
+
+	}
+
+	dispose() {
+
+		if ( typeof window !== 'undefined' ) window.removeEventListener( 'keydown', this._onKey, true );
 
 	}
 

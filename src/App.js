@@ -1901,6 +1901,7 @@ export class App {
 			const [ x, y ] = this._pointerAt( c, e );
 			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
+			else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
 			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
 
 		} );
