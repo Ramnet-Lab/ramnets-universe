@@ -202,7 +202,7 @@ async function cockpit() {
 		return app.ship.position.distanceTo( p0.addScaledVector( v, performance.now() - t0 ) );
 
 	};
-	const control = await guess( () => wait( 3000 ) );
+	const control = await guess( () => wait( 9500 ) );
 	const gi = cands[ 0 ].index, g = () => app._rings.find( ( t ) => t.index === gi ) || cands[ 0 ];
 	pointer( app, 'pointermove', g().x, g().y );
 	await until( () => ! app.holo.pop.hidden, 2000 );
