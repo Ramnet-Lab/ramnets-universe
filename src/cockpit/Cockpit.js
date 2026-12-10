@@ -291,10 +291,10 @@ export class Cockpit {
 		this.cueLit = ship.addInterior( 'cockpit_mars_cue_lit', new Mesh( buildMarsCue( 1 ), lamps ) );
 		this.idle = { next: 6 + Math.random() * 4, t: - 1, sign: 1, a: 0, b: 3 }; // seconds to the next shift, progress of the current one
 		// on his feet ( src/mars/MarsBody.js ): every part above was built in the docked pose and is carried from there each frame.
-		// The screen's quad is replaced by a copy that follows him ( picking, zoom ); the original stays the docked pose.
+		// The screen's quad ( shared with the ship's cockpitQuads ) follows him ( picking, zoom, its light ); a copy keeps the docked pose.
 		this.mars = new MarsBody( { walk: walkSpec(), seat: SHIP_GEO.SEAT, layout: MARS, doors: ship.doors } );
-		const q0 = this.marsQuad0 = this.quads.mars;
-		this.quads.mars = { ...q0, center: q0.center.clone(), right: q0.right.clone(), up: q0.up.clone(), normal: q0.normal.clone() };
+		const q = this.quads.mars;
+		this.marsQuad0 = { ...q, center: q.center.clone(), right: q.right.clone(), up: q.up.clone(), normal: q.normal.clone() };
 		this._marsInner = [ this.meshes.mars, this.letterMesh, this.cueRest, this.cueLit ];
 
 	}
