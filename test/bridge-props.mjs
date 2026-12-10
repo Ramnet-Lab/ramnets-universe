@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { Vector3, Ray } from '../src/engine/index.js';
 import { buildBridgeProps, PROP_OBSTACLES, PROP_PRACTICALS } from '../src/ship/BridgeProps.js';
 import { CABIN_WALK, SEAT, buildShipGeometry } from '../src/ship/ShipGeometry.js';
-import { CABIN_PRACTICALS, HOLO_TABLE, scienceSeat, STATIONS, stationPose, stationQuads } from '../src/cockpit/layout.js';
+import { CABIN_PRACTICALS, HOLO_TABLE, scienceSeat, STATIONS, stationPose, stationQuads, paneQuad } from '../src/cockpit/layout.js';
+import * as STATION_MODULES from './stations-modules.js';
 
 export const PROP_TRIANGLES = 13000, PROP_DRAWS = 3;
 const g = buildBridgeProps();
@@ -227,3 +228,44 @@ await import( './ship-corridors.mjs' ); // the seat-to-aft-common tour and the d
 
 }
 console.log( 'Ship dressing passes' );
+
+// no decal sits behind a crew station's hologram from its seat ( the additive panes would show it through ): each station's panes from
+// its own config, else the nominal pane ( ramnets-universe-stations ). Behind means read through the pane within 45 degrees of face on:
+// the side panes see the whole bulkhead edge on, metres off, and would rule out any livery on it
+{
+
+	const dec = g.decals.attributes.position.array, p = new Vector3(), d = new Vector3(), hit = [];
+	for ( const st of STATIONS.list ) {
+
+		const pose = stationPose( st ), cfg = STATION_MODULES[ st.key ]?.config, panes = cfg ? cfg.panes : [ { ...STATIONS.pane, ...st.pane, id: 'main' } ];
+		const eye = pose.eye.clone().sub( SEAT );
+		for ( const pane of panes ) {
+
+			const q = paneQuad( pose, pane ), c = q.center.clone().sub( SEAT );
+			if ( Math.abs( q.normal.z ) < Math.SQRT1_2 && st.kind === 'wall' ) continue; // a side pane: the bulkhead is edge on behind it
+			for ( let i = 0; i < dec.length; i += 9 ) {
+
+				// each decal triangle's corners and centroid
+				for ( let k = 0; k < 4; k ++ ) {
+
+					if ( k < 3 ) p.fromArray( dec, i + 3 * k ); else p.set( ( dec[ i ] + dec[ i + 3 ] + dec[ i + 6 ] ) / 3, ( dec[ i + 1 ] + dec[ i + 4 ] + dec[ i + 7 ] ) / 3, ( dec[ i + 2 ] + dec[ i + 5 ] + dec[ i + 8 ] ) / 3 );
+					if ( p.z + SEAT.z > 5.75 ) continue; // aft of the bulkhead: the wall hides it
+					d.copy( p ).sub( eye );
+					const den = d.dot( q.normal ), t = c.clone().sub( eye ).dot( q.normal ) / den;
+					if ( Math.abs( den ) < 1e-9 || t <= 0 || t >= 1 ) continue; // the pane's plane is not between the eye and the decal
+					const x = eye.clone().addScaledVector( d, t ).sub( c );
+					if ( Math.abs( x.dot( q.right ) ) < q.w / 2 && Math.abs( x.dot( q.up ) ) < q.h / 2 ) { hit.push( `${ st.key }_${ pane.id } ( ${ hullOf( p.x, p.y, p.z ).map( ( v ) => v.toFixed( 2 ) ).join( ', ' ) } )` ); break; }
+
+				}
+
+			}
+
+		}
+
+	}
+
+	assert( ! hit.length, `decals behind a crew station's pane from its seat: ${ [ ...new Set( hit ) ].slice( 0, 8 ).join( '; ' ) }` );
+	console.log( 'No decal sits behind a crew station\'s pane from its seat' );
+
+}
+

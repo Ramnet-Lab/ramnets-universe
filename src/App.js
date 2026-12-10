@@ -23,6 +23,7 @@ import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { MarsVoice } from './audio/MarsVoice.js';
 import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
+import { MarsSound } from './mars/MarsSound.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
@@ -75,6 +76,7 @@ const DT_MIN = 1 / 240, DT_MAX = 1 / 20, DT_EMA = 2 / ( 8 + 1 ); // the simulati
 const TIME_RATE = 10;
 // embedded in the top section of ramnet-lab.github.io ( ?embed=1, in a frame on the same origin ): the host page pauses the view while it
 // is hidden or scrolled away, since browsers throttle only cross-origin frames on their own
+const _MARS_EAR = { x: 0, z: 0 }; // the seated pilot's ears ( eye frame ), for Mars' footfalls
 const EMBED = new URLSearchParams( location.search ).get( 'embed' ) === '1' && window.parent !== window;
 const FLY_SECONDS = 2.5; // the onFly glide
 const FLY_BODY_RADII = 6; // viewpoint distance from the body
@@ -531,7 +533,7 @@ export class App {
 		const r = shipMode ? f.radiusM : this.camera.position.length();
 		st.proximity = Math.min( 1, Math.max( 0, 1 - ( r - Math.max( f.rHorizon, f.rSurface ) ) / 30 ) );
 		// S, reverse thrust, is thrust too ( W without Shift reads 0.55 on the plume )
-		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) || this.atScience || this.atBrowser ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
+		st.thrust = ! shipMode || ( this.cockpit && this.cockpit.walking ) || this.atScience || this.atHolo ? 0 : ( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) ) ? 1 : Math.min( 1, Math.max( 0, this.ship.throttle, this.thrustCmd.throttle < 0 ? 0.15 - 0.4 * this.thrustCmd.throttle : 0 ) );
 		st.stress = shipMode && t ? Math.min( 1, Math.max( 0, t.tideGPerM / 1e-4 ) ) : 0;
 		st.inside = shipMode && !! t && t.phase !== 'outside';
 		a.update( st );
@@ -683,6 +685,7 @@ export class App {
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
 		this.cockpit.crew.setApp( this ); // the crew stations' screens read the app ( src/cockpit/Stations.js )
+		this._marsWalkSetup();
 		this.post.addCockpitScreens( this.cockpit ); // the screens again at output resolution, after the upscale: crisp lettering
 		// the cabin's practical lights: fewer per pixel and diffuse only on a touch device; ?lights=N sets the budget
 		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
@@ -729,6 +732,34 @@ export class App {
 
 	}
 
+	// Mars on his feet ( src/mars/MarsBody.js ): docked and still under automation ( the suites' screenshots ) unless ?mars=roam;
+	// ?mars=dock keeps him docked anywhere. His footfalls and servos go through the space audio.
+	_marsWalkSetup() {
+
+		const m = this.cockpit.mars;
+		if ( ! m ) return;
+		const q = new URLSearchParams( location.search ).get( 'mars' );
+		m.pinned = q === 'dock' || ( navigator.webdriver && q !== 'roam' );
+		const snd = this.marsSound = new MarsSound( null ), c = this.cockpit;
+		m.onStep = ( type, pair, k, hip ) => { snd.audio = this.audio; snd.play( type, k, hip, c.walking ? c.feet : _MARS_EAR ); };
+
+	}
+
+	// P pages Mars: he comes over; again once he is by you, he follows; Shift+P sends him back to his dock
+	_marsPage( shift ) {
+
+		const m = this.cockpit.mars;
+		if ( ! m || m.pinned ) return;
+		if ( shift ) { m.command( 'dock' ); return; }
+		const p = this.cockpit.walking ? this.cockpit.feet : null;
+		const near = p && Math.hypot( m.x - p.x, m.z - p.z ) < 2.2 && ! m.moving;
+		if ( m.mode === 'follow' ) m.command( 'stay' );
+		else if ( near ) m.command( 'follow' );
+		else if ( p ) m.command( 'come' );
+		else m.command( 'dock' ); // seated: he comes back beside the helm
+
+	}
+
 	// what Mars may do when asked ( src/mars/actions.js ): false when it cannot be done now
 	_marsAction( a ) {
 
@@ -741,6 +772,16 @@ export class App {
 			case 'transfer': if ( ! o || ! o.active || ! o.target ) return false; if ( ! ( ap.active && ap.kind === 'transfer' ) ) o.action( { op: 'transfer' } ); return true;
 			case 'stop': if ( ! ap || ! ap.active ) return false; ap.cancel( 'cancelled' ); return true;
 			case 'hud': this.setHolo( a.on === null ? ! this.holoOn : a.on ); return true;
+			case 'walk': {
+
+				const m = this.cockpit && this.cockpit.mars;
+				if ( ! m || m.pinned ) return false;
+				// seated, "come here" means beside the helm: his dock
+				if ( a.what === 'come' && ! this.cockpit.walking ) return m.command( 'dock' );
+				if ( a.what === 'follow' && ! this.cockpit.walking ) return m.command( 'dock' );
+				return m.command( a.what, a.spot );
+
+			}
 			default: return false;
 
 		}
@@ -1860,7 +1901,6 @@ export class App {
 			const [ x, y ] = this._pointerAt( c, e );
 			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
 			if ( r.action ) this._cockpitAction( r.action );
-			else if ( r.browser ) this.holoBrowser?.act( r.browser ); // inside the click: a new tab may open
 			else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
 			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
 
@@ -2097,6 +2137,14 @@ export class App {
 
 	// seated at the science station: the pilot's flight controls are off ( keys, steering, throttle ); the autopilot keeps flying
 	// seated at the holo browser's desk: the keys type there ( HoloBrowser ), the flight controls are off as at the science station
+	// seated at any holo kit station ( Cockpit.addSeat: the holo browser's and the stations built on src/cockpit/holo ): no flight keys
+	get atHolo() {
+
+		const c = this.cockpit;
+		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && !! c.seatSpecs[ c.station ];
+
+	}
+
 	get atBrowser() {
 
 		const c = this.cockpit;
@@ -2130,7 +2178,9 @@ export class App {
 		const mount = ( deck ) => {
 
 			this.science = deck;
-			for ( const k of c.mountScience( deck ) ) this.post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
+			// ScienceDeck projects its own holograms ( drawn by the hologram overlay ); the standby's screens are opaque ( drawn crisp after the upscale )
+			if ( deck.mountOn ) deck.mountOn( this );
+			else for ( const k of c.mountScience( deck ) ) this.post.screens.add( { mesh: c.meshes[ k ], quad: c.quads[ k ], texture: c.tex[ k ] } );
 			deck.setActive( c.scienceNear );
 
 		};
@@ -2141,13 +2191,17 @@ export class App {
 	}
 
 	// per cockpit frame: the deck comes up on the first approach and runs while someone is at or near the station
-	_scienceFrame() {
+	_scienceFrame( dt = 1 / 60 ) {
 
 		const c = this.cockpit;
 		const near = c.scienceNear;
-		if ( near && ! c.science ) this._ensureScience();
+		// the deck comes up on the first approach, or a few seconds into the cockpit ( idle: its holograms then show their first
+		// picture across the bridge, as the holo browser's standby card does, and sleep until someone comes near )
+		this._sciIdle = c.active ? ( this._sciIdle || 0 ) + dt : 0;
+		if ( ( near || this._sciIdle > 4 ) && ! c.science ) this._ensureScience();
 		if ( this.science && near !== this._sciActive ) this.science.setActive( near );
 		this._sciActive = near;
+		if ( this.science && near && this.science.frame ) this.science.frame( dt );
 		if ( this.ui ) this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' );
 
 	}
@@ -2219,7 +2273,7 @@ export class App {
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
-		const science = this.atScience || this.atCrew || this.atBrowser; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
+		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this._orbitFrame( dt, shipMode, walking, science );
 		this._navFrame( dt, walking );
 		this._throttleFrame( dt, shipMode, walking || science );
@@ -2241,6 +2295,7 @@ export class App {
 			if ( this.mode === 'cockpit' ) {
 
 				if ( this.input.hit( 'KeyF' ) ) this.setWalking( ! this.cockpit.walking );
+				if ( this.input.hit( 'KeyP' ) ) this._marsPage( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) );
 				if ( this.cockpit.walking ) {
 
 					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
@@ -2250,7 +2305,7 @@ export class App {
 				}
 
 				this._cockpitFeed( dt );
-				this._scienceFrame();
+				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				this._holoTableFrame( dt );
@@ -2629,7 +2684,7 @@ export class App {
 		}
 
 		// away from the helm while the autopilot flies: the HUD's pill says so ( the ship flies itself; F at the helm takes it back )
-		const away = walking || this.atScience || this.atBrowser;
+		const away = walking || this.atScience || this.atHolo;
 		this.ui.setAutopilot( away && ap.active && this.mode === 'cockpit' ? ap.text || 'flying the plan' : null );
 		const flying = ap.active && ap.kind === 'transfer';
 		if ( ! flying && this._navWarpPrev !== undefined && ! this._navPending ) this._navEndWarp();

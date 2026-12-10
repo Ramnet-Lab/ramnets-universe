@@ -88,6 +88,9 @@ export const MARS = {
 	normal: new Vector3(),
 	right: new Vector3(),
 	screenTop: 0.08, screenBottom: 0.08 + 0.369 / 1.33, // fraction of the height, from the top
+	// the dock's two guide posts ( ShipGeometry ): x either side of his centre line, back behind it, r their half thickness. Nothing
+	// spans between them, so he can back out of the dock and walk in again ( src/mars/MarsBody.js ); his slabs span +-0.426 m
+	post: { x: 0.5, back: 0.13, r: 0.035 },
 };
 MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
@@ -186,31 +189,39 @@ export const CABIN_PRACTICALS = [
 ];
 
 // ---- the science station: a second seat on the bridge's starboard side, abeam of the helm ( src/science/ScienceDeck.js paints its
-// screens ). Its own frame: base is the floor point under the chair's swivel ( eye space, like MARS ), yaw turns the station's
-// forward from the bow toward starboard ( radians ). In that frame x runs to the station's right, y up and z back ( toward the
-// chair's back ), so the operator faces -z. The station stands 3.3 m to starboard and a little aft of the pilot, about 85 degrees
-// off the bow as the pilot sees it: clear of the forward and starboard-forward panes and of Mars ( 43 degrees, 1.7 m ). Its screens
-// sit on an arc round the operator's eye; quads are derived from these numbers, as are the geometry, the walk obstacle and the
-// lights. Canvas sizes are ScienceDeck's ( layout px ); each quad takes its canvas' aspect.
+// holograms, src/science/HoloDesk.js projects them ). Its own frame: base is the floor point under the chair's swivel ( eye space,
+// like MARS ), yaw turns the station's forward from the bow toward starboard ( radians ). In that frame x runs to the station's
+// right, y up and z back ( toward the chair's back ), so the operator faces -z. The station stands 3.3 m to starboard and a little
+// aft of the pilot, about 85 degrees off the bow as the pilot sees it: clear of the forward and starboard-forward panes and of Mars
+// ( 43 degrees, 1.7 m ). It is the holo browser's mirror across the bridge: a smoked glass desk, and over its far half three
+// projected panes arced round the operator ( SPECTROGRAPH left, EO/IR ahead, RADIO right ), each fed by its own projector bar on
+// the desk's back edge; nearer, the TARGET strip raked up off the glass in front of the bars, and nearest a control pad of light
+// where the hands rest. Panes are [ yaw from the seated eye ( + right ), elevation of the centre, horizontal distance, width ]
+// in degrees and metres, upright and facing the eye; target is [ yaw, rake off the desk, distance of its lower edge, width ];
+// pad lies flat: [ yaw, -, distance of its centre, width ]. Canvas sizes are ScienceDeck's ( layout px ); each quad takes its
+// canvas' aspect.
 export const SCIENCE_STATION = {
 	base: new Vector3( 3.35, - 1.66, 0.55 ), // hull ( 3.35, -0.95, -2.85 )
 	yaw: 22 * DEG,
 	eye: new Vector3( 0, 1.66, - 0.2 ), // the seated eye, station frame: the pilot's height over the floor, 0.2 m ahead of the swivel
-	deskY: 0.98, deskIn: 0.36, deskOut: 1.22, deskSpan: 60 * DEG, // desk top over the floor; the arc's radii round the eye, half span
-	pitch: - 6 * DEG, // the seated head's rest pitch: a little down, the desk in view under the monitors
+	deskY: 0.8, deskIn: 0.34, deskOut: 1.12, deskSpan: 60 * DEG, // desk top over the floor ( the browser's height ); the arc's radii round the eye, half span
+	pitch: - 12 * DEG, // the seated head's rest pitch: the EO/IR pane whole, the target strip and the pad a glance down
 	yawLim: 72 * DEG, pitchMin: - 55 * DEG, pitchMax: 40 * DEG, // the seated head's turn about its rest
 	sitR: 1.9, // m: F within this of the swivel ( on foot ) sits here instead of at the helm
-	canvas: { spectrum: [ 640, 360 ], eoir: [ 400, 400 ], radio: [ 640, 360 ], target: [ 640, 120 ] },
-	// [ yaw from the eye ( + right ), elevation, distance, width ] in degrees and metres
+	canvas: { spectrum: [ 640, 360 ], eoir: [ 400, 400 ], radio: [ 640, 360 ], target: [ 640, 120 ], pad: [ 1400, 400 ] },
 	screens: {
-		spectrum: [ - 28.5, - 7, 1.05, 0.58 ],
-		eoir: [ 0, - 8, 1.05, 0.40 ],
-		radio: [ 28.5, - 7, 1.05, 0.58 ],
-		target: [ 0, - 27, 0.82, 0.60 ],
+		spectrum: [ - 47, - 4, 1.0, 1.04 ],
+		eoir: [ 0, - 4, 1.0, 0.64 ],
+		radio: [ 47, - 4, 1.0, 1.04 ],
+		target: [ 0, 30, 0.67, 1.0 ],
+		pad: [ 0, 0, 0.515, 1.0 ],
 	},
-	dish: [ 47, - 30, 0.8 ], // the radio telescope's alignment model, on the desk's right wing: yaw, elevation, distance
+	panes: [ 'spectrum', 'eoir', 'radio' ], // the upright holograms, each with its projector bar, beam and scrim
+	projector: 1.0, // the projector bars' distance from the eye along the desk's back, behind the target strip's top
+	bars: { spectrum: [ - 44, 0.12 ], eoir: [ 0, 0.3 ], radio: [ 44, 0.12 ] }, // each bar's yaw ( degrees ) and half length ( m )
+	dish: [ 66, - 30, 0.62 ], // the radio telescope's alignment model, on the desk's right wing: yaw, elevation, distance
 };
-export const SCIENCE_KEYS = [ 'spectrum', 'eoir', 'radio', 'target' ];
+export const SCIENCE_KEYS = [ 'spectrum', 'eoir', 'radio', 'target', 'pad' ];
 
 // the station's frame: forward, right, back ( unit, eye space ) and a station-frame point -> eye space
 export function scienceFrame() {
@@ -231,24 +242,52 @@ export function scienceArc( yawDeg, elevDeg, r ) {
 
 }
 
-// the science screens' quads, eye space, keyed 'sci_' + name, each facing the seated eye
+// the science holograms' quads, eye space, keyed 'sci_' + name: the panes upright facing the eye, the target strip raked off the
+// desk toward the eye, the pad flat on the desk
 export function scienceQuads() {
 
-	const F = scienceFrame(), S = SCIENCE_STATION, q = {};
-	for ( const k of SCIENCE_KEYS ) {
+	const F = scienceFrame(), S = SCIENCE_STATION, e = S.eye, q = {};
+	const horiz = ( t ) => new Vector3().addScaledVector( F.right, Math.sin( t ) ).addScaledVector( F.back, - Math.cos( t ) ).normalize(); // away from the eye
+	for ( const k of S.panes ) {
 
-		const [ yd, ed, r, w ] = S.screens[ k ], [ cw, ch ] = S.canvas[ k ];
-		const t = yd * DEG, p = ed * DEG;
-		const center = F.at( ...scienceArc( yd, ed, r ) );
-		const dir = new Vector3().addScaledVector( F.right, Math.sin( t ) * Math.cos( p ) ).addScaledVector( F.up, Math.sin( p ) ).addScaledVector( F.back, - Math.cos( t ) * Math.cos( p ) );
-		const normal = dir.clone().negate();
-		const right = new Vector3().addScaledVector( F.right, Math.cos( t ) ).addScaledVector( F.back, Math.sin( t ) ).normalize();
-		const up = new Vector3().crossVectors( normal, right ).normalize();
-		q[ 'sci_' + k ] = { center, right, up, normal, w, h: w * ch / cw };
+		const [ yd, ed, r, w ] = S.screens[ k ], [ cw, ch ] = S.canvas[ k ], t = yd * DEG, h = w * ch / cw;
+		const center = F.at( e.x + r * Math.sin( t ), e.y + r * Math.tan( ed * DEG ), e.z - r * Math.cos( t ) );
+		const normal = horiz( t ).negate();
+		const right = new Vector3().crossVectors( F.up, normal ).normalize();
+		q[ 'sci_' + k ] = { center, right, up: F.up.clone(), normal, w, h };
+
+	}
+	{
+
+		const [ yd, rake, r, w ] = S.screens.target, [ cw, ch ] = S.canvas.target, t = yd * DEG, h = w * ch / cw, a = rake * DEG;
+		const away = horiz( t ), right = new Vector3().crossVectors( away, F.up ).normalize();
+		// up runs from the lower edge ( on the desk, near ) up and away; the face leans back toward the eye
+		const up = away.clone().multiplyScalar( Math.cos( a ) ).addScaledVector( F.up, Math.sin( a ) ).normalize();
+		const normal = new Vector3().crossVectors( right, up ).normalize();
+		const lo = F.at( e.x + r * Math.sin( t ), S.deskY + 0.004, e.z - r * Math.cos( t ) );
+		q.sci_target = { center: lo.addScaledVector( up, h / 2 ), right, up, normal, w, h };
+
+	}
+	{
+
+		const [ yd, , r, w ] = S.screens.pad, [ cw, ch ] = S.canvas.pad, t = yd * DEG, h = w * ch / cw;
+		const center = F.at( e.x + r * Math.sin( t ), S.deskY + 0.002, e.z - r * Math.cos( t ) );
+		const away = horiz( t ), right = new Vector3().crossVectors( away, F.up ).normalize();
+		q.sci_pad = { center, right, up: away, normal: F.up.clone(), w, h };
 
 	}
 
 	return q;
+
+}
+
+// a projector bar's ends, eye space, on the desk top: a straight bar on the desk's back edge under its pane, square to the pane
+export function scienceBar( k ) {
+
+	const S = SCIENCE_STATION, F = scienceFrame(), e = S.eye, [ yd, hw ] = S.bars[ k ], t = yd * DEG, r = S.projector;
+	const c = F.at( e.x + r * Math.sin( t ), S.deskY + 0.03, e.z - r * Math.cos( t ) );
+	const right = new Vector3().addScaledVector( F.right, Math.cos( t ) ).addScaledVector( F.back, Math.sin( t ) ).normalize();
+	return [ c.clone().addScaledVector( right, - hw ), c.clone().addScaledVector( right, hw ) ];
 
 }
 
@@ -350,7 +389,7 @@ export const STATIONS = {
 		{ key: 'nav', name: 'NAVIGATION', kind: 'wall', x: - 8.7, pitch: - 10 },
 		{ key: 'comms', name: 'COMMS', kind: 'wall', x: 5.6, pitch: - 10 },
 		{ key: 'survey', name: 'SURVEY', kind: 'wall', x: 8.7, pitch: - 10 },
-		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 12, eyeH: 1.22, pane: { elev: 2 } }, // seated low: the pane at eye level
+		{ key: 'archive', name: 'ARCHIVE', kind: 'glass', deg: 80, pitch: - 6, eyeH: 1.22, pane: { elev: 2 } }, // seated low: the pane at eye level
 	],
 };
 

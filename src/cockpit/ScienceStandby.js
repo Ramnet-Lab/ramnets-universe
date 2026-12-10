@@ -4,7 +4,7 @@ import { SCIENCE_STATION, SCIENCE_KEYS } from './layout.js';
 // A stand-in for the science station's instruments ( src/science/ScienceDeck.js ) when that module is not in the build: the same
 // shape ( screens: spectrum, eoir, radio, target; setActive; update ), each screen a titled standby page. The App mounts the real
 // deck when it exists and this otherwise, so the station never shows dead glass and the wiring is testable on its own.
-const TITLES = { spectrum: 'SPECTRUM', eoir: 'EO / IR', radio: 'RADIO', target: 'TARGET' };
+const TITLES = { spectrum: 'SPECTRUM', eoir: 'EO / IR', radio: 'RADIO', target: 'TARGET', pad: 'CONTROL PAD' };
 
 class StandbyScreen extends Screen {
 

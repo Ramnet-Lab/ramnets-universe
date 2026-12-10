@@ -322,7 +322,7 @@ export class EoirScreen extends SciScreen {
 		const t = this.sky.target;
 		this.header( ctx, 'EO/IR IMAGER', t ? t.name : 'no target' );
 		for ( const b of this.buttons ) { b.on = b.id === 'band:' + this.band; if ( b.id === 'pal' ) { b.label = this.band === 'VIS' ? 'NATURAL' : this.band === 'NIR' ? 'GREY' : this.pal; b.disabled = this.band !== 'TIR'; } }
-		ctx.fillStyle = '#000';
+		ctx.fillStyle = 'rgba(0,10,16,0.7)'; // the image's own dark: space, behind the target
 		ctx.fillRect( IX, IY, IS, IS );
 		ctx.imageSmoothingEnabled = true;
 		ctx.imageSmoothingQuality = 'high';

@@ -6,6 +6,7 @@
 //   { type: 'transfer' }       start the orbit autopilot's transfer to the selected target
 //   { type: 'stop' }           autopilot off
 //   { type: 'hud', on }        the holo HUD on or off ( on: null toggles )
+//   { type: 'walk', what, spot } Mars on his feet ( src/mars/MarsBody.js ): what is come | follow | stay | roam | dock | goto
 // The model is then told what was done, so his answer can confirm it.
 
 const norm = ( s ) => String( s || '' ).toLowerCase().replace( /[^a-z0-9]+/g, '' );
@@ -35,11 +36,43 @@ export function matchPlanet( text, names ) {
 const SELECT = /^(?:please\s+)?(?:select|target|pick|choose|show(?:\s+me)?|focus(?:\s+on)?|highlight|zoom\s+(?:in\s+)?on)\s+(.+)$/i;
 const COURSE = /^(?:please\s+)?(?:fly\s+(?:us\s+)?to|go\s+to|head\s+(?:for|to)|take\s+us\s+to|(?:set|lay\s+in)\s+(?:a\s+)?course\s+(?:for|to))\s+(.+)$/i;
 
+// places on the ship Mars can walk to ( MarsBody SPOTS ), by the words people use for them
+const SPOT_WORDS = [
+	[ 'portWindow', /^(?:the\s+)?port\s+(?:side\s+)?window$/i ],
+	[ 'window', /^(?:the\s+)?(?:starboard\s+(?:side\s+)?)?window$/i ],
+	[ 'bow', /^(?:the\s+)?(?:bow|front(?:\s+window)?|nose)$/i ],
+	[ 'science', /^(?:the\s+)?science(?:\s+(?:desk|station|console))?$/i ],
+	[ 'browser', /^(?:the\s+)?(?:holo\s*)?browser(?:\s+desk)?$/i ],
+	[ 'chart', /^(?:the\s+)?(?:chart|holo\s*table|chart\s+table|map\s+table)$/i ],
+	[ 'orrery', /^(?:the\s+)?orrery$/i ],
+	[ 'lounge', /^(?:the\s+)?(?:crew\s+)?lounge$/i ],
+	[ 'systems', /^(?:the\s+)?systems(?:\s+room)?$/i ],
+	[ 'engineering', /^(?:the\s+)?engin(?:eering|e\s+room)$/i ],
+	[ 'aft', /^(?:the\s+)?aft(?:\s+common)?(?:\s+room)?$/i ],
+];
+export const spotOf = ( text ) => { const t = String( text || '' ).trim(); const e = SPOT_WORDS.find( ( [ , re ] ) => re.test( t ) ); return e ? e[ 0 ] : null; };
+const SPOT_LABEL = { portWindow: 'the port window', window: 'the starboard window', bow: 'the bow', science: 'the science desk', browser: 'the browser desk', chart: 'the chart table', orrery: 'the orrery', lounge: 'the lounge', systems: 'the systems room', engineering: 'engineering', aft: 'the aft common room' };
+
+function walkRequest( t ) {
+
+	if ( /^(?:come\s+(?:here|over(?:\s+here)?|to\s+me)|over\s+here|here\s+boy|get\s+over\s+here)$/i.test( t ) ) return { type: 'walk', what: 'come' };
+	if ( /^(?:follow\s+me|come\s+with\s+me|walk\s+with\s+me|heel)$/i.test( t ) ) return { type: 'walk', what: 'follow' };
+	if ( /^(?:stay(?:\s+(?:here|there|put))?|stop\s+(?:walking|following(?:\s+me)?)|wait(?:\s+(?:here|there))?|hold\s+(?:still|on))$/i.test( t ) ) return { type: 'walk', what: 'stay' };
+	if ( /^(?:(?:go\s+)?(?:back\s+)?(?:to\s+)?(?:your\s+)?(?:dock|station|post|spot)|dock(?:\s+yourself)?|go\s+home|return\s+to\s+(?:your\s+)?(?:dock|post|station))$/i.test( t ) ) return { type: 'walk', what: 'dock' };
+	if ( /^(?:wander(?:\s+(?:around|about))?|roam(?:\s+(?:around|about))?|(?:go\s+)?(?:have\s+a\s+|take\s+a\s+)?(?:look|walk)\s+around|stretch\s+your\s+legs|go\s+for\s+a\s+walk)$/i.test( t ) ) return { type: 'walk', what: 'roam' };
+	const m = t.match( /^(?:go|walk|head|move)\s+(?:over\s+)?(?:to|over\s+to)\s+(.+)$/i );
+	const spot = m && spotOf( m[ 1 ] );
+	return spot ? { type: 'walk', what: 'goto', spot } : null;
+
+}
+
 // the actions a request asks for ( at most one ), given the names of the planets here and whether a target is set
 export function parseRequest( text, { names = [], target = '' } = {} ) {
 
 	const t = String( text || '' ).trim().replace( /^(?:mars|hey mars|ok mars|okay mars)[,:]?\s+/i, '' ).replace( /\s*(?:,?\s*please)?[.!?]*$/i, '' );
 	if ( ! t ) return [];
+	const w = walkRequest( t ); // ship places before planets: "go to the lounge" is a walk
+	if ( w ) return [ w ];
 	let m = t.match( COURSE );
 	if ( m ) { const name = matchPlanet( m[ 1 ], names ); return name ? [ { type: 'course', name } ] : []; }
 	m = t.match( SELECT );
@@ -78,6 +111,7 @@ export function describe( a ) {
 		case 'transfer': return 'Autopilot transfer to the target started.';
 		case 'stop': return 'Autopilot off.';
 		case 'hud': return a.on === false ? 'Holo HUD off.' : a.on === true ? 'Holo HUD on.' : 'Holo HUD toggled.';
+		case 'walk': return { come: 'Walking over to the pilot.', follow: 'Following the pilot.', stay: 'Standing still.', roam: 'Wandering the ship.', dock: 'Walking back to the dock.', goto: `Walking to ${ SPOT_LABEL[ a.spot ] || a.spot }.` }[ a.what ] || '';
 		default: return '';
 
 	}
@@ -93,6 +127,7 @@ export function confirm( a, ok ) {
 
 			case 'transfer': return 'I cannot fly a transfer right now. I need the pilot seat, flight, and a target.';
 			case 'stop': return 'The autopilot is not on. Nothing to stop.';
+			case 'walk': return a.what === 'dock' ? 'Already docked.' : 'I cannot find a way there from here.';
 			default: return 'I cannot do that right now.';
 
 		}
@@ -107,6 +142,7 @@ export function confirm( a, ok ) {
 		case 'transfer': return 'Transfer started. Hands off the stick, I have it.';
 		case 'stop': return 'Autopilot off. Your ship.';
 		case 'hud': return a.on === false ? 'Holo HUD off. Cleaner glass.' : a.on === true ? 'Holo HUD on.' : 'Holo HUD toggled.';
+		case 'walk': return { come: 'On my way.', follow: 'Right behind you.', stay: 'Staying put.', roam: 'I will have a look around.', dock: 'Heading back to my dock.', goto: `Going to ${ SPOT_LABEL[ a.spot ] || a.spot }.` }[ a.what ] || 'Done.';
 		default: return 'Done.';
 
 	}
