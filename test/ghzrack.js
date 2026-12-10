@@ -179,8 +179,9 @@ async function run() {
         c.feet.set(...c._walk.seat);
         let reached = true;
         // The relocated rack is behind two automatic doors. Exercise their real
-        // controller while traversing the corridor and systems-room threshold.
-        for (const [x,z] of [[-1.3,5.4],[0,5.4],[0,13.5],[2.5,13.5],[2.7,q.center.z]]) {
+        // controller while traversing the corridor and systems-room threshold. The first legs pass the port end of the
+        // chart table, which stands across the ship aft of the chair.
+        for (const [x,z] of [[-1.3,1.6],[-2.0,1.6],[-2.0,5.0],[-1.3,5.4],[0,5.4],[0,13.5],[2.5,13.5],[2.7,q.center.z]]) {
             for (let i=0;i<2400 && Math.hypot(c.feet.x-x,c.feet.z-z)>0.045;i++) {
                 app.ship.updateDoors(1/60,c.feet);
                 c.walkYaw=Math.atan2(c.feet.x-x,c.feet.z-z);

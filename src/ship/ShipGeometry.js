@@ -311,7 +311,7 @@ export const CABIN_LIGHTS = [
  ...[7.5,13.5,19.5,22.5].map(z=>({a:[-0.8,1.48,z],b:[0.8,1.48,z],col:[1,0.7,0.42],k:1.1})),
  ...[-1,1].map(sx=>({a:[sx*3.0,1.4,8.5],b:[sx*3.0,1.4,12.0],col:sx<0?[1,0.65,0.35]:[0.4,0.7,1],k:1.0})),
  // the cartography table's hologram: a faint cyan spill on the chair back, the deck and the crown
- {a:[HOLO_TABLE.base.x+SEAT.x,HOLO_TABLE.base.y+SEAT.y+HOLO_TABLE.top+0.3,HOLO_TABLE.base.z+SEAT.z],b:[HOLO_TABLE.base.x+SEAT.x,HOLO_TABLE.base.y+SEAT.y+HOLO_TABLE.top+0.3,HOLO_TABLE.base.z+SEAT.z],col:[0.2,0.75,1],k:0.3,glow:true},
+ ((T,e)=>({a:[T.base.x+SEAT.x-e[0],T.base.y+SEAT.y+T.top+0.3,T.base.z+SEAT.z-e[1]],b:[T.base.x+SEAT.x+e[0],T.base.y+SEAT.y+T.top+0.3,T.base.z+SEAT.z+e[1]],col:[0.2,0.75,1],k:0.18,glow:true}))(HOLO_TABLE,[HOLO_TABLE.l*0.3*Math.sin(HOLO_TABLE.yaw||0),HOLO_TABLE.l*0.3*Math.cos(HOLO_TABLE.yaw||0)]),
 ];
 const box = (x0,z0,x1,z1) => ({min:[x0-SEAT.x,CAB.floor-SEAT.y,z0-SEAT.z],max:[x1-SEAT.x,CAB.floor-SEAT.y+0.02,z1-SEAT.z]});
 // Mars' rack and cradle footprint in hull metres: slab faces, cradle back and posts, grown by the body radius.
@@ -323,10 +323,10 @@ const marsBox = () => {
  }
  return box(Math.min(...xs)-0.23,Math.min(...zs)-0.23,Math.max(...xs)+0.23,Math.max(...zs)+0.23);
 };
-// The cartography table's round rim, as a square grown by the body radius ( hull metres ).
+// The cartography table's outer rails, grown by the body radius ( hull metres ).
 const tableBox = () => {
- const x=HOLO_TABLE.base.x+SEAT.x, z=HOLO_TABLE.base.z+SEAT.z, r=HOLO_TABLE.rim+0.23;
- return box(x-r,z-r,x+r,z+r);
+ const T=HOLO_TABLE, x=T.base.x+SEAT.x, z=T.base.z+SEAT.z, q=Math.abs(Math.sin(T.yaw||0))>0.5, a=T.w/2+T.rail+0.23, b=T.l/2+T.rail+0.23, hx=q?b:a, hz=q?a:b;
+ return box(x-hx,z-hz,x+hx,z+hz);
 };
 // Obstacles include body clearance. The pressure-shell footprint follows the facets rather than a bounding box.
 export const CABIN_WALK = {
@@ -517,31 +517,30 @@ export function buildExteriorGeometry() {
 
 function colored( m, c=[0,0,0] ) { return m.geometry({color:c}); }
 
-// The cartography table: a twelve-faceted lathe ( base plate, waisted column, flared bowl, rim, recessed emitter lens ) in the
-// panel metal, with a lit band under the rim, a floor halo and a ring round the lens in the cabin light strip. Hull metres.
-function holoTable( frame, lights ) {
- const T=HOLO_TABLE, cx=T.base.x+SEAT.x, cz=T.base.z+SEAT.z, y0=CAB.floor, N=12;
- const P=[[0.5,0],[0.5,0.045],[0.44,0.07],[0.2,0.09],[0.16,0.5],[0.21,0.62],[0.42,0.76],[0.56,0.84],[T.rim,0.875],[T.rim,T.top],[T.rim-0.06,T.top+0.008],[T.lens+0.03,T.top+0.008],[T.lens,T.top-0.02],[0,T.top-0.02]];
- const at=(r,y,k)=>{const t=(k+0.5)*Math.PI*2/N;return V3(cx+r*Math.cos(t),y0+y,cz+r*Math.sin(t));};
- const lathe=(m,prof)=>{
-  for(let i=0;i<prof.length-1;i++) {
-   const [ra,ya]=prof[i],[rb,yb]=prof[i+1], nr=yb-ya, ny=-(rb-ra), l=Math.hypot(nr,ny);
-   for(let k=0;k<N;k++) {
-    const t=(k+1)*Math.PI*2/N, n=V3(nr/l*Math.cos(t),ny/l,nr/l*Math.sin(t));
-    const a=at(ra,ya,k),b=at(ra,ya,k+1),c=at(rb,yb,k+1),d=at(rb,yb,k);
-    if(ra<1e-6) m.tri(a,c,d,{n}); else if(rb<1e-6) m.tri(a,b,c,{n}); else m.quad(a,b,c,d,{n},2);
-   }
-  }
- };
- lathe(frame,P);
- // light bands: under the rim, round the lens and a halo on the deck round the base plate
- lathe(lights,[[T.rim+0.004,0.887],[T.rim+0.004,0.902]]);
- lathe(lights,[[T.lens+0.026,T.top+0.0095],[T.lens+0.006,T.top+0.0095]]);
- lathe(lights,[[0.56,0.003],[0.52,0.003]]);
- // four service ribs between the column and the bowl
- for(let k=0;k<4;k++) {
-  const t=(k+0.25)*Math.PI/2, c=Math.cos(t), s=Math.sin(t);
-  beam(frame,V3(cx+0.19*c,y0+0.12,cz+0.19*s),V3(cx+0.46*c,y0+0.78,cz+0.46*s),0.018);
+// The cartography table: a pool-table slab on a solid base. A recessed toe plinth, a body inset under a thick apron, the dark
+// playing surface ( the hologram's emitter ) sunk between four rails. Lit lines: along the rails' inner edges, under the apron's
+// lip and round the toe on the deck, with a small emitter node in each corner of the surface. Hull metres.
+function holoTable( frame, wall, lights ) {
+ const T=HOLO_TABLE, cx=T.base.x+SEAT.x, cz=T.base.z+SEAT.z, y0=CAB.floor, hw=T.w/2, hl=T.l/2, r=T.rail, ow=hw+r, ol=hl+r, top=T.top;
+ // authored in the table's frame ( long axis z ) and turned by T.yaw: a quarter turn swaps the boxes' x and z half sizes
+ const c=Math.cos(T.yaw||0), sn=Math.sin(T.yaw||0), q=Math.abs(sn)>0.5;
+ const P=(x,y,z)=>V3(cx+x*c+z*sn,y0+y,cz-x*sn+z*c);
+ const B=(m,f,p,a,b,d,...rest)=>m[f](p,q?d:a,b,q?a:d,...rest);
+ B(wall,'box',P(0,0.04,0),ow-0.22,0.04,ol-0.22); // toe plinth
+ B(frame,'bevelBox',P(0,0.4,0),ow-0.1,0.32,ol-0.1,0.05); // body
+ B(frame,'bevelBox',P(0,(0.7+top-0.005)/2,0),ow,(top-0.005-0.7)/2,ol,0.03); // apron and top slab
+ B(wall,'box',P(0,top-0.0025,0),hw,0.0025,hl); // the playing surface, dark
+ const ry=top+T.railH/2;
+ for(const s of [-1,1]) {
+  B(frame,'bevelBox',P(s*(hw+r/2),ry,0),r/2,T.railH/2,ol,0.012); // long rails
+  B(frame,'bevelBox',P(0,ry,s*(hl+r/2)),hw,T.railH/2,r/2,0.012); // end rails
+  B(lights,'box',P(s*(hw+0.004),top+0.012,0),0.004,0.006,hl); // inner edge light lines
+  B(lights,'box',P(0,top+0.012,s*(hl+0.004)),hw,0.006,0.004);
+  B(lights,'box',P(s*(ow+0.004),0.712,0),0.004,0.006,ol); // under the apron's lip
+  B(lights,'box',P(0,0.712,s*(ol+0.004)),ow,0.006,0.004);
+  B(lights,'box',P(s*(ow-0.21),0.003,0),0.008,0.002,ol-0.21); // round the toe, on the deck
+  B(lights,'box',P(0,0.003,s*(ol-0.21)),ow-0.21,0.002,0.008);
+  for(const t of [-1,1]) B(lights,'box',P(s*(hw-0.03),top+0.004,t*(hl-0.03)),0.016,0.004,0.016); // emitter nodes
  }
 }
 
@@ -590,6 +589,8 @@ export function buildInteriorGeometry() {
    // The starboard aisle steps outboard around Mars, so its floor lamps stop at his dock.
    const m=CABIN_WALK.obstacles[2], ex=sx*1.12-SEAT.x, ez=z-SEAT.z;
    if(ex>m.min[0]&&ex<m.max[0]&&ez+0.105>m.min[2]&&ez-0.105<m.max[2]) continue;
+   const tb=CABIN_WALK.obstacles[3]; // and pass under the cartography table's ends
+   if(ex>tb.min[0]&&ex<tb.max[0]&&ez+0.105>tb.min[2]&&ez-0.105<tb.max[2]) continue;
    lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
   }
   for(let z=6.7;z<23;z+=2.2){
@@ -645,7 +646,7 @@ export function buildInteriorGeometry() {
    leaves.push(colored(leaf,[i,side,door.axis==='z'?0:1]));
   }
  });
- holoTable(frame,lights);
+ holoTable(frame,wall,lights);
  const shellGeo={frame:toEye(colored(s.frame)),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
  const geo=buildCockpitGeometry(shellGeo);
  geo.cabin={frame:toEye(colored(frame)),wall:toEye(colored(wall)),lamps:toEye(colored(lamps,[0.3,0,0])),lights:toEye(colored(lights,[1,0,0]))};

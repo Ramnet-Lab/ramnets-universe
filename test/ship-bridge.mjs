@@ -77,11 +77,14 @@ for ( let i = 0; i < 56; i ++ ) walk.walkStep( 1 / 60, 0, 1, false, 0, 0 );
 assert( walk.feet.z + SEAT.z < -7.0 && Math.abs( walk.feet.x ) < 0.1, 'walk from seat around the helm to the front glass' );
 for ( let i = 0; i < 60; i ++ ) walk.walkStep( 0.25, 1, 0, true, 0, 0 );
 assert( walk.feet.z >= Math.min(...CABIN_WALK.boundary.map(p=>p[1])) + CABIN_WALK.radius - 0.001, 'cannot tunnel through front glass' );
-// From the seat aft down the port side of the cartography table, then across to the centre line and on through the aft portal.
+// From the seat out to port of the cartography table, aft along it, then across to the centre line and on through the aft portal.
+const tb = CABIN_WALK.obstacles.find( ( b ) => b.min[ 0 ] < HOLO_TABLE.base.x && b.max[ 0 ] > HOLO_TABLE.base.x && b.min[ 2 ] < HOLO_TABLE.base.z && b.max[ 2 ] > HOLO_TABLE.base.z );
 walk.feet.set( ...CABIN_WALK.seat ); walk.walkYaw = Math.PI;
-for ( let i = 0; i < 180; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
-for ( let i = 0; i < 56; i ++ ) walk.walkStep( 1 / 60, 0, -1, false, 0, 0 );
-for ( let i = 0; i < 160; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
+for ( let i = 0; i < 600 && walk.feet.x > tb.min[ 0 ] - 0.05; i ++ ) walk.walkStep( 1 / 60, 0, 1, false, 0, 0 );
+for ( let i = 0; i < 900 && walk.feet.z < tb.max[ 2 ] + 0.15; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
+assert( walk.feet.z > tb.max[ 2 ], 'the port walkway runs past the cartography table' );
+for ( let i = 0; i < 900 && walk.feet.x < 0; i ++ ) walk.walkStep( 1 / 60, 0, -1, false, 0, 0 );
+for ( let i = 0; i < 900 && walk.feet.z + SEAT.z <= 3.6; i ++ ) walk.walkStep( 1 / 60, 1, 0, false, 0, 0 );
 assert( walk.feet.z + SEAT.z > 3.5 && Math.abs( walk.feet.x ) < 0.1, 'aft cabin connects to the bridge without a step' );
 for ( const b of CABIN_WALK.obstacles ) assert.equal( walk._floorAt( ( b.min[ 0 ] + b.max[ 0 ] ) / 2, ( b.min[ 2 ] + b.max[ 2 ] ) / 2 ), null, 'furniture blocks feet' );
 assert.equal( walk.feet.y, CABIN_WALK.floor );
@@ -98,13 +101,20 @@ assert.equal( walk.feet.y, CABIN_WALK.floor );
 	}
 	assert( walk._floorAt( ...start ) && found, 'starboard route from the bow to the aft cabin passes Mars' );
 }
-// The cartography table stands on the centre line aft of the chair: it blocks feet at its rim, the chair-to-table gap stays
-// clear of it, and a walker gets from the bow to the aft cabin round it on either side ( the same search as the starboard aisle ).
+// The cartography table stands on the centre line aft of the chair, pool-table sized and rectangular, its long side across the
+// ship in the spot the floor plan keeps for it: it blocks feet at its rails, the chair-to-table gap stays clear, there is floor
+// all round it to stand at, and a walker gets from the bow to the aft cabin round it on either side ( the same search as the
+// starboard aisle ). Seated, it is behind the eye.
 {
-	const T = HOLO_TABLE.base, behind = T.z - HOLO_TABLE.rim;
-	assert( Math.abs( T.x ) < 0.05 && behind > CABIN_WALK.obstacles[ 1 ].max[ 2 ] + 0.4 && T.z + SEAT.z + HOLO_TABLE.rim < 3.4 - 1, 'table on the centre line between the chair and the aft portal' );
-	assert.equal( walk._floorAt( T.x, T.z ), null, 'the table blocks feet' );
-	assert.equal( walk._floorAt( T.x + HOLO_TABLE.rim, T.z ), null, 'the table rim blocks feet' );
+	const T = HOLO_TABLE, B = T.base, ow = T.w / 2 + T.rail, ol = T.l / 2 + T.rail;
+	const c = Math.cos( T.yaw || 0 ), sn = Math.sin( T.yaw || 0 );
+	const at = ( x, z ) => [ B.x + x * c + z * sn, B.z - x * sn + z * c ]; // table frame ( long axis z ) to eye space
+	const ex = Math.abs( ow * c ) + Math.abs( ol * sn ), ez = Math.abs( ow * sn ) + Math.abs( ol * c ); // its footprint's half sizes
+	assert( T.l >= 2.3 && T.l <= 2.7 && T.w >= 1.2 && T.w <= 1.5 && T.top >= 0.84 && T.top <= 0.92, `a pool-table sized surface ( ${ T.w } x ${ T.l } m at ${ T.top } m )` );
+	assert( Math.abs( B.x ) < 0.05 && B.z - ez > CABIN_WALK.obstacles[ 1 ].max[ 2 ] + 0.6, 'table on the centre line, a walkway clear between the chair and its fore side' );
+	assert( ex <= 1.6 + 1e-6 && ez <= 1.1 + 1e-6, `it fits the 3.2 x 2.2 m spot kept for it ( ${ ( ex * 2 ).toFixed( 2 ) } x ${ ( ez * 2 ).toFixed( 2 ) } m )` );
+	for ( const [ dx, dz ] of [ [ 0, 0 ], [ ow - 0.01, 0 ], [ - ow + 0.01, 0 ], [ 0, ol - 0.01 ], [ 0, - ol + 0.01 ], [ ow - 0.01, ol - 0.01 ] ] ) assert.equal( walk._floorAt( ...at( dx, dz ) ), null, 'the table blocks feet out to its rails' );
+	for ( const [ dx, dz ] of [ [ ow + 0.4, 0 ], [ - ow - 0.4, 0 ], [ 0, ol + 0.4 ], [ 0, - ol - 0.4 ] ] ) assert( walk._floorAt( ...at( dx, dz ) ), 'there is floor on every side of the table to stand at' );
 	for ( const side of [ -1, 1 ] ) {
 		const step = 0.1, start = [ side * 1.5, - 3.0 ], seen = new Set(), queue = [ start ];
 		let found = false;
@@ -118,12 +128,11 @@ assert.equal( walk.feet.y, CABIN_WALK.floor );
 		assert( found, `${ side < 0 ? 'port' : 'starboard' } route from the bow to the aft cabin passes the table` );
 	}
 	// seated, the table is behind the eye: it covers no part of the forward view
-	assert( T.z > 1.5, 'the table stands behind the seated eye' );
-	// Leave space for the separately authored 3.2 x 2.2 m chart table and its
-	// surrounding walkways. Only the current table may occupy this reserved area.
-	for(const b of CABIN_WALK.obstacles) {
-		if(T.x>=b.min[0] && T.x<=b.max[0] && T.z>=b.min[2] && T.z<=b.max[2]) continue;
-		assert(b.max[0]<T.x-2.2 || b.min[0]>T.x+2.2 || b.max[2]<T.z-1.7 || b.min[2]>T.z+1.7, 'rectangular chart table and surrounding aisles remain clear');
+	assert( B.z - ez > 0.5, 'the table stands behind the seated eye' );
+	// the floor plan keeps 3.2 x 2.2 m for the table and walkways round it: nothing else may stand there
+	for ( const b of CABIN_WALK.obstacles ) {
+		if ( B.x >= b.min[ 0 ] && B.x <= b.max[ 0 ] && B.z >= b.min[ 2 ] && B.z <= b.max[ 2 ] ) continue;
+		assert( b.max[ 0 ] < B.x - 2.2 || b.min[ 0 ] > B.x + 2.2 || b.max[ 2 ] < B.z - 1.7 || b.min[ 2 ] > B.z + 1.7, 'rectangular chart table and surrounding aisles remain clear' );
 	}
 }
 console.log( 'Walking: front promenade, aft cabin, furniture, walls, cartography table and step-free floor pass' );

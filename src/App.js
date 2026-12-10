@@ -822,14 +822,61 @@ export class App {
 	}
 
 	// per cockpit frame: the hover follows the centre dot while walking under pointer lock, Q / E turn the map near the table,
-	// then the hologram follows the system, the ship and the orbit game
+	// then the hologram follows the system, the galaxy, the ship and the orbit game. An ENGAGE pressed on foot waits here until
+	// the pilot is back in the seat and the orbit game has the target, then flies the transfer ( as T does )
 	_holoTableFrame( dt ) {
 
 		const ht = this.holoTable, c = this.cockpit;
 		if ( ! ht ) return;
 		if ( c.walking && this.input.locked ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
-		if ( c.walking && ht.distance( c ) < 3.5 ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		if ( c.walking && ht.distance( c ) < 2 ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		const en = this._holoEngage;
+		if ( en ) {
+
+			en.t += dt;
+			const o = this.orbit, ap = o && o.autopilot;
+			if ( o && o.active && o.target && o.target.name === en.name ) {
+
+				if ( ! ( ap.active && ap.kind === 'transfer' ) ) o.action( { op: 'transfer' } );
+				this._holoEngage = null;
+
+			} else if ( en.t > 5 ) this._holoEngage = null;
+
+		}
+
 		ht.update( this, dt, c );
+
+	}
+
+	// what a table button asks of the app ( HoloTable.press ): the orbit game's target, course, autopilot and time warp for the planet
+	// picked on the table; a jump through the galaxy ( the same travel as the galaxy chart's ); the anomalies' own jump and target
+	_holoTableAct( a ) {
+
+		if ( ! a ) return;
+		const o = this.orbit, ap = o && o.autopilot, tw = this.timeWarp, an = this.anomalies;
+		switch ( a.type ) {
+
+			case 'target': if ( a.name ) this.selectByName( a.name ); break;
+			case 'plot': if ( a.name ) { this.selectByName( a.name ); this.setCourse( a.name ); } break;
+			case 'engage':
+				// the autopilot flies only from the pilot seat ( _orbitFrame ): ENGAGE sits the pilot down, then the transfer starts
+				if ( ! a.name ) break;
+				this.selectByName( a.name );
+				this.setCourse( a.name, true );
+				if ( this.cockpit && this.cockpit.walking ) this.setWalking( false );
+				this._holoEngage = { name: a.name, t: 0 };
+				break;
+			case 'warp': if ( tw ) { const L = tw.levels, i = L.indexOf( tw.level ); tw.set( L[ ( i + 1 ) % L.length ] ); } break;
+			case 'cancel':
+				this._holoEngage = null;
+				if ( ap && ap.active ) { ap.cancel( 'cancelled' ); if ( o.say ) o.say( 'Autopilot off', 'warn', 4 ); } else if ( this.course ) this.setCourse( null );
+				else { this.holoTable.sel = - 1; this.selectByName( null ); }
+				break;
+			case 'jump': if ( a.login ) this.travel( a.login ); break;
+			case 'anomJump': if ( an && typeof an.jump === 'function' && a.login ) an.jump( a.login ); break;
+			case 'anomTarget': if ( an && typeof an.target === 'function' && a.name ) an.target( a.name ); break;
+
+		}
 
 	}
 
@@ -861,7 +908,7 @@ export class App {
 			c.pointerLeave();
 			this._hoverXY = null; this._ckScreen = true;
 			const hit = ht.down ? null : ht.pick( c, x, y, W(), H() );
-			canvas.style.cursor = ht.down ? ( ht.down.free && ht.down.moved >= 3 ? 'grabbing' : 'default' ) : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
+			canvas.style.cursor = ht.down ? ( ht.down.free && ht.down.moved >= 3 && ht.down.hit.kind === 'table' ? 'grabbing' : 'default' ) : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
 			stop( e );
 
 		} );
@@ -870,8 +917,8 @@ export class App {
 			const c = on( e ), ht = this.holoTable;
 			if ( ! c || ! ht.down ) return;
 			const [ x, y ] = this._pointerAt( c, e );
-			const r = ht.pointerUp( c, x, y, W(), H(), this.orbit ? this.orbit.view : null, this.world );
-			if ( r.action ) this._cockpitAction( r.action );
+			const r = ht.pointerUp( c, x, y, W(), H(), this.orbit ? this.orbit.view : null, this.world, this );
+			if ( r.action ) this._holoTableAct( r.action );
 			stop( e );
 
 		} );
@@ -890,7 +937,8 @@ export class App {
 			const c = on( e );
 			if ( ! c ) return;
 			const [ x, y ] = this._pointerAt( c, e );
-			if ( this.holoTable.pick( c, x, y, W(), H() ) ) this.holoTable.fit( this.orbit ? this.orbit.view : null, this.world );
+			const hit = this.holoTable.pick( c, x, y, W(), H() );
+			if ( hit && hit.kind === 'table' ) this.holoTable.fit( this.orbit ? this.orbit.view : null, this.world );
 
 		} );
 
