@@ -153,12 +153,44 @@ export const LAMPS = [
 // a hologram of the current system ( or the galaxy ) over its whole playing surface ( src/cockpit/HoloTable.js ). base is the
 // floor point under its centre ( eye space, like MARS ); yaw turns the table's frame about the vertical; top the height of the
 // playing surface above the floor; w and l the playing surface across ( frame x ) and along ( frame z, the long rails ); rail the width of the lit rails round it, standing railH proud of the surface.
-// The hologram's map plane floats holoY above the surface and spans holoDown below and holoUp above it; FIT puts the
-// farthest thing fitR from the centre. Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
+// The hologram fills the volume over the surface: from volBot above it up to volTop, which is the cabin's clearance over the
+// table ( ceil, measured from the cabin geometry: test/holotable.js checks it ) less 0.3 m. Its content sits round a view
+// centre at mid height, tilted to face whoever stands at a rail; FIT puts the farthest thing fitR from that centre. Table
+// metres are measured from holoY above the surface ( the buttons' panels and labels stand up to holoUp ). Everything else about the table ( geometry, walk obstacle, hologram, buttons ) is
 // derived from these numbers, so moving the table means editing only this.
 export const HOLO_TABLE = {
 	base: new Vector3( 0, - 1.66, 3.3 ), // hull ( 0, -0.95, -0.1 ): the 3.2 x 2.2 m spot the floor plan keeps clear aft of the chair
 	yaw: Math.PI / 2, // the table's own frame turned about the vertical: its long axis ( frame z ) runs across the ship
 	top: 0.88, w: 1.4, l: 2.5, rail: 0.14, railH: 0.035,
-	holoY: 0.2, holoDown: 0.17, holoUp: 0.36, fitR: 0.58,
+	holoY: 0.2, holoUp: 0.36, ceil: 2.36, volBot: 0.03, volTop: 2.06, fitR: 0.95,
 };
+
+// ---- cabin light placement ( src/cockpit/CabinLights.js ). Hull metres ( ShipGeometry's frame, not the eye's ), like the
+// geometry the lights belong to; CabinLights converts them to the eye frame.
+// The rooms of the deck as boxes [ x0, z0, x1, z1 ]: a light only reaches the room it hangs in ( the cheap stand-in for
+// shadows through the bulkheads ). Door lights reach either side of their door instead ( CabinLights ).
+export const CABIN_ROOMS = {
+	bridge: [ - 12.5, - 8.7, 12.5, 5.8 ],
+	corridor: [ - 1.5, 5.8, 1.5, 17.6 ],
+	crew: [ - 4.5, 5.8, - 1.5, 13.8 ],
+	systems: [ 1.5, 5.8, 4.5, 13.8 ],
+	portStore: [ - 4.5, 13.8, - 1.5, 17.6 ],
+	stbdStore: [ 1.5, 13.8, 4.5, 17.6 ],
+	engineering: [ - 4.5, 17.6, 4.5, 21.1 ],
+	aft: [ - 4.5, 21.1, 4.5, 23.4 ],
+};
+export const CABIN_ROOM_Y = [ - 1.2, 2.6 ]; // floor to dome, hull metres
+
+// Small practical lights that are not CABIN_LIGHTS strips: a, b the ends ( a point light has a = b ), col linear rgb,
+// k strength, n the side it faces ( one-sided ), soft the near-field softening in m^2, range m.
+// The amber floor lamps along both aisles, as one strip per room ( ShipGeometry lays them every 0.85 m at x = +-1.12 ).
+const AISLE = [ [ - 6.4, 5.6 ], [ 5.9, 17.5 ], [ 17.7, 21.0 ], [ 21.2, 23.0 ] ];
+const AMBER = [ 1.0, 0.44, 0.055 ];
+export const CABIN_PRACTICALS = [
+	...AISLE.flatMap( ( [ z0, z1 ] ) => [ - 1, 1 ].map( ( sx ) => ( { a: [ sx * 1.12, - 0.94, z0 ], b: [ sx * 1.12, - 0.94, z1 ], col: AMBER, k: 0.22, n: [ 0, 1, 0 ], soft: 0.08, range: 1.8 } ) ) ),
+	// engineering cabinet status lamps ( two per cabinet face, facing the centre line ) and the systems workbench's row
+	...[ - 1, 1 ].map( ( sx ) => ( { a: [ sx * 2.5, 0.9, 18.75 ], b: [ sx * 2.5, 0.9, 19.65 ], col: AMBER, k: 0.3, n: [ - sx, 0, 0 ], soft: 0.06, range: 2.2 } ) ),
+	{ a: [ 3.33, 0.02, 9.05 ], b: [ 3.33, 0.02, 11.15 ], col: AMBER, k: 0.25, n: [ - 1, 0, 0 ], soft: 0.06, range: 2.0 },
+	// ghzgod's rack: the status LEDs above its face blink green while the walker is near ( Cockpit GHZ_NEAR )
+	{ a: [ 3.30, 1.36, 7.7 ], b: [ 3.30, 1.36, 8.3 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: true },
+];

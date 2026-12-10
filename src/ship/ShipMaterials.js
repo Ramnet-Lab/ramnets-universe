@@ -7,7 +7,9 @@ import { TAIL_Z, NOSE_Z } from '../flight/tide.js';
 import { TOP_MAP, TILE_METRES, GRAD } from './ShipTextures.js';
 import { DOORS } from './ShipDoors.js';
 import { interiorLightingModule } from './ShipInteriorLighting.js';
-import { CABIN_LIGHTS, SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
+import { envProbeModule } from '../render/EnvProbe.js';
+import { cabinLightsModule } from '../cockpit/CabinLights.js';
+import { SEAT, NOZZLE_Z, NOZZLE_LEN, NOZZLES, EXIT_Z, HULL } from './ShipGeometry.js';
 
 // Materials of the survey craft: every look is a surface snippet reading the ship-space position
 // (`vL`, metres, passed down by the vertex snippet) so patterns stay glued to the hull.
@@ -276,36 +278,10 @@ export function edgeMaterial() {
 
 }
 
-// ---- the cabin: lit by its own lamps ( ShipGeometry CABIN_LIGHTS ) plus a soft fill, so it reads at the default exposure
-// while the sky outside stays bright. Unlit materials: the colour is albedo x ( fill + the sum of the lamps ), in the eye frame.
+// ---- the cabin: lit by its own lamps ( src/cockpit/CabinLights.js: the strips, the screens, the door and aisle lamps ) plus a
+// soft fill, so it reads at the default exposure while the sky outside stays bright. Unlit materials: the colour is
+// albedo x ( fill + the sum of the lamps ), in the eye frame.
 const fl = ( x ) => x.toFixed( 4 );
-const cabinLightWgsl = CABIN_LIGHTS.map( ( L ) => {
-
-	const a = L.a.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] ), b = L.b.map( ( v, i ) => v - [ SEAT.x, SEAT.y, SEAT.z ][ i ] );
-	const z=(L.a[2]+L.b[2])/2, x=(L.a[0]+L.b[0])/2;
-	// Bulkhead occlusion is deliberately local and cheap. It prevents long strip
-	// reflections shining through the bridge wall from the aft rooms.
-	const zone=z<5.8 ? '1.0-smoothstep(5.65,5.95,hull.z)' : z>21.1 ? 'smoothstep(20.95,21.25,hull.z)' : z>17.6 ? 'smoothstep(17.45,17.75,hull.z)*(1.0-smoothstep(20.95,21.25,hull.z))' :
-		` smoothstep(5.65,5.95,hull.z)*(1.0-smoothstep(17.45,17.75,hull.z))*${Math.abs(x)>1.5 ? `smoothstep(1.35,1.65,hull.x*${x<0?'-1.0':'1.0'})*(1.0-smoothstep(13.65,13.95,hull.z))` : '(1.0-smoothstep(1.35,1.65,abs(hull.x)))'}`;
-	return `{
-		let visibility=${zone};
-		let a = vec3f( ${ a.map( fl ).join( ', ' ) } ); let b = vec3f( ${ b.map( fl ).join( ', ' ) } );
-		let ab = b - a; let t = clamp( dot( p - a, ab ) / max( dot( ab, ab ), 1e-4 ), 0.0, 1.0 );
-		let d = a + ab * t - p; let l2 = dot( d, d ); let Ld = d * inverseSqrt( l2 + 1e-4 );
-		let lam = 0.12 + 0.88 * max( dot( n, Ld ), 0.0 );
-        // Closest point on the finite lamp to the reflected view ray. This
-        // preserves a strip-shaped highlight as the observer walks past it.
-        let R=reflect(-V,n); let ap=a-p; let ar=dot(ab,R);
-        let rt=clamp((dot(ap,R)*ar-dot(ab,ap))/max(dot(ab,ab)-ar*ar,1e-4),0.0,1.0);
-        let toLamp=ap+ab*rt; let along=max(dot(toLamp,R),0.0);
-        let miss=toLamp-R*along;
-        let spread=0.003+along*along*surfaceRoughness*surfaceRoughness*0.12;
-        let fresnel=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
-        spec+=vec3f(${ L.col.map(fl).join(', ') })*exp(-dot(miss,miss)/spread)*fresnel*${fl(L.k*3.0)}*visibility*0.24/(0.08+surfaceRoughness)/(1.0+along*along*0.035);
-		acc += vec3f( ${ L.col.map( fl ).join( ', ' ) } ) * ${ fl( L.k * 0.8 ) } * lam * visibility / ( 1.0 + l2 * ${ L.glow ? '0.35' : '0.22' } );
-	}`;
-
-} ).join( '\n' );
 
 const DOOR_VERT = `
  let index=u32(v.color.r+0.5);
@@ -321,7 +297,7 @@ export function cabinMaterial( kind ) {
 
 	const quilt = kind === 'quilt', seat = kind === 'seat', door = kind === 'door';
 	return new Material( {
-		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule() ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
+		name: 'ship cabin ' + kind, modules: [ shipModule, interiorLightingModule(), cabinLightsModule ], varyings: VARY, vertex: door ? DOOR_VERT + VERT : VERT, lit: false, receiveShadows: false, vertexColors: seat || door,
         uniforms: door ? {doorOpenA:['vec4f',[0,0,0,0]],doorOpenB:['vec4f',[0,0,0,0]]} : {},
 		surface: /* wgsl */`
 	let p = in.vs.vL;
@@ -337,7 +313,11 @@ export function cabinMaterial( kind ) {
     let scuff = smoothstep(0.25,0.60,mx_noise_float3(p*vec3f(2.0,12.0,28.0)));
     let floorFinish=smoothstep(0.85,0.98,baseNormal.y)*step(p.y,-1.60);
     let surfaceRoughness = ${seat?'0.65':quilt?'0.8':door?'0.3':'mix(mix(0.38,0.55,max(-baseNormal.y,0.0)),0.21,floorFinish)'}+scuff*0.035;
-	${ cabinLightWgsl }
+	{
+		let cl = cabinLightsEval( p, n, V, surfaceRoughness, vec3f( 0.04 ), 1.0 );
+		acc += cl.diffuse;
+		spec += cl.spec;
+	}
     spec*=1.0-0.8*max(-baseNormal.y,0.0); // satin crown, polished deck
 	let fill = vec3f( 0.12, 0.15, 0.19 ) + vec3f( 0.025, 0.04, 0.06 ) * ( 0.5 + 0.5 * n.y );
 	let q = shPlane( p, n );
@@ -637,9 +617,12 @@ export function installSpaceLighting( starfield ) {
 	const env = new ShaderModule( {
 		name: 'space environment',
 		uniforms: spaceLight,
-		deps: [ surfaceModule, ...( starfield ? [ starfield.module ] : [] ) ],
+		deps: [ surfaceModule, envProbeModule, ...( starfield ? [ starfield.module ] : [] ) ],
 		code: /* wgsl */`
 const SPACE_FILL: vec3f = vec3f( 0.78, 0.86, 1.0 );
+// the probe's radiance as reflected and as diffuse light ( 1: as traced, the radiance the screen shows )
+const ENV_PROBE_SPECULAR: f32 = 1.0;
+const ENV_PROBE_DIFFUSE: f32 = 1.0;
 // A soft presentation fill keeps the hull readable in otherwise unlit deep
 // space. It is directional radiance, not albedo emission: curved surfaces and
 // material roughness respond to it, and the disk still supplies the key light.
@@ -656,7 +639,12 @@ fn shCelestial( R: vec3f, roughness: f32 ) -> vec3f {
 	let az = 0.5 + 0.5 * dot( normalize( R.xz + vec2f( 1e-4 ) ), normalize( L.xz + vec2f( 1e-4 ) ) );
 	let dy = R.y - L.y;
 	let band = exp( - dy * dy / ( 0.004 + roughness * roughness * 0.5 ) ) * az * az * az;
-	return (frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk)+shSky(R,roughness))*frame.envIntensity;
+	let key = frame.sunColor*(0.5*lobe+0.1*band*shipSpaceLight.disk);
+	// the environment probe, once it has a refresh, replaces the sky: the tracer's own view around the ship ( the lensed disk,
+	// the Einstein ring, the star, the planets and the stars, Doppler shifted ), GGX prefiltered for this roughness. The key
+	// light's lobe stays: it is the highlight of the disk's light as a broad area source, which the direct term's point light lacks
+	if ( envProbe.weight <= 0.0 ) { return (key+shSky(R,roughness))*frame.envIntensity; }
+	return (key+mix( shSky(R,roughness), envProbeRadiance( R, roughness ) * ENV_PROBE_SPECULAR, envProbe.weight ))*frame.envIntensity;
 }
 fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 	// Broad cool sky bounce gives curved panels a readable reflection gradient.
@@ -667,7 +655,10 @@ fn hookEnvSpecular( R: vec3f, roughness: f32 ) -> vec3f {
 fn hookEnvDiffuse( N: vec3f ) -> vec3f {
 	let L = frame.sunDir;
 	let wrap = pow( sat( dot( N, L ) * 0.5 + 0.5 ), 2.0 );
-	return ( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance + frame.sunColor * ( 0.035 * INV_PI ) * wrap + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
+	// the probe's SH9 irradiance in place of the analytic sky ( it holds the disk's light too, so the disk's wrap is halved )
+	let sky = mix( shSky( N, 1.0 ) * 0.3 + frame.skyIrradiance, envProbeIrradiance( N ) * ENV_PROBE_DIFFUSE, envProbe.weight );
+	let probeSky = sky + frame.sunColor * ( 0.035 * INV_PI ) * wrap * ( 1.0 - 0.5 * envProbe.weight );
+	return ( probeSky + SPACE_FILL * (0.12 + 0.36 * sat(dot(N,SPACE_SOFT_KEY))) ) * frame.envIntensity;
 }
 `,
 	} );

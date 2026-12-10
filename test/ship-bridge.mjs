@@ -129,6 +129,33 @@ assert.equal( walk.feet.y, CABIN_WALK.floor );
 	}
 	// seated, the table is behind the eye: it covers no part of the forward view
 	assert( B.z - ez > 0.5, 'the table stands behind the seated eye' );
+	// the hologram's volume tops out 0.3 m under the cabin's ceiling over the table: the lowest of the cabin's structure over the
+	// playing surface ( straight up from a grid on it, eye space ) is the ceiling layout.js records
+	{
+		const surf = B.y + T.top, P = [];
+		for ( let x = - T.w / 2; x <= T.w / 2 + 1e-6; x += T.w / 4 ) for ( let z = - T.l / 2; z <= T.l / 2 + 1e-6; z += T.l / 6 ) P.push( at( x, z ) );
+		const above = P.map( () => Infinity );
+		for ( const geo of [ ck.frame, ck.wall, ck.cabin.frame, ck.cabin.wall, ck.doors ] ) {
+			if ( ! geo ) continue;
+			const A = geo.attributes.position.array, I = geo.index ? geo.index.array : null, n = I ? I.length : A.length / 3;
+			for ( let t = 0; t < n; t += 3 ) {
+				const a = ( I ? I[ t ] : t ) * 3, b = ( I ? I[ t + 1 ] : t + 1 ) * 3, d = ( I ? I[ t + 2 ] : t + 2 ) * 3;
+				if ( Math.max( A[ a + 1 ], A[ b + 1 ], A[ d + 1 ] ) < surf + 0.3 ) continue;
+				const den = ( A[ b + 2 ] - A[ d + 2 ] ) * ( A[ a ] - A[ d ] ) + ( A[ d ] - A[ b ] ) * ( A[ a + 2 ] - A[ d + 2 ] );
+				if ( Math.abs( den ) < 1e-12 ) continue;
+				P.forEach( ( [ px, pz ], k ) => {
+					const l1 = ( ( A[ b + 2 ] - A[ d + 2 ] ) * ( px - A[ d ] ) + ( A[ d ] - A[ b ] ) * ( pz - A[ d + 2 ] ) ) / den;
+					const l2 = ( ( A[ d + 2 ] - A[ a + 2 ] ) * ( px - A[ d ] ) + ( A[ a ] - A[ d ] ) * ( pz - A[ d + 2 ] ) ) / den;
+					if ( l1 < 0 || l2 < 0 || l1 + l2 > 1 ) return;
+					const y = l1 * A[ a + 1 ] + l2 * A[ b + 1 ] + ( 1 - l1 - l2 ) * A[ d + 1 ] - surf;
+					if ( y > 0.3 && y < above[ k ] ) above[ k ] = y;
+				} );
+			}
+		}
+		const ceil = Math.min( ...above );
+		assert( Number.isFinite( ceil ) && Math.abs( ceil - T.ceil ) < 0.05, `the ceiling over the table is ${ ceil.toFixed( 2 ) } m over its surface ( layout.js says ${ T.ceil } )` );
+		assert( T.volTop <= ceil - 0.28 && T.volTop >= ceil - 0.35, `the hologram tops out about 0.3 m under it ( ${ T.volTop } of ${ ceil.toFixed( 2 ) } m )` );
+	}
 	// the floor plan keeps 3.2 x 2.2 m for the table and walkways round it: nothing else may stand there
 	for ( const b of CABIN_WALK.obstacles ) {
 		if ( B.x >= b.min[ 0 ] && B.x <= b.max[ 0 ] && B.z >= b.min[ 2 ] && B.z <= b.max[ 2 ] ) continue;

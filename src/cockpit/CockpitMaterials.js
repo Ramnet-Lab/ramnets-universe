@@ -2,7 +2,7 @@ import { Material } from '../engine/render/Material.js';
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { Color } from '../engine/math/index.js';
-import { WINDOW, WIND_R, MARS, screenQuads, DASH_DROP } from './layout.js';
+import { WINDOW, WIND_R, MARS } from './layout.js';
 import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
 
 // Cockpit-only materials (Tidewater PBR surface snippets, like src/ship/ShipMaterials.js). Everything reads the
@@ -16,8 +16,6 @@ import { interiorLightingModule } from '../ship/ShipInteriorLighting.js';
 
 const f = ( x ) => x.toFixed( 5 );
 const v3 = ( v ) => `vec3f( ${ f( v.x ) }, ${ f( v.y ) }, ${ f( v.z ) } )`;
-const quads = screenQuads();
-for (const [name,q] of Object.entries(quads)) if (name !== 'mars') q.center.y -= DASH_DROP;
 
 // half-plane distance ( degrees ) outside the windshield polygon, unrolled
 function windowEdges() {
@@ -30,25 +28,6 @@ function windowEdges() {
 		const tx = b[ 0 ] - a[ 0 ], ty = b[ 1 ] - a[ 1 ], l = Math.hypot( tx, ty );
 		const nx = ty / l, ny = - tx / l, c = nx * a[ 0 ] + ny * a[ 1 ];
 		s += `\td = max( d, ${ f( nx ) } * a.x + ${ f( ny ) } * a.y - ${ f( c ) } );\n`;
-
-	}
-
-	return s;
-
-}
-
-// dim cool light the screens throw on their surroundings: centre, facing, colour*strength
-function screenGlow() {
-
-	const spec = { worlds: [ 0.22, 0.55, 1.0, 1.0 ], nav: [ 0.2, 0.6, 1.0, 0.8 ], flight: [ 0.2, 0.55, 1.0, 0.7 ], galaxy: [ 0.2, 0.55, 1.0, 0.7 ], clocks: [ 0.3, 0.6, 1.0, 0.7 ], mars: [ 0.2, 0.6, 1.0, 0.9 ] };
-	let s = '';
-	for ( const k in spec ) {
-
-		const q = quads[ k ], c = spec[ k ];
-		const k0 = q.w * q.h * c[ 3 ];
-		s += `\t{ let d = p - ${ v3( q.center ) }; let r2 = dot( d, d ) + 0.03; let dn = d * inverseSqrt( r2 );\n`;
-		s += `\tlet fc = max( dot( dn, ${ v3( q.normal ) } ), 0.0 ); let lam = max( dot( n, - dn ) * 0.6 + 0.4, 0.0 );\n`;
-		s += `\tg += vec3f( ${ f( c[ 0 ] ) }, ${ f( c[ 1 ] ) }, ${ f( c[ 2 ] ) } ) * ${ f( k0 ) } * fc * lam / r2; }\n`;
 
 	}
 
@@ -88,10 +67,6 @@ fn cpWindowEnv( R: vec3f, L: vec3f ) -> vec3f {
 	let warm = frame.sunColor * ( 0.06 * lobe + 0.05 * band );
 	return inside * ( vec3f( 0.012, 0.014, 0.02 ) + warm );
 }
-fn cpScreenGlow( p: vec3f, n: vec3f ) -> vec3f {
-	var g = vec3f( 0.0 );
-${ screenGlow() }	return g;
-}
 // distance ( degrees ) of ( yaw, elevation ) from the nearest corner of the windshield polygon
 fn cpCornerD( a: vec2f ) -> f32 {
 	var d = 1e6;
@@ -116,14 +91,15 @@ const PRE = /* wgsl */`
 	let winEye = cpSunVis( vec3f( 0.0 ), Ls );
 `;
 
-// closing: ambient from the screens and a small warm bounce of the disk light ( there is no radiosity )
-// glow: ambient light of the screens, bounce: warm bounce of the disk light, amb: ambient radiance as a multiple of the
+// closing: a small warm bounce of the disk light ( there is no radiosity ). The screens, strips and lamps light the
+// surface through the engine's local-lights hook ( src/cockpit/CabinLights.js ).
+// glow: unused ( the screens' light was faked here before CabinLights ), bounce: warm bounce of the disk light, amb: ambient radiance as a multiple of the
 // albedo ( the dim cool fill of the cabin ), metal: WGSL expression for the metalness the surface set ( bounce and
 // ambient are diffuse ), sheen: gain of the mirror image of the window, wrap: wrapped diffuse of the disk light ( rim )
 const post = ( glow, bounce, amb, metal = '0.0', sheen = 1.0, wrap = 0.1 ) => /* wgsl */`
 	let dif = 1.0 - ( ${ metal } );
 	let wr = pow( sat( dot( ln, Ls ) * 0.5 + 0.5 ), 2.0 );
-	s.emissive += dif * alb * ( cpScreenGlow( p, ln ) * ${ f( glow ) } + frame.sunColor * ( ${ f( bounce ) } * winEye * ( 0.55 + 0.45 * ln.z ) + ${ f( wrap ) } * wr * cpSun ) + vec3f( 0.92, 1.0, 1.14 ) * ${ f( amb ) } * ( 0.55 + 0.45 * ln.y ) );
+	s.emissive += dif * alb * ( frame.sunColor * ( ${ f( bounce ) } * winEye * ( 0.55 + 0.45 * ln.z ) + ${ f( wrap ) } * wr * cpSun ) + vec3f( 0.92, 1.0, 1.14 ) * ${ f( amb ) } * ( 0.55 + 0.45 * ln.y ) );
 	{
 		let ndv = sat( dot( s.normal, in.V ) );
 		let fr = 0.04 + 0.96 * pow( 1.0 - ndv, 5.0 );

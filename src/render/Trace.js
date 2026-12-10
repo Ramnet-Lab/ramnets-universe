@@ -1,6 +1,7 @@
 import { ComputeKernel } from '../engine/gpu/Compute.js';
 import { Texture, StorageBuffer } from '../engine/gpu/Texture.js';
 import { UniformBlock } from '../engine/gpu/Uniforms.js';
+import { ShaderModule } from '../engine/gpu/Shader.js';
 import { Readback } from '../engine/gpu/Readback.js';
 import { FullscreenPass } from '../engine/render/FullscreenPass.js';
 import { FrameUniforms } from '../engine/render/Frame.js';
@@ -794,6 +795,9 @@ fn main( @builtin( global_invocation_id ) gid: vec3u ) {
 			workgroupSize: [ 8, 8, 1 ],
 			code: shared + main,
 		} );
+		this._mains = { hole: holeMain, star: starMain };
+		this._kernelOpts = kernelOpts;
+		this._capture = null; // the environment probe's cube-face kernels, built on the first capture()
 		this.kernel = new ComputeKernel( kernelOpts( 'trace', holeMain ) );
 		// a star system: straight rays ( a star's lensing is far below a pixel ), no disk, the star as an emissive sphere
 		this.starKernel = new ComputeKernel( kernelOpts( 'trace star', starMain ) );
@@ -915,6 +919,71 @@ struct DepthOut { @builtin( frag_depth ) depth: f32 };
 		}
 
 		this.bodyAux.write( aux );
+
+	}
+
+	// The environment probe's capture: trace `count` faces of a cube, from `first` on, into level 0 of `target` ( an rgba16float
+	// cube Texture with 'storage', `size` texels a face ), from the camera with this frame's tetrad, bodies and disk: the same
+	// rays as the screen's, aimed along the cube's texel directions instead of the pixels'. Only colour is written ( no depth,
+	// velocity, hit or pick ), with the step budget of a moving view ( maxStepsMoving: a blurred reflection needs no more ). The
+	// sky is read at the mip of the face's texel, so the stars do not alias. Call after render(),
+	// which uploads the tetrad and the step budget this reuses.
+	capture( target, first, count, size ) {
+
+		const c = this._ensureCapture( target );
+		c.params.set( 'face', first );
+		c.params.set( 'size', size );
+		c.params.set( 'skyLod', Math.max( 0, Math.log2( this.starfield.size / size ) ) );
+		c.params.set( 'maxSteps', this.maxStepsMoving );
+		const kernel = this.params.fields.starMode.value ? c.star : c.hole;
+		kernel.dispatch( [ Math.ceil( size / 8 ), Math.ceil( size / 8 ), count ] );
+
+	}
+
+	_ensureCapture( target ) {
+
+		if ( this._capture && this._capture.target === target ) return this._capture;
+		const params = new UniformBlock( 'EnvCapture', { face: [ 'u32', 0 ], size: [ 'u32', 64 ], skyLod: [ 'f32', 0 ], maxSteps: [ 'u32', this.maxStepsMoving ] } );
+		const module = new ShaderModule( { name: 'env capture', uniforms: params, code: /* wgsl */`
+// cube face texel ( uv 0..1, y down ) -> world direction, WebGPU cube conventions ( EnvProbe's envCubeDir )
+fn envRay( face: u32, uv: vec2f ) -> vec3f {
+	let u = uv.x * 2.0 - 1.0;
+	let v = uv.y * 2.0 - 1.0;
+	var d: vec3f;
+	switch ( face ) {
+		case 0u: { d = vec3f( 1.0, - v, - u ); }
+		case 1u: { d = vec3f( - 1.0, - v, u ); }
+		case 2u: { d = vec3f( u, 1.0, v ); }
+		case 3u: { d = vec3f( u, - 1.0, - v ); }
+		case 4u: { d = vec3f( u, - v, 1.0 ); }
+		default: { d = vec3f( - u, - v, - 1.0 ); }
+	}
+	return normalize( d );
+}
+` } );
+		// the screen kernel's main with the pixel ray swapped for the face texel's and the outputs cut down to the colour
+		const make = ( label, main ) => {
+
+			const cut = main.indexOf( '\tvar depth = 0.0;' );
+			if ( cut < 0 ) throw new Error( 'Trace.capture: main changed shape' );
+			const code = main.slice( 0, cut )
+				.replace( 'let size = textureDimensions( trColor );', 'let size = vec2u( envCapture.size, envCapture.size );\n\tlet envFace = envCapture.face + gid.z;' )
+				.replace( /viewRay\( /g, 'envRay( envFace, ' )
+				.replace( /trSky\( dir, gCam, 0\.0 \)/g, 'trSky( dir, gCam, envCapture.skyLod )' )
+				.replace( /traceParams\.maxSteps/g, 'min( traceParams.maxSteps, envCapture.maxSteps )' ) + /* wgsl */`
+	let outC = max( acc, vec3f( 0.0 ) ) * traceParams.fade;
+	textureStore( envOut, px, envFace, vec4f( select( vec3f( 0.0 ), min( outC, vec3f( 60000.0 ) ), outC == outC ), 1.0 ) );
+}
+`;
+			const o = this._kernelOpts( label, code );
+			o.modules = [ ...o.modules, module ];
+			o.bindings = { envOut: { storageTexture: target, access: 'write', view: { dimension: '2d-array', baseMipLevel: 0, mipLevelCount: 1 } } };
+			return new ComputeKernel( o );
+
+		};
+
+		this._capture = { target, params, hole: make( 'trace env face', this._mains.hole ), star: make( 'trace env face star', this._mains.star ) };
+		return this._capture;
 
 	}
 

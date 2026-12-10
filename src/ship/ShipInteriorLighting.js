@@ -8,7 +8,10 @@ const v = p => `vec3f(${p.toArray().map(f).join(',')})`;
 let cached;
 
 // Analytic reflections keep the observation deck inexpensive: one sky lookup and six
-// luminous display rectangles, with no scene capture, history buffer or extra draw.
+// luminous display rectangles, with no history buffer or extra draw. The sky lookup is
+// shCelestial ( ShipMaterials' space lighting ), which reads the environment probe ( the
+// tracer's own sky around the ship, src/render/EnvProbe.js ) once it has a refresh; the
+// window mask and the display proxies here stay analytic, as the probe sees no cabin.
 // Positions are eye-local metres. Only directions rotate into the sky's world frame.
 export function interiorLightingModule() {
     if (cached) return cached;

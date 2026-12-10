@@ -4,7 +4,7 @@ import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { HOLO_TABLE } from './layout.js';
-import { holoMaterial, holoMapR, holoUnmapR, HOLO_D, HOLO_HW, HOLO_HL } from './HoloTableMaterial.js';
+import { holoMaterial, holoMapR, holoRadial, HOLO_C, HOLO_D, HOLO_HW, HOLO_HL, HOLO_Y0, HOLO_Y1 } from './HoloTableMaterial.js';
 import { centerOf, STAR_T } from '../data/seed.js';
 import { knownSystems } from '../data/galaxy.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
@@ -14,15 +14,24 @@ import { blackbodyRGB } from '../render/Blackbody.js';
 //
 // Two layers on the same table:
 //   SYSTEM  the current system in true 3D: orbits, planets, the ship, the predicted and planned paths, the wormholes far out. Radii
-//           are on a log scale ( HoloTableMaterial holoMapR ), so the innermost planet and the outermost wormhole both read;
-//           a scale bar on the surface shows the decades.
+//           are on a log scale about the star ( HoloTableMaterial holoSys ), so the innermost planet and the outermost wormhole
+//           both read; a scale bar on the surface shows the decades. Inclinations are stretched ( SYS_EX ) so the paths read
+//           in depth.
 //   GALAXY  the galaxy chart's own 3D points ( the accounts' x, y, z, as src/ui/GalaxyChart.js draws them ), tinted and sized
 //           as the chart and World tint them ( seed.js centerOf ): one point per system, the home and the current system
 //           marked, the wormholes from here drawn as links. A click selects a system, JUMP travels there ( App.travel, as the
 //           chart does ), a click on the current system drills back in.
 // The buttons ( _buttons ) work either layer: GALAXY / SYSTEM, ZOOM - / +, FIT, ROT L / R, RESET; in the system TARGET, PLOT,
 // ENGAGE, WARP, CANCEL for the planet picked on the table; in the galaxy JUMP and BACK; ANOMALIES lists app.anomalies when
-// that exists. Buttons that do not apply are dimmed. The wheel zooms, a drag turns, Q / E turn, a double click fits.
+// that exists. Buttons that do not apply are dimmed.
+//
+// The view ( views.system / views.galaxy, _viewFrame ) fills the volume from the surface to 0.3 m under the cabin's ceiling
+// ( layout.js volBot / volTop, framed by faint corner posts ): the map is placed as map point, minus the view centre, times the
+// zoom, then turned ( yaw ), tilted with its pole toward the rail the viewer stands at, and offset. CENTER moves only the view
+// centre, so centring is a pure translation and orbits keep their shape; zoomed in on a locked target the log map blends to a
+// linear scale. GRAB ( the rail button, Z held, or the mouse held on the hologram ): a drag pans, Shift or the right button
+// lifts, Alt or Q / E turns and tilts; it glides after release and is clamped to the volume. The wheel zooms about the
+// pointer ( about the target under CENTER ). RESET restores the default framing.
 //
 // Everything is in ship space, under the ship group like the rest of the cabin, so the engine's floating render origin carries
 // it: no absolute position reaches the GPU. Map meshes ( turned by the map's yaw ) and the ui mesh ( buttons, scale bar, panels,
@@ -37,9 +46,17 @@ const CENTRE = T.base.clone().add( new Vector3( 0, T.top + T.holoY, 0 ) ); // th
 const FRAME = new Quaternion().setFromAxisAngle( new Vector3( 0, 1, 0 ), T.yaw || 0 ), FRAME_I = FRAME.clone().invert();
 const SURF = - T.holoY; // the playing surface, table metres
 const RAIL_Y = SURF + T.railH; // the rails' top
-const K_MIN = HOLO_D / 3e5, K_MAX = HOLO_D / 12; // system zoom limits ( 1 / M ): FIT reach from 300000 M down to 12 M
+const K_MIN = HOLO_D / 3e5, K_MAX = HOLO_D / 12; // the log map's reach ( 1 / M ): FIT reach from 300000 M down to 12 M
 const G_E = 4; // the galaxy's thickness, exaggerated over the chart's so its depth reads on the table
-const G_FIT = T.w / 2, G_MIN = G_FIT * 0.7, G_MAX = G_FIT * 60; // galaxy scale ( table metres per chart unit )
+const G_FIT = T.fitR; // galaxy scale at zoom 1 ( table metres per chart unit )
+const Z_MIN = 0.3, Z_MAX = 120; // the view's zoom limits, both layers
+const Z_LIN0 = 2.5, Z_LIN1 = 12; // zoomed in this far on a centred target, the system's log map blends into a straight scale
+const SYS_EX = 1.8; // the system's inclinations, exaggerated so its depth reads
+const TILT0 = 1.35; // radians: the default tilt of the content's pole toward whoever stands at a rail
+const TILT_MAX = 1.75;
+const Y_MID = ( HOLO_Y0 + HOLO_Y1 ) / 2; // the view centre's default height ( table metres )
+const GLIDE = 4; // 1 / s: how fast a let-go drag's glide dies away
+const GLIDE_V = 0.8; // m / s: the fastest glide ( at most GLIDE_V / GLIDE metres )
 const IDLE_S = 10, IDLE_RATE = 0.06; // seconds without a touch before it turns on its own, and how fast ( rad / s )
 const PICK_RAD = 0.03; // radians: how far off the ray a planet still hovers
 const G_PICK_RAD = 0.016; // and a galaxy point
@@ -48,8 +65,8 @@ const TURN_RATE = 1.4; // rad / s with Q / E
 const STEP_ZOOM = 1.8, STEP_TURN = Math.PI / 6;
 
 // the buttons: plates on each long rail, tilted toward whoever stands there; slot order is the reading order from that side
-const BTN = { w: 0.162, d: 0.094, gap: 0.011, groupGap: 0.05, tilt: 0.5, lift: 0.006 };
-const SLOTS = [ 'layer', 'zoomOut', 'zoomIn', 'fit', 'center', 'rotL', 'rotR', 'reset', '|', 'a0', 'a1', 'a2', 'a3', 'a4', '|', 'anom' ];
+const BTN = { w: 0.152, d: 0.094, gap: 0.011, groupGap: 0.05, tilt: 0.5, lift: 0.006 };
+const SLOTS = [ 'layer', 'zoomOut', 'zoomIn', 'fit', 'center', 'grab', 'rotL', 'rotR', 'reset', '|', 'a0', 'a1', 'a2', 'a3', 'a4', '|', 'anom' ];
 const SIDES = [ 1, - 1 ]; // starboard rail, port rail
 
 // colours, rgb + strength ( the holo HUD's warm ink for the planets, cyan for the chart, amber for the target and actions )
@@ -201,7 +218,7 @@ class LabelAtlas {
 
 		this.canvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas( ATLAS_W, ROW * ROWS ) : Object.assign( document.createElement( 'canvas' ), { width: ATLAS_W, height: ROW * ROWS } );
 		this.ctx = this.canvas.getContext( '2d' );
-		this.texture = new Texture( { label: 'holo table labels', width: ATLAS_W, height: ROW * ROWS, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'linearClamp' } );
+		this.texture = new Texture( { label: 'holo table labels', width: ATLAS_W, height: ROW * ROWS, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'anisoClamp' } );
 		this.texture.getGPU();
 		this.rows = new Map(); // text|style -> { u0, u1, v0, v1, aspect }
 		this.key = '';
@@ -245,11 +262,15 @@ class LabelAtlas {
 
 }
 
-const _o = new Vector3(), _d = new Vector3(), _to = new Vector3(), _td = new Vector3(), _v = new Vector3(), _w = new Vector3();
-const _q = new Quaternion(), _qi = new Quaternion(), _up = new Vector3( 0, 1, 0 );
+const _d = new Vector3(), _to = new Vector3(), _td = new Vector3(), _v = new Vector3(), _w = new Vector3();
 const fin = ( x, d = 0 ) => Number.isFinite( x ) ? x : d;
 const col = ( c, a ) => [ c[ 0 ], c[ 1 ], c[ 2 ], a ];
+const smooth = ( a, b, x ) => { const t = Math.min( 1, Math.max( 0, ( x - a ) / ( b - a ) ) ); return t * t * ( 3 - 2 * t ); };
+const newView = () => ( { yaw: 0, yawT: 0, tilt: TILT0, tiltT: TILT0, z: 1, zT: 1, zq: null, off: [ 0, Y_MID, 0 ], offT: [ 0, Y_MID, 0 ], vel: [ 0, 0, 0 ], spin: 0 } );
+const newPlace = () => ( { k: 0, lam: 0, ls: 0, c: [ 0, 0, 0 ], z: 1, ex: 1, yaw: 0, tilt: 0, cy: 1, sy: 0, ct: 1, st: 0, o: [ 0, 0, 0 ] } );
 const isPlanet = ( b ) => b && ( b.kind === 'planet' || b.kind === 'fork' ) && ! b.prologue;
+// a body the table draws on its orbit and lets the pointer pick: the planets, and the wormholes, which orbit too ( amber )
+const isOrbiter = ( b ) => isPlanet( b ) || !! b && b.kind === 'wormhole' && ! b.prologue && ! b.fixed && fin( b.params.orbitRadius ) > 0;
 
 // the button plates of one rail: centre, reading axis u, up-the-plate axis v, normal n ( table metres ), by slot
 function railButtons( side ) {
@@ -296,20 +317,29 @@ export class HoloTable {
 			const m = this.meshes[ k ] = ship.addInterior( 'holo_table_' + k, new Mesh( B.geometry, kind === 1 ? this.gMaterial : this.material ) );
 			m.layers.set( LAYERS.TRANSPARENT );
 			m.position.copy( CENTRE );
+			m.quaternion.copy( FRAME ); // every mesh is in table metres: the map's turn and tilt are the material's ( holoPlace )
 			m.renderOrder = 2;
-			m.userData.holoMap = kind !== 2; // the ui mesh stays square to the table
 
 		}
 
 		this.layer = 'system'; // 'system' | 'galaxy'
 		this.anom = false; // the anomalies overlay and list
-		this.yaw = 0; this.yawT = 0; // the map's turn about the table's axis, and where it is easing to
-		this.k = this.kT = 1 / 60; // system zoom ( 1 / M ), eased toward kT
-		this.gs = this.gsT = G_FIT; this.gc = [ 0, 0, 0 ]; this.gcT = [ 0, 0, 0 ]; // galaxy scale and centre
-		// CENTER: the view locked on the selection ( a planet in the system layer, a system in the galaxy ), per layer. The system
-		// map's centre sc ( M ) eases from where it was ( _cFrom ) onto the planet as it orbits ( _cU 0 -> 1 ), or back to the star
+		// the view, one per layer: the turn about the content's pole ( yaw ), the tilt of that pole toward the rail ( tilt ), the zoom
+		// ( z ), and where in the volume the view centre sits ( off, table metres ), each easing toward its target; vel and spin are
+		// a let-go drag's glide
+		this.views = { system: newView(), galaxy: newView() };
+		this.side = 1; this.sideT = 1; // which rail the content faces ( 1 starboard, -1 port ), eased
+		this.k = this.kT = 1 / 60; // the system's log map reach ( 1 / M ), eased toward kT ( FIT sets it )
+		this.gc = [ 0, 0, 0 ]; this.gcT = [ 0, 0, 0 ]; // the galaxy's view centre ( chart units )
+		// CENTER: the view locked on the selection ( a planet in the system layer, a system in the galaxy ), per layer. The system's
+		// view centre sc ( M ) eases from where it was ( _cFrom ) onto the planet as it orbits ( _cU 0 -> 1 ), or onto _cGoal when
+		// unlocked ( where it was let go: it stays put; RESET: the star ). It is a pure translation of the mapped system
 		this.lock = { system: false, galaxy: false };
-		this.sc = [ 0, 0, 0 ]; this._cFrom = [ 0, 0, 0 ]; this._cU = 1;
+		this.lockAmt = 0; // the system lock, eased: how much the zoomed-in view blends to a straight scale
+		this.sc = [ 0, 0, 0 ]; this._cFrom = [ 0, 0, 0 ]; this._cGoal = [ 0, 0, 0 ]; this._cU = 1;
+		this.P = { system: newPlace(), galaxy: newPlace() }; // the map and the view this frame, per layer ( _apply )
+		this.keyGrab = false; // the grab key is held ( App: G near the table )
+		this._grabT = 0;
 		this.idle = IDLE_S; // seconds since someone last worked it
 		this.charting = true;
 		this.staticKey = null; this.pathKey = null; this.gKey = null; this.gOverKey = null;
@@ -337,39 +367,70 @@ export class HoloTable {
 
 	}
 
-	// ---- the maps -------------------------------------------------------------------------------------------------------------
+	// ---- the maps and the view ----------------------------------------------------------------------------------------------
 
-	// system point ( M, round the centre ) -> table metres ( the map frame, before its turn )
-	mapPoint( p, out = new Vector3() ) {
+	get view() { return this.views[ this.layer ]; }
 
-		const c = this.sc, x = ( p[ 0 ] ?? p.x ) - c[ 0 ], y = ( p[ 1 ] ?? p.y ) - c[ 1 ], z = ( p[ 2 ] ?? p.z ) - c[ 2 ];
+	// a system point ( M, round the system's centre ) -> its map point ( map metres, before the view )
+	mapRaw( p, out = new Vector3() ) {
+
+		const x = p[ 0 ] ?? p.x, y = p[ 1 ] ?? p.y, z = p[ 2 ] ?? p.z, P = this.P.system;
 		const r = Math.hypot( x, y, z );
-		const s = r > 1e-9 ? holoMapR( r, this.k ) / r : 0;
+		const s = r > 1e-9 ? holoRadial( r, P.k, P.lam, P.ls ) / r : 0;
 		return out.set( x * s, y * s, z * s );
 
 	}
 
-	// galaxy point i -> table metres ( the map frame )
+	// a map point -> table metres through a layer's view ( holoPlace in HoloTableMaterial.js )
+	place( mx, my, mz, P, out = new Vector3() ) {
+
+		const dx = ( mx - P.c[ 0 ] ) * P.z, dy = ( my - P.c[ 1 ] ) * P.z * P.ex, dz = ( mz - P.c[ 2 ] ) * P.z;
+		const ex = dx * P.cy + dz * P.sy, ez = - dx * P.sy + dz * P.cy;
+		return out.set( ex * P.ct - dy * P.st + P.o[ 0 ], ex * P.st + dy * P.ct + P.o[ 1 ], ez + P.o[ 2 ] );
+
+	}
+
+	// a direction in the system ( or a map ) -> its direction in table metres ( the view's stretch, turn and tilt )
+	placeDir( d, P = this.P[ this.layer ], out = new Vector3() ) {
+
+		const dx = d[ 0 ] ?? d.x, dy = ( d[ 1 ] ?? d.y ) * P.ex, dz = d[ 2 ] ?? d.z;
+		const ex = dx * P.cy + dz * P.sy, ez = - dx * P.sy + dz * P.cy;
+		return out.set( ex * P.ct - dy * P.st, ex * P.st + dy * P.ct, ez ).normalize();
+
+	}
+
+	// a system point ( M ) -> table metres
+	mapPoint( p, out = new Vector3() ) {
+
+		const m = this.mapRaw( p, out );
+		return this.place( m.x, m.y, m.z, this.P.system, out );
+
+	}
+
+	// where a system point's drop line meets the system's plane, table metres
+	footPoint( p, out = new Vector3() ) {
+
+		const m = this.mapRaw( p, out );
+		return this.place( m.x, 0, m.z, this.P.system, out );
+
+	}
+
+	// galaxy point i -> table metres
 	galPoint( i, out = new Vector3() ) {
 
-		const P = this.g.P, c = this.gc, s = this.gs;
-		return out.set( ( P[ i * 3 ] - c[ 0 ] ) * s, ( P[ i * 3 + 1 ] - c[ 1 ] ) * s, ( P[ i * 3 + 2 ] - c[ 2 ] ) * s );
+		const P = this.g.P;
+		return this.place( P[ i * 3 ], P[ i * 3 + 1 ], P[ i * 3 + 2 ], this.P.galaxy, out );
 
 	}
 
-	// map frame -> ship space
-	toShip( h, out = new Vector3() ) {
-
-		return out.copy( h ).applyQuaternion( _q.setFromAxisAngle( _up, this.yaw ) ).applyQuaternion( FRAME ).add( CENTRE );
-
-	}
-
-	// table frame ( the ui's, square to the table ) -> ship space
+	// table metres -> ship space ( toShip: the same, kept for the map points the tests place )
 	tableToShip( h, out = new Vector3() ) {
 
 		return out.copy( h ).applyQuaternion( FRAME ).add( CENTRE );
 
 	}
+
+	toShip( h, out = new Vector3() ) { return this.tableToShip( h, out ); }
 
 	// a button's plate centre in ship space ( side: 1 starboard rail, -1 port rail )
 	buttonShip( id, side = 1 ) {
@@ -379,79 +440,199 @@ export class HoloTable {
 
 	}
 
-	// on the rail's face: whether the map point lies inside the projection ( table frame )
+	// whether a point ( table metres ) is inside the hologram's volume
 	inside( h ) {
 
-		const c = Math.cos( this.yaw ), s = Math.sin( this.yaw );
-		const tx = h.x * c + h.z * s, tz = - h.x * s + h.z * c;
-		return Math.abs( tx ) < HOLO_HW && Math.abs( tz ) < HOLO_HL && h.y < T.holoUp && - h.y < T.holoDown;
+		return Math.abs( h.x ) < HOLO_HW && Math.abs( h.z ) < HOLO_HL && h.y < HOLO_Y1 && h.y > HOLO_Y0;
 
 	}
 
+	// the map and the view this frame, per layer, for the CPU ( P ) and the shader ( the uniforms )
 	_apply() {
 
-		_q.setFromAxisAngle( _up, this.yaw );
-		_q.premultiply( FRAME );
-		for ( const k in this.meshes ) this.meshes[ k ].quaternion.copy( this.meshes[ k ].userData.holoMap ? _q : FRAME );
-		for ( const m of [ this.material, this.gMaterial ] ) {
+		const s = this.P.system, g = this.P.galaxy, vs = this.views.system, vg = this.views.galaxy;
+		// the system: its log map, blended toward a straight scale ( the slope it has at the view centre ) as the view zooms in on
+		// a locked target, so the target's neighbourhood keeps its true shape; the centre's map point is the view's centre
+		const r = Math.hypot( this.sc[ 0 ], this.sc[ 1 ], this.sc[ 2 ] );
+		s.k = this.k;
+		s.ls = r > 1e-6 ? holoMapR( r, this.k ) / r : HOLO_C * this.k;
+		s.lam = this.lockAmt * smooth( Z_LIN0, Z_LIN1, vs.z );
+		const cr = r > 1e-9 ? holoRadial( r, s.k, s.lam, s.ls ) / r : 0;
+		s.c[ 0 ] = this.sc[ 0 ] * cr; s.c[ 1 ] = this.sc[ 1 ] * cr; s.c[ 2 ] = this.sc[ 2 ] * cr;
+		s.z = vs.z; s.ex = SYS_EX;
+		g.c[ 0 ] = this.gc[ 0 ]; g.c[ 1 ] = this.gc[ 1 ]; g.c[ 2 ] = this.gc[ 2 ];
+		g.z = G_FIT * vg.z; g.ex = 1;
+		for ( const [ P, V ] of [ [ s, vs ], [ g, vg ] ] ) {
 
-			const u = m.uniforms, c = m === this.material ? this.sc : this.gc; // the system map's centre ( M ), the galaxy's ( chart units )
-			u.hk.value = this.k; u.hYaw.value = this.yaw; u.gx.value = c[ 0 ]; u.gy.value = c[ 1 ]; u.gz.value = c[ 2 ]; u.gs.value = this.gs;
+			P.yaw = V.yaw; P.tilt = - this.side * V.tilt;
+			P.cy = Math.cos( P.yaw ); P.sy = Math.sin( P.yaw ); P.ct = Math.cos( P.tilt ); P.st = Math.sin( P.tilt );
+			P.o[ 0 ] = V.off[ 0 ]; P.o[ 1 ] = V.off[ 1 ]; P.o[ 2 ] = V.off[ 2 ];
+
+		}
+
+		for ( const [ m, P ] of [ [ this.material, s ], [ this.gMaterial, g ] ] ) {
+
+			const u = m.uniforms;
+			u.hk.value = P.k || this.k; u.hLam.value = P.lam || 0; u.hLs.value = P.ls || 0;
+			u.gx.value = P.c[ 0 ]; u.gy.value = P.c[ 1 ]; u.gz.value = P.c[ 2 ]; u.hZ.value = P.z; u.hEx.value = P.ex;
+			u.hYaw.value = P.yaw; u.hTilt.value = P.tilt; u.ox.value = P.o[ 0 ]; u.oy.value = P.o[ 1 ]; u.oz.value = P.o[ 2 ];
 
 		}
 
 	}
 
-	// SYSTEM: frame the predicted path and the target, else the system's planets. GALAXY: the whole galaxy
+	// the radius a system distance r ( M ) has on the table now ( the scale bar, the star's size )
+	tableR( r ) {
+
+		const P = this.P.system;
+		return holoRadial( r, P.k, P.lam, P.ls ) * P.z;
+
+	}
+
+	// SYSTEM: frame the predicted path and the target, else the system's planets. GALAXY: the whole galaxy. Unlocked, the view
+	// goes back to the system's centre in the middle of the volume; locked, it stays on the target and zooms to its surroundings
 	fit( view, world ) {
 
 		this.idle = 0;
-		if ( this.layer === 'galaxy' ) { this.gsT = G_FIT; if ( ! this.lock.galaxy ) this.gcT = [ 0, 0, 0 ]; return; }
-		// centred on a planet: frame the path, the target and the ship round it. Else round the star, and every orbit too
-		const c = this.lock.system ? this._centreTarget() || [ 0, 0, 0 ] : [ 0, 0, 0 ];
-		const far = ( x, y, z ) => Math.hypot( x - c[ 0 ], y - c[ 1 ], z - c[ 2 ] );
-		let r = 0;
+		const V = this.view;
+		if ( ! this.lock[ this.layer ] ) { V.offT = [ 0, Y_MID, 0 ]; V.zq = null; }
+		if ( this.layer === 'galaxy' ) { V.zT = 1; V.zq = null; if ( ! this.lock.galaxy ) this.gcT = [ 0, 0, 0 ]; return; }
+		const pts = [];
 		const v = view;
-		if ( v && v.path ) {
+		if ( v && v.path ) for ( let i = 0; i < v.path.length; i += 3 ) pts.push( [ v.path[ i ], v.path[ i + 1 ], v.path[ i + 2 ] ] );
+		if ( v && v.target ) pts.push( v.target.pos );
+		if ( this._shipP ) pts.push( this._shipP );
+		if ( ! this.lock.system ) {
 
-			const P = v.path;
-			for ( let i = 0; i < P.length; i += 3 ) { const q = far( P[ i ], P[ i + 1 ], P[ i + 2 ] ); if ( q < 3e5 && q > r ) r = q; }
+			// round the star: the log map's reach puts the farthest at fitR, the zoom back to 1
+			let r = 0;
+			for ( const p of pts ) { const q = Math.hypot( p[ 0 ], p[ 1 ], p[ 2 ] ); if ( q < 3e5 && q > r ) r = q; }
+			if ( world ) for ( const b of world.bodies ) if ( isPlanet( b ) ) r = Math.max( r, fin( b.params.orbitRadius ) );
+			if ( r > 0 ) this.kT = Math.min( K_MAX, Math.max( K_MIN, HOLO_D / r ) );
+			V.zT = 1;
+			this._cFrom = this.sc.slice(); this._cGoal = [ 0, 0, 0 ]; this._cU = 0;
+			return;
 
 		}
 
-		if ( v && v.target ) r = Math.max( r, far( ...v.target.pos ) );
-		if ( this._shipP ) r = Math.max( r, far( ...this._shipP ) );
-		if ( world && ! this.lock.system ) for ( const b of world.bodies ) if ( isPlanet( b ) ) r = Math.max( r, fin( b.params.orbitRadius ) );
-		if ( r > 0 ) this.kT = Math.min( K_MAX, Math.max( K_MIN, HOLO_D / r ) ); // the farthest at fitR
+		// round the target: the zoom that puts the farthest of the path, the target and the ship fitR from it ( on the map as it is )
+		const c = this.mapRaw( this.sc, new Vector3() ), m = new Vector3();
+		let far = 0;
+		for ( const p of pts ) { if ( Math.hypot( p[ 0 ], p[ 1 ], p[ 2 ] ) > 3e5 ) continue; this.mapRaw( p, m ); far = Math.max( far, m.distanceTo( c ) ); }
+		if ( far > 1e-4 ) V.zT = Math.min( Z_MAX, Math.max( Z_MIN, T.fitR / far ) );
+		V.zq = null;
 
 	}
 
-	zoom( dy ) {
+	// zoom the current layer's view by f: about a point ( table metres ), or about the view centre ( null, or with CENTER on )
+	zoomBy( f, q = null ) {
 
-		const f = Math.exp( - dy * 0.0016 );
-		if ( this.layer === 'galaxy' ) this._gZoom( f ); else this.kT = Math.min( K_MAX, Math.max( K_MIN, this.kT * f ) );
+		const V = this.view;
+		V.zT = Math.min( Z_MAX, Math.max( Z_MIN, V.zT * f ) );
+		V.zq = this.lock[ this.layer ] || ! q ? null : [ q.x, q.y, q.z ];
 		this.idle = 0;
 
 	}
 
-	// galaxy zoom: in toward the picked system ( else the current one ), out back toward the whole
-	_gZoom( f ) {
-
-		this.gsT = Math.min( G_MAX, Math.max( G_MIN, this.gsT * f ) );
-		const g = this.g;
-		const i = g ? ( this.gSel && g.at.has( this.gSel ) ? g.at.get( this.gSel ) : g.at.has( this._login ) ? g.at.get( this._login ) : - 1 ) : - 1;
-		if ( this.lock.galaxy ) return; // the lock keeps the picked system at the centre ( update )
-		if ( f > 1 && i >= 0 ) this.gcT = [ g.P[ i * 3 ], g.P[ i * 3 + 1 ], g.P[ i * 3 + 2 ] ];
-		if ( this.gsT <= G_FIT * 1.01 ) this.gcT = [ 0, 0, 0 ];
-
-	}
+	zoom( dy, q = null ) { this.zoomBy( Math.exp( - dy * 0.0016 ), q ); }
 
 	turn( dir, dt ) {
 
 		if ( ! dir ) return;
-		this.yaw += dir * TURN_RATE * dt;
-		this.yawT = this.yaw;
+		const V = this.view;
+		V.yaw += dir * TURN_RATE * dt;
+		V.yawT = V.yaw;
 		this.idle = 0;
+
+	}
+
+	// a grab moved by ( dx, dy ) css px: pans in the table's plane, or ( lift ) raises and lowers, or ( spin ) turns about the pole
+	// and tilts it. mpp: metres per px where the content is; rh, fh: the eye's right and forward along the table ( table metres )
+	grabMove( dx, dy, mode, mpp, rh, fh ) {
+
+		if ( ! dx && ! dy ) return;
+		const V = this.view, now = performance.now() / 1000, dt = Math.min( 0.1, Math.max( 1 / 240, now - this._grabT ) );
+		this._grabT = now;
+		this.idle = 0;
+		if ( mode === 'spin' ) {
+
+			const a = dx * 0.008;
+			V.yaw += a; V.yawT = V.yaw;
+			V.tilt = V.tiltT = Math.min( TILT_MAX, Math.max( 0, V.tiltT - dy * 0.006 ) );
+			V.spin = Math.max( - 2, Math.min( 2, V.spin * 0.5 + a / dt * 0.5 ) );
+			return;
+
+		}
+
+		// moving the content lets go of CENTER: the view stays where the target was
+		if ( this.lock[ this.layer ] ) this.setCenter( false );
+		const d = [ 0, 0, 0 ];
+		if ( mode === 'lift' ) d[ 1 ] = - dy * mpp;
+		else for ( let i = 0; i < 3; i ++ ) d[ i ] = ( rh[ i ] * dx - fh[ i ] * dy ) * mpp;
+		for ( let i = 0; i < 3; i ++ ) { V.offT[ i ] += d[ i ]; V.vel[ i ] = V.vel[ i ] * 0.5 + d[ i ] / dt * 0.5; }
+		const sp = Math.hypot( ...V.vel );
+		if ( sp > GLIDE_V ) for ( let i = 0; i < 3; i ++ ) V.vel[ i ] *= GLIDE_V / sp;
+		V.zq = null;
+		this._clamp( V );
+
+	}
+
+	// the view centre stays in the volume, so the content can never leave it entirely
+	_clamp( V ) {
+
+		const lo = [ - HOLO_HW, HOLO_Y0 + 0.05, - HOLO_HL ], hi = [ HOLO_HW, HOLO_Y1 - 0.05, HOLO_HL ];
+		for ( const O of [ V.offT, V.off ] ) for ( let i = 0; i < 3; i ++ ) {
+
+			if ( O[ i ] < lo[ i ] ) { O[ i ] = lo[ i ]; V.vel[ i ] = 0; }
+			if ( O[ i ] > hi[ i ] ) { O[ i ] = hi[ i ]; V.vel[ i ] = 0; }
+
+		}
+
+	}
+
+	// whether a grab holds the content now ( the pointer held on the hologram or the GRAB button, or the grab key )
+	holding() {
+
+		const d = this.down;
+		return this.keyGrab || !! ( d && d.hit && ( d.hit.kind !== 'button' || d.hit.id === 'grab' ) && d.hit.kind !== 'bill' );
+
+	}
+
+	// per frame: the views ease toward their targets, glide after a let-go drag and stay in the volume
+	_viewFrame( dt, ck ) {
+
+		const e = 1 - Math.exp( - dt * 7 ), held = this.holding();
+		if ( ck ) { const ex = _v.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I ).x; if ( Math.abs( ex ) > T.w / 2 ) this.sideT = Math.sign( ex ); }
+		this.side += ( this.sideT - this.side ) * ( 1 - Math.exp( - dt * 2.5 ) );
+		for ( const name in this.views ) {
+
+			const V = this.views[ name ];
+			if ( name === this.layer && this.idle > IDLE_S && ! this.down ) { V.yaw += IDLE_RATE * dt; V.yawT = V.yaw; }
+			if ( held ) { V.spin *= Math.exp( - dt * 12 ); for ( let i = 0; i < 3; i ++ ) V.vel[ i ] *= Math.exp( - dt * 12 ); } else {
+
+				// the glide: a let-go drag keeps going and slows
+				const gl = Math.exp( - dt * GLIDE );
+				for ( let i = 0; i < 3; i ++ ) { V.offT[ i ] += V.vel[ i ] * dt; V.vel[ i ] *= gl; if ( Math.abs( V.vel[ i ] ) < 1e-4 ) V.vel[ i ] = 0; }
+				V.yaw += V.spin * dt; V.yawT += V.spin * dt; V.spin *= gl; if ( Math.abs( V.spin ) < 1e-3 ) V.spin = 0;
+
+			}
+
+			V.yaw += ( V.yawT - V.yaw ) * e;
+			if ( Math.abs( V.yaw ) > Math.PI * 4 ) { const w = Math.round( V.yaw / ( Math.PI * 2 ) ) * Math.PI * 2; V.yaw -= w; V.yawT -= w; }
+			V.tilt += ( V.tiltT - V.tilt ) * e;
+			// the zoom eases; about a point, the view centre moves with it so that point stays put
+			const z0 = V.z;
+			V.z *= Math.pow( V.zT / V.z, 1 - Math.exp( - dt * 6 ) );
+			if ( V.zq ) { const f = V.z / z0; for ( let i = 0; i < 3; i ++ ) { V.off[ i ] = V.zq[ i ] + ( V.off[ i ] - V.zq[ i ] ) * f; V.offT[ i ] = V.zq[ i ] + ( V.offT[ i ] - V.zq[ i ] ) * f; } }
+			for ( let i = 0; i < 3; i ++ ) V.off[ i ] += ( V.offT[ i ] - V.off[ i ] ) * ( held ? 1 - Math.exp( - dt * 25 ) : e );
+			this._clamp( V );
+
+		}
+
+		const ek = 1 - Math.exp( - dt * 6 );
+		this.k *= Math.pow( this.kT / this.k, ek );
+		for ( let i = 0; i < 3; i ++ ) this.gc[ i ] += ( this.gcT[ i ] - this.gc[ i ] ) * ek;
+		this.lockAmt += ( ( this.lock.system ? 1 : 0 ) - this.lockAmt ) * ek;
 
 	}
 
@@ -463,7 +644,7 @@ export class HoloTable {
 
 	}
 
-	// CENTER on or off for a layer ( the current one by default ); on needs something picked there
+	// CENTER on or off for a layer ( the current one by default ); on needs something picked there. Off leaves the view where it is
 	setCenter( on, layer = this.layer ) {
 
 		if ( layer === 'system' ) {
@@ -471,24 +652,43 @@ export class HoloTable {
 			const want = !! on;
 			if ( want === this.lock.system ) return;
 			this.lock.system = want;
-			this._cFrom = this.sc.slice(); this._cU = 0;
+			this._cFrom = this.sc.slice(); this._cU = want ? 0 : 1; this._cGoal = this.sc.slice();
 
-		} else this.lock.galaxy = !! on && !! this.gSel;
+		} else {
+
+			this.lock.galaxy = !! on && !! this.gSel;
+			if ( ! this.lock.galaxy ) this.gcT = this.gc.slice();
+
+		}
+
+		if ( on ) { const V = this.views[ layer ]; V.zq = null; V.vel = [ 0, 0, 0 ]; }
 		this.idle = 0;
 
 	}
 
-	// per frame: the system map's centre onto the locked planet ( which moves ) or back to the star; the galaxy's onto its pick
+	// per frame: the system's view centre onto the locked planet ( which moves ) or its goal; the galaxy's onto its pick
 	_centreFrame( dt ) {
 
 		let tgt = this.lock.system ? this._centreTarget() : null;
-		if ( this.lock.system && ! tgt ) { this.lock.system = false; this._cFrom = this.sc.slice(); this._cU = 0; }
-		tgt = tgt || [ 0, 0, 0 ];
+		if ( this.lock.system && ! tgt ) { this.lock.system = false; this._cFrom = this.sc.slice(); this._cGoal = this.sc.slice(); this._cU = 1; }
+		tgt = tgt || this._cGoal;
 		this._cU = Math.min( 1, this._cU + dt * 2.5 );
 		const u = this._cU * this._cU * ( 3 - 2 * this._cU );
 		for ( let i = 0; i < 3; i ++ ) this.sc[ i ] = this._cFrom[ i ] + ( tgt[ i ] - this._cFrom[ i ] ) * u;
 		const g = this.g;
 		if ( this.lock.galaxy && g && this.gSel && g.at.has( this.gSel ) ) { const i = g.at.get( this.gSel ); this.gcT = [ g.P[ i * 3 ], g.P[ i * 3 + 1 ], g.P[ i * 3 + 2 ] ]; }
+
+	}
+
+	// RESET: the default view of the current layer ( centred on the system's centre, or the whole galaxy, tilted, unturned )
+	resetView( view, world ) {
+
+		const V = this.view;
+		this.setCenter( false );
+		V.yawT = Math.round( V.yaw / ( Math.PI * 2 ) ) * Math.PI * 2; V.tiltT = TILT0; V.vel = [ 0, 0, 0 ]; V.spin = 0;
+		V.offT = [ 0, Y_MID, 0 ]; V.zq = null;
+		if ( this.layer === 'galaxy' ) this.gcT = [ 0, 0, 0 ];
+		this.fit( view, world );
 
 	}
 
@@ -524,13 +724,7 @@ export class HoloTable {
 
 		const t0 = performance.now();
 		this.idle += dt;
-		if ( this.idle > IDLE_S && ! this.down ) { this.yaw += IDLE_RATE * dt; this.yawT = this.yaw; }
-		this.yaw += ( this.yawT - this.yaw ) * ( 1 - Math.exp( - dt * 7 ) );
-		if ( Math.abs( this.yaw ) > Math.PI * 4 ) { const w = Math.round( this.yaw / ( Math.PI * 2 ) ) * Math.PI * 2; this.yaw -= w; this.yawT -= w; }
-		const e = 1 - Math.exp( - dt * 6 );
-		this.k *= Math.pow( this.kT / this.k, e );
-		this.gs *= Math.pow( this.gsT / this.gs, e );
-		for ( let i = 0; i < 3; i ++ ) this.gc[ i ] += ( this.gcT[ i ] - this.gc[ i ] ) * e;
+		this._viewFrame( dt, cockpit );
 
 		const world = app.world;
 		this._login = world.login;
@@ -558,13 +752,12 @@ export class HoloTable {
 				const w = wm[ nw ] || ( wm[ nw ] = { login: '', p: [ 0, 0, 0 ] } );
 				w.login = b.login; w.p[ 0 ] = b.position.x; w.p[ 1 ] = b.position.y; w.p[ 2 ] = b.position.z;
 				nw ++;
-				continue;
 
 			}
 
-			if ( ! isPlanet( b ) ) continue;
-			const pe = pl[ n ] || ( pl[ n ] = { index: - 1, name: '', fork: false, p: [ 0, 0, 0 ], r: 0, tilt: 0 } );
-			pe.index = i; pe.name = app._bodyName( b ); pe.fork = b.kind === 'fork';
+			if ( ! isOrbiter( b ) ) continue;
+			const pe = pl[ n ] || ( pl[ n ] = { index: - 1, name: '', fork: false, worm: false, p: [ 0, 0, 0 ], r: 0, tilt: 0 } );
+			pe.index = i; pe.name = app._bodyName( b ); pe.fork = b.kind === 'fork'; pe.worm = b.kind === 'wormhole';
 			pe.p[ 0 ] = b.position.x; pe.p[ 1 ] = b.position.y; pe.p[ 2 ] = b.position.z;
 			pe.r = fin( b.params.orbitRadius ); pe.tilt = fin( b.params.orbitTilt );
 			n ++;
@@ -574,7 +767,7 @@ export class HoloTable {
 		pl.length = n; wm.length = nw;
 		this.stats.planets = n;
 		// the app's selection ( from a screen, the card, Mars ) becomes the table's pick; a pick that left the system goes
-		if ( app.selected !== this._appSel ) { this._appSel = app.selected; if ( isPlanet( world.bodies[ app.selected ] ) ) { this.sel = app.selected; this.setCenter( true, 'system' ); } }
+		if ( app.selected !== this._appSel ) { this._appSel = app.selected; if ( isOrbiter( world.bodies[ app.selected ] ) ) { this.sel = app.selected; this.setCenter( true, 'system' ); } }
 		if ( this.sel >= 0 && ! pl.some( ( q ) => q.index === this.sel ) ) this.sel = - 1;
 		this._centreFrame( dt );
 		this._apply();
@@ -617,7 +810,12 @@ export class HoloTable {
 				const first = this.staticKey === null || this.staticKey === 'charting' || ! this.staticKey.startsWith( world.login + '|' );
 				this.staticKey = skey;
 				this._buildStatic( charting, rIsco );
-				if ( ! charting && first ) { this.fit( null, world ); this.k = this.kT; } // a new system: framed on its planets
+				if ( ! charting && first ) { // a new system: framed on its planets, round its centre
+
+					this.setCenter( false, 'system' ); this.sc = [ 0, 0, 0 ]; this._cFrom = [ 0, 0, 0 ]; this._cGoal = [ 0, 0, 0 ];
+					this.fit( null, world ); this.k = this.kT; this.views.system.z = this.views.system.zT;
+
+				}
 
 			}
 
@@ -663,7 +861,7 @@ export class HoloTable {
 
 			for ( const e of this.planets ) {
 
-				B.line( ring( e.r, e.tilt ), 129, 1, 0.0016, col( e.fork ? PALE : CYAN, e.fork ? 0.32 : 0.42 ) );
+				B.line( ring( e.r, e.tilt ), 129, 1, 0.0016, e.worm ? col( AMBER, 0.3 ) : col( e.fork ? PALE : CYAN, e.fork ? 0.32 : 0.42 ) );
 				this.stats.orbits ++;
 
 			}
@@ -714,7 +912,7 @@ export class HoloTable {
 
 			// the picked planet's orbit, brighter over the others
 			const b = sel >= 0 ? world.bodies[ sel ] : null;
-			if ( isPlanet( b ) ) {
+			if ( isOrbiter( b ) ) {
 
 				const P = new Float32Array( 129 * 3 ), r = fin( b.params.orbitRadius ), tilt = fin( b.params.orbitTilt );
 				for ( let i = 0; i <= 128; i ++ ) { const th = i / 128 * Math.PI * 2, zp = - r * Math.sin( th ); P[ i * 3 ] = r * Math.cos( th ); P[ i * 3 + 1 ] = - Math.sin( tilt ) * zp; P[ i * 3 + 2 ] = Math.cos( tilt ) * zp; }
@@ -756,7 +954,7 @@ export class HoloTable {
 			want.push( [ 'CHARTING', 'wide' ] );
 			for ( let i = 0; i < 3; i ++ ) {
 
-				const f = ( t * 0.35 + i / 3 ) % 1, y = SURF + 0.02 + f * ( T.holoDown + T.holoUp ) * 0.8, a = Math.sin( f * Math.PI );
+				const f = ( t * 0.35 + i / 3 ) % 1, y = HOLO_Y0 + f * ( HOLO_Y1 - HOLO_Y0 ) * 0.8, a = Math.sin( f * Math.PI );
 				const hw = HOLO_HW * ( 0.55 + 0.4 * a ), hl = HOLO_HL * ( 0.55 + 0.4 * a );
 				const P = [ - hw, y, - hl, hw, y, - hl, hw, y, hl, - hw, y, hl ];
 				B.line( P, 4, 1, 0.002, col( CYAN, 0.55 * a ), { closed: true, local: true } );
@@ -782,7 +980,7 @@ export class HoloTable {
 		// the centre: a star's soft dot, or a black hole's dark disk with a bright photon rim, sized by the map
 		const rH = view && view.rHorizon ? view.rHorizon : 2;
 		const cen = app.world.center;
-		const hr = Math.max( 0.008, holoMapR( rH * 1.5, this.k ) );
+		const hr = Math.max( 0.008, this.tableR( rH * 1.5 ) );
 		if ( cen && cen.kind === 'star' ) {
 
 			const c = cen.color || [ 1, 0.85, 0.6 ];
@@ -790,8 +988,8 @@ export class HoloTable {
 
 		} else B.sprite( [ 0, 0, 0 ], hr * 2 / 0.55, 3, col( AMBER, 1.2 ) );
 
-		// the wormholes, far out: violet rings
-		for ( const w of this.worms ) B.sprite( w.p, 0.02, 4, col( VIOLET, this.anom ? 1.8 : 0.9 ) );
+		// the wormholes that do not orbit ( a fixed one ): violet rings; the orbiting ones are drawn with the planets, in amber
+		for ( const w of this.worms ) if ( ! this.planets.some( ( e ) => e.worm && e.name === w.login ) ) B.sprite( w.p, 0.02, 4, col( VIOLET, this.anom ? 1.8 : 0.9 ) );
 
 		// the planets
 		const sel = this.sel, tgt = view && view.target ? view.target : null;
@@ -802,7 +1000,8 @@ export class HoloTable {
 			if ( isSel ) selE = e;
 			if ( isHov ) hovE = e;
 			if ( isTgt ) tgtE = e;
-			B.sprite( e.p, isSel || isHov ? 0.034 : 0.022, 2, col( e.fork ? PALE : INK, isSel || isHov ? 2.2 : e.fork ? 0.9 : 1.4 ) );
+			B.sprite( e.p, isSel || isHov ? 0.034 : 0.022, 2, col( e.worm ? AMBER : e.fork ? PALE : INK, isSel || isHov ? 2.2 : e.fork ? 0.9 : 1.4 ) );
+			if ( e.worm ) B.sprite( e.p, 0.03, 4, col( this.anom ? VIOLET : AMBER, this.anom ? 1.6 : 0.8 ) );
 			if ( isSel ) B.sprite( e.p, 0.05, 4, col( CYAN, 1.6 ) );
 			if ( isHov && ! isSel ) B.sprite( e.p, 0.045, 4, col( WHITE, 0.9 ) );
 
@@ -811,13 +1010,13 @@ export class HoloTable {
 		if ( tgt ) B.sprite( tgt.pos, 0.06, 4, col( AMBER, 1.5 ) );
 
 		// drop lines from the picked planet and the ship to the map plane: the third dimension at a glance
-		const drop = ( p, c ) => { const h = this.mapPoint( p, _v ); B.seg( [ h.x, h.y, h.z ], [ h.x, 0, h.z ], 0.0012, c, true ); B.sprite( this._unmap( h.x, 0, h.z ), 0.012, 4, c ); };
+		const drop = ( p, c ) => { const h = this.mapPoint( p, _v ), f = this.footPoint( p, _w ); B.seg( [ h.x, h.y, h.z ], [ f.x, f.y, f.z ], 0.0012, c, true ); B.sprite( [ f.x, f.y, f.z ], 0.012, 8, c ); };
 		if ( selE ) drop( selE.p, col( CYAN, 0.5 ) );
 
 		// the ship: a bright diamond, its heading and its drop line
 		const sp = app.ship.position, ship = [ sp.x, sp.y, sp.z ];
 		const hs = this.mapPoint( ship, new Vector3() );
-		_d.set( 0, 0, - 1 ).applyQuaternion( app.ship.quaternion );
+		this.placeDir( _d.set( 0, 0, - 1 ).applyQuaternion( app.ship.quaternion ), this.P.system, _d );
 		B.sprite( ship, 0.034, 7, col( CYAN, 2.4 ) );
 		B.seg( [ hs.x, hs.y, hs.z ], [ hs.x + _d.x * 0.06, hs.y + _d.y * 0.06, hs.z + _d.z * 0.06 ], 0.002, col( CYAN, 1.4 ), true );
 		drop( ship, col( CYAN, 0.45 ) );
@@ -839,7 +1038,7 @@ export class HoloTable {
 		if ( nd && nd.pos ) {
 
 			B.sprite( nd.pos, 0.034, 7, col( nd.auto ? AMBER : WHITE, 1.8 ) );
-			if ( nd.dir ) { const h = this.mapPoint( nd.pos, new Vector3() ); B.seg( [ h.x, h.y, h.z ], [ h.x + nd.dir[ 0 ] * 0.06, h.y + nd.dir[ 1 ] * 0.06, h.z + nd.dir[ 2 ] * 0.06 ], 0.0022, col( nd.auto ? AMBER : WHITE, 1.4 ), true ); }
+			if ( nd.dir ) { const h = this.mapPoint( nd.pos, new Vector3() ), dd = this.placeDir( nd.dir, this.P.system, new Vector3() ); B.seg( [ h.x, h.y, h.z ], [ h.x + dd.x * 0.06, h.y + dd.y * 0.06, h.z + dd.z * 0.06 ], 0.0022, col( nd.auto ? AMBER : WHITE, 1.4 ), true ); }
 
 		}
 
@@ -865,16 +1064,6 @@ export class HoloTable {
 			B.commit();
 
 		};
-
-	}
-
-	// table metres -> a map point that the shader's map lands there ( for markers placed in table metres )
-	_unmap( x, y, z ) {
-
-		const h = Math.hypot( x, y, z ), c = this.sc;
-		if ( h < 1e-9 ) return [ c[ 0 ], c[ 1 ], c[ 2 ] ];
-		const s = holoUnmapR( h, this.k ) / h;
-		return [ x * s + c[ 0 ], y * s + c[ 1 ], z * s + c[ 2 ] ];
 
 	}
 
@@ -1006,6 +1195,7 @@ export class HoloTable {
 		set( 'layer', sys ? 'GALAXY' : 'SYSTEM', ! opening, ! sys, 'layer' );
 		set( 'zoomOut', 'ZOOM -', map ); set( 'zoomIn', 'ZOOM +', map ); set( 'fit', 'FIT', map );
 		set( 'rotL', 'ROT L', map ); set( 'rotR', 'ROT R', map ); set( 'reset', 'RESET', map );
+		set( 'grab', this.holding() ? 'MOVING' : 'GRAB', map, this.holding(), 'view' );
 		const canC = sys ? !! pe : !! this.gSel;
 		set( 'center', this.lock[ this.layer ] ? 'CENTERED' : 'CENTER', map && ( canC || this.lock[ this.layer ] ), this.lock[ this.layer ], 'view' );
 		set( 'target', 'TARGET', pe && ! busy, pe && app.selected === pe.index, 'act' );
@@ -1036,7 +1226,18 @@ export class HoloTable {
 			const j = ( i + 1 ) % 4, a = ring[ i ], b = ring[ j ], c = inner[ j ], d = inner[ i ];
 			B.tri( [ a[ 0 ], ys, a[ 1 ] ], [ b[ 0 ], ys, b[ 1 ] ], [ c[ 0 ], ys, c[ 1 ] ], co, co, ci );
 			B.tri( [ a[ 0 ], ys, a[ 1 ] ], [ c[ 0 ], ys, c[ 1 ] ], [ d[ 0 ], ys, d[ 1 ] ], co, ci, ci );
-			B.seg( [ a[ 0 ], ys, a[ 1 ] ], [ a[ 0 ], T.holoUp * 0.7, a[ 1 ] ], 0.0016, col( tint, 0.28 ), true );
+
+		}
+
+		// the volume's frame: faint edges up from the corners to its ceiling and round it, with ticks every half metre up the posts,
+		// so the space over the table reads
+		const fy = HOLO_Y1, fc = col( tint, 0.14 ), pc = col( tint, 0.26 );
+		for ( let i = 0; i < 4; i ++ ) {
+
+			const a = ring[ i ], b = ring[ ( i + 1 ) % 4 ];
+			B.seg( [ a[ 0 ], ys, a[ 1 ] ], [ a[ 0 ], fy, a[ 1 ] ], 0.0016, pc, true );
+			B.seg( [ a[ 0 ], fy, a[ 1 ] ], [ b[ 0 ], fy, b[ 1 ] ], 0.0012, fc, true );
+			for ( let y = SURF + 0.5; y < fy; y += 0.5 ) B.seg( [ a[ 0 ], y, a[ 1 ] ], [ a[ 0 ] * 0.97, y, a[ 1 ] - Math.sign( a[ 1 ] ) * 0.03 ], 0.0012, pc, true );
 
 		}
 
@@ -1069,7 +1270,7 @@ export class HoloTable {
 			B.seg( [ x0, y, 0.02 ], [ x0, y, zMax ], 0.0018, col( PALE, 0.55 ), true );
 			for ( let d = 0; d <= 6; d ++ ) {
 
-				const r = Math.pow( 10, d ), h = holoMapR( r, this.k );
+				const r = Math.pow( 10, d ), h = this.tableR( r );
 				if ( h < 0.03 || h > zMax ) continue;
 				B.seg( [ x0 - 0.022, y, h ], [ x0 + 0.022, y, h ], 0.0018, col( PALE, 0.8 ), true );
 				const s = d >= 3 ? `${ Math.pow( 10, d - 3 ) }K M` : `${ r } M`;
@@ -1084,7 +1285,7 @@ export class HoloTable {
 
 		// the readouts: the layer and what it shows
 		const sysName = ( app.world.login || '' ).toUpperCase();
-		const head = sys ? ( opening ? null : sysName ) : this.g && app.galaxy.full ? `GALAXY  ${ fmtN( this.stats.galaxy ) } SYSTEMS` : this.gFailed ? 'GALAXY CHART DID NOT LOAD' : `CHARTING ${ fmtN( knownSystems( app.galaxy ) ) } SYSTEMS`;
+		const head = sys ? ( opening ? null : sysName ) : this.g && app.galaxy.full && ! app.galaxy.charting ? `GALAXY  ${ fmtN( this.stats.galaxy ) } SYSTEMS` : this.gFailed ? 'GALAXY CHART DID NOT LOAD' : `CHARTING ${ fmtN( knownSystems( app.galaxy ) ) } SYSTEMS`;
 		if ( head ) want.push( [ head, 'wide' ] );
 
 		// the anomalies list ( app.anomalies ), floating over the fore end of the table: each row JUMP and TARGET
@@ -1176,22 +1377,53 @@ export class HoloTable {
 
 	// ---- the pointer ----------------------------------------------------------------------------------------------------------
 
-	// the ray through css px ( x, y ): _to, _td in table metres ( square to the table ), _o, _d in the turned map frame
+	// the ray through css px ( x, y ): _to, _td in table metres
 	_ray( ck, x, y, w, h ) {
 
 		const th = ck.th, aspect = w / h;
 		_td.set( ( x / w * 2 - 1 ) * th * aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
 		_to.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
-		_qi.setFromAxisAngle( _up, - this.yaw );
-		_o.copy( _to ).applyQuaternion( _qi );
-		_d.copy( _td ).applyQuaternion( _qi );
+
+	}
+
+	// the point on the pointer's ray nearest the view centre ( table metres ): what a wheel zooms about
+	_rayNearCentre( ck, x, y, w, h ) {
+
+		this._ray( ck, x, y, w, h );
+		const o = this.view.off, t = Math.max( 0.05, ( o[ 0 ] - _to.x ) * _td.x + ( o[ 1 ] - _to.y ) * _td.y + ( o[ 2 ] - _to.z ) * _td.z );
+		return new Vector3().copy( _to ).addScaledVector( _td, t );
+
+	}
+
+	// how a grab's pointer movement reads where the eye is: metres per css px at the content, and the eye's right and forward
+	// along the table ( table metres )
+	_grabFrame( ck, h ) {
+
+		const o = this.view.off;
+		_to.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
+		const dist = Math.max( 0.4, Math.hypot( o[ 0 ] - _to.x, o[ 1 ] - _to.y, o[ 2 ] - _to.z ) );
+		const r = _v.set( 1, 0, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I ), f = _w.set( 0, 0, - 1 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
+		r.y = 0; f.y = 0;
+		if ( r.lengthSq() < 1e-6 ) r.set( - f.z, 0, f.x );
+		if ( f.lengthSq() < 1e-6 ) f.set( r.z, 0, - r.x );
+		r.normalize(); f.normalize();
+		return { mpp: dist * 2 * ck.th / h, rh: [ r.x, r.y, r.z ], fh: [ f.x, f.y, f.z ] };
+
+	}
+
+	// a grab: pointer movement ( css px ) moves the content. mods: { shift, alt, right }; h: the viewport's css height
+	grab( ck, dx, dy, mods, h ) {
+
+		const mode = mods.alt ? 'spin' : mods.shift || mods.right ? 'lift' : 'pan';
+		const g = this._grabFrame( ck, h );
+		this.grabMove( dx, dy, mode, g.mpp, g.rh, g.fh );
 
 	}
 
 	// distance along the ray to the table ( the hologram's volume, the surface and the rails ), or -1
 	_volume() {
 
-		const lo = [ - T.w / 2 - T.rail, SURF - 0.03, - T.l / 2 - T.rail ], hi = [ T.w / 2 + T.rail, T.holoUp, T.l / 2 + T.rail ];
+		const lo = [ - T.w / 2 - T.rail, SURF - 0.03, - T.l / 2 - T.rail ], hi = [ T.w / 2 + T.rail, HOLO_Y1, T.l / 2 + T.rail ];
 		const o = [ _to.x, _to.y, _to.z ], d = [ _td.x, _td.y, _td.z ];
 		let t0 = - Infinity, t1 = Infinity;
 		for ( let i = 0; i < 3; i ++ ) {
@@ -1258,8 +1490,8 @@ export class HoloTable {
 
 				const p = this.mapPoint( e.p, _v );
 				if ( ! this.inside( p ) ) continue;
-				p.sub( _o );
-				const along = p.dot( _d );
+				p.sub( _to );
+				const along = p.dot( _td );
 				if ( along <= 0 ) continue;
 				const ang = Math.sqrt( Math.max( 0, p.lengthSq() - along * along ) ) / along;
 				if ( ang < bd ) { bd = ang; best = { kind: 'planet', index: e.index, name: e.name }; }
@@ -1273,14 +1505,13 @@ export class HoloTable {
 		const g = this.g;
 		if ( ! g ) return { kind: 'table' };
 		let best = - 1, bd = G_PICK_RAD;
-		const P = g.P, c = this.gc, s = this.gs, cy = Math.cos( this.yaw ), sy = Math.sin( this.yaw );
+		const P = g.P, Q = this.P.galaxy;
 		for ( let i = 0; i < g.n; i ++ ) {
 
-			const hx = ( P[ i * 3 ] - c[ 0 ] ) * s, hy = ( P[ i * 3 + 1 ] - c[ 1 ] ) * s, hz = ( P[ i * 3 + 2 ] - c[ 2 ] ) * s;
-			const tx = hx * cy + hz * sy, tz = - hx * sy + hz * cy;
-			if ( Math.abs( tx ) > HOLO_HW || Math.abs( tz ) > HOLO_HL ) continue;
-			const px = hx - _o.x, py = hy - _o.y, pz = hz - _o.z;
-			const along = px * _d.x + py * _d.y + pz * _d.z;
+			const hq = this.place( P[ i * 3 ], P[ i * 3 + 1 ], P[ i * 3 + 2 ], Q, _v );
+			if ( ! this.inside( hq ) ) continue;
+			const px = hq.x - _to.x, py = hq.y - _to.y, pz = hq.z - _to.z;
+			const along = px * _td.x + py * _td.y + pz * _td.z;
 			if ( along <= 0 ) continue;
 			const ang = Math.sqrt( Math.max( 0, px * px + py * py + pz * pz - along * along ) ) / along;
 			if ( ang < bd ) { bd = ang; best = i; }
@@ -1291,21 +1522,37 @@ export class HoloTable {
 
 	}
 
-	// the pointer moved ( or the centre dot, walking ): remembered for the per-frame hover; a drag turns the map
-	pointerMove( ck, x, y, w, h ) {
+	// the pointer moved ( or the centre dot, walking ): remembered for the per-frame hover. Held on the hologram ( or on GRAB, or
+	// with the grab key ), the movement moves the content: a drag pans, Shift or the right button lifts, Alt turns and tilts.
+	// mods: { shift, alt }
+	pointerMove( ck, x, y, w, h, mods = {} ) {
 
+		const last = this.pointer;
 		this.pointer = [ x, y, w, h ];
 		const d = this.down;
 		if ( d ) {
 
 			d.moved = Math.max( d.moved, Math.hypot( x - d.x, y - d.y ) );
-			if ( d.free && d.moved >= 3 && d.hit.kind !== 'button' && d.hit.kind !== 'bill' ) { if ( this.lock[ this.layer ] ) this.setCenter( false ); this.yaw += ( x - d.px ) * 0.008; this.yawT = this.yaw; this.idle = 0; }
-			d.px = x;
+			if ( this.holding() && d.moved >= 3 ) this.grab( ck, x - d.px, y - d.py, { ...mods, right: d.button === 2 }, h );
+			d.px = x; d.py = y;
 			return true;
 
 		}
 
+		if ( this.keyGrab && last ) { this.grab( ck, x - last[ 0 ], y - last[ 1 ], mods, h ); return true; }
 		return !! this.pick( ck, x, y, w, h, true ) || this._volumeAt( ck, x, y, w, h );
+
+	}
+
+	// the pointer locked ( walking with the centre dot ): the mouse's movement while a grab holds ( App feeds it instead of the
+	// head's turn ). Returns whether it took it
+	lookGrab( ck, dx, dy, mods, h ) {
+
+		if ( ! this.holding() || ( ! dx && ! dy ) ) return false;
+		const d = this.down;
+		if ( d ) d.moved += Math.hypot( dx, dy );
+		if ( ! d || d.moved >= 3 ) this.grab( ck, dx, dy, { ...mods, right: !! ( d && d.button === 2 ) }, h );
+		return true;
 
 	}
 
@@ -1316,12 +1563,13 @@ export class HoloTable {
 
 	}
 
-	// a press on the table takes the pointer ( free: the mouse is not locked, so a drag turns the map )
-	pointerDown( ck, x, y, w, h, free ) {
+	// a press on the table takes the pointer ( free: the mouse is not locked; button: 0 left, 2 right, which only lifts )
+	pointerDown( ck, x, y, w, h, free, button = 0 ) {
 
 		const hit = this.pick( ck, x, y, w, h );
-		if ( ! hit ) return false;
-		this.down = { x, y, px: x, moved: 0, free, hit };
+		if ( ! hit || ( button === 2 && ( hit.kind === 'button' || hit.kind === 'bill' ) ) ) return false;
+		this.down = { x, y, px: x, py: y, moved: 0, free, hit, button };
+		this._grabT = performance.now() / 1000;
 		this.idle = 0;
 		return true;
 
@@ -1334,7 +1582,8 @@ export class HoloTable {
 		const d = this.down;
 		this.down = null;
 		if ( ! d ) return { consumed: false, action: null };
-		if ( d.moved >= 5 && d.hit.kind !== 'button' && d.hit.kind !== 'bill' ) return { consumed: true, action: null };
+		if ( d.hit.kind === 'button' && d.hit.id === 'grab' ) { this.fired.push( 'grab' ); return { consumed: true, action: null }; } // a hold, not a click
+		if ( ( d.moved >= 5 || d.button === 2 ) && d.hit.kind !== 'button' && d.hit.kind !== 'bill' ) return { consumed: true, action: null };
 		const hit = this.pick( ck, x, y, w, h );
 		if ( ! hit ) return { consumed: true, action: null };
 		if ( hit.kind === 'button' ) return { consumed: true, action: this.press( hit.id, app, hit.side ) };
@@ -1374,13 +1623,14 @@ export class HoloTable {
 
 			case 'layer': this.setLayer( this.layer === 'system' ? 'galaxy' : 'system', app ); return null;
 			case 'back': this.setLayer( 'system', app ); return null;
-			case 'zoomIn': if ( this.layer === 'galaxy' ) this._gZoom( STEP_ZOOM ); else this.kT = Math.min( K_MAX, this.kT * STEP_ZOOM ); return null;
-			case 'zoomOut': if ( this.layer === 'galaxy' ) this._gZoom( 1 / STEP_ZOOM ); else this.kT = Math.max( K_MIN, this.kT / STEP_ZOOM ); return null;
+			case 'zoomIn': this.zoomBy( STEP_ZOOM ); return null;
+			case 'zoomOut': this.zoomBy( 1 / STEP_ZOOM ); return null;
+			case 'grab': return null;
 			case 'fit': this.fit( view, world ); return null;
-			case 'center': this.setCenter( ! this.lock[ this.layer ] ); if ( this.layer === 'galaxy' && ! this.lock.galaxy ) this.gcT = this.gc.slice(); return null;
-			case 'rotL': this.yawT -= STEP_TURN; return null;
-			case 'rotR': this.yawT += STEP_TURN; return null;
-			case 'reset': this.setCenter( false ); this.yawT = Math.round( this.yaw / ( Math.PI * 2 ) ) * Math.PI * 2; this.fit( view, world ); return null;
+			case 'center': this.setCenter( ! this.lock[ this.layer ] ); return null;
+			case 'rotL': this.view.yawT -= STEP_TURN; return null;
+			case 'rotR': this.view.yawT += STEP_TURN; return null;
+			case 'reset': this.resetView( view, world ); return null;
 			case 'anom': this.anom = ! this.anom; return null;
 			case 'jump': this._jumpTo = this.gSel; this._jumpSeen = false; return { type: 'jump', login: this.gSel };
 			case 'target': case 'plot': case 'engage': return { type: id, name: this._selName };
@@ -1394,7 +1644,7 @@ export class HoloTable {
 	wheel( ck, x, y, dy, w, h ) {
 
 		if ( ! this.pick( ck, x, y, w, h, true ) && ! this._volumeAt( ck, x, y, w, h ) ) return false;
-		this.zoom( dy );
+		this.zoom( dy, this._rayNearCentre( ck, x, y, w, h ) );
 		return true;
 
 	}

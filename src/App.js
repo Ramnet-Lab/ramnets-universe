@@ -8,6 +8,7 @@ import { FlyCamera } from './player/FlyCamera.js';
 import { Starfield } from './render/Starfield.js';
 import { Blackbody } from './render/Blackbody.js';
 import { Trace } from './render/Trace.js';
+import { EnvProbe } from './render/EnvProbe.js';
 import { SpacePost } from './post/SpacePost.js';
 import { Ship } from './ship/Ship.js';
 import { ShipRenderer, applyDiskLight } from './ship/ShipRenderer.js';
@@ -24,6 +25,7 @@ import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
 import { Cockpit } from './cockpit/Cockpit.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
+import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
@@ -303,6 +305,7 @@ export class App {
 		this.ship.position.set( 0, 4, 40 );
 		this.ship.lookAt( new Vector3( 0, 0, 0 ) );
 		this.shipRenderer = new ShipRenderer( { engine, ship: this.ship, color: this.color, velocity: this.velocity, depth: this.depth } );
+		this._installEnvProbe( qs );
 		this.shipControl = new ShipControl( this.ship, this.input );
 		// relativistic flight model: owns the craft's position in ship modes ( ShipControl keeps the steering )
 		this.flight = new ShipFlight( { startWorld: [ 0, 4, 40 ], timeRate: TIME_RATE } );
@@ -369,7 +372,8 @@ export class App {
 	// the host page's messages, from the parent window on this origin only: ramnet:pause stops the frame loop, the sound and the music,
 	// ramnet:resume starts them again, ramnet:select {repo} selects that planet of the home system ( selectByName posts ramnet:selected
 	// to the host for a pick made here ), ramnet:travel {login} dives to that GitHub account's system and ramnet:home back home.
-	// ramnet:graph {built} says the site's graph.json changed ( galaxy.refresh ).
+	// ramnet:graph {built} says the site's graph.json changed ( galaxy.refresh ); ramnet:galaxy {systems} is the host's own count
+	// of it, shown at once while the site graph is still loading here ( or failed and is being retried ).
 	// Every finished jump, from the host or from inside the view, posts ramnet:arrived ( _postArrived )
 	_bindHost() {
 
@@ -393,6 +397,14 @@ export class App {
 			else if ( d.type === 'ramnet:travel' && typeof d.login === 'string' && GH_LOGIN.test( d.login ) ) this._hostTravel( d.login );
 			else if ( d.type === 'ramnet:home' ) this._hostTravel( HOME );
 			// the site's graph.json has a new build: merge it in place, after any jump or the opening
+			else if ( d.type === 'ramnet:galaxy' && Number.isFinite( d.systems ) && d.systems > 0 ) {
+
+				const g = this.galaxy;
+				if ( g.setSiteCount ) g.setSiteCount( d.systems );
+				else if ( d.systems > ( g.total || 0 ) ) g.total = d.systems; // no slice: the bundled graph stands in ( galaxyData )
+				this._galaxyScreen();
+
+			}
 			else if ( d.type === 'ramnet:graph' ) this.galaxy.refresh( typeof d.built === 'string' ? d.built : null, { canApply: () => ! this._travel && ! this._prologue } ).catch( () => {} );
 
 		} );
@@ -667,6 +679,10 @@ export class App {
 		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
 		this.shipCamera.cockpit = this.cockpit;
 		this.post.addCockpitScreens( this.cockpit ); // the screens again at output resolution, after the upscale: crisp lettering
+		// the cabin's practical lights: fewer per pixel and diffuse only on a touch device; ?lights=N sets the budget
+		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
+		const lq = new URLSearchParams( location.search ).get( 'lights' );
+		this.cabinLights = new CabinLights( { max: lq !== null ? Number( lq ) || 0 : phone ? PHONE_MAX : CABIN_LIGHTS_MAX, phone } );
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
@@ -740,7 +756,7 @@ export class App {
 		const galaxy = this.galaxy;
 		const root = galaxy.accounts && galaxy.accounts.get( galaxy.root );
 		const followed = root ? ( root.follows || [] ).filter( ( l ) => galaxy.accounts.has( l ) ).length : 0;
-		this.cockpit.screens.galaxy.setGalaxy( { systems: galaxy.total || ( galaxy.accounts ? galaxy.accounts.size : 0 ), followed } );
+		this.cockpit.screens.galaxy.setGalaxy( { systems: galaxy.total || ( galaxy.accounts ? galaxy.accounts.size : 0 ), followed, loading: galaxy.full === false || !! galaxy.charting } );
 
 	}
 
@@ -830,7 +846,9 @@ export class App {
 		const ht = this.holoTable, c = this.cockpit;
 		if ( ! ht ) return;
 		if ( c.walking && this.input.locked ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
-		if ( c.walking && ht.distance( c ) < 2 ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		const near = c.walking && ht.distance( c ) < 2;
+		if ( near ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
+		ht.keyGrab = near && this.input.down( 'KeyZ' ); // Z held: the pointer's movement moves the hologram
 		const en = this._holoEngage;
 		if ( en ) {
 
@@ -846,6 +864,17 @@ export class App {
 		}
 
 		ht.update( this, dt, c );
+
+	}
+
+	// walking under pointer lock: while a grab holds the hologram ( the mouse held on it, GRAB held, or G ), the mouse's movement
+	// moves the hologram instead of turning the head. Returns the look that is left for the head
+	_holoTableLook( l ) {
+
+		const ht = this.holoTable, c = this.cockpit, inp = this.input;
+		if ( ! ht || ! c || ! inp.locked ) return l;
+		const mods = { shift: inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), alt: inp.down( 'AltLeft' ) || inp.down( 'AltRight' ) };
+		return ht.lookGrab( c, l.x, l.y, mods, window.innerHeight ) ? { x: 0, y: 0 } : l;
 
 	}
 
@@ -891,10 +920,10 @@ export class App {
 		canvas.addEventListener( 'pointerdown', ( e ) => {
 
 			const c = on( e );
-			if ( ! c || e.button !== 0 || c.zoomName ) return;
-			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' ) return; // the cockpit's handler takes the mouse back first
+			if ( ! c || ( e.button !== 0 && e.button !== 2 ) || c.zoomName ) return;
+			if ( c.walking && ! this.input.locked && e.pointerType === 'mouse' && e.button === 0 ) return; // the cockpit's handler takes the mouse back first
 			const [ x, y ] = this._pointerAt( c, e );
-			if ( ! this.holoTable.pointerDown( c, x, y, W(), H(), ! this.input.locked ) ) return;
+			if ( ! this.holoTable.pointerDown( c, x, y, W(), H(), ! this.input.locked, e.button ) ) return;
 			try { canvas.setPointerCapture( e.pointerId ); } catch { /* a synthesized event has no active pointer */ }
 			stop( e );
 
@@ -905,11 +934,11 @@ export class App {
 			if ( ! c || c.down || c.zoomName ) return;
 			const [ x, y ] = this._pointerAt( c, e );
 			const ht = this.holoTable;
-			if ( ! ht.pointerMove( c, x, y, W(), H() ) ) return;
+			if ( ! ht.pointerMove( c, x, y, W(), H(), { shift: e.shiftKey, alt: e.altKey } ) ) return;
 			c.pointerLeave();
 			this._hoverXY = null; this._ckScreen = true;
-			const hit = ht.down ? null : ht.pick( c, x, y, W(), H() );
-			canvas.style.cursor = ht.down ? ( ht.down.free && ht.down.moved >= 3 && ht.down.hit.kind === 'table' ? 'grabbing' : 'default' ) : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
+			const hit = ht.down || ht.keyGrab ? null : ht.pick( c, x, y, W(), H() );
+			canvas.style.cursor = ht.holding() ? 'grabbing' : ht.down ? 'default' : hit && hit.kind !== 'table' ? 'pointer' : 'grab';
 			stop( e );
 
 		} );
@@ -1924,6 +1953,50 @@ export class App {
 
 	}
 
+	// The environment probe ( src/render/EnvProbe.js ): the tracer's sky around the camera, GGX prefiltered, for the hull's and
+	// the cabin's reflections and diffuse fill. ?probe=0 turns it off ( the analytic sky ), ?probe=N sets the face size. A touch
+	// device gets a 64 texel probe refreshed every 2 s, one face a frame; a desktop 128 texels every 0.5 s, two faces a frame.
+	_installEnvProbe( qs ) {
+
+		const q = qs.get( 'probe' );
+		if ( q === '0' || q === 'off' ) return;
+		const phone = !! ( window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches );
+		const asked = Number( q );
+		const size = asked >= 32 && asked <= 512 && ! ( asked & ( asked - 1 ) ) ? asked : phone ? 64 : 128;
+		this.envProbe = new EnvProbe( { trace: this.trace, size, facesPerStep: phone ? 1 : 2, interval: phone ? 2 : 0.5 } );
+		this._probeBase = this.envProbe.interval;
+		this._probeAt = null; // absolute camera position last frame
+		this._probeKey = '';
+		this.envProbe.install();
+
+	}
+
+	// after the trace ( the capture reuses its camera, tetrad and bodies ): only while the craft is on screen. A jump refreshes
+	// all at once: the camera moved in one frame by over a fifth of its distance to the centre, a new system or star, or back from
+	// the free view.
+	// A fast clock ( time warp ) refreshes more often, as the disk and the planets then move quickly.
+	_envProbeFrame( dt, shipMode, warp ) {
+
+		const p = this.envProbe;
+		if ( ! p ) return;
+		if ( ! shipMode ) { this._probeAt = null; return; }
+		const c = FrameUniforms.fields.cameraPos.value, o = FrameUniforms.fields.origin.value;
+		const x = c.x + o.x, y = c.y + o.y, z = c.z + o.z;
+		const F = this.trace.params.fields, key = F.starMode.value + '|' + F.bodyCount.value + '|' + ( this.world.isPrologue ? 1 : 0 );
+		let force = ! this._probeAt || key !== this._probeKey;
+		if ( this._probeAt ) {
+
+			const a = this._probeAt, r = Math.max( Math.hypot( a[ 0 ], a[ 1 ], a[ 2 ] ), 2 );
+			if ( Math.hypot( x - a[ 0 ], y - a[ 1 ], z - a[ 2 ] ) > 0.2 * r ) force = true;
+
+		}
+		this._probeAt = [ x, y, z ];
+		this._probeKey = key;
+		p.interval = warp > 4 ? this._probeBase * 0.25 : this._probeBase;
+		p.update( dt, force );
+
+	}
+
 	get quality() {
 
 		return { rung: this._rung, dpr: this.engine.renderScale, scale: this.renderScale, steps: this.trace.maxStepsRest };
@@ -2100,7 +2173,7 @@ export class App {
 				if ( this.input.hit( 'KeyF' ) ) this.setWalking( ! this.cockpit.walking );
 				if ( this.cockpit.walking ) {
 
-					const inp = this.input, l = inp.consumeLook();
+					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
 					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
 						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
 
@@ -2121,6 +2194,8 @@ export class App {
 		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
 
 		this.post.beginFrame();
+		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
+		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
 		const s = this.post.internalSize( this._v );
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
 		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks
@@ -2128,6 +2203,7 @@ export class App {
 		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
 		this.world.update( dt, this.timeM );
 		this.trace.render( s.x, s.y );
+		this._envProbeFrame( dt, shipMode, warpNow );
 		this.shipRenderer.render( this.camera, s.x, s.y );
 		// after the craft is drawn: hit pixels under it ( nearer scene depth than the tracer's ) do not count for a body
 		this.tagPass.setSource( this.trace.hitTexture || null );
