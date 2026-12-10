@@ -306,7 +306,7 @@ function bakeMap( kind, map ) {
 
 	const srgb = map.label.startsWith( 'alb' );
 	const format = srgb ? 'rgba8unorm-srgb' : 'rgba8unorm';
-	const tex = new Texture( { label: `surf ${ kind } ${ map.label }`, width: map.width, height: map.height, format, usage: [ 'sample', 'render' ], mips: true, sampler: 'aniso16Repeat' } );
+	const tex = new Texture( { label: `surf ${ kind } ${ map.label }`, width: map.width, height: map.height, format, usage: [ 'sample', 'render', 'copySrc' ], mips: true, sampler: 'aniso16Repeat' } );
 	const fn = `bake_${ kind }_${ map.label }`;
 	const pass = new FullscreenPass( {
 		label: 'surf bake ' + kind + ' ' + map.label, colorFormats: [ format ],
