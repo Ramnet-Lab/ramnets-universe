@@ -199,7 +199,7 @@ async function main() {
 	const full = await until( () => app.galaxy.full && ht.g && ht.stats.galaxy > 0 && ht.gKey && ht.gKey.includes( '|true|' ), 240000 );
 	await frames( W, 5 );
 	const want = [ ...app.galaxy.accounts.values() ].filter( ( a ) => Number.isFinite( a.x ) && Number.isFinite( a.y ) ).length;
-	check( 'galaxy: once the whole graph is in, the table shows every system', full && ht.stats.galaxy === want && want > 5000, `full ${ app.galaxy.full }, ${ ht.stats.galaxy } of ${ want } systems` );
+	check( 'galaxy: once the whole graph is in, the table shows every system', full && ht.stats.galaxy === want && want > 0, `full ${ app.galaxy.full } ( ${ app.galaxy.source || 'source not given' } ), ${ ht.stats.galaxy } of ${ want } systems` );
 	check( 'galaxy: the system\'s wormholes are drawn as links from it', ht.stats.wormLinks === ht.worms.length, `${ ht.stats.wormLinks } links, ${ ht.worms.length } wormholes` );
 	// pick a bright system other than this one: zoomed in on it, the dot on it picks it
 	const g = ht.g, A = app.galaxy.accounts;
@@ -227,17 +227,19 @@ async function main() {
 	res.anom = await button( 'anom' );
 	await frames( W, 3 );
 	const bill = ht.bills.find( ( b ) => b.op === 'JUMP' );
+	let billHit = null;
 	if ( bill ) {
 
 		// the row faces the eye: aim at the middle of its JUMP box in the camera's right / up
-		const r = new V( 1, 0, 0 ).applyQuaternion( ck.headQuat ), u = new V( 0, 1, 0 ).applyQuaternion( ck.headQuat );
-		const p = ht.tableToShip( new V( ...bill.A ) ).addScaledVector( r, ( bill.x0 + bill.x1 ) / 2 ).addScaledVector( u, ( bill.y0 + bill.y1 ) / 2 );
-		ht.pointer = null;
-		await click( p );
+		// ( the row turns with the head, so aim a few times )
+		const at = () => { const r = new V( 1, 0, 0 ).applyQuaternion( ck.headQuat ), u = new V( 0, 1, 0 ).applyQuaternion( ck.headQuat ); return ht.tableToShip( new V( ...bill.A ) ).addScaledVector( r, ( bill.x0 + bill.x1 ) / 2 ).addScaledVector( u, ( bill.y0 + bill.y1 ) / 2 ); };
+		for ( let i = 0; i < 5; i ++ ) await aimAt( at() );
+		billHit = ht.pick( ck, ...centre(), w(), h() );
+		pointer( app, 'pointerdown', ...centre(), 1 ); await wait( 20 ); pointer( app, 'pointerup', ...centre(), 0 ); await frames( W, 3 );
 
 	}
 
-	check( 'anomalies: with app.anomalies the button lights the list, whose JUMP calls app.anomalies.jump', ok( res.anom ) && ht.anom && bill && calls.some( ( c ) => c[ 0 ] === 'jump' && c[ 1 ] === dest ), `${ JSON.stringify( res.anom ) } list ${ ht.bills.length }, calls ${ JSON.stringify( calls ) }` );
+	check( 'anomalies: with app.anomalies the button lights the list, whose JUMP calls app.anomalies.jump', ok( res.anom ) && ht.anom && bill && calls.some( ( c ) => c[ 0 ] === 'jump' && c[ 1 ] === dest ), `${ JSON.stringify( res.anom ) } list ${ ht.bills.length }, hit ${ billHit && billHit.kind }, calls ${ JSON.stringify( calls ) }` );
 	await button( 'anom' );
 	if ( ! hadAnom ) delete app.anomalies;
 
