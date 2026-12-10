@@ -15,7 +15,7 @@ import { adapt } from './exposure.js';
 //   st.add( mesh, { adapt } )                       any other mesh of the station ( adapt: its material has a gain to track )
 //   st.keyboard( { onKey, pad, paste, mods, alts } ) the real keyboard while seated: each key ( after the filters ) lights the pad's
 //       key and goes to onKey( e ), e as KeyPad's ( desk: false ). Escape always unzooms, or stands up. mods: the keys taken with Ctrl
-//       or Cmd held ( a RegExp on e.key; default none ), alts: with Alt held ( default none ). Function keys and form fields pass
+//       or Cmd held ( a RegExp on e.key, or a function of the event; default none ), alts: with Alt held ( default none ). Function keys and form fields pass
 //   st.frame( dt )      each cockpit frame ( cheap when far: one distance check )
 //   st.near, st.seated  the station runs ( seated, or on foot within the seat's nearR ); seated here
 //   st.dispose()
@@ -129,8 +129,9 @@ export class HoloStation {
 		const t = e.target, K = this._key;
 		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return; // a real form field keeps its keys
 		if ( /^F\d{1,2}$/.test( e.key ) ) return; // function keys stay the browser's ( reload, dev tools )
-		if ( ( e.ctrlKey || e.metaKey ) && ! ( K.mods && K.mods.test( e.key ) ) ) return; // copy, paste, the real browser's tabs pass
-		if ( e.altKey && ! ( K.alts && K.alts.test( e.key ) ) ) return;
+		const takes = ( f ) => !! f && ( typeof f === 'function' ? f( e ) : f.test( e.key ) );
+		if ( ( e.ctrlKey || e.metaKey ) && ! takes( K.mods ) ) return; // copy, paste, the real browser's tabs pass
+		if ( e.altKey && ! takes( K.alts ) ) return;
 		e.preventDefault();
 		e.stopImmediatePropagation();
 		if ( K.pad ) K.pad.light( e.code );

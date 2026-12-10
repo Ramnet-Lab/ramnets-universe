@@ -4,6 +4,7 @@ import { HOLO_BROWSER } from '../layout.js';
 import { parseAddress, routeText, routeUrl, linkRoute } from './routes.js';
 import { loadPage, num, bytes } from './pages.js';
 import { highlightLines, langOf } from './highlight.js';
+import { BLOCK_TEXT } from './relay.js';
 
 // The holo browser's pane: a GitHub client painted on a canvas that the cockpit lays on the hologram quad ( HoloBrowser ). Its layout
 // echoes a code host's ( tabs, toolbar and address bar, a repository header with its tabs, a file list, a rendered README ) in the
@@ -13,6 +14,11 @@ import { highlightLines, langOf } from './highlight.js';
 // Input arrives as ( u, v ) hits and hovers from the cockpit's picking, wheel steps, and keys ( key(): the desk keyboard and, while the
 // operator sits at the desk, the real keyboard ). Actions it cannot do itself ( open a page in a real browser tab ) come back from hit()
 // as { open: url }: the App opens them inside the click's own event, as a browser requires.
+//
+// With a relay ( RelayClient, relay.js ) the first tab is LIVE: a real browser on the project's relay, its frames painted in the page
+// area, the pane's pointer, wheel and keys sent to it, the address bar and back / forward / reload driving it, and bookmarks for
+// GitHub and CyberWatch. It connects the first time the operator works the pane ( seated or zoomed ). Unreachable, full or rate
+// limited at that first try, the pane falls back to the API tabs; a card on the live tab offers to try again.
 
 const [ W, H ] = HOLO_BROWSER.canvas.pane;
 const TAB_H = 46, BAR_Y = TAB_H, BAR_H = 58, TOP = BAR_Y + BAR_H, STATUS_H = 30, BOT = H - STATUS_H, SB_W = 16;
@@ -26,10 +32,13 @@ let tabSeq = 0;
 export class BrowserScreen extends Screen {
 
 	// gh: the GitHub client; home: the routes the first tabs open on
-	constructor( gh, home = [ { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } ], res ) {
+	constructor( gh, home = [ { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } ], res, { relay = null } = {} ) {
 
 		super( W, H, res );
 		this.gh = gh;
+		this.relay = relay && relay.available ? relay : null;
+		this._liveTries = 0;
+		if ( this.relay ) this.relay.onChange = ( what ) => this._relayChanged( what );
 		this.tabs = [];
 		this.cur = 0;
 		this.direct = false; // clicks act here ( seated at the desk, or zoomed in ); else a click zooms the cockpit onto the pane
@@ -60,6 +69,7 @@ export class BrowserScreen extends Screen {
 		this.started = true;
 		const list = ( typeof home === 'function' ? home() : home ) || [];
 		for ( const r of list.length ? list : [ { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } ] ) this.newTab( r, false );
+		if ( this.relay ) this.tabs.unshift( { id: ++ tabSeq, live: true, hist: [], idx: - 1, page: null, loading: false, scroll: 0, gen: 0 } );
 		this.cur = 0;
 		this._layFor = null;
 		this.dirty = true;
@@ -72,7 +82,7 @@ export class BrowserScreen extends Screen {
 
 		const t = { id: ++ tabSeq, hist: [], idx: - 1, page: null, loading: false, scroll: 0, gen: 0 };
 		this.tabs.push( t );
-		if ( this.tabs.length > 6 ) this.tabs.shift();
+		if ( this.tabs.length > 6 ) this.tabs.splice( this.tabs[ 0 ].live ? 1 : 0, 1 );
 		this.cur = this.tabs.indexOf( t );
 		this.go( route || { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } );
 		if ( focus ) this.focusAddress();
@@ -82,7 +92,7 @@ export class BrowserScreen extends Screen {
 
 	closeTab( i ) {
 
-		if ( this.tabs.length <= 1 ) return;
+		if ( this.tabs.length <= 1 || ( this.tabs[ i ] && this.tabs[ i ].live ) ) return;
 		this.tabs.splice( i, 1 );
 		this.cur = Math.min( this.cur > i ? this.cur - 1 : this.cur, this.tabs.length - 1 );
 		this._layFor = null;
@@ -93,8 +103,9 @@ export class BrowserScreen extends Screen {
 	// open a route in the current tab ( push: a new history entry )
 	go( route, push = true ) {
 
-		const t = this.tab;
+		let t = this.tab;
 		if ( ! t || ! route ) return;
+		if ( t.live ) { const i = this.tabs.findIndex( ( x ) => ! x.live ); if ( i < 0 ) { this.newTab( route, false ); return; } this.cur = i; t = this.tab; this._layFor = null; }
 		if ( push ) { t.hist.length = t.idx + 1; t.hist.push( route ); t.idx = t.hist.length - 1; if ( t.hist.length > 60 ) { t.hist.shift(); t.idx --; } }
 		this._load( t, route );
 
@@ -103,13 +114,70 @@ export class BrowserScreen extends Screen {
 	navigate( text ) {
 
 		this.addr.focus = false;
+		if ( this.isLive ) { const why = this.relay.nav( text ); if ( ! why && ! this.relay.open ) this._liveConnect( String( text ).trim() ); this.dirty = true; return; }
 		this.go( parseAddress( text ) );
 
 	}
 
-	back() { const t = this.tab; if ( t && t.idx > 0 ) { t.idx --; this._load( t, t.hist[ t.idx ] ); } }
-	forward() { const t = this.tab; if ( t && t.idx < t.hist.length - 1 ) { t.idx ++; this._load( t, t.hist[ t.idx ] ); } }
-	reload() { const t = this.tab; if ( t && t.hist[ t.idx ] ) this._load( t, t.hist[ t.idx ] ); }
+	back() { if ( this.isLive ) { this.relay.back(); return; } const t = this.tab; if ( t && t.idx > 0 ) { t.idx --; this._load( t, t.hist[ t.idx ] ); } }
+	forward() { if ( this.isLive ) { this.relay.forward(); return; } const t = this.tab; if ( t && t.idx < t.hist.length - 1 ) { t.idx ++; this._load( t, t.hist[ t.idx ] ); } }
+	reload() { if ( this.isLive ) { this.relay.reload(); return; } const t = this.tab; if ( t && t.hist[ t.idx ] ) this._load( t, t.hist[ t.idx ] ); }
+
+	// ---------------------------------------------------------------------------------------------------- the live tab
+
+	get isLive() { const t = this.tab; return !! ( t && t.live && this.relay ); }
+
+	// the relay's viewport: the page area's aspect at a size that streams quickly and reads well on the pane
+	get liveSize() { return [ 1152, Math.round( 1152 * ( BOT - TOP ) / W ) ]; }
+
+	// open a session if there is none ( only on the operator's own action: the relay allows a few new sessions an hour )
+	_liveConnect( first = '' ) {
+
+		const r = this.relay;
+		if ( ! r || r.open ) return;
+		const [ w, h ] = this.liveSize;
+		this._liveTries ++;
+		r.connect( { w, h, first } );
+		this.dirty = true;
+
+	}
+
+	// the live tab is shown and worked: connect on its first use
+	liveUse() { if ( this.isLive && this.relay.state === 'off' && this._liveTries === 0 ) this._liveConnect(); }
+
+	_relayChanged( what ) {
+
+		const r = this.relay;
+		if ( what === 'frame' ) { if ( this.isLive ) this._markPart( [ 0, TOP, W, BOT - TOP ] ); return; }
+		// the first try failed ( unreachable, full, too many sessions ): the API tabs take over
+		if ( what === 'state' && this._liveTries === 1 && ( r.state === 'offline' || r.state === 'busy' || r.state === 'rate' ) && this.isLive ) {
+
+			const i = this.tabs.findIndex( ( x ) => ! x.live );
+			if ( i >= 0 ) { this.cur = i; this._layFor = null; this.status = ''; }
+
+		}
+		this.dirty = true;
+
+	}
+
+	// viewport px of a pane point in the page area, or null
+	_liveAt( x, y ) {
+
+		const r = this.relay;
+		if ( ! r || y < TOP || y > BOT || ! r.w ) return null;
+		return [ Math.round( x / W * r.w ), Math.round( ( y - TOP ) / ( BOT - TOP ) * r.h ) ];
+
+	}
+
+	// a repaint of part of the pane only ( dirtyRect ): any other repaint asked for meanwhile makes it whole again
+	_markPart( rect ) {
+
+		if ( this.dirty && ! this._part ) return;
+		if ( this._part ) { const a = this._part, x0 = Math.min( a[ 0 ], rect[ 0 ] ), y0 = Math.min( a[ 1 ], rect[ 1 ] ); this._part = [ x0, y0, Math.max( a[ 0 ] + a[ 2 ], rect[ 0 ] + rect[ 2 ] ) - x0, Math.max( a[ 1 ] + a[ 3 ], rect[ 1 ] + rect[ 3 ] ) - y0 ]; return; }
+		this._sweeping = true; this.dirty = true; this._sweeping = false;
+		this._part = rect;
+
+	}
 	get route() { const t = this.tab; return t ? t.hist[ t.idx ] : null; }
 	get url() { return routeUrl( this.route ); }
 
@@ -139,7 +207,7 @@ export class BrowserScreen extends Screen {
 	focusAddress() {
 
 		this.addr.focus = true;
-		this.addr.text = routeText( this.route );
+		this.addr.text = this.isLive ? this.relay.page.url.replace( /^https:\/\//, '' ) : routeText( this.route );
 		this.addr.caret = this.addr.text.length;
 		this.addr.all = true;
 		this.blink = 0;
@@ -160,6 +228,7 @@ export class BrowserScreen extends Screen {
 		if ( e.alt && k === 'ArrowLeft' ) { this.back(); return true; }
 		if ( e.alt && k === 'ArrowRight' ) { this.forward(); return true; }
 		if ( mod && ( k === 'r' || k === 'R' ) ) { this.reload(); return true; }
+		if ( this.isLive && ! a.focus ) { this.liveUse(); this.relay.key( e ); return true; } // the rest goes to the live page
 		if ( k === 'Tab' ) { this.cur = ( this.cur + ( e.shift ? this.tabs.length - 1 : 1 ) ) % this.tabs.length; this._layFor = null; return true; }
 		if ( ! a.focus ) {
 
@@ -194,9 +263,18 @@ export class BrowserScreen extends Screen {
 
 	}
 
+	// a paste from the operator's own clipboard: the whole text to the live page, the first line to the address bar
+	paste( s ) {
+
+		if ( this.isLive && ! this.addr.focus ) { this.relay.text( s ); return; }
+		this.insert( String( s ).split( '\n' )[ 0 ] );
+
+	}
+
 	insert( s ) {
 
 		const a = this.addr;
+		if ( this.isLive && ! a.focus ) { this.relay.text( s ); return; }
 		s = String( s ).replace( /[\u0000-\u001f\u007f]/g, '' ).slice( 0, 300 );
 		if ( ! s ) return;
 		if ( ! a.focus ) this.focusAddress();
@@ -217,7 +295,12 @@ export class BrowserScreen extends Screen {
 
 	}
 
-	wheel( dy ) { this.scrollBy( Math.max( - 600, Math.min( 600, dy ) ) * 1.2 ); }
+	wheel( dy ) {
+
+		if ( this.isLive ) { const p = this.hoverAt && this._liveAt( this.hoverAt[ 0 ], this.hoverAt[ 1 ] ); if ( p ) this.relay.wheel( p[ 0 ], p[ 1 ], dy ); return; }
+		this.scrollBy( Math.max( - 600, Math.min( 600, dy ) ) * 1.2 );
+
+	}
 
 	_at( u, v ) { return [ u * W, v * H ]; }
 
@@ -239,6 +322,7 @@ export class BrowserScreen extends Screen {
 		const st = h && h.act ? ( h.act.open || ( h.act.route ? routeText( h.act.route ) : h.tip ) || '' ) : '';
 		if ( key !== this.hoverKey || st !== this.hoverStatus ) { this.hoverKey = key; this.hoverStatus = st; this.dirty = true; }
 		this.hoverAt = at;
+		if ( this.isLive && at && ! h ) { const p = this._liveAt( at[ 0 ], at[ 1 ] ); if ( p ) this.relay.move( p[ 0 ], p[ 1 ] ); }
 
 	}
 
@@ -248,6 +332,16 @@ export class BrowserScreen extends Screen {
 		if ( ! this.direct && ! opts.zoomed ) return null;
 		const [ x, y ] = this._at( u, v );
 		const h = this._findHit( x, y );
+		if ( ! h && this.isLive ) {
+
+			this.addr.focus = false;
+			const p = this._liveAt( x, y );
+			if ( p && this.relay.live ) this.relay.click( p[ 0 ], p[ 1 ] );
+			else this.liveUse();
+			this.dirty = true;
+			return { web: true };
+
+		}
 		if ( ! h ) { if ( this.addr.focus && y > TOP ) { this.addr.focus = false; this.dirty = true; } return { web: true }; }
 		return this.act( h.act ) || { web: true };
 
@@ -273,9 +367,9 @@ export class BrowserScreen extends Screen {
 
 	}
 
-	// any repaint asked for besides the loading sweep's own tick repaints and uploads the whole pane
+	// any repaint asked for besides a partial one ( _markPart: the loading sweep, a live frame ) repaints and uploads the whole pane
 	get dirty() { return this._dirty; }
-	set dirty( v ) { this._dirty = v; if ( v && ! this._sweeping ) this._sweepOnly = false; }
+	set dirty( v ) { this._dirty = v; if ( v && ! this._sweeping ) this._part = null; }
 
 	update( dt ) {
 
@@ -285,7 +379,9 @@ export class BrowserScreen extends Screen {
 		if ( this.addr.focus && Math.floor( this.blink * 2 ) !== b0 ) this.dirty = true;
 		const t = this.tab;
 		// the loading sweep, 8 steps a second: only its strip changes ( dirtyRect: the cockpit uploads just that, where it can )
-		if ( t && t.loading && Math.floor( this.t * 8 ) !== Math.floor( ( this.t - dt ) * 8 ) && ! this.dirty ) { this._sweeping = true; this.dirty = true; this._sweeping = false; this._sweepOnly = true; }
+		const busy = t && ( t.live ? this.relay.open && ( this.relay.state !== 'live' || this.relay.page.loading ) : t.loading );
+		if ( busy && Math.floor( this.t * 8 ) !== Math.floor( ( this.t - dt ) * 8 ) ) this._markPart( [ 0, TOP - 3, W, 3 ] );
+		if ( this.relay ) { if ( this.direct ) this.liveUse(); this.relay.tick( dt ); } // sitting down ( or zooming in ) opens the live session once
 		const w = this.gh.waitS;
 		if ( w !== this._wait ) { this._wait = w; this.dirty = true; }
 
@@ -297,8 +393,8 @@ export class BrowserScreen extends Screen {
 
 		const t = this.tab;
 		// the field: a faint tinted pane with a brighter frame and corner ticks
-		this.dirtyRect = this._sweepOnly ? [ 0, TOP - 3, W, 3 ] : null;
-		this._sweepOnly = false;
+		this.dirtyRect = this._part || null;
+		this._part = null;
 		paneField( ctx, W, H );
 		if ( t && t.page && this._layFor !== t.page ) { this.lay = this._layout( ctx, t.page ); this._layFor = t.page; }
 		if ( t && ! t.page ) this.lay = null;
@@ -338,10 +434,10 @@ export class BrowserScreen extends Screen {
 			ctx.beginPath(); ctx.moveTo( x, TAB_H ); ctx.lineTo( x + 8, 8 ); ctx.lineTo( x + tw - 14, 8 ); ctx.lineTo( x + tw - 6, TAB_H ); ctx.closePath(); ctx.fill();
 			if ( on ) { ctx.fillStyle = K.accent; ctx.fillRect( x + 10, 8, tw - 26, 3 ); }
 			ctx.font = SANS( 18, on ? 600 : 400 ); ctx.fillStyle = on ? K.bright : K.dim;
-			const title = t.loading ? 'Loading…' : t.page ? t.page.title : '';
+			const title = t.live ? '● LIVE  ' + ( this.relay.live ? this.relay.page.title || hostOf( this.relay.page.url ) : LIVE_STATE[ this.relay.state ] || '' ) : t.loading ? 'Loading…' : t.page ? t.page.title : '';
 			ctx.fillText( fit( ctx, title || 'New tab', tw - ( n > 1 ? 66 : 40 ) ), x + 22, 34 );
 			this.chromeHits.push( { x, y: 6, w: tw - 34, h: TAB_H - 6, key, act: { fn: () => { this.cur = i; this._layFor = null; this.addr.focus = false; } } } );
-			if ( n > 1 ) {
+			if ( n > 1 && ! t.live ) {
 
 				const ck = 'tabx:' + t.id;
 				ctx.font = SANS( 20, 600 ); ctx.fillStyle = this.hoverKey === ck ? K.red : K.dim; ctx.fillText( '×', x + tw - 36, 34 );
@@ -361,11 +457,12 @@ export class BrowserScreen extends Screen {
 		ctx.fillRect( 0, BAR_Y, W, BAR_H );
 		ctx.fillStyle = K.ruleHi; ctx.fillRect( 0, TOP - 1.5, W, 1.5 );
 		const y = BAR_Y + 9, h = BAR_H - 18;
-		const canBack = t && t.idx > 0, canFwd = t && t.idx < t.hist.length - 1;
+		const live = this.isLive, R = this.relay;
+		const canBack = live ? R.live && R.page.canGoBack : t && t.idx > 0, canFwd = live ? R.live && R.page.canGoForward : t && t.idx < t.hist.length - 1;
 		this._button( ctx, 14, y, 46, h, '◀', canBack ? { fn: () => this.back() } : null, { size: 18, dim: ! canBack, key: 'nav:back', tip: 'Back' } );
 		this._button( ctx, 66, y, 46, h, '▶', canFwd ? { fn: () => this.forward() } : null, { size: 18, dim: ! canFwd, key: 'nav:fwd', tip: 'Forward' } );
 		this._button( ctx, 118, y, 46, h, '↻', { fn: () => this.reload() }, { size: 24, key: 'nav:reload', tip: 'Reload' } );
-		this._button( ctx, 170, y, 46, h, '⌂', { route: { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } }, { size: 24, key: 'nav:home', tip: 'Ramnet-Lab' } );
+		this._button( ctx, 170, y, 46, h, '⌂', live ? { fn: () => this.navigate( 'github.com/Ramnet-Lab' ) } : { route: { kind: 'user', owner: 'Ramnet-Lab', tab: 'overview' } }, { size: 24, key: 'nav:home', tip: 'Ramnet-Lab' } );
 		// the address bar
 		const ax = 228, aw = W - ax - 470, a = this.addr, key = 'addr';
 		ctx.fillStyle = a.focus ? 'rgba(40,130,175,0.55)' : this.hoverKey === key ? K.boxHi : K.box;
@@ -382,7 +479,15 @@ export class BrowserScreen extends Screen {
 			if ( a.all && a.text ) { ctx.fillStyle = 'rgba(120,220,255,0.45)'; ctx.fillRect( tx - 2, y + 8, Math.min( maxw, ctx.measureText( shown ).width + 4 ), h - 16 ); }
 			ctx.fillStyle = K.bright; ctx.fillText( fit( ctx, shown, maxw ), tx, ty );
 			if ( Math.floor( this.blink * 2 ) % 2 === 0 ) { const cx = tx + ctx.measureText( shown.slice( 0, a.caret - off ) ).width; ctx.fillStyle = K.accent; ctx.fillRect( cx, y + 9, 2.5, h - 18 ); }
-			if ( ! a.text ) { ctx.fillStyle = K.dim; ctx.fillText( 'github.com/owner/repo, a GitHub link, or words to search', tx + 8, ty ); }
+			if ( ! a.text ) { ctx.fillStyle = K.dim; ctx.fillText( live ? 'a GitHub or CyberWatch address, owner/repo, or words to search' : 'github.com/owner/repo, a GitHub link, or words to search', tx + 8, ty ); }
+
+		} else if ( live ) {
+
+			const u = R.page.url.replace( /^https:\/\//, '' ), host = u.split( /[/?#]/ )[ 0 ];
+			ctx.fillStyle = K.green; ctx.fillText( '⛨ ', tx, ty );
+			const hx = tx + ctx.measureText( '⛨ ' ).width;
+			ctx.fillStyle = K.dim; ctx.fillText( host, hx, ty );
+			ctx.fillStyle = K.bright; ctx.fillText( fit( ctx, u.slice( host.length ), maxw - ( hx - tx ) - ctx.measureText( host ).width ), hx + ctx.measureText( host ).width, ty );
 
 		} else {
 
@@ -397,8 +502,20 @@ export class BrowserScreen extends Screen {
 
 		ctx.textBaseline = 'alphabetic';
 		this.chromeHits.push( { x: ax, y, w: aw, h, key, act: { fn: () => this.focusAddress() }, tip: 'Type an address: the desk keyboard or your own' } );
+		const rx = ax + aw + 14;
+		if ( live ) {
+
+			// the bookmarks, and the real page
+			this._button( ctx, rx, y, 132, h, 'GitHub', { fn: () => this.navigate( 'github.com/Ramnet-Lab' ) }, { size: 18, key: 'bm:gh', tip: 'github.com/Ramnet-Lab' } );
+			this._button( ctx, rx + 138, y, 160, h, 'CyberWatch', { fn: () => this.navigate( 'cyberwatch24.com' ) }, { size: 18, key: 'bm:cw', tip: 'cyberwatch24.com' } );
+			const open = /^https:\/\//.test( R.page.url ) ? R.page.url : null;
+			this._button( ctx, W - 140, y, 124, h, 'Open  ↗', open ? { open } : null, { size: 19, dim: ! open, key: 'open', tip: open || '' } );
+			this._sweep( ctx, R.open && ( ! R.live || R.page.loading ) );
+			return;
+
+		}
 		// the API allowance and the real-page button
-		const g = this.gh, rx = ax + aw + 14;
+		const g = this.gh;
 		const rem = g.rate.remaining, lim = g.rate.limit || 60, wait = g.waitS;
 		ctx.font = MONO( 15, 500 ); ctx.textBaseline = 'middle';
 		const tone = wait > 0 ? K.amber : rem !== null && rem < 15 ? K.amber : K.green;
@@ -411,8 +528,14 @@ export class BrowserScreen extends Screen {
 		ctx.textBaseline = 'alphabetic';
 		this.chromeHits.push( { x: rx, y, w: 150, h, key: 'rate', act: null, tip: 'Public GitHub API: 60 calls an hour without signing in. Visited pages are cached on the ship.' } );
 		this._button( ctx, W - 290, y, 274, h, 'Open on github.com  ↗', this.route ? { open: this.url } : null, { size: 19, key: 'open', tip: this.url } );
-		// loading: a light sweeping along the bar's lower edge
-		if ( t && t.loading ) {
+		this._sweep( ctx, t && t.loading );
+
+	}
+
+	// loading: a light sweeping along the bar's lower edge
+	_sweep( ctx, on ) {
+
+		if ( on ) {
 
 			const p = ( this.t * 0.9 ) % 1, x0 = - 300 + p * ( W + 300 );
 			const gr = ctx.createLinearGradient( x0, 0, x0 + 300, 0 );
@@ -429,6 +552,7 @@ export class BrowserScreen extends Screen {
 		ctx.fillRect( 0, BOT, W, STATUS_H );
 		ctx.fillStyle = K.rule; ctx.fillRect( 0, BOT, W, 1 );
 		ctx.font = MONO( 14 ); ctx.textBaseline = 'middle';
+		if ( this.isLive ) { this._liveStatus( ctx ); return; }
 		const s = this.hoverStatus || ( t && t.loading ? this.status : '' ) || ( this.addr.focus ? 'Enter opens · Esc stands up · Tab switches tabs' : 'Click a link, or type: the desk keys and your own keyboard both work · Esc stands up' );
 		ctx.fillStyle = this.hoverStatus ? K.link : K.dim;
 		ctx.fillText( fit( ctx, s, W - 520 ), 16, BOT + STATUS_H / 2 + 1 );
@@ -440,6 +564,7 @@ export class BrowserScreen extends Screen {
 
 	_paintPage( ctx, t ) {
 
+		if ( t && t.live ) { this._paintLive( ctx ); return; }
 		ctx.save();
 		ctx.beginPath(); ctx.rect( 0, TOP, W, BOT - TOP ); ctx.clip();
 		if ( ! t || ! this.lay ) {
@@ -474,6 +599,61 @@ export class BrowserScreen extends Screen {
 			this.chromeHits.push( { x, y: ty + th, w: SB_W, h: TOP + view - ty - th, key: 'sb:dn', act: { fn: () => this.scrollBy( view - 40 ) } } );
 
 		}
+
+	}
+
+	// the live page: the relay's last frame in the page area, and a card over it whenever the session is not running. The pane is
+	// additive light, so a light page ( white ground, dark text ) would glow as a pale slab with see-through text: it is turned to a
+	// dark page by inverting its lightness ( keeping its hues ), then tinted toward the hologram's cyan. A dark page is drawn as it is.
+	// The relay asks for dark pages ( prefers-color-scheme: dark ), so this is the fallback for what stays light: raw text, images
+	_paintLive( ctx ) {
+
+		const R = this.relay, ph = BOT - TOP;
+		if ( R.frame ) {
+
+			if ( this._lumFor !== R.frame ) { this._lumFor = R.frame; this._invert = lightFrame( R.frame ); }
+			ctx.save();
+			ctx.globalAlpha = R.live ? 0.92 : 0.35;
+			if ( this._invert ) ctx.filter = 'invert(1) hue-rotate(180deg)';
+			ctx.drawImage( R.frame, 0, TOP, W, ph );
+			ctx.filter = 'none';
+			ctx.globalAlpha = 1;
+			ctx.globalCompositeOperation = 'multiply';
+			ctx.fillStyle = 'rgb(150,225,255)';
+			ctx.fillRect( 0, TOP, W, ph );
+			ctx.restore();
+
+		}
+		if ( R.live && R.frame ) return;
+		const cx = W / 2, cy = TOP + ph / 2;
+		const [ head, sub ] = liveCard( R );
+		ctx.fillStyle = 'rgba(14,58,84,0.55)'; rr( ctx, cx - 430, cy - 110, 860, 220, 14 ); ctx.fill();
+		ctx.strokeStyle = K.rule; ctx.lineWidth = 1.5; ctx.stroke();
+		ctx.textAlign = 'center';
+		ctx.font = SANS( 30, 600 ); ctx.fillStyle = K.bright; ctx.fillText( head, cx, cy - 46 );
+		ctx.font = SANS( 20 ); ctx.fillStyle = K.dim; ctx.fillText( fit( ctx, sub, 800 ), cx, cy - 8 );
+		ctx.textAlign = 'left';
+		const again = ! R.open && R.state !== 'rate';
+		if ( again ) this._button( ctx, cx - 290, cy + 30, 270, 50, R.state === 'off' ? 'Open live browser' : 'Try again', { fn: () => this._liveConnect() }, { size: 20, key: 'live:again' } );
+		this._button( ctx, again ? cx + 20 : cx - 135, cy + 30, 270, 50, 'Browse with the API', { fn: () => { const i = this.tabs.findIndex( ( x ) => ! x.live ); if ( i >= 0 ) { this.cur = i; this._layFor = null; } } }, { size: 20, key: 'live:api' } );
+
+	}
+
+	_liveStatus( ctx ) {
+
+		const R = this.relay, y = BOT + STATUS_H / 2 + 1;
+		const bl = R.blocked && Date.now() - R.blocked.at < 5000 ? R.blocked : null;
+		let s, col = K.dim;
+		if ( bl ) { s = ( BLOCK_TEXT[ bl.reason ] || 'Not available here' ) + ( bl.url ? ': ' + bl.url : '' ); col = K.amber; }
+		else if ( R.live && R.idleLeft < 30 ) { s = `Still there? The live browser closes in ${ Math.ceil( R.idleLeft ) } s without input`; col = K.amber; }
+		else if ( R.error && R.error.code === 'navigation' && R.live ) { s = 'The page did not load'; col = K.amber; }
+		else if ( this.hoverStatus ) { s = this.hoverStatus; col = K.link; }
+		else s = R.live ? 'Live: click, scroll and type into the page · Ctrl L the address · Esc stands up' : LIVE_STATE[ R.state ] || '';
+		ctx.font = MONO( 14 ); ctx.textBaseline = 'middle'; ctx.fillStyle = col;
+		ctx.fillText( fit( ctx, s, W - 520 ), 16, y );
+		ctx.textAlign = 'right'; ctx.fillStyle = K.dim;
+		ctx.fillText( 'live browser on the ship\'s relay · signed out' + ( R.sid ? ' · ' + R.sid.slice( 0, 8 ) : '' ), W - 16, y );
+		ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
 
 	}
 
@@ -987,3 +1167,42 @@ function fitStr( L, s, f, w ) { L.ctx.font = f; return fit( L.ctx, s, Math.max( 
 const agoShort = ( iso ) => { const d = ( Date.now() - Date.parse( iso ) ) / 864e5; return ! Number.isFinite( d ) ? '' : d < 1 ? 'today' : d < 60 ? Math.floor( d ) + ' days ago' : d < 730 ? Math.floor( d / 30 ) + ' months ago' : Math.floor( d / 365 ) + ' years ago'; };
 
 export const PANE = { W, H, TOP, BOT };
+
+const LIVE_STATE = { off: 'Live browser', connecting: 'Connecting…', queued: 'Waiting for a browser', live: 'Live', busy: 'All live browsers busy', rate: 'Too many sessions', offline: 'Live browser unreachable', ended: 'Session ended' };
+const END_TEXT = { idle: 'It closed after 2 minutes without input.', 'max-duration': 'Sessions last 15 minutes at most.', disconnected: 'The connection dropped.', crashed: 'The remote browser stopped.', 'browser-restart': 'The relay restarted its browser.', shutdown: 'The relay is restarting.', 'start-failed': 'The remote browser could not start.' };
+const hostOf = ( u ) => String( u || '' ).replace( /^https?:\/\//, '' ).split( /[/?#]/ )[ 0 ];
+
+function liveCard( R ) {
+
+	switch ( R.state ) {
+
+		case 'off': return [ 'Live browser', 'A real browser on the ship\'s relay: GitHub and CyberWatch, signed out' ];
+		case 'connecting': return [ 'Connecting…', 'Opening a live browser on the relay' ];
+		case 'queued': return [ 'Waiting for a browser', R.queue ? `Number ${ R.queue.position } of ${ R.queue.of } in the queue` : 'All browsers are in use' ];
+		case 'live': return [ 'Live', 'Waiting for the first picture' ];
+		case 'busy': return [ 'All live browsers are in use', 'Try again in a few minutes, or browse with the API meanwhile' ];
+		case 'rate': return [ 'Too many live sessions from here', 'The relay allows a few an hour: browse with the API meanwhile' ];
+		case 'ended': return [ 'The live session ended', END_TEXT[ R.endReason ] || 'Open a new one to carry on' ];
+		default: return [ 'The live browser is out of reach', 'The relay did not answer: the API tabs still work' ];
+
+	}
+
+}
+
+// is a frame mostly light ( a light theme page )? Its mean lightness, read from an 8 x 8 copy
+let lumCv = null;
+function lightFrame( img ) {
+
+	try {
+
+		if ( ! lumCv ) { lumCv = typeof document !== 'undefined' ? document.createElement( 'canvas' ) : new OffscreenCanvas( 8, 8 ); lumCv.width = lumCv.height = 8; }
+		const x = lumCv.getContext( '2d', { willReadFrequently: true } );
+		x.clearRect( 0, 0, 8, 8 ); x.drawImage( img, 0, 0, 8, 8 );
+		const d = x.getImageData( 0, 0, 8, 8 ).data;
+		let l = 0;
+		for ( let i = 0; i < d.length; i += 4 ) l += 0.2126 * d[ i ] + 0.7152 * d[ i + 1 ] + 0.0722 * d[ i + 2 ];
+		return l / 64 > 128;
+
+	} catch { return false; }
+
+}

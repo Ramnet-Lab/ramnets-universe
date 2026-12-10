@@ -6,6 +6,7 @@ import { CABIN_WALK, SEAT } from '../ship/ShipGeometry.js';
 import { BrowserScreen } from './browser/BrowserScreen.js';
 import { KeyboardScreen } from './browser/KeyboardScreen.js';
 import { GitHubClient } from './browser/github.js';
+import { RelayClient, relayUrl } from './browser/relay.js';
 import { HoloStation, holoMaterial, projectorBar, glassRing, padRect } from './holo/index.js';
 
 // The holo browser: a crew desk on the bridge's port side, abeam of the helm ( layout HOLO_BROWSER, the science station's mirror ). Over
@@ -145,13 +146,16 @@ export const holoCanvasMaterial = ( name, texture, kind = 0 ) => holoMaterial( '
 
 export class HoloBrowser {
 
-	constructor( app, { fetch: fetchFn, storage } = {} ) {
+	// opts: fetch, storage ( the GitHub client's ), relay: false for no live tab, or { url, WebSocket, decode } ( tests: a mock )
+	constructor( app, { fetch: fetchFn, storage, relay } = {} ) {
 
 		this.app = app;
 		const c = this.cockpit = app.cockpit, ship = c.ship;
 		this.gh = new GitHubClient( { fetch: fetchFn, storage } );
 		const res = typeof window !== 'undefined' && window.matchMedia && window.matchMedia( '(pointer: coarse)' ).matches ? 1.1 : 1.5;
-		this.pane = new BrowserScreen( this.gh, () => this.homeRoutes(), res );
+		this.relay = relay === false ? null : new RelayClient( { url: relayUrl(), ...( relay || {} ) } );
+		this.pane = new BrowserScreen( this.gh, () => this.homeRoutes(), res, { relay: this.relay } );
+		this._farT = 0;
 		this.keys = new KeyboardScreen( Math.min( 1.5, res ) );
 		this.keys.onKey = ( e ) => this.key( e );
 
@@ -169,7 +173,8 @@ export class HoloBrowser {
 		const q = browserQuads();
 		st.mount( { pane: { screen: this.pane, quad: q.web_pane }, keys: { screen: this.keys, quad: q.web_keys, desk: true } }, { act: ( a ) => this.act( a ), beams: { pane: projectorEnds() } } );
 		st.glass( deskGlass() );
-		st.keyboard( { onKey: ( e ) => this.pane.key( e ), pad: this.keys, paste: ( t ) => this.pane.insert( t.split( '\n' )[ 0 ] ), mods: /^[lLaA]$/, alts: /^Arrow(Left|Right)$/ } );
+		st.keyboard( { onKey: ( e ) => this.pane.key( e ), pad: this.keys, paste: ( t ) => this.pane.paste( t ),
+			mods: ( e ) => /^[lLaArR]$/.test( e.key ) || ( this.pane.isLive && ! this.pane.addr.focus && /^[cCxXzZyYfF]$/.test( e.key ) ), alts: /^Arrow(Left|Right)$/ } );
 		this.holo = st.holo;
 		this.meshes.push( ...st.meshes );
 
@@ -200,8 +205,12 @@ export class HoloBrowser {
 
 	frame( dt = 0 ) {
 
-		if ( this.station.near && ! this.pane.started ) this.pane.start();
+		const near = this.station.near;
+		if ( near && ! this.pane.started ) this.pane.start();
 		this.station.frame( dt );
+		// the live session is the relay's scarce slot: let it go 20 s after the operator walks away
+		this._farT = near ? 0 : this._farT + dt;
+		if ( this.relay && this.relay.open && this._farT > 20 ) this.relay.close();
 
 	}
 
