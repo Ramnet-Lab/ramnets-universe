@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { Vector3, Ray } from '../src/engine/index.js';
 import { buildBridgeProps, PROP_OBSTACLES, PROP_PRACTICALS } from '../src/ship/BridgeProps.js';
 import { CABIN_WALK, SEAT, buildShipGeometry } from '../src/ship/ShipGeometry.js';
-import { CABIN_PRACTICALS, HOLO_TABLE, scienceSeat } from '../src/cockpit/layout.js';
+import { CABIN_PRACTICALS, HOLO_TABLE, scienceSeat, STATIONS, stationPose, stationQuads } from '../src/cockpit/layout.js';
 
 export const PROP_TRIANGLES = 13000, PROP_DRAWS = 3;
 const g = buildBridgeProps();
@@ -117,9 +117,11 @@ for ( const m of [ g.props, g.leds ] ) {
 
 	const ck = buildShipGeometry().cockpit, sciEye = scienceSeat().eye;
 	const ray = new Ray(), hit = new Vector3(), a = new Vector3(), b = new Vector3(), c = new Vector3();
-	for ( const [ k, q ] of Object.entries( ck.quads ) ) {
+	// the crew stations' screens too, each from its own operator's eye ( ramnets-universe-stations )
+	const crewEye = Object.fromEntries( STATIONS.list.map( ( st ) => [ 'crew_' + st.key, stationPose( st ).eye.sub( SEAT ) ] ) );
+	for ( const [ k, q ] of Object.entries( { ...ck.quads, ...stationQuads() } ) ) {
 
-		const eye = k.startsWith( 'sci_' ) ? sciEye : new Vector3(), zoom = q.center.clone().addScaledVector( q.normal, 0.3 );
+		const eye = crewEye[ k ] ?? ( k.startsWith( 'sci_' ) ? sciEye : new Vector3() ), zoom = q.center.clone().addScaledVector( q.normal, 0.3 );
 		for ( const t of [ 0, 0.5, 1 ] ) {
 
 			ray.origin.lerpVectors( eye, zoom, t );
