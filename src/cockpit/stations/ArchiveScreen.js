@@ -26,7 +26,9 @@
 //                                          the seat stands up )
 //   new ArchiveScreen( deck )              the old desk's 720 x 400 crew screen ( a miniature of the dossier ) over its own station
 
-import { Screen, font as mono } from '../screens/theme.js';
+import { Screen } from '../screens/theme.js';
+import { K as HK, SANS, MONO, rr, paneField, paneFrame } from '../holo/style.js';
+import { KeyPad } from '../holo/KeyPad.js';
 import { CrewScreen, K as CK, W, H, text, font, fit, num, ago } from './ui.js';
 import { repoInfo, requestDetail, LANG_COLOR } from '../../science/RepoData.js';
 import { license } from './data.js';
@@ -49,23 +51,10 @@ export const ARCHIVE_DESK = config;
 
 // ------------------------------------------------------------------------------------------------ the hologram's palette ( the browser's )
 
-const P = {
-	field: 'rgba(14,58,84,0.42)', chrome: 'rgba(24,86,120,0.62)', tab: 'rgba(30,104,142,0.5)', tabOn: 'rgba(40,128,170,0.78)', box: 'rgba(40,120,160,0.30)',
-	boxHi: 'rgba(60,160,210,0.42)', rule: 'rgba(110,210,255,0.30)', ruleHi: 'rgba(140,225,255,0.6)', sel: 'rgba(255,193,99,0.16)',
-	text: '#d4f2ff', bright: '#f2fcff', dim: '#7fb2c9', link: '#64d4ff', accent: '#8ff0ff', amber: '#ffc163', green: '#66e39a', red: '#ff8686', purple: '#c9a2ff',
-};
-const SANS = ( size, w = 400 ) => `${ w } ${ size }px Barlow, "Helvetica Neue", Arial, sans-serif`;
-const MONO = ( size, w = 400 ) => mono( size, w );
+// the holo kit's palette ( the browser's ), and the amber wash of the world on file
+const P = { ...HK, sel: 'rgba(255,193,99,0.16)' };
 const SRC = { api: P.green, raw: P.green, graph: P.link, derived: P.dim, inferred: P.dim };
 const langColor = ( n ) => LANG_COLOR[ n ] || '#7a8a99';
-
-function rr( ctx, x, y, w, h, r ) {
-
-	ctx.beginPath();
-	ctx.moveTo( x + r, y ); ctx.arcTo( x + w, y, x + w, y + h, r ); ctx.arcTo( x + w, y + h, x, y + h, r ); ctx.arcTo( x, y + h, x, y, r ); ctx.arcTo( x, y, x + w, y, r );
-	ctx.closePath();
-
-}
 
 function txt( ctx, s, x, y, { f = SANS, size = 22, w = 400, color = P.text, align = 'left', max = 0 } = {} ) {
 
@@ -132,14 +121,9 @@ class HoloPane extends Screen {
 
 		const W = this.width, H = this.height;
 		this.hits = [];
-		ctx.fillStyle = P.field;
-		ctx.fillRect( 0, 0, W, H );
+		paneField( ctx, W, H );
 		this.model.paintPane( this.name, ctx, this );
-		ctx.strokeStyle = P.ruleHi;
-		ctx.lineWidth = 2;
-		ctx.strokeRect( 1, 1, W - 2, H - 2 );
-		ctx.fillStyle = P.accent;
-		for ( const [ x, y, sx, sy ] of [ [ 0, 0, 1, 1 ], [ W, 0, - 1, 1 ], [ 0, H, 1, - 1 ], [ W, H, - 1, - 1 ] ] ) { ctx.fillRect( x, y, sx * 34, sy * 4 ); ctx.fillRect( x, y, sx * 4, sy * 34 ); }
+		paneFrame( ctx, W, H );
 
 	}
 
@@ -218,111 +202,69 @@ const CLUSTER = [
 const CLUSTER_X = KX + 11.5 * ( KU + KG ) + 22; // the cluster's left edge, clear of the search board's widest row
 const VIEW_OF = { ViewDeps: 'deps', ViewReleases: 'releases', ViewLangs: 'langs' };
 
-export class ArchiveKeys extends Screen {
+// the pad's items for the kit's KeyPad: the search board, then the control cluster
+function padItems( width ) {
+
+	const items = [];
+	SEARCH_ROWS.forEach( ( row, r ) => {
+
+		let x = KX + ( r === 2 ? 0.25 * KU : r === 3 ? 0.5 * KU : 0 );
+		for ( const [ label, id, u ] of row ) { const w = u * KU + ( u - 1 ) * KG; items.push( { type: 'key', id, label, x, y: KY + r * KR, w, h: KR - KG - 8 } ); x += w + KG; }
+
+	} );
+	const cw = ( width - 26 - CLUSTER_X - KG ) / 2;
+	for ( const [ label, id, c, r, , tone ] of CLUSTER ) items.push( { type: 'key', id, label, x: CLUSTER_X + c * ( cw + KG ), y: KY + r * KR, w: tone === 'wide' ? cw * 2 + KG : cw, h: KR - KG - 8, tone, ctl: true } );
+	return items;
+
+}
+
+// The projected pad: the holo kit's KeyPad with the archive's board. A tap goes to the model as if typed ( model.keyAction ); the
+// control keys are drawn in the pane's sans, SCAN in amber, the lineage view on file lit
+export class ArchiveKeys extends KeyPad {
 
 	constructor( model, res ) {
 
-		super( ...config.pad.canvas, res );
+		const [ width, height ] = config.pad.canvas;
+		super( { width, height, items: padItems( width ), res, legend: 'ARCHIVE  ·  SEARCH  THE  STACKS' } );
 		this.model = model;
-		this.keys = [];
-		SEARCH_ROWS.forEach( ( row, r ) => {
-
-			let x = KX + ( r === 2 ? 0.25 * KU : r === 3 ? 0.5 * KU : 0 );
-			for ( const [ label, code, u ] of row ) { const w = u * KU + ( u - 1 ) * KG; this.keys.push( { label, code, x, y: KY + r * KR, w, h: KR - KG - 8 } ); x += w + KG; }
-
-		} );
-		const cx = CLUSTER_X, cw = ( this.width - 26 - cx - KG ) / 2;
-		for ( const [ label, code, c, r, , tone ] of CLUSTER ) {
-
-			const w = tone === 'wide' ? cw * 2 + KG : cw;
-			this.keys.push( { label, code, x: cx + c * ( cw + KG ), y: KY + r * KR, w, h: KR - KG - 8, tone, ctl: true } );
-
-		}
-
-		this.lit = new Map();
-		this.hoverCode = null;
+		this._last = null;
+		this.onKey = ( e ) => { this._last = this.model.keyAction( e ); };
 
 	}
 
-	light( code ) {
-
-		if ( ! this.keys.some( ( k ) => k.code === code ) ) return;
-		this.lit.set( code, 0.35 );
-		this.dirty = true;
-
-	}
-
-	update( dt ) {
-
-		if ( ! this.lit.size ) return;
-		for ( const [ c, v ] of this.lit ) { const n = v - dt; if ( n <= 0 ) this.lit.delete( c ); else this.lit.set( c, n ); }
-		this.dirty = true;
-
-	}
+	get keys() { return this.items; }
 
 	key( e ) { return this.model.key( e ); }
 
-	keyAt( u, v ) {
-
-		const x = u * this.width, y = v * this.height;
-		for ( const k of this.keys ) if ( x >= k.x - KG / 2 && x <= k.x + k.w + KG / 2 && y >= k.y - 4 && y <= k.y + k.h + 6 ) return k;
-		return null;
-
-	}
-
-	hover( u, v ) {
-
-		const k = u >= 0 ? this.keyAt( u, v ) : null, c = k ? k.code : null;
-		if ( c !== this.hoverCode ) { this.hoverCode = c; this.dirty = true; }
-
-	}
-
-	// a tap: the key goes to the model as if typed. Always answers ( a tap on the desk never zooms the view onto it )
 	hit( u, v ) {
 
-		const k = this.keyAt( u, v );
-		if ( ! k ) return { archive: true, pane: 'keys' };
-		this.light( k.code );
-		const key = k.code === 'Space' ? ' ' : k.code === 'Underscore' ? '_' : k.label.length === 1 && ! /[⌫▲▼]/.test( k.label ) ? k.label : k.code === 'Escape' ? 'Escape' : k.code;
-		const r = this.model.keyAction( { key, code: k.code, desk: true } );
-		return { archive: true, pane: 'keys', code: k.code, ...( r || {} ) };
+		this._last = null;
+		const r = super.hit( u, v );
+		return { ...r, archive: true, pane: 'keys', ...( r.id ? { code: r.id } : {} ), ...( this._last || {} ) };
 
 	}
 
 	paint( ctx ) {
 
-		const W = this.width, H = this.height, m = this.model;
-		ctx.fillStyle = 'rgba(20,80,110,0.16)';
-		ctx.fillRect( 0, 0, W, H );
-		ctx.strokeStyle = 'rgba(120,220,255,0.45)';
-		ctx.lineWidth = 2;
-		ctx.strokeRect( 10, 8, W - 20, H - 16 );
+		super.paint( ctx );
 		// a rule between the search board and the control cluster
-		const cx = CLUSTER_X - 13;
 		ctx.fillStyle = 'rgba(120,220,255,0.35)';
-		ctx.fillRect( cx, 24, 2, H - 48 );
-		ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-		for ( const k of this.keys ) {
+		ctx.fillRect( CLUSTER_X - 13, 24, 2, this.H - 48 );
 
-			const glow = ( this.lit.get( k.code ) || 0 ) / 0.35, hov = this.hoverCode === k.code;
-			const on = ( k.tone === 'view' && VIEW_OF[ k.code ] === m.view );
-			const amber = k.tone === 'amber';
-			const base = amber ? [ 255, 180, 80 ] : [ 40, 140, 190 ];
-			ctx.fillStyle = `rgba(${ base[ 0 ] + ( 255 - base[ 0 ] ) * glow * 0.7 },${ base[ 1 ] + ( 250 - base[ 1 ] ) * glow },${ base[ 2 ] + ( 255 - base[ 2 ] ) * glow },${ 0.12 + 0.55 * glow + ( hov ? 0.12 : 0 ) + ( on ? 0.24 : 0 ) })`;
-			rr( ctx, k.x, k.y, k.w, k.h, 9 );
-			ctx.fill();
-			ctx.strokeStyle = glow > 0 || on ? 'rgba(200,250,255,0.95)' : amber ? 'rgba(255,200,120,0.7)' : hov ? 'rgba(160,235,255,0.8)' : 'rgba(110,205,245,0.55)';
-			ctx.lineWidth = 2;
-			ctx.stroke();
-			ctx.fillStyle = glow > 0 ? '#ffffff' : amber ? '#ffd9a0' : k.ctl ? '#d8f6ff' : '#bdeeff';
-			ctx.font = k.ctl ? SANS( 21, 600 ) : MONO( k.label.length > 1 ? 17 : 26, 500 );
-			ctx.fillText( k.label, k.x + k.w / 2, k.y + k.h / 2 + 2 );
+	}
 
-		}
+	paintItem( ctx, it ) {
 
-		const sp = this.keys.find( ( k ) => k.code === 'Space' );
-		ctx.font = MONO( 14, 500 ); ctx.fillStyle = 'rgba(150,220,245,0.7)';
-		ctx.fillText( 'ARCHIVE  ·  SEARCH  THE  STACKS', sp.x + sp.w / 2, sp.y + sp.h / 2 + 2 );
+		if ( ! it.ctl ) return super.paintItem( ctx, it );
+		const glow = ( this.lit.get( it.id ) || 0 ) / 0.35, hov = this.hoverId === it.id, on = it.tone === 'view' && VIEW_OF[ it.id ] === this.model.view;
+		const amber = it.tone === 'amber', base = amber ? [ 255, 180, 80 ] : [ 40, 140, 190 ];
+		ctx.fillStyle = `rgba(${ base[ 0 ] + ( 255 - base[ 0 ] ) * glow * 0.7 },${ base[ 1 ] + ( 250 - base[ 1 ] ) * glow },${ base[ 2 ] + ( 255 - base[ 2 ] ) * glow },${ 0.12 + 0.55 * glow + ( hov ? 0.12 : 0 ) + ( on ? 0.24 : 0 ) })`;
+		rr( ctx, it.x, it.y, it.w, it.h, 9 ); ctx.fill();
+		ctx.strokeStyle = glow > 0 || on ? 'rgba(200,250,255,0.95)' : amber ? 'rgba(255,200,120,0.7)' : hov ? 'rgba(160,235,255,0.8)' : 'rgba(110,205,245,0.55)';
+		ctx.lineWidth = 2; ctx.stroke();
+		ctx.fillStyle = glow > 0 ? '#ffffff' : amber ? '#ffd9a0' : '#d8f6ff';
+		ctx.font = SANS( 21, 600 ); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+		ctx.fillText( it.label, it.x + it.w / 2, it.y + it.h / 2 + 2 );
 		ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
 
 	}

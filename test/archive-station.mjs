@@ -225,9 +225,9 @@ const clickOn = ( pane, pred ) => {
 {
 
 	const pad = st.keys;
-	check( 'pad: every legend is a known code', pad.keys.every( ( k ) => ARCHIVE_KEY_CODES.includes( k.code ) ) && pad.keys.length === ARCHIVE_KEY_CODES.length );
-	check( 'pad: the keys fit on the projection, apart', pad.keys.every( ( k ) => k.x >= 14 && k.y >= 12 && k.x + k.w <= pad.width - 14 && k.y + k.h <= pad.height - 12 ) && pad.keys.every( ( a, i ) => pad.keys.every( ( b, j ) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y ) ), pad.keys.filter( ( k ) => k.x + k.w > pad.width - 14 ).map( ( k ) => k.code ).join( ',' ) );
-	const tap = ( code ) => { const k = pad.keys.find( ( x ) => x.code === code ); return pad.hit( ( k.x + k.w / 2 ) / pad.width, ( k.y + k.h / 2 ) / pad.height ); };
+	check( 'pad: every legend is a known code', pad.keys.every( ( k ) => ARCHIVE_KEY_CODES.includes( k.id ) ) && pad.keys.length === ARCHIVE_KEY_CODES.length );
+	check( 'pad: the keys fit on the projection, apart', pad.keys.every( ( k ) => k.x >= 14 && k.y >= 12 && k.x + k.w <= pad.width - 14 && k.y + k.h <= pad.height - 12 ) && pad.keys.every( ( a, i ) => pad.keys.every( ( b, j ) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y ) ), pad.keys.filter( ( k ) => k.x + k.w > pad.width - 14 ).map( ( k ) => k.id ).join( ',' ) );
+	const tap = ( code ) => { const k = pad.keys.find( ( x ) => x.id === code ); return pad.hit( ( k.x + k.w / 2 ) / pad.width, ( k.y + k.h / 2 ) / pad.height ); };
 	st.query = '';
 	for ( const code of [ 'KeyR', 'KeyU', 'KeyS', 'KeyT' ] ) tap( code );
 	check( 'pad: letters type into the search line', st.query === 'rust' && st.catalogue().length === 1, st.query );
