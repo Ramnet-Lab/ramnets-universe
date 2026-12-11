@@ -134,13 +134,20 @@ export class ScienceDeck {
 		const t = e.target;
 		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
 		if ( e.ctrlKey || e.metaKey || e.altKey ) return;
-		const code = e.shiftKey && ( e.code === 'ArrowLeft' || e.code === 'ArrowRight' ) ? 'Shift' + e.code : e.code;
-		const id = KEYMAP[ code ];
-		if ( ! id ) return;
+		if ( ! this.key( { code: e.code, shift: e.shiftKey, repeat: e.repeat } ) ) return;
 		e.preventDefault();
 		e.stopImmediatePropagation();
-		if ( e.repeat && ! id.startsWith( 'radio:slew' ) && ! id.startsWith( 'eoir:z' ) ) return;
-		this.screens.pad.press( id );
+
+	}
+
+	// a key for the pad ( { code, shift, repeat } ): seated here, or a science pane in use on the main viewer. True when it is the pad's
+	key( e ) {
+
+		const code = e.shift && ( e.code === 'ArrowLeft' || e.code === 'ArrowRight' ) ? 'Shift' + e.code : e.code;
+		const id = KEYMAP[ code ];
+		if ( ! id ) return false;
+		if ( ! e.repeat || id.startsWith( 'radio:slew' ) || id.startsWith( 'eoir:z' ) ) this.screens.pad.press( id );
+		return true;
 
 	}
 

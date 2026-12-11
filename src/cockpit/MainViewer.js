@@ -23,7 +23,14 @@ import { CABIN_LIGHTS, SEAT } from '../ship/ShipGeometry.js';
 //   v.attach( key )                           a cockpit screen gets its tab ( passable( key ) says which do )
 //   v.pass( key ), v.clear(), v.source        the screen shown ( its cockpit key ), or null
 //   v.pick( origin, dir, tMax ) -> hit | null the tab under a ray ( eye space ), nearer than tMax: { name, tab: true, t }
+//   v.pickPicture( origin, dir, tMax )        the picture under a ray: { name: source, viewer: true, u, v, t, dn }, or scrim: true
 //   v.hover( name )                           the tab under the pointer ( null: none )
+//   v.focus                                   the picture is the screen in use ( clicked, the pointer still on it ): it takes the keys
+//   v.key( e ) -> bool                        a key for the source ( its screen's, its crew station's or the science pad's entry )
+//
+// The picture works as the source screen itself. The Cockpit picks it like any screen and sends its hover, click and wheel to the
+// source at the same u, v ( a click acts on the content directly, as on a zoomed screen, and never moves the camera ). Typing goes to
+// the source while the picture is in use ( focus ).
 //   v.frame( dt )                             per cockpit frame: the projection's animation, the tabs near the eye
 //   v.on                                      projecting ( or opening, or closing )
 
@@ -284,6 +291,7 @@ export class MainViewer {
 		this.want = 0;
 		this.tabs = {}; // cockpit key -> { mesh, quad, center, w, h }
 		this.hovered = null;
+		this.focus = false;
 		this.holo = []; // meshes the hologram overlay draws
 
 		// the shared tab canvas and the source label
@@ -316,6 +324,10 @@ export class MainViewer {
 		// the pilot's console: CLEAR MAIN VIEWER over the clocks
 		this.clearTab = this._tab( '__clear', this._clearQuad(), 3 );
 		this._show( 0 );
+
+		// the real keyboard while the picture is in use. Registered here, in the Cockpit's constructor, so it runs before the stations'
+		// own listeners ( window, capture ): a key the source takes goes nowhere else
+		if ( typeof window !== 'undefined' ) window.addEventListener( 'keydown', ( e ) => this._keydown( e ), true );
 
 	}
 
@@ -398,6 +410,7 @@ export class MainViewer {
 		const prev = this.source;
 		this.source = this.shown = k;
 		this.want = 1;
+		this.focus = false;
 		if ( prev ) this.open = Math.min( this.open, 0.55 ); // the image resolves again ( the beams stay )
 		this._fit();
 		this._caption( caption( k ) );
@@ -413,6 +426,7 @@ export class MainViewer {
 		if ( ! this.source ) return false;
 		this.source = null;
 		this.want = 0;
+		this.focus = false;
 		this._tabRows();
 		return true;
 
@@ -502,6 +516,68 @@ export class MainViewer {
 
 	}
 
+	// the picture under a ray ( eye space ), nearer than tMax: where it is now ( its tilt, and its height while it opens ), hittable once
+	// it has mostly resolved and never while it closes. On the picture: { name: the source's key, viewer: true, u, v ( the source's,
+	// from its top left ), t, dn ( the ray's cosine with the normal ) }. On the scrim's margin round it: the same with scrim: true, so
+	// a click there goes nowhere ( not through the windshield, nor to a screen behind )
+	pickPicture( o, dir, tMax = 1e9 ) {
+
+		if ( ! this.source || ! this.want || this.shown !== this.source || ! this.cockpit.screens[ this.source ] ) return null;
+		if ( smooth( 0.3, 1, this.open ) < 0.6 ) return null;
+		const { center, tilt } = this.box;
+		_n.set( 0, - Math.sin( tilt ), Math.cos( tilt ) );
+		const dn = dir.dot( _n );
+		if ( dn >= - 1e-4 ) return null;
+		const t = _v.copy( center ).sub( o ).dot( _n ) / dn;
+		if ( t <= 0 || t >= tMax ) return null;
+		_v.copy( o ).addScaledVector( dir, t ).sub( center );
+		const lx = _v.x, ly = _v.y * Math.cos( tilt ) + _v.z * Math.sin( tilt ), S = this.screen.scale, R = this.scrim.scale;
+		const u = lx / S.x + 0.5, v = 0.5 - ly / S.y;
+		if ( u >= 0 && u <= 1 && v >= 0 && v <= 1 ) return { name: this.source, viewer: true, u, v, t, dn, body: false };
+		if ( Math.abs( lx ) <= R.x / 2 && Math.abs( ly ) <= R.y / 2 ) return { name: this.source, viewer: true, scrim: true, u: - 1, v: - 1, t, dn, body: false };
+		return null;
+
+	}
+
+	// a key ( { key, code, shift, ctrl, meta, alt, repeat } ) for the source: its screen's own key( e ), then ( if that did not take it )
+	// its crew station's, or for a science pane the science pad's. True when one took it
+	key( e ) {
+
+		const k = this.source, c = this.cockpit, s = k && c.screens[ k ];
+		if ( ! s ) return false;
+		const m = /^crew_([a-z]+)_/.exec( k ), deck = c.crew && c.crew.deck, st = m && deck && deck.stations[ m[ 1 ] ];
+		const sci = k.startsWith( 'sci_' ) ? c.science : null;
+		let used = false;
+		try {
+
+			used = typeof s.key === 'function' && !! s.key( e );
+			if ( ! used && st && typeof st.key === 'function' ) used = !! st.key( e );
+			if ( ! used && sci && sci.key ) used = !! sci.key( e );
+
+		} catch ( err ) { console.error( 'main viewer key:', err ); }
+		if ( used ) s.dirty = true;
+		return used;
+
+	}
+
+	// the real keyboard while the picture is in use: Esc lets it go, a key the source takes stops there, the rest go on ( flying,
+	// walking ). Form fields, function keys and shortcuts with Ctrl, Cmd or Alt stay the page's
+	_keydown( e ) {
+
+		const c = this.cockpit;
+		// only while this cockpit is the one flown ( after a swap to the Ranger, the Asterline's stays built, with its viewer )
+		if ( ! this.focus || ! this.source || ! c.active || ( this.app && ( this.app.mode !== 'cockpit' || this.app.cockpit !== c ) ) ) return;
+		const t = e.target;
+		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
+		if ( /^F\d{1,2}$/.test( e.key ) || e.ctrlKey || e.metaKey || e.altKey ) return;
+		// on foot, E belongs to the walk-up prompt while it shows ( App._interactTarget ): it works what the centre dot is on
+		if ( e.code === 'KeyE' && c.walking && this.app && this.app._interactTarget && this.app._interactTarget() ) return;
+		if ( e.code === 'Escape' ) { this.focus = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
+		const ev = { key: e.key, code: e.code, id: e.code, shift: e.shiftKey, ctrl: false, meta: false, alt: false, repeat: e.repeat, desk: false };
+		if ( this.key( ev ) ) { e.preventDefault(); e.stopImmediatePropagation(); }
+
+	}
+
 	// a click on a tab
 	act( k ) {
 
@@ -563,4 +639,4 @@ export class MainViewer {
 
 }
 
-const _v = new Vector3();
+const _v = new Vector3(), _n = new Vector3();
