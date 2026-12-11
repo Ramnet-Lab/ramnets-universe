@@ -19,7 +19,7 @@ const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'gh
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
-const ROBOT_NAME = 'Mars'; // the robot as the prompt names him: the one place to rename him
+const ROBOT_NAME = 'TARS'; // the robot as the prompt names him: the one place to rename him
 const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen' };
 const screenName = ( k ) => SCREEN_NAMES[ k ] || ( ( n ) => n.charAt( 0 ).toUpperCase() + n.slice( 1 ) )( k.replace( /^(sci|crew|holo)_/, '' ).replace( /_/g, ' ' ) );
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
