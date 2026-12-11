@@ -1,9 +1,64 @@
-// Audio tests. Needs a user gesture: run with node test/audio-run.mjs (it clicks #go).
+// Audio tests. The standalone runner clicks Start. The shared Playwright runner activates the page when it polls for results.
 import { SpaceAudio, TRACKS } from '../src/audio/SpaceAudio.js';
+import { App } from '../src/App.js';
+import { MarsVoice, DUCK_LEVEL } from '../src/audio/MarsVoice.js';
+import { UI } from '../src/ui/UI.js';
 
 const checks = window.__live = [];
 const check = ( name, pass, detail = '' ) => checks.push( { name, pass: !! pass, detail: String( detail ) } );
 const wait = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
+const until = async ( fn, ms = 5000 ) => {
+
+	const end = performance.now() + ms;
+	while ( ! fn() && performance.now() < end ) await wait( 30 );
+	return !! fn();
+
+};
+
+// Exercise the real boot and host message handlers without starting the renderer.
+function embedProbe() {
+
+	const app = window.__embedProbe = Object.create( App.prototype );
+	app.engine = { start() {}, stop() {} };
+	app.ui = { track: 'day_one', musicOn: true, $: { sndhost: document.getElementById( 'music-host' ) }, setMusicError() {} };
+	app.revealed = true;
+	app._startPrologue = () => {};
+	app._bindHost();
+	app._initAudio();
+
+}
+
+async function hostTests() {
+
+	const frame = document.createElement( 'iframe' );
+	frame.allow = 'autoplay';
+	frame.src = location.pathname + '?embed=1';
+	document.body.append( frame );
+	try {
+
+		const win = frame.contentWindow;
+		if ( ! await until( () => win.__embedProbe?.audio ) ) throw new Error( 'Embedded audio probe did not start.' );
+		const a = win.__embedProbe.audio;
+		check( 'embed defaults to music on but waits for the host', win.__embedProbe.ui.musicOn && ! a.musicWanted && ! a._el );
+		const post = ( type ) => win.postMessage( { type }, location.origin );
+		post( 'ramnet:resume' );
+		const started = await until( () => a.ctx?.state === 'running' && a._el?.currentTime > 0.1 );
+		check( 'host Engage starts the context and the default lo-fi track', started && a._el.src === TRACKS.day_one.url, a.ctx?.state );
+		const el = a._el;
+		post( 'ramnet:pause' );
+		check( 'ramnet:pause suspends the AudioContext and pauses the track', await until( () => a.ctx?.state === 'suspended' && el?.paused ) && ! a.musicWanted && ! a.musicPlaying );
+		const at = el?.currentTime;
+		post( 'ramnet:resume' );
+		check( 'ramnet:resume resumes the AudioContext and the same track', await until( () => a.ctx?.state === 'running' && a._el === el && el.currentTime > at + 0.1 ) && a.musicWanted );
+		a.dispose();
+
+	} finally {
+
+		frame.remove();
+
+	}
+
+}
 
 async function peak( audio ) {
 
@@ -25,13 +80,22 @@ async function run() {
 
 	const audio = new SpaceAudio();
 	check( 'constructs without a context', ! audio.ctx && ! audio.started );
-	const kinds = Object.values( TRACKS ).map( ( t ) => t.kind ).join( ',' );
-	check( 'TRACKS ordered: 3 hosted files then 3 SoundCloud', kinds === 'file,file,file,soundcloud,soundcloud,soundcloud' && Object.values( TRACKS ).every( ( t ) => t.label && t.url ), kinds );
-	check( 'default track is the Interstellar main theme on SoundCloud', TRACKS.main === TRACKS.sc_main && TRACKS.main.kind === 'soundcloud' && /interstellar/i.test( TRACKS.main.label ) && audio._track === TRACKS.main, TRACKS.main.label );
+	const files = Object.entries( TRACKS ).filter( ( [ , t ] ) => t.kind === 'file' );
+	const keys = files.map( ( [ k ] ) => k ).join();
+	check( 'hosted playlist contains six lo-fi covers followed by the three MP3s', keys === 'day_one,stay,mountains,no_time_for_caution,detach,cornfield_chase,immersed,mirage,eternal_hope', keys );
+	check( 'default track is Day One', TRACKS.main === TRACKS.day_one && audio._track === TRACKS.main );
 
-	await new Promise( ( r ) => document.getElementById( 'go' ).addEventListener( 'click', r, { once: true } ) );
+	if ( ! await until( () => navigator.userActivation.hasBeenActive, 15000 ) ) throw new Error( 'Click Start to allow audio playback.' );
 	await audio.start();
 	check( 'start() builds and runs the context', audio.started && audio.ctx.state === 'running', audio.ctx && audio.ctx.state );
+
+	// Count actual creak sources, including when a timer lands under negligible tide.
+	const createSource = audio.ctx.createBufferSource;
+	let creaks = 0;
+	audio.ctx.createBufferSource = function () { creaks ++; return createSource.call( this ); };
+	for ( const stress of [ 0, 0.01, 0.5 ] ) { audio.update( { stress } ); audio._creak(); }
+	audio.ctx.createBufferSource = createSource;
+	check( 'hull creak only plays under real tidal stress', creaks === 1, creaks );
 
 	let threw = null;
 	try {
@@ -71,13 +135,12 @@ async function run() {
 	audio.setMuted( false );
 	audio.setVolume( 0.5 );
 
-	audio.setTrack( TRACKS.immersed ); // the hosted-file checks below start from a hosted track
 	const host = document.getElementById( 'music-host' );
 	const f = audio.mountMusic( host );
 	check( 'mountMusic creates an iframe', f && f.tagName === 'IFRAME' && host.contains( f ) );
 	check( 'iframe title', f.title === 'Music player' );
 	check( 'no SoundCloud widget loaded while a hosted track is selected', ! f.getAttribute( 'src' ) );
-	check( 'not playing before a click', audio.musicPlaying === false );
+	check( 'not playing before playMusic()', ! audio.musicPlaying );
 	await wait( 800 );
 	const musicReqs = () => performance.getEntriesByType( 'resource' ).filter( ( e ) => e.name.includes( '/music/' ) ).map( ( e ) => e.name );
 	check( 'no request to /music/ before music starts', musicReqs().length === 0, musicReqs().length );
@@ -86,27 +149,30 @@ async function run() {
 	audio.onMusicError( () => { errors ++; } );
 	audio.setMusicVolume( 0.4 );
 
-	const files = Object.entries( TRACKS ).filter( ( [ , t ] ) => t.kind === 'file' );
+	const root = document.createElement( 'div' );
+	document.body.append( root );
+	const ui = new UI( { root, home: { repos: [] }, galaxy: { accounts: new Map() }, callbacks: { onTrack: ( key ) => audio.setTrack( TRACKS[ key ] ) } } );
+	const hostedButtons = [ ...root.querySelectorAll( '[aria-label="Track"] [data-track]' ) ];
+	check( 'Sound panel offers all nine hosted tracks with Day One pressed', hostedButtons.map( ( b ) => b.dataset.track ).join() === keys && root.querySelector( '[data-track][aria-pressed="true"]' )?.dataset.track === 'day_one' );
 	let prevEl = null;
 	for ( const [ key, t ] of files ) {
 
-		audio.setTrack( t );
+		root.querySelector( '[data-track="' + key + '"]' )?.click();
+		check( key + ': selectable in the Sound panel', audio._track === t && root.querySelector( '[data-track][aria-pressed="true"]' )?.dataset.track === key );
 		if ( prevEl ) check( key + ': previous element source released', ! prevEl.hasAttribute( 'src' ) && prevEl !== audio._el );
-		check( key + ': no fetch until play', ! musicReqs().some( ( u ) => u.endsWith( t.url.split( '/' ).pop() ) ) || key === files[ 0 ][ 0 ] && false );
+		check( key + ': no fetch until play', ! musicReqs().includes( t.url ) );
 		audio.playMusic();
 		const el = audio._el;
-		let n = 0;
-		while ( n ++ < 100 && ! ( el.currentTime > 0.4 ) && ! el.error ) await wait( 100 );
-		const t1 = el.currentTime;
-		await wait( 700 );
-		const t2 = el.currentTime;
-		check( key + ': plays, currentTime advances', t1 > 0.3 && t2 > t1 + 0.4 && ! el.error && audio.musicPlaying, t1.toFixed( 2 ) + ' -> ' + t2.toFixed( 2 ) + ', dur ' + el.duration.toFixed( 0 ) + ' s' );
+		const plays = await until( () => el.currentTime > 0.3 || el.error );
+		check( key + ( t.fallback ? ': Chrome decodes and plays Opus WebM' : ': plays MP3' ), plays && el.currentSrc === t.url && ! el.error && audio.musicPlaying, el.currentSrc.split( '/' ).pop() );
 		check( key + ': volume follows music volume', Math.abs( el.volume - 0.4 ) < 0.001, el.volume );
 		audio.pauseMusic();
 		check( key + ': pause stops it', el.paused && ! audio.musicPlaying );
 		prevEl = el;
 
 	}
+	ui.destroy();
+	root.remove();
 
 	check( 'music requested only after play', musicReqs().length >= 1, musicReqs().length + ' requests: ' + musicReqs().map( ( u ) => u.split( '/' ).pop() ).join( ', ' ) );
 
@@ -115,17 +181,70 @@ async function run() {
 	audio.setMuted( false );
 	check( 'unmute restores the music volume', Math.abs( audio._el.volume - 0.4 ) < 0.001 );
 
-	// the end of a track advances to the next hosted one
-	audio.setTrack( TRACKS.immersed );
+	const aac = new SpaceAudio();
+	const canPlay = HTMLMediaElement.prototype.canPlayType;
+	const probes = [];
+	HTMLMediaElement.prototype.canPlayType = ( type ) => { probes.push( type ); return ''; };
+	try {
+
+		for ( const [ key, t ] of files.filter( ( [ , track ] ) => track.fallback ) ) {
+
+			aac.setTrack( t );
+			aac.playMusic();
+			const el = aac._el;
+			check( key + ': plays AAC M4A when Opus is unsupported', await until( () => el.currentTime > 0.15 ) && el.currentSrc === t.fallback, el.src.split( '/' ).pop() );
+
+		}
+
+	} finally {
+
+		HTMLMediaElement.prototype.canPlayType = canPlay;
+		aac.dispose();
+
+	}
+	check( 'codec check asks about Opus in WebM once per player', probes.join() === 'audio/webm; codecs="opus"', probes.join() );
+
+	// Exercise every playlist edge via the media event, including the two transitions between lo-fi and MP3.
+	audio.setTrack( TRACKS.main );
+	audio.playMusic();
+	const order = [ audio._track ];
+	for ( const entry of files ) { audio._el.dispatchEvent( new Event( 'ended' ) ); order.push( audio._track ); }
+	check( 'the playlist loops through all nine tracks in order', order.every( ( t, i ) => t === files[ i % files.length ][ 1 ] ), order.map( ( t ) => t.label ).join( ' | ' ) );
+
+	// Let a real media element end at the last lo-fi cover and cross into the MP3 tracks.
+	audio.setTrack( TRACKS.cornfield_chase );
 	audio.playMusic();
 	let el = audio._el;
-	for ( let i = 0; i < 100 && ! ( el.currentTime > 0.3 ); i ++ ) await wait( 100 );
-	el.currentTime = Math.max( 0, el.duration - 1 );
-	for ( let i = 0; i < 80 && audio._track !== TRACKS.mirage; i ++ ) await wait( 100 );
-	check( 'end of a track advances to the next hosted track', audio._track === TRACKS.mirage, audio._track.label );
+	if ( await until( () => el.currentTime > 0.3 ) ) el.currentTime = Math.max( 0, el.duration - 0.25 );
+	check( 'end of the last lo-fi track advances to the first MP3', await until( () => audio._track === TRACKS.immersed ), audio._track.label );
 	el = audio._el;
-	for ( let i = 0; i < 100 && ! ( el.currentTime > 0.3 ); i ++ ) await wait( 100 );
-	check( 'the next track plays', el.currentTime > 0.3 && ! el.paused, el.currentTime.toFixed( 2 ) );
+	check( 'the next track plays', await until( () => el.currentTime > 0.3 && ! el.paused ), el.currentTime.toFixed( 2 ) );
+
+	// Play a synthetic line through the robot's actual playback path without loading a speech model.
+	audio.update();
+	await wait( 1200 );
+	const voice = new MarsVoice( audio );
+	const sr = 24000;
+	const line = Float32Array.from( { length: 1.6 * sr }, ( _, i ) => 0.25 * Math.sin( 2 * Math.PI * 440 * i / sr ) );
+	await voice._play( line, sr );
+	check( 'robot voice ducks the music', await until( () => Math.abs( audio._el.volume - 0.4 * DUCK_LEVEL ) < 0.001 ) && !! voice._playing, audio._el.volume );
+	check( 'robot voice still plays through the master gain', await peak( audio ) > 0.001 );
+	audio.setTrack( TRACKS.mirage );
+	check( 'a new track inherits the active voice duck', Math.abs( audio._el.volume - 0.4 * DUCK_LEVEL ) < 0.001, audio._el.volume );
+	check( 'music volume restores after the voice line', await until( () => ! voice._playing && Math.abs( audio._el.volume - 0.4 ) < 0.001 ), audio._el.volume );
+	voice.dispose();
+
+	audio.setTrack( TRACKS.detach );
+	const webm = audio._el;
+	webm.dispatchEvent( new Event( 'error' ) );
+	check( 'a failing WebM retries the same track as M4A', audio._track === TRACKS.detach && audio._el.src === TRACKS.detach.fallback && ! webm.hasAttribute( 'src' ) );
+	audio._el.dispatchEvent( new Event( 'error' ) );
+	check( 'after both formats fail, playback recovers on the next track', audio._track === TRACKS.cornfield_chase && await until( () => audio._el.currentTime > 0.2 ) && errors === 0, audio._track.label );
+	audio.setTrack( TRACKS.no_time_for_caution );
+	audio._el.dispatchEvent( new Event( 'ended' ) );
+	check( 'the loop skips a failed track', audio._track === TRACKS.cornfield_chase );
+	audio.setTrack( TRACKS.detach );
+	check( 'picking a failed track explicitly retries it', audio._el.src === TRACKS.detach.url && ! audio._failed.has( TRACKS.detach.url ) );
 
 	// a SoundCloud failure ( the widget script is blocked ) falls back to a hosted track without the error note
 	for ( const t of Object.values( TRACKS ) ) if ( t.kind === 'soundcloud' ) audio._failed.add( t.url );
@@ -140,8 +259,9 @@ async function run() {
 	check( 'a missing hosted file falls back to another hosted file', audio._track.kind === 'file' && audio._track.label !== 'missing' && errors === 0 && audio.musicPlaying && audio._el.currentTime > 0.2, audio._track.label + ', playing ' + audio.musicPlaying + ', errors ' + errors );
 
 	// the error note shows only when hosted files fail too
-	const hosted = Object.values( TRACKS ).filter( ( t ) => t.kind === 'file' );
-	for ( let i = 0; i < hosted.length - 1; i ++ ) audio._trackFailed();
+	audio.pauseMusic();
+	audio.setTrack( TRACKS.immersed );
+	for ( let i = 0; i < files.length - 1; i ++ ) audio._trackFailed();
 	check( 'no error note while a hosted track is left', errors === 0, errors );
 	audio._trackFailed();
 	check( 'error note fires once every track failed', errors === 1, errors );
@@ -156,6 +276,7 @@ async function run() {
 	audio.dispose();
 	check( 'dispose removes the iframe, the element and closes', ! host.querySelector( 'iframe' ) && ! audio.started && ! audio._el );
 
+	await hostTests();
 	await thrustTests();
 
 }
@@ -171,7 +292,18 @@ async function render( mode, profile ) {
 	const ctx = new OfflineAudioContext( 2, SR * LEN, SR );
 	const a = new SpaceAudio();
 	a.ctx = ctx;
-	a._build();
+	// Seed the noise buffers so the step transient assertions are repeatable.
+	const rand = Math.random;
+	let seed = 0x9e3779b9;
+	Math.random = () => {
+
+		seed = ( seed + 0x6d2b79f5 ) | 0;
+		let t = Math.imul( seed ^ ( seed >>> 15 ), 1 | seed );
+		t = ( t + Math.imul( t ^ ( t >>> 7 ), 61 | t ) ) ^ t;
+		return ( ( t ^ ( t >>> 14 ) ) >>> 0 ) / 4294967296;
+
+	};
+	try { a._build(); } finally { Math.random = rand; }
 	a._apply( true );
 	let old = null;
 
@@ -343,4 +475,5 @@ async function thrustTests() {
 
 }
 
-run().then( () => { window.__result = { checks }; } ).catch( ( e ) => { window.__result = { checks, error: String( e && e.stack || e ) }; } );
+if ( new URLSearchParams( location.search ).has( 'embed' ) ) embedProbe();
+else run().then( () => { window.__result = { checks }; } ).catch( ( e ) => { window.__result = { checks, error: String( e && e.stack || e ) }; } );

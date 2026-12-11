@@ -1,6 +1,6 @@
 // Ship sound: creaks under tidal stress and a cinematic engine thrust, plus music ( no constant rumble or drone ).
-// The default track is the Interstellar main theme through the SoundCloud widget; hosted CC BY files play through
-// an HTMLAudioElement ( no bytes fetched until one plays ) and are the fallback when SoundCloud cannot play. The audio graph is built lazily on the first user gesture (start()).
+// The six lo-fi covers and three CC BY tracks loop together through an HTMLAudioElement. SoundCloud remains an optional pick.
+// Hosted tracks load only when played, and the Web Audio graph starts on the first user gesture ( start() ).
 
 function musicUrl( file ) {
 
@@ -8,8 +8,20 @@ function musicUrl( file ) {
 
 }
 
-// Ordered: hosted files first ( the fallback order ), then SoundCloud. The default is TRACKS.main. Credits: CREDITS.md.
+function lofi( label, slug ) {
+
+	return { label, url: musicUrl( 'lofi/' + slug + '.webm' ), fallback: musicUrl( 'lofi/' + slug + '.m4a' ), kind: 'file' };
+
+}
+
+// Hosted tracks are listed in playlist order, starting at TRACKS.main. Credits: CREDITS.md.
 export const TRACKS = {
+	day_one: lofi( 'Day One', 'day_one' ),
+	stay: lofi( 'Stay', 'stay' ),
+	mountains: lofi( 'Mountains', 'mountains' ),
+	no_time_for_caution: lofi( 'No Time for Caution', 'no_time_for_caution' ),
+	detach: lofi( 'Detach', 'detach' ),
+	cornfield_chase: lofi( 'Cornfield Chase', 'cornfield_chase' ),
 	immersed: { label: 'Immersed', url: musicUrl( 'immersed.mp3' ), kind: 'file' },
 	mirage: { label: 'Mirage', url: musicUrl( 'mirage.mp3' ), kind: 'file' },
 	eternal_hope: { label: 'Eternal Hope', url: musicUrl( 'eternal_hope.mp3' ), kind: 'file' },
@@ -19,7 +31,7 @@ export const TRACKS = {
 };
 
 // Aliases for older callers ( TRACKS.main is the default track ); hidden from enumeration.
-for ( const [ alias, key ] of [ [ 'main', 'sc_main' ], [ 'alt1', 'sc_alt1' ], [ 'alt2', 'sc_alt2' ] ] ) {
+for ( const [ alias, key ] of [ [ 'main', 'day_one' ], [ 'alt1', 'sc_alt1' ], [ 'alt2', 'sc_alt2' ] ] ) {
 
 	Object.defineProperty( TRACKS, alias, { value: TRACKS[ key ], enumerable: false } );
 
@@ -37,6 +49,7 @@ function asTrack( t ) {
 
 const WIDGET_API = 'https://w.soundcloud.com/player/api.js';
 const EPS = 0.01;
+const CREAK_MIN_STRESS = 0.02;
 const BODY_GAIN = 0.9;
 const SUB_GAIN = 0.45;
 const ROAR_GAIN = 0.4;
@@ -157,7 +170,8 @@ export class SpaceAudio {
 		this._duck = 1; // 0..1 multiplier on the music while Mars speaks
 		this._duckTimer = null;
 		this._track = TRACKS.main;
-		this._trackUrl = TRACKS.main.url;
+		this._fileUrl = null;
+		this._opusWebm = null;
 		this._iframeUrl = null;
 		this._el = null;
 		this._parent = null;
@@ -376,7 +390,8 @@ export class SpaceAudio {
 
 	_creak() {
 
-		if ( ! this.ctx || this.ctx.state !== 'running' ) return;
+		// At rest a random hull groan can sound like an uncommanded thrust.
+		if ( ! this.ctx || this.ctx.state !== 'running' || this._state.stress < CREAK_MIN_STRESS ) return;
 		const ctx = this.ctx;
 		const t = ctx.currentTime;
 		const k = this._state.stress;
@@ -491,9 +506,16 @@ export class SpaceAudio {
 
 			this._widgetReady = false;
 			this._widget.load( url, {
-				auto_play: this._musicWanted, buying: false, sharing: false, download: false, show_artwork: false,
+				auto_play: false, buying: false, sharing: false, download: false, show_artwork: false,
 				show_comments: false, show_playcount: false, show_user: false, visual: false,
-				callback: () => { this._widgetReady = true; this._syncMusicVolume(); }
+				callback: () => {
+
+					if ( this._disposed || this._track.url !== url ) return;
+					this._widgetReady = true;
+					this._syncMusicVolume();
+					if ( this._musicWanted ) this._widget.play();
+
+				}
 			} );
 
 		} else if ( this._iframeUrl !== url ) {
@@ -524,9 +546,9 @@ export class SpaceAudio {
 				if ( this._musicWanted ) w.play();
 
 			} );
-			w.bind( E.PLAY, () => { if ( ! sc() ) return; this._musicPlaying = true; this._apply( false ); } );
-			w.bind( E.PAUSE, () => { if ( ! sc() ) return; this._musicPlaying = false; this._apply( false ); } );
-			w.bind( E.FINISH, () => { if ( ! sc() ) return; this._musicPlaying = false; this._apply( false ); this._advance(); } );
+			w.bind( E.PLAY, () => { if ( ! sc() ) return; if ( this._musicWanted ) this._musicPlaying = true; else w.pause(); } );
+			w.bind( E.PAUSE, () => { if ( sc() ) this._musicPlaying = false; } );
+			w.bind( E.FINISH, () => { if ( ! sc() ) return; this._musicPlaying = false; this._advance(); } );
 			w.bind( E.ERROR, () => { if ( sc() ) this._trackFailed(); } );
 
 		} ).catch( () => {
@@ -539,26 +561,40 @@ export class SpaceAudio {
 
 	}
 
-	// a track that cannot play ( blocked, removed, a file that 404s ) moves on to the next track not yet tried, hosted
-	// first; the error shows only when every track has failed, hosted files included
+	// Find the next available hosted track in playlist order, wrapping around after the last one.
+	_nextFile() {
+
+		const i = FILE_TRACKS.findIndex( ( t ) => t.url === this._track.url );
+		return [ ...FILE_TRACKS.slice( i + 1 ), ...FILE_TRACKS.slice( 0, i + 1 ) ].find( ( t ) => ! this._failed.has( t.url ) );
+
+	}
+
 	_trackFailed() {
 
 		if ( this._disposed ) return;
+		this._musicPlaying = false;
+		this._releaseEl();
+		// Some browsers report Opus support but still fail to play the WebM. Retry this track as AAC before skipping it.
+		if ( this._track.fallback && this._fileUrl === this._track.url ) {
+
+			this._fileUrl = this._track.fallback;
+			if ( this._musicWanted ) this._playFile();
+			return;
+
+		}
+
 		this._failed.add( this._track.url );
-		const next = Object.values( TRACKS ).find( ( t ) => ! this._failed.has( t.url ) );
+		const next = this._nextFile();
 		if ( next ) this._switch( next );
 		else this._fireError( 'no track plays' );
 
 	}
 
-	// the end of a track: the next hosted file, wrapping round ( the SoundCloud widget ends the same way )
 	_advance() {
 
 		if ( ! this._musicWanted ) return;
-		const files = FILE_TRACKS.filter( ( t ) => ! this._failed.has( t.url ) );
-		if ( ! files.length ) return;
-		const i = files.indexOf( this._track );
-		this._switch( files[ ( i + 1 ) % files.length ] );
+		const next = this._nextFile();
+		if ( next ) this._switch( next );
 
 	}
 
@@ -581,20 +617,22 @@ export class SpaceAudio {
 
 	_playFile() {
 
-		const url = this._track.url;
 		let el = this._el;
 
 		if ( ! el ) {
 
 			el = this._el = new Audio();
 			el.preload = 'none';
-			el.onplaying = () => { if ( this._el === el ) { this._musicPlaying = true; this._apply( false ); } };
-			el.onended = () => { if ( this._el === el ) { this._musicPlaying = false; this._apply( false ); this._advance(); } };
-			el.onerror = () => { if ( this._el === el && this._track.kind === 'file' ) this._trackFailed(); };
+			const { url, fallback } = this._track;
+			if ( fallback && this._opusWebm === null ) this._opusWebm = !! el.canPlayType( 'audio/webm; codecs="opus"' );
+			if ( ! this._fileUrl ) this._fileUrl = fallback && ! this._opusWebm ? fallback : url;
+			el.onplaying = () => { if ( this._el === el && this._musicWanted && ! el.paused ) this._musicPlaying = true; };
+			el.onended = () => { if ( this._el === el ) { this._musicPlaying = false; this._advance(); } };
+			el.onerror = () => { if ( this._el === el ) this._trackFailed(); };
 
 		}
 
-		if ( ! el.getAttribute( 'src' ) ) el.src = url;
+		if ( ! el.getAttribute( 'src' ) ) el.src = this._fileUrl;
 		this._syncMusicVolume();
 		const pr = el.play();
 		if ( pr && pr.catch ) {
@@ -602,7 +640,7 @@ export class SpaceAudio {
 			pr.catch( ( e ) => {
 
 				if ( this._el !== el ) return;
-				if ( e && e.name === 'NotAllowedError' ) { this._musicPlaying = false; this._apply( false ); } // needs a gesture: stays wanted
+				if ( e && e.name === 'NotAllowedError' ) this._musicPlaying = false; // Needs a gesture, but stays wanted.
 				else if ( e && e.name !== 'AbortError' ) this._trackFailed();
 
 			} );
@@ -615,8 +653,8 @@ export class SpaceAudio {
 	_switch( track ) {
 
 		this._track = track;
-		this._trackUrl = track.url;
-		if ( this._musicWanted ) { this._musicPlaying = true; this._apply( false ); }
+		this._fileUrl = null;
+		this._musicPlaying = false;
 
 		if ( track.kind === 'file' ) {
 
@@ -679,15 +717,10 @@ export class SpaceAudio {
 		else {
 
 			if ( ! this._iframe ) return;
-			this._scLoad();
 			if ( this._widget && this._widgetReady ) this._widget.play();
 			else this._bindWidget();
 
 		}
-
-		// Optimistic state so the UI follows the click; the element and widget events correct it.
-		this._musicPlaying = true;
-		this._apply( false );
 
 	}
 
@@ -697,7 +730,6 @@ export class SpaceAudio {
 		if ( this._el ) this._el.pause();
 		if ( this._widget && this._widgetReady ) this._widget.pause();
 		this._musicPlaying = false;
-		this._apply( false );
 
 	}
 
@@ -735,7 +767,7 @@ export class SpaceAudio {
 	setTrack( track ) {
 
 		const t = asTrack( track );
-		if ( t.url === this._track.url && ( t.kind === 'file' || ! this._widget ) ) return;
+		if ( t.url === this._track.url && ! this._failed.has( t.url ) ) return;
 		this._failed.delete( t.url ); // an explicit choice gets another try
 		this._switch( t );
 

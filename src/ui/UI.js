@@ -5,13 +5,14 @@ import { formatDate, formatClock } from './format.js';
 import { TRACKS } from '../audio/SpaceAudio.js';
 
 const THEME_KEY = 'ru-theme';
+const DEFAULT_TRACK = Object.keys( TRACKS ).find( ( key ) => TRACKS[ key ] === TRACKS.main );
 
 export { formatDate, formatClock };
 
 function trackButtons( kind ) {
 
 	return Object.entries( TRACKS ).filter( ( [ , t ] ) => t.kind === kind ).map( ( [ key, t ] ) =>
-		`<button type="button" data-track="${ esc( key ) }" aria-pressed="${ key === 'sc_main' ? 'true' : 'false' }">${ esc( t.label ) }</button>` ).join( '' );
+		`<button type="button" data-track="${ esc( key ) }" aria-pressed="${ key === DEFAULT_TRACK ? 'true' : 'false' }">${ esc( t.label ) }</button>` ).join( '' );
 
 }
 
@@ -37,7 +38,7 @@ export class UI {
 		this.spin = 0.94;
 		this._last = {};
 		this.musicOn = true; // the lo-fi theme starts on the first key or pointer press
-		this.track = 'sc_main';
+		this.track = DEFAULT_TRACK;
 		this.view = 'explore';
 		this.login = 'Ramnet-Lab';
 		this._lostTimer = 0;
