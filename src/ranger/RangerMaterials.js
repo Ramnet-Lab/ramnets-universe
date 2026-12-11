@@ -197,19 +197,26 @@ const SAMPLE = ( S ) => `
 // the exterior ( lit, shadowed, environment lit ): the one baked hull atlas ( tools/ranger/bake.py ), ordinary UV, base / normal / ORM
 export const craftExteriorNames = [ 'ranger' ];
 
+const HULL_TONE = 0.32; // albedo scale of the exterior
+const HULL_FILL = 0.15; // the key light's fill on upward faces ( ghzgod's was 0.6 )
+
 export function craftExteriorMaterial( name, tex ) {
 
 	return tideMaterial( {
 		name: 'craft ' + name, modules: [ craftModule ], varyings: VARY, vertex: VERT, roughness: 0.6, metalness: 0, vertexColors: true,
 		textures: { aBase: tex.base, aNrm: tex.nrm, aOrm: tex.orm },
 		surface: /* wgsl */`
+	const HULL_TONE = ${ HULL_TONE.toFixed( 3 ) };
+	const HULL_FILL = ${ HULL_FILL.toFixed( 3 ) };
 	let uvm = vec2f( in.uv.x, 1.0 - in.uv.y );
 	let tb = textureSample( aBase, smpAnisoClamp, in.uv );
 	let tn = textureSample( aNrm, smpAnisoClamp, in.uv );
 	let to = textureSample( aOrm, smpAnisoClamp, in.uv );
 	let N0 = normalize( in.N );
 	s.normal = crNormal( tn.xyz * 2.0 - 1.0, in.P, N0, uvm );
-	let alb = tb.rgb;
+	// HULL_TONE: the cream hull under this app's exposure. At full albedo with the key fill below it clipped to a flat glowing
+	// white under the disk; toned, its sunlit panels sit level with the Asterline's and keep their panel lines
+	let alb = tb.rgb * HULL_TONE;
 	s.albedo = alb;
 	s.roughness = to.g;
 	s.metalness = to.b;
@@ -221,7 +228,7 @@ export function craftExteriorMaterial( name, tex ) {
 	let sky = vec3f( 0.30, 0.33, 0.42 ) * ( 0.03 + 0.03 * sat( dot( normalize( in.N ), frame.sunDir ) * 0.5 + 0.5 ) );
 	// rim: a cool edge light from the disk plus a faint warm back light, so the cream hull separates from the dark sky from behind too
 	let back = pow( 1.0 - sat( dot( normalize( in.N ), normalize( in.V ) ) ), 2.5 );
-	s.emissive = alb * ( 0.6 * ( sat( ln.y ) * 0.8 + 0.2 ) * key + sky * 1.5 ) * s.ao + shRim( in.N, in.V, frame.sunDir, key ) * 2.2 + vec3f( 0.55, 0.52, 0.46 ) * back * 0.05 * ( 0.4 + 0.6 * key );
+	s.emissive = alb * ( HULL_FILL * ( sat( ln.y ) * 0.8 + 0.2 ) * key + sky * 1.5 ) * s.ao + shRim( in.N, in.V, frame.sunDir, key ) * 2.2 + vec3f( 0.55, 0.52, 0.46 ) * back * 0.05 * ( 0.4 + 0.6 * key );
 `,
 	} );
 

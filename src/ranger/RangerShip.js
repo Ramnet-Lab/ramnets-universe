@@ -183,6 +183,9 @@ export class RangerShip {
 
 		// the window panes in the eye's frame ( the group's ): [ { pts: [ Vector3 ] } ], what the cockpit clips the HUD to
 		this.windows = windowLoops( this._craftData ).map( ( loop ) => ( { pts: loop.map( ( q ) => new Vector3( q[ 0 ], q[ 1 ], q[ 2 ] ).add( HULL_OFFSET ) ) } ) );
+		// the decoded model ( seven atlases, some 350 MB of pixels on the CPU side ) is on the GPU now: nothing here keeps it
+		this._craftData = null;
+		this._fetch = null;
 		this.stats.craftMs = performance.now() - t0;
 
 	}

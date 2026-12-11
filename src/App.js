@@ -2302,6 +2302,9 @@ export class App {
 		const load = SCIENCE_DECK[ './science/ScienceDeck.js' ];
 		const mount = ( deck ) => {
 
+			// the ship was changed while the deck loaded: it is the Asterline's, and is mounted when that cockpit is back ( shipChoice )
+			if ( this.cockpit !== c ) { this._sciPending = () => mount( deck ); return; }
+			this._sciPending = null;
 			this.science = deck;
 			// ScienceDeck projects its own holograms ( drawn by the hologram overlay ); the standby's screens are opaque ( drawn crisp after the upscale )
 			if ( deck.mountOn ) deck.mountOn( this );
@@ -2419,6 +2422,7 @@ export class App {
 		this._audioFrame( dt, shipMode );
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		this._zoomPost();
+		this.shipChoice.frame( dt );
 		if ( this.mode !== 'cockpit' ) this.holoBrowser?.away( dt ); // the holo browser's link is let go a while after the visitor leaves
 		if ( shipMode ) {
 

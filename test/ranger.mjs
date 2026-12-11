@@ -28,7 +28,7 @@ async function open( view, url ) {
 	page.setDefaultTimeout( 120000 );
 	// exceptions count; the network's own noise under test ( the live feed's CORS refusals, an aborted fetch ) does not
 	page.on( 'pageerror', ( e ) => { if ( ! /aborted/.test( e.message ) ) errors.push( e.message ); console.log( `[exception] ${ e.message }` ); } );
-	page.on( 'console', ( m ) => { if ( m.type() === 'error' && ! /CORS|Failed to load resource|Permissions policy/.test( m.text() ) ) { errors.push( m.text() ); console.log( `[error] ${ m.text().slice( 0, 400 ) }` ); } } );
+	page.on( 'console', ( m ) => { if ( m.type() === 'error' && ! /CORS|Failed to load resource|Permissions policy|did not load/.test( m.text() ) ) { errors.push( m.text() ); console.log( `[error] ${ m.text().slice( 0, 400 ) }` ); } } );
 	const requests = [];
 	page.on( 'request', ( r ) => requests.push( r.url() ) );
 	await page.goto( base + url );
@@ -238,6 +238,33 @@ try {
 		await frames( page, 30 );
 		assert.equal( await page.evaluate( () => __app.ship.name ), 'ranger' );
 		console.log( `opening: plays with the Ranger ( running at 6 s: ${ mid.on } ), ship changed with no cockpit built` );
+		await ctx.close();
+
+	}
+
+	// ---- 5. a model that fails to load, a retry, and a host that changes its mind while the model loads
+	{
+
+		const { ctx, page } = await open( { w: 1280, h: 720 }, '/?prologue=0&mode=chase' );
+		await ready( page );
+		let hits = 0;
+		await page.route( '**/ship/craft.glb', ( r ) => { hits ++; return r.abort(); } );
+		await page.evaluate( () => __app.shipChoice.set( 'ranger' ) );
+		const failed = await page.evaluate( () => ( { cur: __app.shipChoice.current, name: __app.ship.name, kit: !! __app.shipChoice.kits.ranger, swaps: __app.shipChoice.swaps } ) );
+		assert( hits >= 1 && failed.cur === 'asterline' && failed.name !== 'ranger' && ! failed.kit && failed.swaps === 0, 'a failed model leaves the Asterline flown and no half-made Ranger: ' + JSON.stringify( failed ) );
+		// the model now arrives slowly: asked for, then withdrawn before it is in, nothing is swapped
+		await page.unroute( '**/ship/craft.glb' );
+		await page.route( '**/ship/craft.glb', async ( r ) => { await new Promise( ( res ) => setTimeout( res, 2500 ) ); return r.continue(); } );
+		const mind = await page.evaluate( async () => { const c = __app.shipChoice, p = c.set( 'ranger' ); await new Promise( ( r ) => setTimeout( r, 300 ) ); c.set( 'asterline' ); await p; return { cur: c.current, swaps: c.swaps, name: __app.ship.name }; } );
+		assert( mind.cur === 'asterline' && mind.swaps === 0 && mind.name !== 'ranger', 'a request withdrawn while the model loads swaps nothing: ' + JSON.stringify( mind ) );
+		// and a later request succeeds ( the retry after the failure ), with the decoded model let go once it is on the GPU
+		await page.unroute( '**/ship/craft.glb' );
+		await page.evaluate( () => __app.shipChoice.set( 'ranger' ) );
+		const ok = await page.evaluate( () => ( { name: __app.ship.name, swaps: __app.shipChoice.swaps, tris: __app.ship.stats.triangles, data: __app.ship._craftData, fetch: __app.ship._fetch } ) );
+		assert( ok.name === 'ranger' && ok.swaps === 1 && ok.tris > 20000, 'the retry puts the Ranger in: ' + JSON.stringify( { name: ok.name, swaps: ok.swaps } ) );
+		assert( ok.data === null && ok.fetch === null, 'the decoded atlases are not kept once the meshes are built' );
+		await frames( page, 30 );
+		console.log( 'load: a failed fetch is retried, a withdrawn request swaps nothing, the decoded model is released' );
 		await ctx.close();
 
 	}

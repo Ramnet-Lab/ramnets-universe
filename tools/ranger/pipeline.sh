@@ -6,7 +6,7 @@ set -a; . ../local.env; set +a
 OUT=${1:-$RANGER_OUT}
 W=$(mktemp -d)
 ./run_remote.sh exterior.py /config/ranger/out
-ssh "$BLENDER_HOST" "docker exec blender blender -b -t 32 -P /config/ranger/bake.py -- /config/ranger/out/ranger_geo.blend /config/ranger/out/tex 4096 16 32"
+ssh "$BLENDER_HOST" "docker exec blender blender -b -t 32 --python-exit-code 1 -P /config/ranger/bake.py -- /config/ranger/out/ranger_geo.blend /config/ranger/out/tex 4096 16 32"
 ssh "$BLENDER_HOST" "tar -C $BLENDER_DIR/out/tex -cf - ." | tar -C "$W" -xf -
 mkdir -p "$OUT/tex"; python3 pack_tex.py "$W" "$OUT/tex"
 COPYFILE_DISABLE=1 tar -C "$OUT/tex" -cf - . | ssh "$BLENDER_HOST" "mkdir -p $BLENDER_DIR/out/texj && tar -C $BLENDER_DIR/out/texj -xf -"

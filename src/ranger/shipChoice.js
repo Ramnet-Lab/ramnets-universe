@@ -42,6 +42,7 @@ export class ShipChoice {
 		this.kits = { asterline: { ship: app.ship } };
 		this.ranger = null; // the Ranger's module, once loaded
 		this._busy = null;
+		this.swaps = 0; // changes of craft made ( a request withdrawn while its model loads makes none )
 		this.start = early || ( valid( query ) ? query : 'asterline' ); // the ship to open with ( a host message beats the address )
 		live = this;
 
@@ -74,6 +75,8 @@ export class ShipChoice {
 			try {
 
 				if ( name === 'ranger' ) await this._loadRanger();
+				// the visitor changed their mind while the model loaded: nothing is swapped for a ship no longer wanted
+				if ( this.wanted !== name ) continue;
 				this._swap( name );
 
 			} catch ( err ) {
@@ -104,7 +107,9 @@ export class ShipChoice {
 		}
 
 		kit.ship.build();
-		await kit.ship.craftReady;
+		// a model that did not load leaves a craft that never will ( its one fetch has failed ): it is dropped, and the next request
+		// for the Ranger starts over with a new one
+		try { await kit.ship.craftReady; } catch ( err ) { if ( this.kits.ranger === kit ) delete this.kits.ranger; throw err; }
 
 	}
 
@@ -127,6 +132,10 @@ export class ShipChoice {
 		}
 
 		for ( const k of KIT ) { from[ k ] = app[ k ]; app[ k ] = to[ k ] || null; }
+		// what the Asterline leaves running is put to rest: its cabin lights no longer light the shared shaders ( the Ranger's hull
+		// would take them ), and its holo browser goes to standby ( frame() then runs its release timer, as the App does out of the cockpit )
+		if ( from.cabinLights ) from.cabinLights.update( 0, { ship: null } );
+		if ( from.holoBrowser ) from.holoBrowser.away( 0 );
 		ship.position.copy( old.position );
 		ship.quaternion.copy( old.quaternion );
 		ship.velocity.copy( old.velocity );
@@ -144,11 +153,21 @@ export class ShipChoice {
 		app.shipCamera.ship = ship;
 		app.shipCamera.cockpit = app.cockpit;
 		this.current = name;
+		this.swaps ++;
 		// a cockpit was in use: the new craft's is made now, so the screens' content keeps a place to show
 		if ( app._screens ) app._ensureCockpit();
 		if ( app.ui ) { app.ui.setShip( name ); app.ui.setWalking( false ); app.ui.setScience( false, 'science' ); }
 		app.shipCamera.snapNext = true;
 		app.setMode( app.mode );
+		if ( name === 'asterline' && app._sciPending ) app._sciPending(); // a science deck that finished loading while the Ranger was flown ( App._ensureScience )
+
+	}
+
+	// per frame ( App ): the Asterline's holo browser, put away with its ship, lets its link go after a while as it does out of the cockpit
+	frame( dt ) {
+
+		const b = this.current === 'ranger' && this.kits.asterline.holoBrowser;
+		if ( b ) b.away( dt );
 
 	}
 
