@@ -7,7 +7,8 @@
 //            do nothing, the pad always answers a tap, a repaint is cheap and happens only while active
 // ?view=1 lays the three canvases out flat on the page for a look ( test/nav-station-shots.mjs ).
 import { config, NavigationStation, KEYMAP, PAD_IDS, LOG_ROWS } from '../src/cockpit/stations/NavigationScreen.js';
-import { logVisit, _resetForTests } from '../src/cockpit/stations/data.js';
+import { logVisit, _resetForTests, setFetch, account } from '../src/cockpit/stations/data.js';
+import { GH_RELAY } from '../src/data/gh.js';
 import { paneQuad } from '../src/cockpit/layout.js';
 import { Vector3 } from '../src/engine/index.js';
 
@@ -297,11 +298,40 @@ async function view() {
 
 }
 
+// the account's live record ( data.account, read through the relay on entering a system ): the route sheet and the log row show its
+// repositories, stars and followers instead of only the worlds charted
+async function accounts() {
+
+	const reads = [];
+	setFetch( async ( url ) => {
+
+		reads.push( url );
+		const ok = ( body ) => ( { ok: true, status: 200, headers: { get: () => null }, json: async () => body } );
+		const path = url.startsWith( GH_RELAY ) ? url.slice( GH_RELAY.length ) : '';
+		if ( path === 'users/here-sys' ) return ok( { login: 'here-sys', followers: 236552, following: 8, public_repos: 63 } );
+		if ( path.startsWith( 'users/here-sys/repos?' ) ) return ok( [ { name: 'a', full_name: 'here-sys/a', stargazers_count: 900, forks_count: 3, pushed_at: '2026-01-01T00:00:00Z', created_at: '2020-01-01T00:00:00Z' } ] );
+		return { ok: false, status: 404, headers: { get: () => null }, json: async () => ( {} ) };
+
+	} );
+	const app = fakeApp(), st = new NavigationStation( { app }, 1 );
+	logVisit( 'here-sys', { kind: 'star', worlds: 2 } );
+	account( 'here-sys' );
+	for ( let i = 0; i < 100 && account( 'here-sys', { peek: true } ).status !== 'ok'; i ++ ) await new Promise( ( r ) => setTimeout( r, 10 ) );
+	st.cursor = 0;
+	const texts = [];
+	for ( const k of [ 'route', 'log' ] ) { const s = st.screens[ k ], f = s.ctx.fillText.bind( s.ctx ); s.ctx.fillText = ( t, ...a ) => { texts.push( String( t ) ); return f( t, ...a ); }; s.dirty = true; s.draw(); }
+	const all = texts.join( ' | ' );
+	check( 'account: read through the relay ( profile, repositories )', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ), reads.join( ' ' ) );
+	check( 'account: the route sheet shows the system\'s repositories, stars and followers', /here-sys · 63 repos · ★ 900 · 237k followers/.test( all ), all.slice( 0, 400 ) );
+	check( 'account: its log row shows them too', /^63 repos · ★ 900 · 1 visit$/m.test( texts.join( '\n' ) ), all.slice( - 400 ) );
+
+}
+
 const q = new URLSearchParams( location.search );
 try {
 
 	if ( q.get( 'view' ) ) await view();
-	else { layout(); actions(); paints(); }
+	else { layout(); actions(); paints(); await accounts(); }
 
 } catch ( e ) { check( 'no exception', false, e.stack ); }
 window.__result = { checks };

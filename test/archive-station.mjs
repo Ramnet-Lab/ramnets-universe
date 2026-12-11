@@ -285,6 +285,50 @@ const clickOn = ( pane, pred ) => {
 
 }
 
+// ---- a system whose account has more repositories than the chart keeps ( graph.json keeps a few per account; karpathy's has 6 of 63 ):
+// the stacks list the rest from the account's live record ( data.account, read through the relay ), and one can be put on file
+{
+
+	const { GH_RELAY } = await import( '../src/data/gh.js' );
+	const live = [ [ 'nanoGPT', 65433, 'Python', 30 ], [ 'micrograd', 12000, 'Jupyter Notebook', 300 ], [ 'arxiv-sanity', 5000, 'Python', 900 ] ];
+	const reads = [];
+	Data.setFetch( async ( url ) => {
+
+		reads.push( url );
+		const ok = ( body ) => ( { ok: true, status: 200, headers: { get: () => null }, json: async () => body } );
+		const path = url.startsWith( GH_RELAY ) ? url.slice( GH_RELAY.length ) : '';
+		if ( path === 'users/karp' ) return ok( { login: 'karp', followers: 236552, following: 8, public_repos: live.length } );
+		if ( path.startsWith( 'users/karp/repos?' ) ) return ok( live.map( ( [ name, sg, language, d ] ) => ( { name, full_name: 'karp/' + name, owner: { login: 'karp' }, stargazers_count: sg, forks_count: 9, language, pushed_at: new Date( now - d * 864e5 ).toISOString(), created_at: '2019-01-01T00:00:00Z', description: name } ) ) );
+		return { ok: false, status: 404, headers: { get: () => null }, json: async () => ( {} ) };
+
+	} );
+	let sel = - 1;
+	const kb = [ { kind: 'star' }, { kind: 'planet', repo: { name: 'nanoGPT', n: 'nanoGPT', full: 'karp/nanoGPT', sg: 65433, stars: 65433 } } ];
+	const kapp = { world: { login: 'karp', isPrologue: false, bodies: kb }, get selected() { return sel; }, selectByName( n ) { sel = kb.findIndex( ( b ) => b.repo && b.repo.name === n ); } };
+	const ks = new ArchiveStation( { app: kapp } );
+	check( 'off chart: before the record lands the stacks hold the charted world only', ks.worlds().length === 1, ks.worlds().length );
+	Data.account( 'karp' );
+	for ( let i = 0; i < 100 && Data.account( 'karp', { peek: true } ).status !== 'ok'; i ++ ) await tick();
+	check( 'off chart: the record is read through the relay ( profile, then repositories newest push first )', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && reads[ 1 ].endsWith( 'users/karp/repos?sort=pushed&per_page=100' ), reads.join( ' ' ) );
+	const w = ks.worlds();
+	check( 'off chart: the stacks list every repository, the charted one once, most starred first', w.length === 3 && w[ 0 ] === kb[ 1 ] && w.slice( 1 ).every( ( b ) => b.offChart ) && w.map( ( b ) => b.repo.name ).join( ',' ) === 'nanoGPT,micrograd,arxiv-sanity', w.map( ( b ) => b.repo.name ).join( ',' ) );
+	check( 'off chart: the list is stable from tick to tick', ks.worlds() === w );
+	const r = ks.act( { op: 'pick', name: 'micrograd' } );
+	const cur = ks.current(), info = RepoData.repoInfo( cur.repo );
+	check( 'off chart: a pick puts it on file, its record from the account ( stars, forks, push, creation )', r.op === 'select' && cur.repo.name === 'micrograd' && info.stars === 12000 && info.forks === 9 && info.pushed && info.created && cur.repo.live, JSON.stringify( info ).slice( 0, 200 ) );
+	for ( const k in ks.screens ) { ks.screens[ k ].dirty = true; ks.screens[ k ].draw(); }
+	check( 'off chart: the panes paint it', ! ks.error );
+	ks.act( { op: 'next' } );
+	check( 'off chart: NEXT steps on through the stacks', ks.current().repo.name === 'arxiv-sanity', ks.current().repo.name );
+	ks.act( { op: 'next' } );
+	check( 'off chart: and round to the charted world, which is selected in the app', ks.current() === kb[ 1 ] && sel === 1 );
+	ks.act( { op: 'pick', name: 'micrograd' } );
+	kapp.selectByName( 'nanoGPT' ); sel = 1; // the helm selects something: the off-chart filing gives way
+	check( 'off chart: a selection in the app takes the file back', ks.act( { op: 'pick', name: 'micrograd' } ) && ks.current().repo.name === 'micrograd' && ( sel = - 1, ks.current() === kb[ 1 ] ), ks.current().repo.name );
+	Data.setFetch( fakeFetch );
+
+}
+
 // ---- an empty system
 {
 

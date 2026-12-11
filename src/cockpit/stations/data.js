@@ -2,6 +2,13 @@
 //   events( login )      an account's public events ( the comms station's signals ): the events API, one account at a time,
 //                        cached 10 minutes in memory and localStorage, never while the API's rate limit is spent ( shared with
 //                        src/science/RepoData.js, whose rateLimited() this also respects ), backing off on failure
+//   account( login )     an account's profile ( users/:u: followers, following, public repos ) and its repositories ( users/:u/repos,
+//                        newest push first, up to three pages ): stars, forks, languages, first and last push. Every station reads
+//                        the account the ship is in from here, charted or not: graph.json keeps only a few repositories per account,
+//                        this keeps them all. Cached 30 minutes; the bridge asks for it once on entering a system
+//   signals( login )     the comms feed: the account's public events, and when those are sparse ( GitHub keeps 90 days of them ) its
+//                        repositories' pushes and creations as dated signals ( src: 'repos' ), so an account with public repositories
+//                        never shows an empty feed
 //   license( repo )      a repository's licence, read from its LICENSE file on raw.githubusercontent.com ( no API quota ) and
 //                        matched to its SPDX id, cached three days
 //   missionLog()         the systems the ship has visited, newest first ( logVisit adds one ), kept in localStorage
@@ -11,7 +18,7 @@ import { rateLimited } from '../../science/RepoData.js';
 import { ghFetch } from '../../data/gh.js';
 
 const KEY = 'ru-stations-v1', LOG_KEY = 'ru-stations-log-v1';
-const EVENTS_TTL = 10 * 60e3, LICENSE_TTL = 3 * 864e5, FAIL_BACKOFF = 2 * 60e3;
+const EVENTS_TTL = 10 * 60e3, ACCOUNT_TTL = 30 * 60e3, ACCOUNTS_KEPT = 16, SPARSE = 10, LICENSE_TTL = 3 * 864e5, FAIL_BACKOFF = 2 * 60e3;
 let fetchFn = typeof fetch !== 'undefined' ? ( ...a ) => fetch( ...a ) : null;
 let store = null, rateUntil = 0, busy = false;
 const pending = new Map(); // key -> { kind, arg }
@@ -35,6 +42,9 @@ function load() {
 function save( k, v ) {
 
 	load()[ k ] = { v, t: Date.now() };
+	// the accounts' repository lists are the bulk of the store: only the most recent few are kept
+	const acs = Object.keys( store ).filter( ( x ) => x.startsWith( 'ac:' ) ).sort( ( a, b ) => store[ b ].t - store[ a ].t );
+	for ( const x of acs.slice( ACCOUNTS_KEPT ) ) delete store[ x ];
 	try { localStorage.setItem( KEY, JSON.stringify( store ) ); } catch { /* full or blocked: memory only */ }
 
 }
@@ -100,8 +110,131 @@ export function events( login, { refresh = false, peek = false } = {} ) {
 	if ( ! login ) return { list: [], at: null, status: 'none' };
 	const k = 'ev:' + login, c = cached( k, refresh ? 0 : EVENTS_TTL ), any = load()[ k ];
 	if ( ! c && ! peek ) request( k, 'events', login );
-	const status = c ? 'ok' : pending.has( k ) ? ( busy === k ? 'fetching' : 'queued' ) : limited() ? 'rate limited' : failed.has( k ) ? 'error' : 'queued';
-	return { list: any ? byTime( any.v ) : [], at: any ? any.t : null, status };
+	return { list: any ? byTime( any.v ) : [], at: any ? any.t : null, status: statusOf( k, c ) };
+
+}
+
+// ------------------------------------------------------------------------------------------------ accounts
+
+// a repository from the repos API, compact ( the graph's short names plus pushed and created, as RepoData's repoInfo reads them )
+export function compactRepo( r ) {
+
+	return {
+		n: r.name, full: r.full_name, owner: r.owner && r.owner.login || String( r.full_name || '' ).split( '/' )[ 0 ], sg: r.stargazers_count || 0,
+		forks: r.forks_count || 0, lang: r.language || null, d: String( r.description || '' ).slice( 0, 160 ), pushed: r.pushed_at || null,
+		created: r.created_at || null, fork: !! r.fork, archived: !! r.archived, homepage: r.homepage || '', topics: Array.isArray( r.topics ) ? r.topics.slice( 0, 8 ) : [],
+		size: r.size || 0, db: r.default_branch || null,
+	};
+
+}
+
+// what a station shows of an account: { login, name, followers, following, publicRepos, repos ( compact, newest push first ), stars ( on
+// its own repositories, forks left out ), forks, languages ( [ [ name, repos ] ], most first ), lastPush, firstRepo }
+export function summarize( user, repos ) {
+
+	const own = repos.filter( ( r ) => ! r.fork ), langs = new Map();
+	for ( const r of own ) if ( r.lang ) langs.set( r.lang, ( langs.get( r.lang ) || 0 ) + 1 );
+	const times = ( k ) => repos.map( ( r ) => Date.parse( r[ k ] ) ).filter( Number.isFinite );
+	const pushed = times( 'pushed' ), created = times( 'created' );
+	return {
+		login: user.login, name: user.name || '', followers: user.followers ?? null, following: user.following ?? null, publicRepos: user.public_repos ?? repos.length,
+		repos, stars: own.reduce( ( a, r ) => a + ( r.sg || 0 ), 0 ), forks: own.reduce( ( a, r ) => a + ( r.forks || 0 ), 0 ),
+		languages: [ ...langs ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] ), lastPush: pushed.length ? Math.max( ...pushed ) : null, firstRepo: created.length ? Math.min( ...created ) : null,
+	};
+
+}
+
+// an account now ( never waits ): { data ( summarize ) | null, at, status }. The first ask queues its fetch; peek reads the cache only
+export function account( login, { refresh = false, peek = false } = {} ) {
+
+	if ( ! login ) return { data: null, at: null, status: 'none' };
+	const k = 'ac:' + login, c = cached( k, refresh ? 0 : ACCOUNT_TTL ), any = load()[ k ];
+	if ( ! c && ! peek ) request( k, 'account', login );
+	return { data: any ? any.v : null, at: any ? any.t : null, status: statusOf( k, c ) };
+
+}
+
+// the live record's facts onto a world's repositories ( the graph keeps no push or creation dates, forks, topics or homepage ): each
+// world whose repository the account lists gets the fields it lacks, so the survey, the archive and the science instruments read them.
+// A world's own values stay ( its stars made its size ). Returns how many worlds took something
+const LIVE_FIELDS = [ 'pushed', 'created', 'forks', 'topics', 'homepage', 'size', 'archived', 'db' ];
+export function enrichWorld( world, data ) {
+
+	if ( ! world || ! data || ! Array.isArray( data.repos ) ) return 0;
+	const byFull = new Map( data.repos.map( ( r ) => [ String( r.full ).toLowerCase(), r ] ) );
+	let n = 0;
+	for ( const b of world.bodies || [] ) {
+
+		const r = b.repo, live = r && r.full ? byFull.get( String( r.full ).toLowerCase() ) : null;
+		if ( ! live ) continue;
+		let took = false;
+		for ( const k of LIVE_FIELDS ) {
+
+			const have = r[ k ];
+			if ( ( have == null || have === '' || ( Array.isArray( have ) && ! have.length ) ) && live[ k ] != null && live[ k ] !== '' ) { r[ k ] = live[ k ]; took = true; }
+
+		}
+
+		if ( took ) { r.live = true; n ++; }
+
+	}
+
+	return n;
+
+}
+
+// the account's repositories that are not worlds of this system ( graph.json and an uncharted scan keep only a few per account ), as
+// stand-in bodies the stations can list: { kind: 'planet', offChart: true, repo ( a planet's repo fields ) }
+export function offChartWorlds( world, data ) {
+
+	if ( ! world || ! data || ! Array.isArray( data.repos ) ) return [];
+	const here = new Set( ( world.bodies || [] ).filter( ( b ) => b.repo && b.repo.full ).map( ( b ) => String( b.repo.full ).toLowerCase() ) );
+	return data.repos.filter( ( r ) => r.full && ! here.has( String( r.full ).toLowerCase() ) ).map( ( r ) => ( {
+		kind: r.fork ? 'fork' : 'planet', offChart: true,
+		repo: { ...r, live: true, name: r.n, description: r.d, language: r.lang, stars: r.sg, branches: r.db ? [ r.db ] : [], branchCount: null, url: 'https://github.com/' + r.full },
+	} ) );
+
+}
+
+const statusOf = ( k, c ) => c ? 'ok' : pending.has( k ) ? ( busy === k ? 'fetching' : 'queued' ) : limited() ? 'rate limited' : failed.has( k ) ? 'error' : 'queued';
+
+const DAY = 864e5;
+
+// an account's repositories as dated signals ( newest first ): a push for each repository's last push, a creation for each one made a
+// day or more before it ( a repository made and last pushed the same day reads as its creation only )
+export function repoSignals( repos, login ) {
+
+	const out = [];
+	for ( const r of repos || [] ) {
+
+		const pushed = Date.parse( r.pushed ) || null, created = Date.parse( r.created ) || null, url = r.full ? 'https://github.com/' + r.full : null;
+		const tail = [ r.sg ? `★ ${ r.sg.toLocaleString( 'en-US' ) }` : '', r.forks ? `${ r.forks.toLocaleString( 'en-US' ) } forks` : '', r.lang || '' ].filter( Boolean ).join( ' · ' );
+		const base = { repo: r.full || '', name: r.n || '', by: r.owner || login || '', url, ref: '', src: 'repos', stars: r.sg || 0 };
+		if ( created ) out.push( { ...base, kind: r.fork ? 'fork' : 'create', text: [ r.fork ? 'forked into this account' : 'repository created', tail, r.d ].filter( Boolean ).join( ' · ' ), at: created } );
+		if ( pushed && ( ! created || pushed - created >= DAY ) ) out.push( { ...base, kind: 'push', text: [ 'last push', tail ].filter( Boolean ).join( ' · ' ), at: pushed } );
+
+	}
+
+	return byTime( out );
+
+}
+
+// the comms feed for an account: { list, at, status ( the events' status, or the account's when only it has landed ), from: 'events' |
+// 'repos' | 'mixed', account }. Public events first; when fewer than SPARSE, the account's repository signals fill in ( a repository
+// that already has a real event a day either side of its push keeps only the event )
+export function signals( login, { refresh = false, peek = false } = {} ) {
+
+	const ev = events( login, { refresh, peek } );
+	if ( ! login ) return { ...ev, from: 'events', account: null };
+	const sparse = ev.list.length < SPARSE && ev.status !== 'queued' && ev.status !== 'fetching';
+	const ac = sparse || load()[ 'ac:' + login ] ? account( login, { refresh, peek: peek || ! sparse } ) : { data: null, status: 'none' };
+	// sparse events while the record is still on its way: still listening, never a premature 'nothing here'
+	if ( sparse && ! ac.data && ( ac.status === 'queued' || ac.status === 'fetching' ) && ! peek ) return { ...ev, status: ac.status, from: 'events', account: null };
+	if ( ! sparse || ! ac.data ) return { ...ev, from: 'events', account: ac.data };
+	const real = ev.list, extra = repoSignals( ac.data.repos, login ).filter( ( s ) => ! real.some( ( e ) => e.repo === s.repo && Math.abs( e.at - s.at ) < DAY ) );
+	const list = byTime( [ ...real, ...extra ] );
+	const status = ev.status === 'ok' || ac.status !== 'ok' ? ev.status : 'ok';
+	return { list, at: Math.max( ev.at || 0, ac.at || 0 ) || null, status, from: real.length ? 'mixed' : 'repos', account: ac.data };
 
 }
 
@@ -172,6 +305,26 @@ async function run( kind, arg ) {
 
 	}
 
+	if ( kind === 'account' ) {
+
+		const name = encodeURIComponent( arg ), user = await getJSON( `users/${ name }` );
+		if ( ! user || typeof user !== 'object' || Array.isArray( user ) ) throw new Error( 'bad payload' );
+		const repos = [];
+		// one page of 100 covers nearly everyone; a big account gets up to three ( its 300 most recently pushed )
+		const pages = Math.min( 3, Math.max( 1, Math.ceil( ( user.public_repos || 0 ) / 100 ) ) );
+		for ( let p = 1; p <= pages; p ++ ) {
+
+			const j = await getJSON( `users/${ name }/repos?sort=pushed&per_page=100${ p > 1 ? '&page=' + p : '' }` );
+			if ( ! Array.isArray( j ) ) throw new Error( 'bad payload' );
+			repos.push( ...j.map( compactRepo ) );
+			if ( j.length < 100 ) break;
+
+		}
+
+		return summarize( user, repos );
+
+	}
+
 	// a licence from raw ( no quota ): the usual file names, first hit wins
 	for ( const file of [ 'LICENSE', 'LICENSE.md', 'LICENSE.txt', 'COPYING', 'LICENCE' ] ) {
 
@@ -188,7 +341,7 @@ function pump() {
 
 	if ( busy || ! pending.size ) return;
 	const [ k, { kind, arg } ] = pending.entries().next().value;
-	if ( kind === 'events' && limited() ) { pending.delete( k ); failed.set( k, Date.now() ); return; }
+	if ( ( kind === 'events' || kind === 'account' ) && limited() ) { pending.delete( k ); failed.set( k, Date.now() ); return; }
 	busy = k;
 	run( kind, arg ).then( ( v ) => { save( k, v ); failed.delete( k ); } ).catch( () => failed.set( k, Date.now() ) ).finally( () => {
 

@@ -2,7 +2,8 @@
 // its layout ( panes clear of each other, inside the bay, over the desk ), every pad key, the real keyboard's keys, the panes' clicks,
 // search, paging, lock and open, and the repaint budget. ?preview shows the four canvases laid out for a look ( window.__ready ).
 import { CommsStation, config, BANDS, FEED_ROWS } from '../src/cockpit/stations/CommsScreen.js';
-import { setFetch, _resetForTests, events } from '../src/cockpit/stations/data.js';
+import { setFetch, _resetForTests, events, signals, account, enrichWorld } from '../src/cockpit/stations/data.js';
+import { GH_RELAY } from '../src/data/gh.js';
 import { paneQuad } from '../src/cockpit/layout.js';
 import { Vector3 } from '../src/engine/index.js';
 
@@ -32,13 +33,28 @@ function mockEvents( login, n ) {
 
 }
 
+// accounts with no public events in GitHub's 90 days but public repositories ( as karpathy's ): their profile and repository list
+const QUIET = {
+	'quiet-sky': [ [ 'nanoGPT', 65433, 'Python', '2025-11-02T10:00:00Z', '2022-12-28T00:00:00Z' ], [ 'micrograd', 12000, 'Jupyter Notebook', '2024-08-08T00:00:00Z', '2020-04-13T00:00:00Z' ], [ 'one-day', 3, null, '2023-03-01T05:00:00Z', '2023-03-01T01:00:00Z' ] ],
+	'second-sky': [ [ 'lone-world', 7, 'Rust', '2025-01-05T00:00:00Z', '2021-06-01T00:00:00Z' ] ],
+};
+const repoOf = ( login, [ name, sg, lang, pushed, created ] ) => ( { name, full_name: `${ login }/${ name }`, owner: { login }, stargazers_count: sg, forks_count: Math.round( sg / 10 ), language: lang, pushed_at: pushed, created_at: created, description: `${ name } of ${ login }`, fork: false, default_branch: 'master', topics: [ 'gpt' ], size: 900 } );
+
+// the relay ( GH_RELAY, src/data/gh.js ): every read is a GitHub path under it, never the public API
 let calls = 0;
+const urls = [];
 _resetForTests();
+const json = ( body ) => ( { ok: true, status: 200, headers: { get: () => null }, json: async () => body } );
 setFetch( async ( url ) => {
 
 	calls ++;
-	const login = decodeURIComponent( url.match( /users\/([^/]+)\/events/ )[ 1 ] );
-	return { ok: true, status: 200, headers: { get: () => null }, json: async () => mockEvents( login, login === 'Ramnet-Lab' ? 36 : 12 ) };
+	urls.push( url );
+	if ( ! url.startsWith( GH_RELAY ) ) return { ok: false, status: 599, headers: { get: () => null }, json: async () => ( {} ) };
+	const path = url.slice( GH_RELAY.length ), login = decodeURIComponent( path.split( /[/?]/ )[ 1 ] );
+	if ( /\/events\/public/.test( path ) ) return json( QUIET[ login ] ? [] : mockEvents( login, login === 'Ramnet-Lab' ? 36 : 12 ) );
+	if ( /\/repos\?/.test( path ) ) return json( ( QUIET[ login ] || [] ).map( ( r ) => repoOf( login, r ) ) );
+	if ( /^users\/[^/]+$/.test( path ) ) return json( { login, name: login, followers: 236552, following: 8, public_repos: ( QUIET[ login ] || [] ).length, type: 'User' } );
+	return { ok: false, status: 404, headers: { get: () => null }, json: async () => ( {} ) };
 
 } );
 
@@ -246,6 +262,39 @@ try {
 		check( 'cost: idle for a second, the feed and channels repaint at most twice, the scope about 15 times, the pad never', n.feed <= 2 && n.channels <= 2 && n.scope <= 16 && n.pad === 0, JSON.stringify( n ) );
 		check( 'cost: the scope\'s carrier ticks upload only its strip ( dirtyRect ), a full picture once a second', wave >= 12 && full <= 2, `${ wave } strip, ${ full } full` );
 		check( 'cost: a second of idle repaints under 60 ms of canvas time', ms < 60, ms.toFixed( 1 ) + ' ms' );
+
+	}
+
+	// ---- a system whose account has no public events but has public repositories ( karpathy's case ), then switching users
+	{
+
+		const home = app.world, nano = { kind: 'planet', repo: { name: 'nanoGPT', n: 'nanoGPT', full: 'quiet-sky/nanoGPT', sg: 65433 } };
+		app.world = { login: 'quiet-sky', bodies: [ nano ] };
+		m.source = null; m.setBand( 'all' ); m.erase( true );
+		const before = urls.length;
+		for ( let i = 0; i < 150 && signals( 'quiet-sky' ).from !== 'repos'; i ++ ) { m.view(); await tick( 20 ); }
+		const v = m.view(), mine = urls.slice( before );
+		check( 'quiet account: entering its system scans it ( events, then the profile and the repositories, newest push first )', m.login === 'quiet-sky' && mine.some( ( u ) => u.endsWith( 'users/quiet-sky/events/public?per_page=40' ) ) && mine.some( ( u ) => u.endsWith( 'users/quiet-sky' ) ) && mine.some( ( u ) => u.endsWith( 'users/quiet-sky/repos?sort=pushed&per_page=100' ) ), mine.join( ' ' ) );
+		check( 'quiet account: every read goes to the relay, never the public API', urls.every( ( u ) => u.startsWith( GH_RELAY ) && ! u.includes( 'api.github' ) ), urls.filter( ( u ) => ! u.startsWith( GH_RELAY ) ).join( ' ' ) );
+		check( 'quiet account: no events, yet the feed shows its repositories ( a push and a creation each, one for a same-day repository )', v.list.length === 5 && v.list.every( ( e ) => e.src === 'repos' ) && v.rows.length === 5 && v.ev.status === 'ok', `${ v.list.length } ${ v.ev.status } ${ v.ev.from }` );
+		check( 'quiet account: the signals carry their record dates, newest first, with stars', v.list[ 0 ].at === Date.parse( '2025-11-02T10:00:00Z' ) && v.list[ 0 ].name === 'nanoGPT' && v.list[ 0 ].kind === 'push' && /★ 65,433/.test( v.list[ 0 ].text ) && v.list.at( - 1 ).kind === 'create' && v.list.at( - 1 ).at === Date.parse( '2020-04-13T00:00:00Z' ), JSON.stringify( v.list[ 0 ] ) );
+		check( 'quiet account: the feed says where the signals come from', /REPOSITORY LOG/.test( v.status[ 0 ] ), v.status[ 0 ] );
+		S.feed.draw();
+		check( 'quiet account: the feed pane paints a row per signal', evHits().length === 5, evHits().length );
+		const ac = account( 'quiet-sky', { peek: true } ).data;
+		check( 'quiet account: its record sums stars, forks, followers and following, languages and the last push', ac && ac.publicRepos === 3 && ac.stars === 65433 + 12000 + 3 && ac.followers === 236552 && ac.following === 8 && ac.languages[ 0 ][ 0 ] === 'Python' && ac.lastPush === Date.parse( '2025-11-02T10:00:00Z' ), JSON.stringify( ac && { ...ac, repos: ac.repos.length } ) );
+		enrichWorld( app.world, ac );
+		check( 'quiet account: the charted world takes the live facts the graph lacks ( push, creation, forks )', nano.repo.pushed === '2025-11-02T10:00:00Z' && nano.repo.created && nano.repo.forks === 6543 && nano.repo.sg === 65433 && nano.repo.live, JSON.stringify( nano.repo ) );
+
+		// back to a busy system: its events come from the cache, no new reads; on to another quiet account: a fresh scan of that one
+		app.world = home; m.source = null;
+		const back = urls.length; m.view(); await tick( 60 );
+		check( 'switching back: the cached channel is not read again', urls.length === back && m.view().list.length === 36 && m.view().ev.from === 'events', `${ urls.length - back } reads` );
+		app.world = { login: 'second-sky', bodies: [] }; m.source = null;
+		const next = urls.length;
+		for ( let i = 0; i < 150 && signals( 'second-sky' ).from !== 'repos'; i ++ ) { m.view(); await tick( 20 ); }
+		check( 'switching users: the new account is scanned and its feed is its own', urls.slice( next ).some( ( u ) => /users\/second-sky\/repos\?/.test( u ) ) && m.view().list.length === 2 && m.view().list.every( ( e ) => e.repo === 'second-sky/lone-world' ), `${ m.view().list.length } ${ urls.slice( next ).join( ' ' ) }` );
+		app.world = home; m.source = null;
 
 	}
 

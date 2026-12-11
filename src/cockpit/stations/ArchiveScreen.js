@@ -31,7 +31,7 @@ import { K as HK, SANS, MONO, rr, paneField, paneFrame } from '../holo/style.js'
 import { KeyPad } from '../holo/KeyPad.js';
 import { CrewScreen, K as CK, W, H, text, font, fit, num, ago } from './ui.js';
 import { repoInfo, requestDetail, LANG_COLOR } from '../../science/RepoData.js';
-import { license } from './data.js';
+import { license, account, offChartWorlds } from './data.js';
 import { wing } from '../layout.js';
 
 // ------------------------------------------------------------------------------------------------ layout ( for the desk framework )
@@ -332,11 +332,19 @@ export class ArchiveStation {
 
 	// ---- data
 
-	// the system's worlds, most starred first ( the catalogue's base order )
+	// the system's worlds and the account's other repositories from its live record ( data.account: graph.json keeps only a few per
+	// account ), each of those an off-chart entry, most starred first ( the catalogue's base order ). Kept while the world and the record stand, so
+	// an entry is the same object from tick to tick
 	worlds() {
 
 		const w = this.app && this.app.world;
-		return w && ! w.isPrologue ? w.bodies.filter( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' ) && b.repo ).sort( ( a, b ) => ( b.repo.stars || b.repo.sg || 0 ) - ( a.repo.stars || a.repo.sg || 0 ) ) : [];
+		if ( ! w || w.isPrologue ) return [];
+		const ac = w.login ? account( w.login, { peek: true } ) : null, key = ac && ac.at;
+		if ( this._wl && this._wl.w === w && this._wl.key === key && this._wl.n === w.bodies.length ) return this._wl.list;
+		const stars = ( a, b ) => ( b.repo.stars || b.repo.sg || 0 ) - ( a.repo.stars || a.repo.sg || 0 );
+		const list = [ ...w.bodies.filter( ( b ) => ( b.kind === 'planet' || b.kind === 'fork' ) && b.repo ), ...offChartWorlds( w, ac && ac.data ) ].sort( stars );
+		this._wl = { w, key, n: w.bodies.length, list };
+		return list;
 
 	}
 
@@ -344,6 +352,9 @@ export class ArchiveStation {
 
 		const app = this.app, w = app && app.world;
 		if ( ! w ) return null;
+		// an off-chart repository on file: while the selection has not moved since it was filed
+		const f = this.filed;
+		if ( f && f.w === w && f.sel === app.selected ) { const same = this.worlds().find( ( b ) => b.offChart && b.repo.full === f.full ); if ( same ) return same; }
 		let b = app.selected >= 0 ? w.bodies[ app.selected ] : null;
 		if ( b && b.kind === 'moon' ) b = w.bodies[ b.parent ] || null;
 		return b && b.repo ? b : this.worlds()[ 0 ] || null;
@@ -419,7 +430,7 @@ export class ArchiveStation {
 		const app = this.app, list = this.catalogue().length ? this.catalogue() : this.worlds(), b = this.current();
 		if ( ! list.length || ! app || ! app.selectByName ) return null;
 		const i = list.indexOf( b ), n = list[ i < 0 ? ( dir > 0 ? 0 : list.length - 1 ) : ( i + dir + list.length ) % list.length ];
-		app.selectByName( n.repo.name );
+		this._select( n );
 		this.cursor = list.indexOf( n );
 		this._follow();
 		return { op: 'select', name: n.repo.name };
@@ -448,10 +459,22 @@ export class ArchiveStation {
 
 		const app = this.app;
 		if ( ! name || ! app || ! app.selectByName ) return null;
-		app.selectByName( name );
+		const n = this.worlds().find( ( b ) => b.repo.name === name );
+		if ( n ) this._select( n ); else app.selectByName( name );
 		const i = this.catalogue().findIndex( ( b ) => b.repo.name === name );
 		if ( i >= 0 ) { this.cursor = i; this._follow(); }
 		return { op: 'select', name };
+
+	}
+
+	// put a world on file: a charted one is selected in the app ( the helm and the HUD follow ); an off-chart one has no body to select,
+	// so it is filed here until the selection moves
+	_select( n ) {
+
+		const app = this.app;
+		if ( n.offChart ) { this.filed = { w: app.world, sel: app.selected, full: n.repo.full }; return; }
+		this.filed = null;
+		app.selectByName( n.repo.name );
 
 	}
 
@@ -589,7 +612,7 @@ export class ArchiveStation {
 			txt( ctx, r.name, 62, y + 29, { size: 25, w: on ? 600 : 500, color: on ? P.amber : P.bright, max: W - 260 } );
 			txt( ctx, `★ ${ num( r.stars ?? r.sg ?? 0 ) }`, W - 36, y + 28, { f: MONO, size: 18, color: P.text, align: 'right' } );
 			const pushed = Date.parse( r.pushed );
-			txt( ctx, [ lang || '', b.kind === 'fork' || r.fork ? 'fork' : '', Number.isFinite( pushed ) ? 'pushed ' + ago( pushed ) + ' ago' : '' ].filter( Boolean ).join( '  ·  ' ), 62, y + 49, { size: 16, color: P.dim, max: W - 110 } );
+			txt( ctx, [ lang || '', b.kind === 'fork' || r.fork ? 'fork' : '', b.offChart ? 'off chart' : '', Number.isFinite( pushed ) ? 'pushed ' + ago( pushed ) + ' ago' : '' ].filter( Boolean ).join( '  ·  ' ), 62, y + 49, { size: 16, color: P.dim, max: W - 110 } );
 
 		} );
 
@@ -679,17 +702,17 @@ export class ArchiveStation {
 		if ( info.languages[ 0 ] ) txt( ctx, info.languages[ 0 ].src, W - X, ly + 48, { f: MONO, size: 15, color: SRC[ info.languages[ 0 ].src ] || P.dim, align: 'right' } );
 
 		// the record: two rows of five tiles
-		const lic = license( b.repo ), rel = info.releases;
+		const lic = license( b.repo ), rel = info.releases, rec = b.repo.live ? 'api' : 'graph'; // live: the account's record ( data.account )
 		const cells = [
 			[ 'LICENCE', lic.id ? lic.id === 'none' ? 'none' : lic.id : lic.status === 'error' ? '?' : '…', lic.id ? 'raw' : '--' ],
 			[ 'RELEASES', rel ? String( rel.count ) + ( rel.count >= 30 ? '+' : '' ) : info.fetched ? '0' : '--', rel ? 'api' : '--' ],
 			[ 'LATEST', rel && rel.tag ? rel.tag : '--', rel ? 'api' : '--' ],
 			[ 'CADENCE', rel && rel.cadenceDays ? Math.round( rel.cadenceDays ) + ' d' : '--', rel && rel.cadenceDays ? 'derived' : '--' ],
-			[ 'FORKS', num( info.forks ), info.forks == null ? '--' : 'graph' ],
+			[ 'FORKS', num( info.forks ), info.forks == null ? '--' : rec ],
 			[ 'BRANCHES', num( info.branches ), info.branches == null ? '--' : 'graph' ],
-			[ 'SIZE', info.sizeKB == null ? '--' : info.sizeKB > 1024 ? ( info.sizeKB / 1024 ).toFixed( 1 ) + ' MB' : info.sizeKB + ' KB', info.sizeKB == null ? '--' : 'graph' ],
-			[ 'PUSHED', info.pushed ? ago( info.pushed ) + ' ago' : '--', info.pushed ? 'graph' : '--' ],
-			[ 'CREATED', info.created ? new Date( info.created ).toISOString().slice( 0, 10 ) : '--', info.created ? 'graph' : '--' ],
+			[ 'SIZE', info.sizeKB == null ? '--' : info.sizeKB > 1024 ? ( info.sizeKB / 1024 ).toFixed( 1 ) + ' MB' : info.sizeKB + ' KB', info.sizeKB == null ? '--' : rec ],
+			[ 'PUSHED', info.pushed ? ago( info.pushed ) + ' ago' : '--', info.pushed ? rec : '--' ],
+			[ 'CREATED', info.created ? new Date( info.created ).toISOString().slice( 0, 10 ) : '--', info.created ? rec : '--' ],
 			[ 'DEPENDS ON', String( info.libs.length ), info.libs.length ? info.libs[ 0 ].src || 'raw' : '--' ],
 		];
 		const tw = ( W - 2 * X - 4 * 14 ) / 5, th = 112;

@@ -10,6 +10,7 @@
 import { Screen, font as mono, fit } from '../../screens/theme.js';
 import { LANG_COLOR, rateLimited } from '../../../science/RepoData.js';
 import { FILTERS, FILTER_LABEL, PAGE, APAGE, ZOOMS, scanState } from './model.js';
+import { account } from '../data.js';
 
 export const K = {
 	field: 'rgba(14,58,84,0.42)', chrome: 'rgba(24,86,120,0.62)', tab: 'rgba(30,104,142,0.5)', tabOn: 'rgba(40,128,170,0.78)', box: 'rgba(40,120,160,0.30)',
@@ -271,6 +272,7 @@ export class ScanPane extends HoloPane {
 		this.field( ctx, 'SURVEY', `${ w ? w.login : '--' } system · ${ centre } · ${ worlds } worlds · ${ throats } throats`,
 			rateLimited() ? [ 'API LIMITED · GRAPH ONLY', K.amber ] : [ `SURVEYED ${ scanned }/${ worlds }`, scanned === worlds && worlds ? K.green : K.accent ] );
 		this.plot( ctx, list, sel );
+		this.accountLine( ctx, w );
 		this.contactList( ctx, sel );
 		const pages = Math.max( 1, Math.ceil( m.contacts().length / PAGE ) );
 		this.button( 'pgup' ).disabled = m.page <= 0;
@@ -282,6 +284,19 @@ export class ScanPane extends HoloPane {
 		this.button( 'zout' ).disabled = m.zoom <= 0;
 		this.button( 'zin' ).disabled = m.zoom >= ZOOMS.length - 1;
 		txt( ctx, `${ m.page + 1 }/${ pages }`, LX + LW - 214, this.height - 34, { size: 18, color: K.dim, align: 'right', f: mono } );
+
+	}
+
+	// the account's live record over the plot's top, under its title ( data.account, fetched on entering the system ): its repositories on record against
+	// the worlds charted here, stars, forks, followers and following, its languages and its last push
+	accountLine( ctx, w ) {
+
+		if ( ! w || w.isPrologue || ! w.login ) return;
+		const ac = account( w.login, { peek: true } ), d = ac.data, x = PX0 + 16;
+		if ( ! d ) { txt( ctx, ac.status === 'error' ? 'ACCOUNT RECORD · no link' : ac.status === 'rate limited' ? 'ACCOUNT RECORD · API limited' : 'ACCOUNT RECORD · reading…', x, PY0 + 56, { size: 16, color: K.dim, f: mono, ls: 1 } ); return; }
+		txt( ctx, `${ num( d.publicRepos ) } REPOS · ★ ${ num( d.stars ) } · ${ num( d.forks ) } FORKS · ${ num( d.followers ) } FOLLOWERS · ${ num( d.following ) } FOLLOWING`, x, PY0 + 56, { size: 17, color: K.accent, f: mono, weight: 600, max: PW - 32 } );
+		const langs = d.languages.slice( 0, 4 ).map( ( [ n, c ] ) => `${ n } ${ c }` ).join( ' · ' );
+		txt( ctx, [ d.lastPush ? 'last push ' + ago( d.lastPush ) : '', langs ].filter( Boolean ).join( '  ·  ' ), x, PY0 + 80, { size: 16, color: K.text, max: PW - 32 } );
 
 	}
 
