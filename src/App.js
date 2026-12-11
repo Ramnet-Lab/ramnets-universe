@@ -328,6 +328,7 @@ export class App {
 		// built only on entering cockpit mode ( _ensureCockpit ): nothing of the cockpit is made or uploaded before it is needed
 		this.mode = 'explore';
 		this.setMode( qs.get( 'mode' ) || 'explore' ); // a first visit opens in the free-fly view; ?mode=cockpit or ?mode=chase starts aboard
+		this._booted = true; // from here a view change carries the view over ( setMode )
 		// the opening scene: every visit, unless ?prologue=0 or the system asks for reduced motion
 		const reduce = !! ( window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches );
 		if ( qs.get( 'prologue' ) !== '0' && ! reduce ) this._enterPrologue();
@@ -1826,6 +1827,9 @@ export class App {
 		this.ship.velocity.set( 0, 0, 0 );
 		this.ship.position.set( 0, 4, 40 );
 		this.ship.lookAt( new Vector3( 0, 0, 0 ) );
+		const sc = this.shipControl; // nothing carries on after the reset: no spin, stick deflection or engine
+		sc.omega.set( 0, 0, 0 ); sc.stick.set( 0, 0, 0 ); sc.rcs.set( 0, 0, 0 ); sc.accel.set( 0, 0, 0 ); sc.engine = 0;
+		this._resetPose = true; // the next ship view keeps the reset heading instead of taking the camera's ( setMode )
 		this._lostShown = false;
 		this._hasPrevShip = false;
 		const back = this._modeBeforeStretch || this._plungeFrom || this.mode;
@@ -1930,6 +1934,7 @@ export class App {
 
 			if ( e.code !== 'Escape' || this._prologue ) return;
 			if ( ck() && ck().escape() ) return;
+			if ( this.shipCamera.free.on ) { this._freeToggle = true; return; } // free look has first claim on Esc: it leaves free look and nothing else
 			// Esc closes the holo card in any view ( the explore interface's own Esc clears the same selection )
 			if ( this._cardName && ! ( this.ui.mode === 'explore' && this.ui.selected ) ) this.selectByName( null );
 
@@ -1943,7 +1948,14 @@ export class App {
 			if ( Math.hypot( e.clientX - d.x, e.clientY - d.y ) >= CLICK_SLOP ) return;
 			const touch = e.pointerType === 'touch';
 			if ( this.mode === 'explore' && this.ui.mode === 'explore' ) this._sceneTap( e.clientX, e.clientY, touch );
-			else if ( this.mode === 'chase' && touch && this.ui.mode === 'ship' ) this._sceneTap( e.clientX, e.clientY, true );
+			else if ( this.mode === 'chase' && touch && this.ui.mode === 'ship' ) {
+
+				// a double tap toggles free look ( the touch F; _freeLookFrame applies the same checks )
+				const t = performance.now(), last = this._lastTap;
+				this._lastTap = { t, x: e.clientX, y: e.clientY };
+				if ( last && t - last.t < 350 && Math.hypot( e.clientX - last.x, e.clientY - last.y ) < 40 ) { this._freeToggle = true; this._lastTap = null; } else this._sceneTap( e.clientX, e.clientY, true );
+
+			}
 
 		} );
 		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons || e.pointerType === 'touch' ? null : [ e.clientX, e.clientY ]; } );
@@ -2121,11 +2133,19 @@ export class App {
 
 				const e = new Euler().setFromQuaternion( cam.quaternion, 'YXZ' );
 				this.fly.velocity.set( 0, 0, 0 );
-				this.fly.setPose( cam.position, e.y, e.x );
+				this.fly.setPose( cam.position, e.y, e.x, e.z ); // the roll too: an upside-down ship view stays upside down
 
 			}
 
-		} else this.shipCamera.setMode( mode );
+		} else {
+
+			// into a ship view from another view: the craft turns so the view itself carries over ( ShipCamera.keepView ); a reset's heading
+			// is kept instead, and a jump or the opening places the craft itself
+			if ( this._booted && prev !== mode && ! this._resetPose && ! this._travel && ! this._prologue ) { this.shipCamera.keepView( mode ); this.shipControl.omega.set( 0, 0, 0 ); }
+			this._resetPose = false;
+			this.shipCamera.setMode( mode );
+
+		}
 		this.fly.enabled = mode === 'explore';
 		this.shipRenderer.enabled = mode !== 'explore'; // the free camera has no ship: the craft is only drawn in chase and cockpit
 		if ( mode === 'explore' ) this._plungeFrom = null; // leaving a ship view by hand cancels the way back
@@ -2139,6 +2159,29 @@ export class App {
 		if ( this.ui ) this.ui.setView( mode );
 		if ( this.ui ) this.ui.setWalking( !! this.cockpit && this.cockpit.walking );
 		if ( this.ui && ( this.ui.mode === 'explore' || this.ui.mode === 'ship' ) ) this.ui.setMode( mode === 'explore' ? 'explore' : 'ship' );
+
+	}
+
+	// F ( or a double tap ) in the chase view: free look. The camera orbits the hull ( drag, wheel, pinch ) and the craft takes no steering or
+	// thrust; F, a double tap or Esc ease it back to the chase seat. ( F in the cockpit walks the cabin, F in explore flies to the selected planet: UI ) Returns whether it is on.
+	_freeLookFrame( uiMode ) {
+
+		const sc = this.shipCamera, f = sc.free, inp = this.input;
+		const can = this.mode === 'chase' && uiMode === 'ship' && ! this._travel && ! this._prologue;
+		const toggle = inp.hit( 'KeyF' ) || this._freeToggle; // F, a double tap or Esc ( the keydown listener )
+		this._freeToggle = false;
+		if ( f.on && ! can ) sc.setFreeLook( false );
+		else if ( can && toggle ) {
+
+			sc.setFreeLook( ! f.on );
+			inp.consumeLook(); inp.consumeWheel();
+			// a turn under way stops at once and the stick centres: leaving free look later must not turn the ship
+			if ( f.on ) { this.shipControl.omega.set( 0, 0, 0 ); this.shipControl.stick.set( 0, 0, 0 ); }
+
+		}
+
+		if ( f.on ) { const l = inp.consumeLook(); sc.orbit( l.x, l.y, inp.consumeWheel(), inp.consumeDolly() ); }
+		return f.on;
 
 	}
 
@@ -2271,6 +2314,7 @@ export class App {
 		let keyHeld = false;
 		for ( let i = 0; i < MOVE_KEYS.length; i ++ ) if ( this.input.down( MOVE_KEYS[ i ] ) ) { keyHeld = true; break; }
 		if ( this._fly && ( keyHeld || Math.abs( this.input.look.x ) + Math.abs( this.input.look.y ) > 0 ) ) this._fly = null;
+		if ( this._resetPose && this.mode === 'explore' && ( keyHeld || this.input.look.x || this.input.look.y || this.input.dolly || this.input.pan.x || this.input.pan.y ) ) this._resetPose = false; // looked away: the next ship view carries this view
 		// the visitor looks or steers: the view is theirs again ( thrust alone keeps a ship view on the picked planet )
 		if ( this._centre ) {
 
@@ -2290,16 +2334,17 @@ export class App {
 		this.fly.update( dt );
 		if ( this._fly ) this._flyStep();
 		this._plungeCheck();
+		const freeLook = this._freeLookFrame( uiMode );
 		if ( this.mode !== 'explore' ) { this.input.consumeDolly(); this.input.consumePan(); } // touch gestures steer only the free camera
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
-		this._orbitFrame( dt, shipMode, walking, science );
+		this._orbitFrame( dt, shipMode, walking, science || freeLook ); // free look: the orbit keys are off too, the autopilot flies on
 		this._navFrame( dt, walking );
-		this._throttleFrame( dt, shipMode, walking || science );
+		this._throttleFrame( dt, shipMode, walking || science || freeLook );
 		this.shipControl.cmd = this.thrustCmd;
-		this.shipControl.update( dt, shipMode && ! walking && ! science );
+		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook );
 		this._warpFrame( shipMode, walking || science );
 		this._orbitSteer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
