@@ -29,6 +29,7 @@ export class Input {
 
 			if ( e.getModifierState ) this.caps = e.getModifierState( 'CapsLock' );
 			if ( e.target && ( e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' ) ) return;
+			if ( e.code === 'Tab' && e.target && e.target.closest && e.target.closest( '.ru-ui' ) ) return; // let Tab move focus through the panels ( the map's Tab cycles its focus only from the scene )
 			if ( ! this.keys.has( e.code ) ) this.pressed.add( e.code );
 			this.keys.add( e.code );
 			if ( [ 'Space', 'ArrowUp', 'ArrowDown', 'Tab' ].includes( e.code ) ) e.preventDefault();

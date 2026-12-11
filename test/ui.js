@@ -205,13 +205,13 @@ async function runChecks() {
 	const has = ( rows, keys, label ) => rows.some( ( r ) => r[ 0 ].join( ' ' ) === keys && r[ 1 ] === label );
 	ui.setView( 'explore' );
 	const rx = rowsOf();
-	check( 'legend: explore rows', rx.length === 11 && has( rx, 'O', 'Holo HUD' ) && has( rx, 'R', 'Reset' ) && has( rx, 'K', 'Hide keys' ) && has( rx, 'WASD', 'Move' ) && has( rx, 'Q E', 'Down and up' ) && has( rx, 'Drag', 'Look' ) && has( rx, 'F', 'Fly to selected' ) && has( rx, 'L', 'Labels' ) && has( rx, 'C', 'Board the ship' ) && has( rx, 'G', 'Galaxy chart' ) && has( rx, 'H', 'Hide interface' ), JSON.stringify( rx ) );
+	check( 'legend: explore rows', rx.length === 12 && has( rx, 'Y', 'Map' ) && has( rx, 'O', 'Holo HUD' ) && has( rx, 'R', 'Reset' ) && has( rx, 'K', 'Hide keys' ) && has( rx, 'WASD', 'Move' ) && has( rx, 'Q E', 'Down and up' ) && has( rx, 'Drag', 'Look' ) && has( rx, 'F', 'Fly to selected' ) && has( rx, 'L', 'Labels' ) && has( rx, 'C', 'Board the ship' ) && has( rx, 'G', 'Galaxy chart' ) && has( rx, 'H', 'Hide interface' ), JSON.stringify( rx ) );
 	ui.setView( 'chase' );
 	const rc = rowsOf();
-	check( 'legend: chase rows ( steer with the mouse )', rc.length <= 13 && has( rc, 'W S', 'Thrust, reverse' ) && has( rc, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rc, 'Shift', 'Afterburner, full' ) && has( rc, 'Arrows Mouse', 'Steer' ) && rc.length === 13 && has( rc, ', .', 'Time warp ( / auto )' ) && has( rc, 'O', 'Holo HUD' ) && has( rc, 'R', 'Reset' ) && has( rc, 'K', 'Hide keys' ) && has( rc, 'A D', 'Roll' ) && has( rc, '1 2 3', 'Views' ), JSON.stringify( rc ) );
+	check( 'legend: chase rows ( steer with the mouse )', rc.length <= 15 && has( rc, 'W S', 'Thrust, reverse' ) && has( rc, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rc, 'Shift', 'Afterburner, full' ) && has( rc, 'Arrows Mouse', 'Steer' ) && rc.length === 15 && has( rc, ', .', 'Warp drive level ( while W )' ) && has( rc, '/', 'Auto time warp' ) && has( rc, 'Y 4–8', 'Map, holds ( Shift: opposite )' ) && has( rc, 'O', 'Holo HUD' ) && has( rc, 'R', 'Reset' ) && has( rc, 'K', 'Hide keys' ) && has( rc, 'A D', 'Roll' ) && has( rc, '1 2 3', 'Views' ), JSON.stringify( rc ) );
 	ui.setView( 'cockpit' );
 	const rk = rowsOf();
-	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 16 && has( rk, 'U', 'Clear the main viewer' ) && has( rk, ', .', 'Time warp ( / auto )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
+	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 18 && has( rk, 'U', 'Clear the main viewer' ) && has( rk, ', .', 'Warp drive level ( while W )' ) && has( rk, 'Y 4–8', 'Map, holds ( Shift: opposite )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
 	{
 
 		// the mode name beside the mark: Explore, Chase, Cockpit, Walking, Map ( once the App's map view is open )

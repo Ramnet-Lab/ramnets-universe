@@ -223,6 +223,7 @@ export class ShipFlight {
 		this.epoch = ( this.epoch || 0 ) + 1; // a new state ( reset, respawn, setPose ): plans built on the old one are void
 		this.warpLevel = 1; // Active forward drive multiplier, independent of orbital time warp.
 		this.dvTotal = 0; // delta-v the engines delivered since this state began ( c )
+		this.maneuver = false; // set by orbital navigation ( src/nav ) before a frame's update: that frame's thrust is a node burn, held to GAMMA_MAX, not the cruise cap ( as the prediction applies it ); one call only
 		this.dvVec = [ 0, 0, 0 ]; // the same as a world vector
 		this.crossT = 0; // seconds into the crossing
 		this.lostT = 0; // seconds since lost
@@ -277,12 +278,14 @@ export class ShipFlight {
 		if ( controls && ( this.state === 'flying' || force ) && controls.throttle ) {
 
 			const th = Math.max( - 1, Math.min( 1, controls.throttle ) );
-			drive = th > 0 && ! controls.afterburner ? controls.warp || 1 : 1;
+			drive = th > 0 && ! controls.afterburner && ! this.maneuver ? controls.warp || 1 : 1;
 			A = this.thrust * Math.abs( th ) * ( controls.afterburner ? this._afterburnerGain( s.P ) : drive );
 			fwd = norm3( controls.forward ).map( ( x ) => x * Math.sign( th ) );
-			cap = controls.afterburner ? GAMMA_AFTERBURNER : drive > 1 ? warpGamma( drive ) : GAMMA_CRUISE;
+			cap = controls.afterburner ? GAMMA_AFTERBURNER : this.maneuver ? GAMMA_MAX : drive > 1 ? warpGamma( drive ) : GAMMA_CRUISE;
 
 		}
+
+		this.maneuver = false;
 
 		const good = this._good || ( this._good = { P: [ 0, 0, 0 ], p: [ 0, 0, 0 ], pt: 0, t: 0, tau: 0 } );
 		save( good, s );
