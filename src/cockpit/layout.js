@@ -85,7 +85,7 @@ export function helmQuad( k ) {
 export const MARS = {
 	h: 1.83, d: 0.23, slab: 0.218, gap: 0.0125,
 	hinge: 1.83 * 0.45, // the hinge between each bar's halves: the hip axle he walks on ( src/mars/MarsGait.js )
-	base: new Vector3( 1.2, - 1.66, 0.15 ), // at the pilot's starboard shoulder, a little aft: out of the forward view ( 1.83 m tall )
+	base: new Vector3( 1.15, - 1.66, - 1.25 ), // beside the helm's starboard wing, forward of the seat: in the seated forward view
 	normal: new Vector3(),
 	right: new Vector3(),
 	screen: { y: 1.72, w: 0.3, h: 0.1 }, // the display's centre over the floor and its size ( metres )
