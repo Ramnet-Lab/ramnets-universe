@@ -550,8 +550,8 @@ export class MainViewer {
 		let used = false;
 		try {
 
-			used = !! ( s.key && s.key( e ) );
-			if ( ! used && st && st.key ) used = !! st.key( e );
+			used = typeof s.key === 'function' && !! s.key( e );
+			if ( ! used && st && typeof st.key === 'function' ) used = !! st.key( e );
 			if ( ! used && sci && sci.key ) used = !! sci.key( e );
 
 		} catch ( err ) { console.error( 'main viewer key:', err ); }
