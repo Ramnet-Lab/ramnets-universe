@@ -245,10 +245,19 @@ export class UI {
 
 	}
 
+	// the ship flown ( 'asterline' or 'ranger', src/ranger/shipChoice.js ): the legend lists only the keys that ship has
+	setShip( name ) {
+
+		this._ship = name;
+		if ( this.$ && this.$.hotkeys ) this._renderKeys();
+
+	}
+
 	// the hotkey legend ( bottom left ): the keys that work in the current view. [ [ keys ], label, id ]
 	_renderKeys() {
 
 		const v = this.view;
+		const own = this._ship !== 'ranger'; // the rows for what only the Asterline has ( its desks, chart table, main viewer, the robot's call )
 		const hk = this._hidden ? 'Show interface' : 'Hide interface';
 		if ( this._touch ) {
 
@@ -277,15 +286,15 @@ export class UI {
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], 'Sit down ( at a crew, science or browser desk when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
-			[ [ 'M' ], 'Talk to Mars (hold: speak)' ], [ [ 'P' ], 'Call Mars ( again: follow, Shift: dock )' ],
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a crew, science or browser desk when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
+			[ [ 'M' ], 'Talk to Mars (hold: speak)' ], own ? [ [ 'P' ], 'Call Mars ( again: follow, Shift: dock )' ] : null,
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
 			[ [ 'W', 'S' ], 'Thrust, reverse' ], [ [ '[', ']' ], 'Throttle ( Caps Lock: fine )' ], [ [ 'Shift' ], 'Afterburner, full' ],
-			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null, v === 'cockpit' ? [ [ 'U' ], 'Clear the main viewer' ] : null,
+			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null, v === 'cockpit' && own ? [ [ 'U' ], 'Clear the main viewer' ] : null,
 			[ [ 'A', 'D' ], 'Roll' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );

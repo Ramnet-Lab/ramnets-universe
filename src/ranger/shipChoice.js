@@ -146,7 +146,7 @@ export class ShipChoice {
 		this.current = name;
 		// a cockpit was in use: the new craft's is made now, so the screens' content keeps a place to show
 		if ( app._screens ) app._ensureCockpit();
-		if ( app.ui ) { app.ui.setWalking( false ); app.ui.setScience( false, 'science' ); }
+		if ( app.ui ) { app.ui.setShip( name ); app.ui.setWalking( false ); app.ui.setScience( false, 'science' ); }
 		app.shipCamera.snapNext = true;
 		app.setMode( app.mode );
 

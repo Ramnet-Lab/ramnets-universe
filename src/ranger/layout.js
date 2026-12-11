@@ -36,6 +36,16 @@ export function cockpitView( aspect ) {
 
 }
 
+// The seat's pitch at rest. ghzgod's landscape view looks 3 degrees down, which leaves the dash's screens under the frame. Here the
+// screens carry the app, so on a landscape view the head rests 6 degrees lower: the NAV plot and the tops of the others are in
+// view under the panes. A phone keeps its own framing.
+const REST_PITCH = - 0.11;
+export function seatPitch( aspect ) {
+
+	return cockpitView( aspect ).pitch + ( aspect >= 1 ? REST_PITCH : 0 );
+
+}
+
 // angle -> unit direction
 export function dirOf( yawDeg, elevDeg, out = new Vector3() ) {
 

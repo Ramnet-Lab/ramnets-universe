@@ -1,10 +1,11 @@
 import { Group, Mesh, Vector3, Quaternion, Matrix4 } from '../engine/index.js';
 import { LAYERS } from '../engine/render/SceneRenderer.js';
 import './tarsPlace.js';
+import { seatPitch } from './layout.js';
 import { lampMaterial as cockpitLampMaterial } from '../cockpit/CockpitMaterials.js';
 import { SHIP_SCALE } from '../ship/Ship.js';
 import { buildCockpitGeometry } from './RangerCockpitBuild.js';
-import { RCS_THRUSTERS, NOZZLES, EXIT_Z, THROAT_Z, COCKPIT_EYE, HULL_OFFSET, CENTER_OFFSET, plumeGeometry, exhaustGeometry, throatGeometry } from './RangerGeometry.js';
+import { RCS_THRUSTERS, NOZZLES, EXIT_Z, THROAT_Z, COCKPIT_EYE, HULL_OFFSET, CENTER_OFFSET, HULL, plumeGeometry, exhaustGeometry, throatGeometry } from './RangerGeometry.js';
 import { plumeMaterial, exhaustMaterial, throatMaterial, setTideUniforms, tideActive } from './RangerMaterials.js';
 import { fetchCraft, buildCraft, windowLoops } from './craft.js';
 
@@ -28,10 +29,13 @@ export class RangerShip {
 		this.name = 'ranger';
 		this.blackbody = blackbody;
 		this.flight = flight;
-		// what ShipCamera reads of a ship that is not the Asterline: the hull's centre from the eye ( metres ), and the chase camera's
-		// distance as a share of the Asterline's ( the Ranger is 14 m long against the Asterline's 33.6 m )
+		// what ShipCamera reads of a ship that is not the Asterline ( metres ): the hull origin from the eye, the length that scales
+		// the chase framing, and the hull box free look stays outside. The box is the design envelope until the model is in, then
+		// the model's own bounds ( _attachCraft )
 		this.centerOffset = CENTER_OFFSET;
-		this.chaseScale = 0.4;
+		this.lengthM = EXIT_Z - HULL[ 0 ].z;
+		this.seatPitch = seatPitch; // the seat's pitch at rest, which a view change into the cockpit keeps the view by
+		this.hullBox = { min: new Vector3( - 3.3, - 0.1, HULL[ 0 ].z ), max: new Vector3( 3.3, 2.3, EXIT_Z ) };
 		this.group = new Group();
 		this.group.name = 'ship';
 		this.group.scale.setScalar( SHIP_SCALE );
@@ -167,6 +171,16 @@ export class RangerShip {
 		this.materials.port = m.get( 'light_port' );
 		this.materials.starboard = m.get( 'light_starboard' );
 		this.materials.strobe = m.get( 'light_strobe' );
+		// the hull box from the model's exterior ( hull frame ); the engine exits stay inside it
+		const box = this.hullBox;
+		for ( const { key, mesh } of built.meshes ) {
+
+			if ( key.startsWith( 'int_' ) ) continue;
+			const p = mesh.geometry.attributes.position.array;
+			for ( let i = 0; i < p.length; i += 3 ) { _v.set( p[ i ], p[ i + 1 ], p[ i + 2 ] ); box.min.min( _v ); box.max.max( _v ); }
+
+		}
+
 		// the window panes in the eye's frame ( the group's ): [ { pts: [ Vector3 ] } ], what the cockpit clips the HUD to
 		this.windows = windowLoops( this._craftData ).map( ( loop ) => ( { pts: loop.map( ( q ) => new Vector3( q[ 0 ], q[ 1 ], q[ 2 ] ).add( HULL_OFFSET ) ) } ) );
 		this.stats.craftMs = performance.now() - t0;

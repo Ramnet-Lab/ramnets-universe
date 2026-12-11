@@ -6,7 +6,7 @@ import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from '../cockpit/screens/index.js';
 import { screenMaterial } from '../cockpit/CockpitMaterials.js';
 import { Cockpit } from '../cockpit/Cockpit.js';
-import { TARS, DEG, cockpitView } from './layout.js';
+import { TARS, DEG, cockpitView, seatPitch } from './layout.js';
 import { COCKPIT_EYE, CABIN_WALK } from './RangerGeometry.js';
 
 // The Ranger's first-person cockpit: ghzgod's ( his src/cockpit/Cockpit.js: the dash's screen quads, the head, the zoom, the walk
@@ -32,10 +32,9 @@ const READ_SCALE = 0.62; // css px per canvas px, at least, for a zoomed screen 
 const SEAT_NEAR = 0.12, MIN_NEAR = 0.015; // m: the seat's near plane, and its floor while zoomed
 const ZOOM_DIST = 0.3; // m: the zoomed eye stands this far in front of the screen, and the field of view narrows to frame it
 const WALK_SPEED = 1.4, RUN_SPEED = 2.6, WALK_LOOK = 0.0022, WALK_PITCH = 80 * DEG;
-// The seat's rest view, landscape: ghzgod's looks 3 degrees down, which leaves the dash's screens under the frame. Here the
-// screens carry the app, so the head rests 6 degrees lower: the NAV plot and the tops of the others are in view under the panes
-const REST_PITCH = - 0.11;
-const HEAD_ROOM = 0.22; // m: the eye stays this far under the cabin's sloping ceiling
+const HEAD_ROOM = 0.22;
+const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a dash screen this close along the centre ray ( as the Asterline's )
+const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks' }; // m: the eye stays this far under the cabin's sloping ceiling
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
@@ -230,10 +229,10 @@ export class RangerCockpit {
 
 	// ---- per frame ----------------------------------------------------------------------------------
 
-	// the seat's pitch at rest: the layout's, lowered on a landscape view ( REST_PITCH ); a phone keeps its own framing
+	// the seat's pitch at rest ( layout.js )
 	_restPitch( aspect = this.aspect ) {
 
-		return cockpitView( aspect ).pitch + ( aspect >= 1 ? REST_PITCH : 0 );
+		return seatPitch( aspect );
 
 	}
 
@@ -472,6 +471,25 @@ export class RangerCockpit {
 		}
 
 		return best;
+
+	}
+
+	// on foot: what the walk-up prompt names ( the dash screen at the centre dot ), or null ( App._interactTarget )
+	interactTarget( w, h ) {
+
+		if ( ! this.active || ! this.walking || this.zoomName ) return null;
+		const hit = this._pick( w / 2, h / 2, w, h );
+		if ( ! hit || hit.t > INTERACT_REACH ) return null;
+		return { key: hit.name, text: 'Use ' + SCREEN_NAMES[ hit.name ] };
+
+	}
+
+	// E: a click at the centre dot, through the same path as the mouse
+	interact( w, h ) {
+
+		if ( ! this.interactTarget( w, h ) ) return null;
+		this.pointerDown( w / 2, h / 2, w, h, 0 );
+		return this.pointerUp( w / 2, h / 2, w, h, 0 );
 
 	}
 

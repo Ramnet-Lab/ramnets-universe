@@ -64,9 +64,47 @@ try {
 		const moved = Math.hypot( p1[ 0 ] - p0[ 0 ], p1[ 1 ] - p0[ 1 ], p1[ 2 ] - p0[ 2 ] );
 		assert( moved > 1e-4, 'the Ranger flies under thrust: moved ' + moved );
 
+		// free look ( F in chase ): the camera orbits the Ranger, pulled in as far as it goes, and never enters the hull box
+		const fl = await page.evaluate( async () => {
+
+			const sc = __app.shipCamera, ship = __app.ship, b = ship.hullBox, inv = ship.quaternion.clone().invert();
+			sc.setFreeLook( true, true );
+			let inside = 0, near = 1e9;
+			for ( let i = 0; i < 40; i ++ ) {
+
+				sc.free.yaw += 0.16; sc.free.pitch = 0.9 * Math.sin( i * 0.4 ); sc.free.r = 0; // r 0: as close as the orbit allows
+				sc.orbit( 0, 0, 0, 0 );
+				await new Promise( ( r ) => requestAnimationFrame( () => requestAnimationFrame( r ) ) );
+				// the camera in hull metres
+				const p = __app.camera.position.clone().sub( ship.position ).applyQuaternion( inv ).multiplyScalar( 300 ).sub( ship.centerOffset );
+				if ( p.x > b.min.x && p.x < b.max.x && p.y > b.min.y && p.y < b.max.y && p.z > b.min.z && p.z < b.max.z ) inside ++;
+				near = Math.min( near, p.length() );
+
+			}
+
+			return { inside, near, len: ship.lengthM, box: [ b.min.toArray(), b.max.toArray() ] };
+
+		} );
+		assert.equal( fl.inside, 0, 'free look stays outside the hull box' );
+		assert( Math.abs( fl.len - 14.05 ) < 0.1 && fl.box[ 0 ][ 0 ] < - 3.2 && fl.box[ 1 ][ 2 ] >= 7, 'the Ranger gives the camera its length and its box: ' + JSON.stringify( fl.box ) );
+		await page.evaluate( () => { const f = __app.shipCamera.free; f.yaw = 2.4; f.pitch = 0.35; f.r = 0.09; } );
+		await frames( page, 50 );
+		await page.screenshot( { path: `${ out }/ranger_${ view.name }_free.png` } );
+		await page.evaluate( () => __app.shipCamera.setFreeLook( false, true ) );
+		await frames( page, 10 );
+
+		// a view change keeps the view: chase to cockpit turns the craft, not what is ahead on screen
+		const fwd = () => page.evaluate( () => { const q = __app.camera.quaternion, v = __app.ship.position.clone().set( 0, 0, - 1 ).applyQuaternion( q ); return v.toArray(); } );
+		const f0 = await fwd();
+
 		// the cockpit: the dash's five screens painted, the Asterline's systems absent
 		await page.evaluate( () => __app.setMode( 'cockpit' ) );
+		await frames( page, 3 );
+		const f1 = await fwd();
+		assert( f0[ 0 ] * f1[ 0 ] + f0[ 1 ] * f1[ 1 ] + f0[ 2 ] * f1[ 2 ] > 0.995, 'the view is kept from chase into the cockpit' );
 		await frames( page, 90 );
+		const legend = await page.evaluate( () => document.getElementById( 'ui-root' ).textContent );
+		assert( ! /main viewer/i.test( legend ), 'the legend leaves out the Asterline\'s main viewer key' );
 		const c = await page.evaluate( () => { const k = __app.cockpit; return { keys: k.keys, painted: k.keys.every( ( n ) => k.last[ n ] >= 0 ), active: k.active, table: !! __app.holoTable, lights: !! __app.cabinLights, browser: !! __app.holoBrowser, mars: k.mars, clip: __app.cockpit.windowPolygon( innerWidth, innerHeight, __app.camera.fov ).length, tars: k.tars.base.toArray() }; } );
 		assert.deepEqual( c.keys, [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks' ] );
 		assert( c.active && c.painted, 'every dash screen has its picture' );
@@ -107,6 +145,21 @@ try {
 		} );
 		assert( walk.on, 'the walker never leaves the floor' );
 		assert( walk.far > 3, 'the cabin is walked aft: ' + walk.far.toFixed( 2 ) + ' m' );
+		// the walk-up prompt: standing behind the seats with the dot on the NAV screen, E is offered and used without error
+		const use = await page.evaluate( async () => {
+
+			const k = __app.cockpit, q = k.quads.nav;
+			k.feet.set( q.center.x, k._walk.seat[ 1 ], q.center.z + 1.3 );
+			const eyeY = k.feet.y + k._walk.eye;
+			k.walkYaw = 0; k.walkPitch = Math.atan2( q.center.y - eyeY, 1.3 );
+			await new Promise( ( r ) => requestAnimationFrame( () => requestAnimationFrame( r ) ) );
+			const t = __app._interactTarget();
+			__app._interact();
+			return { t, legend: document.getElementById( 'ui-root' ).textContent };
+
+		} );
+		assert( use.t && use.t.text === 'Use Nav', 'the E prompt names the dash screen: ' + JSON.stringify( use.t ) );
+		assert( ! /Call Mars|chart table/i.test( use.legend ), 'on foot the legend leaves out the Asterline-only rows' );
 		// stand amidships, looking forward at the cockpit, then aft
 		await page.evaluate( () => { const k = __app.cockpit, a = k._walk.areas; k.feet.set( 0, a[ 0 ].min[ 1 ], 1.6 ); const fl = k._floorAt( 0, 1.6 ); if ( fl ) k.feet.y = fl.min[ 1 ]; k.walkYaw = 0; k.walkPitch = - 0.05; } );
 		await frames( page, 40 );
