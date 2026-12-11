@@ -226,7 +226,7 @@ async function run() {
 	const voice = new MarsVoice( audio );
 	const sr = 24000;
 	const line = Float32Array.from( { length: 1.6 * sr }, ( _, i ) => 0.25 * Math.sin( 2 * Math.PI * 440 * i / sr ) );
-	await voice._play( line, sr );
+	await voice._play( { pcm: line, sampleRate: sr } );
 	check( 'robot voice ducks the music', await until( () => Math.abs( audio._el.volume - 0.4 * DUCK_LEVEL ) < 0.001 ) && !! voice._playing, audio._el.volume );
 	check( 'robot voice still plays through the master gain', await peak( audio ) > 0.001 );
 	audio.setTrack( TRACKS.mirage );
