@@ -1,10 +1,4 @@
-import { Mesh, Vector3, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
-import { Texture } from '../engine/gpu/Texture.js';
-import { GPU } from '../engine/gpu/GPU.js';
-import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
-import { holoMaterial, beamMaterial, scrimMaterial } from './holo/materials.js';
-import { beamGeometry, scrimGeometry } from './holo/geometry.js';
-import { adapt } from './holo/exposure.js';
+import { HoloBar, scrollColumn } from './holo/bar.js';
 import { K, SANS, rr, paneFrame } from './holo/style.js';
 import { Screen, fit } from './screens/theme.js';
 import { TRACKS } from '../audio/SpaceAudio.js';
@@ -26,13 +20,6 @@ import { TRACKS } from '../audio/SpaceAudio.js';
 
 export const MUSIC = 'music'; // the hit's name in a cockpit's picking
 const W = 760, BAR = 128, ROW = 52, ROWS = 5, HEAD = 46, LIST = HEAD + ROWS * ROW + 14, H = LIST + BAR;
-const LIFT = 0.075, LIFT_LOW = 0.012; // m up the flight screen's face from its top edge to the bar's foot: clear of its PASS TO MAIN
-// VIEWER tab where there is one ( the Asterline ), else just over its bezel ( the Ranger's )
-const MIN_W = 0.3; // m: the bar's least width ( the Ranger's dash screens are small )
-const SCENE_GAIN = 7; // the hologram's strength drawn in the craft's pass rather than the overlay
-const NEAR = 4.5; // m: the eye within this runs it
-const FOLD_AFTER = 4; // s with the pointer off the open list before it folds
-const OPEN_T = 0.22; // s to open or fold
 const BACK_RESTARTS = 3; // s into a track, back restarts it rather than going to the one before
 
 const KEYS = () => Object.keys( TRACKS );
@@ -53,6 +40,7 @@ class MusicScreen extends Screen {
 
 		super( W, H );
 		this.down = down;
+		this.bar = BAR;
 		this.barY = down ? 0 : LIST; // the bar's and the list's tops on the canvas
 		this.listY = down ? BAR : 0;
 		this.btn = Object.fromEntries( Object.entries( BTN ).map( ( [ k, [ x, y, w, h ] ] ) => [ k, [ x, y + this.barY, w, h ] ] ) );
@@ -177,123 +165,20 @@ class MusicScreen extends Screen {
 			if ( c ) { ctx.font = SANS( 19, 500 ); ctx.fillStyle = K.dim; ctx.textAlign = 'right'; ctx.fillText( fit( ctx, c, 170 ), RW - 4, y + 34 ); ctx.textAlign = 'left'; }
 
 		}
-		// the scroll bar, and the page buttons beside it ( dim at their end )
-		const n = keys.length;
-		if ( n > ROWS ) {
-
-			const sh = ROWS * ROW, bh = sh * ROWS / n, by = HEAD + ( sh - bh ) * this.scroll / ( n - ROWS ), sx = COL - 12;
-			ctx.fillStyle = K.rule; ctx.fillRect( sx, HEAD + 4, 4, sh - 8 );
-			ctx.fillStyle = K.accent; ctx.fillRect( sx - 1, by + 4, 6, bh - 8 );
-			for ( const k in PAGE ) {
-
-				const [ x, y, w, h ] = PAGE[ k ], end = k === 'up' ? this.scroll <= 0 : this.scroll >= n - ROWS, hov = this.hov === k && ! end, dir = k === 'up' ? - 1 : 1;
-				ctx.fillStyle = hov ? K.boxHi : K.box; rr( ctx, x, y, w, h, 10 ); ctx.fill();
-				ctx.strokeStyle = hov ? K.ruleHi : K.rule; ctx.lineWidth = hov ? 3 : 2; ctx.stroke();
-				const cx = x + w / 2, cy = y + h / 2;
-				ctx.fillStyle = end ? K.rule : hov ? K.bright : K.accent;
-				ctx.beginPath(); ctx.moveTo( cx - 18, cy - 8 * dir ); ctx.lineTo( cx, cy + 10 * dir ); ctx.lineTo( cx + 18, cy - 8 * dir ); ctx.closePath(); ctx.fill();
-
-			}
-
-		}
+		// the scroll bar, and the page buttons beside it
+		scrollColumn( ctx, { K, rr }, { col: COL, top: HEAD, rows: ROWS, rowH: ROW, n: keys.length, scroll: this.scroll, page: PAGE, hov: this.hov } );
 		ctx.restore();
 
 	}
 
 }
 
-const _v = new Vector3(), _d = new Vector3();
-
-export class MusicHolo {
+export class MusicHolo extends HoloBar {
 
 	constructor( app, cockpit ) {
 
-		this.app = app;
-		this.c = cockpit;
-		this.want = 0; // the list asked open
-		this.offT = 0; // s the pointer has been off the open list
-		this.hovered = false;
-		this.up = 0; // s since the last upload
-		this.meshes = [];
-
-		const f = cockpit.quads.flight;
-		const down = this.down = ! ( cockpit.viewer && cockpit.viewer.tabs ); // the Ranger's: no main viewer, a ledge overhead
-		this.screen = new MusicScreen( down );
-		this.ok = !! f;
-		if ( ! f ) return;
-		// the emitter: along the flight screen's top edge, a hair in front of its bezel. Upright, the bar stands over it square to the
-		// eye in plan ( as a holo pane faces its operator ); down, it lies on the dash face. Its foot a little up the screen's face
-		const top = f.center.clone().addScaledVector( f.up, f.h / 2 ).addScaledVector( f.normal, 0.012 );
-		const a = top.clone().addScaledVector( f.right, - f.w * 0.46 ), b = top.clone().addScaledVector( f.right, f.w * 0.46 );
-		const n = down ? f.normal.clone() : new Vector3( f.normal.x, 0, f.normal.z ).normalize(), up = down ? f.up.clone() : new Vector3( 0, 1, 0 ), right = new Vector3().crossVectors( up, n ).normalize();
-		const w = Math.max( f.w * 1.04, MIN_W ), h = w * H / W, hBar = h * BAR / H;
-		const foot = f.center.clone().addScaledVector( f.up, f.h / 2 + ( down ? LIFT_LOW : LIFT ) ).addScaledVector( f.normal, 0.02 );
-		const head = foot.clone().addScaledVector( up, down ? hBar : h ); // the canvas' top edge
-		const quad = this.quad = { center: head.clone().addScaledVector( up, - h / 2 ), right, up, normal: n, w, h };
-		const sub = ( y0, y1 ) => ( { center: head.clone().addScaledVector( up, - h * ( y0 + y1 ) / 2 / H ), right, up, normal: n, w, h: h * ( y1 - y0 ) / H } );
-		const s = this.screen;
-		this.dark = down ? 0.95 : 0.8; // the scrim: down, the list hides the screen it covers
-
-		this.tex = new Texture( { label: 'music holo', width: this.screen.canvas.width, height: this.screen.canvas.height, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'copySrc', 'render' ], mips: true, sampler: 'anisoClamp' } );
-		this.tex.getGPU();
-		// off the overlay ( the Ranger ) it goes through the craft's own pass and lit cabin: stronger there
-		const post = app.post, overlay = !! ( post && post.holo && post.holo.add && post.holo.camera ), k = overlay ? 1 : SCENE_GAIN;
-		this.mat = holoMaterial( 'music', this.tex, { gain: 1.35 * k, deep: 0.6 } );
-		this.listQuad = sub( s.listY, s.listY + LIST );
-		const barQuad = sub( s.barY, s.barY + BAR ); // the beam rises to the bar's foot ( down, not on through the list below it )
-		// in the craft's transparent pass the scrims draw first, then the light over them ( the order is explicit: they share an origin )
-		this.barScrim = this._add( 'music_holo_scrim', new Mesh( scrimGeometry( barQuad, 0.008 ), scrimMaterial( { dark: this.dark } ) ), 1 );
-		this.listScrim = this._add( 'music_holo_list_scrim', new Mesh( scrimGeometry( this.listQuad, 0.008 ), scrimMaterial( { dark: 0 } ) ), 1 );
-		this.pane = this._add( 'music_holo', new Mesh( quadGeometry( quad ), this.mat ), 2 );
-		this.beam = this._add( 'music_holo_beam', new Mesh( beamGeometry( a, b, barQuad, 0 ), beamMaterial( { gain: 2.5 * k } ) ), 2 );
-		// the post's hologram overlay draws them at output resolution once the chart table has given it its camera ( the Asterline's );
-		// without one ( the Ranger flown first ) they stay in the craft's transparent pass
-		if ( overlay ) post.holo.add( [ this.pane, this.beam ] );
-
-	}
-
-	_add( name, mesh, order ) {
-
-		mesh.castShadow = false;
-		mesh.renderOrder = order;
-		this.c.ship.addInterior( name, mesh );
-		this.meshes.push( mesh );
-		return mesh;
-
-	}
-
-	get open() { return this.want > 0; }
-
-	// shown with its cockpit: the Ranger's update stops while it is inactive, so it is hidden here too ( setActive ), not only in frame
-	setVisible( on ) {
-
-		for ( const m of this.meshes ) m.material.visible = !! on;
-		if ( ! on && this._item ) this._item.cut = null;
-
-	}
-
-	// where the open list lies over the flight screen ( the Ranger's opens down over it ), the screen's crisp redraw after the upscale
-	// ( ScreenOverlay ) leaves those pixels to the scene, where the list's scrim and light are drawn over the screen
-	_cut() {
-
-		const items = this.app.post && this.app.post.screens && this.app.post.screens.items, meshes = this.c.meshes;
-		if ( ! items || ! meshes || ! meshes.flight ) return;
-		const it = this._item && this._item.mesh === meshes.flight ? this._item : ( this._item = items.find( ( i ) => i.mesh === meshes.flight ) );
-		if ( ! it ) return;
-		const s = this.screen, f = this.c.quads.flight, q = this.listQuad, k = s.open, e = k * k * ( 3 - 2 * k );
-		if ( e <= 0.001 || ! this.c.active || this.app.cockpit !== this.c ) { it.cut = null; return; }
-		// the part of the list shown ( as _list clips it ): down, from its top; up, from its foot. In the flight screen's u, v
-		const v0 = this.down ? 0 : 1 - e, v1 = this.down ? e : 1;
-		let u0 = 1, w0 = 1, u1 = 0, w1 = 0;
-		for ( const v of [ v0, v1 ] ) for ( const u of [ 0, 1 ] ) {
-
-			_v.copy( q.center ).addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h ).sub( f.center );
-			const fu = _v.dot( f.right ) / f.w + 0.5, fv = 0.5 - _v.dot( f.up ) / f.h;
-			u0 = Math.min( u0, fu ); u1 = Math.max( u1, fu ); w0 = Math.min( w0, fv ); w1 = Math.max( w1, fv );
-
-		}
-		u0 = Math.max( 0, u0 ); w0 = Math.max( 0, w0 ); u1 = Math.min( 1, u1 ); w1 = Math.min( 1, w1 );
-		it.cut = u1 > u0 && w1 > w0 ? [ u0, w0, u1, w1 ] : null;
+		const down = ! ( cockpit.viewer && cockpit.viewer.tabs ); // the Ranger's: no main viewer, a ledge overhead
+		super( app, cockpit, { key: 'flight', screen: new MusicScreen( down ), bar: BAR, list: LIST, down, name: 'music', label: 'music holo', tag: { name: MUSIC, music: true } } );
 
 	}
 
@@ -343,45 +228,6 @@ export class MusicHolo {
 
 	}
 
-	expand( on = ! this.open ) {
-
-		this.want = on ? 1 : 0;
-		this.offT = 0;
-		if ( on ) this.screen.reveal();
-		this.screen.dirty = true;
-
-	}
-
-	// ---- the pointer ( eye space rays, from the cockpit's hooks )
-
-	// the bar ( or the open list ) under the pointer at css px x, y, nearer than tMax: { name: MUSIC, u, v, t } or null
-	pick( x, y, w, h, tMax ) {
-
-		const c = this.c, q = this.quad;
-		if ( ! this.ok || ! c.active ) return null;
-		_d.set( ( x / w * 2 - 1 ) * c.th * ( w / h ), ( 1 - y / h * 2 ) * c.th, - 1 ).normalize().applyQuaternion( c.headQuat );
-		const dn = _d.dot( q.normal );
-		if ( dn >= - 1e-4 ) return null;
-		const t = _v.copy( q.center ).sub( c.eye ).dot( q.normal ) / dn;
-		if ( t <= 0 || t >= tMax ) return null;
-		_v.copy( c.eye ).addScaledVector( _d, t ).sub( q.center );
-		const u = _v.dot( q.right ) / q.w + 0.5, v = 0.5 - _v.dot( q.up ) / q.h;
-		const s = this.screen, cy = v * H;
-		if ( u < 0 || u > 1 || v < 0 || v > 1 || ( s.open <= 0.5 && ( cy < s.barY || cy > s.barY + BAR ) ) ) return null; // folded: the bar alone
-		return { name: MUSIC, music: true, u, v, t, body: false, px: 1 };
-
-	}
-
-	// the pointer at u, v ( null: off it )
-	hover( uv ) {
-
-		const s = this.screen, k = uv ? s.at( uv[ 0 ] * W, uv[ 1 ] * H ) : null;
-		this.hovered = !! uv;
-		if ( uv ) this.offT = 0;
-		if ( k !== s.hov ) { s.hov = k; s.dirty = true; }
-
-	}
-
 	click( u, v ) {
 
 		const k = this.screen.at( u * W, v * H );
@@ -405,72 +251,14 @@ export class MusicHolo {
 
 	}
 
-	pointAt( u, v ) {
+	// ---- per cockpit frame: the audio's state into the bar
 
-		const q = this.quad;
-		return q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h );
+	_sync() {
 
-	}
-
-	// true when the open list took it; folded, the wheel goes on to the page
-	wheel( dy ) {
-
-		if ( this.screen.open <= 0.5 ) return false;
-		this.screen.scrollBy( dy > 0 ? 1 : dy < 0 ? - 1 : 0 );
-		return true;
-
-	}
-
-	// ---- per cockpit frame
-
-	frame( dt ) {
-
-		if ( ! this.ok ) return;
-		const c = this.c, on = c.active && this.app.cockpit === c;
-		this.setVisible( on );
-		this._cut();
-		if ( ! on || c.eye.distanceTo( this.quad.center ) > NEAR ) return;
-		const s = this.screen;
-
-		// fold the list a while after the pointer leaves it
-		if ( this.want && ! this.hovered ) { this.offT += dt; if ( this.offT > FOLD_AFTER ) this.expand( false ); }
-		if ( s.open !== this.want ) { s.open = this.want ? Math.min( 1, s.open + dt / OPEN_T ) : Math.max( 0, s.open - dt / OPEN_T ); s.dirty = true; }
-
-		const st = this._state(), o = s.s;
+		const s = this.screen, st = this._state(), o = s.s;
 		const sec = ( x ) => x ? Math.floor( x.t ) : - 1;
 		if ( st.key !== o.key || st.playing !== o.playing || st.wanted !== o.wanted || sec( st.time ) !== sec( o.time ) || !! st.time !== !! o.time ) { s.s = st; s.dirty = true; }
 
-		const g = adapt( this.app, dt );
-		this.mat.set( 'gain', this.mat.baseGain * g );
-		this.beam.material.set( 'gain', this.beam.material.baseGain * g );
-		this.listScrim.material.set( 'dark', this.dark * s.open );
-
-		this.up += dt;
-		if ( s.dirty && this.up >= 1 / 30 && GPU.device ) {
-
-			this.up = 0;
-			s.draw();
-			GPU.queue.copyExternalImageToTexture( { source: s.canvas }, { texture: this.tex.getGPU() }, [ s.canvas.width, s.canvas.height ] );
-			generateMipmaps( this.tex );
-
-		}
-
 	}
-
-}
-
-// a quad mesh's geometry, uv ( 0, 0 ) at the top left as in the canvas, wound as the cockpit's screens are: its front ( the
-// hologram's full light ) toward the pilot
-function quadGeometry( q ) {
-
-	const P = ( sx, sy ) => q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 ).toArray();
-	const tl = P( - 1, 1 ), tr = P( 1, 1 ), br = P( 1, - 1 ), bl = P( - 1, - 1 );
-	const g = new BufferGeometry();
-	g.setAttribute( 'position', new Float32BufferAttribute( new Float32Array( [ ...tl, ...bl, ...br, ...tl, ...br, ...tr ] ), 3 ) );
-	const N = []; for ( let i = 0; i < 6; i ++ ) N.push( q.normal.x, q.normal.y, q.normal.z );
-	g.setAttribute( 'normal', new Float32BufferAttribute( new Float32Array( N ), 3 ) );
-	g.setAttribute( 'uv', new Float32BufferAttribute( new Float32Array( [ 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0 ] ), 2 ) );
-	g.userData.keepUV = true;
-	return g;
 
 }
