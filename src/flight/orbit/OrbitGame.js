@@ -25,7 +25,7 @@
 
 import { OrbitClient } from './client.js';
 import { Autopilot, snap, fmtDv, fmtS } from './autopilot.js';
-import { bodyDesc, bodyOrbit, bodyPositionAt, captureRadius, CAPTURE_SPEED, aimVelocityAt } from './bodies.js';
+import { bodyDesc, bodyOrbit, bodyPositionAt, captureRadius, CAPTURE_SPEED, aimVelocityAt, targetPlanet } from './bodies.js';
 import { relativeTo } from './predict.js';
 import { relativeSpeed, dot, len } from './sim.js';
 import { TIME_RATE } from '../ShipFlight.js';
@@ -48,7 +48,7 @@ export class OrbitGame {
 		this.flight = flight;
 		this.timeRate = timeRate;
 		this.client = client || new OrbitClient( { worker } );
-		this.autopilot = new Autopilot( { solve: ( type, args ) => this.client.run( type, args ), timeRate } );
+		this.autopilot = new Autopilot( { solve: ( type, args ) => this._run( type, args ), timeRate } );
 		this.target = null;
 		this.node = null; // { tau, dv: [ pro, nor, rad ], afterburner, left, startTau }
 		this.axis = 0;
@@ -312,8 +312,9 @@ export class OrbitGame {
 		const f = this.flight, m = this.mission, t = this.target;
 		this.rel = null;
 		if ( ! t || ! m || f.state !== 'flying' ) return;
-		const rel = relativeTo( f.s, t, ctx.timeM, ctx.spin );
-		rel.speedAim = relativeSpeed( rel.ob, aimVelocityAt( t, ctx.timeM, ctx.spin ) );
+		const planet = targetPlanet( f.field, t );
+		const rel = relativeTo( f.s, t, ctx.timeM, ctx.spin, planet );
+		rel.speedAim = planet ? rel.speed : relativeSpeed( rel.ob, aimVelocityAt( t, ctx.timeM, ctx.spin ) );
 		this.rel = rel;
 		const capR = captureRadius( t );
 		if ( m.done ) return;
@@ -330,6 +331,12 @@ export class OrbitGame {
 			this.say( `Captured into ${ t.name }'s orbit: ${ fmtS( secs ) }, delta-v ${ fmtDv( dv ) }`, 'success', 12 );
 
 		}
+
+	}
+
+	_run( type, args ) {
+
+		return this.client.run( type, { ...args, model: this.flight.field?.model } );
 
 	}
 
@@ -353,12 +360,12 @@ export class OrbitGame {
 
 		}
 
-		const epoch = f.epoch, timeM0 = ctx.timeM;
+		const epoch = f.epoch, field = f.field, timeM0 = ctx.timeM;
 		this._busy = true;
-		this.client.run( 'predict', { state: snap( f.s ), nodes, target: this.target, timeM0, spin: ctx.spin } ).then( ( r ) => {
+		this._run( 'predict', { state: snap( f.s ), nodes, target: this.target, timeM0, spin: ctx.spin } ).then( ( r ) => {
 
 			this._busy = false;
-			if ( epoch !== f.epoch ) return;
+			if ( epoch !== f.epoch || field !== f.field ) return;
 			r.timeM0 = timeM0;
 			r.id = ++ this._predId;
 			r.auto = nodes.length && nodes[ 0 ].auto;
@@ -430,6 +437,7 @@ export class OrbitGame {
 		}
 
 		const o = v.orbit;
+		if ( o && o.fate === 'impact' ) return 'Warning: this orbit hits a planet';
 		if ( v.closest && v.closest.encounter ) return `Encounter with ${ v.target.name } in ${ fmtS( v.closest.inS ) }`;
 		if ( o && o.fate === 'plunge' ) return this.flight.rSurface > 0 ? 'Warning: this orbit hits the star' : 'Warning: this orbit falls through the horizon';
 		if ( o && o.fate === 'escape' ) return 'Escape trajectory: unbound';

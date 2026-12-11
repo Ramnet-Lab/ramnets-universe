@@ -2,6 +2,8 @@
 // Omega = 1 / ( r^1.5 + a ) on an inclined plane, moons at a small Newtonian rate about their planet ), from a plain descriptor
 // so a Web Worker can evaluate it. World time is App.timeM: the outgoing chart's coordinate time, up to a constant.
 
+import { orbitPosition, orbitVelocity } from '../../nav/bodies.js';
+
 const MOON_RATE = 0.5; // World.js
 
 // a plain descriptor of world.bodies[ i ] ( null for one the orbit game cannot target: the opening's bodies ). A wormhole orbits on
@@ -26,7 +28,9 @@ export function bodyDesc( world, i, name = '' ) {
 
 }
 
-export function bodyPositionAt( d, t, spin, out = [ 0, 0, 0 ] ) {
+export function bodyPositionAt( d, t, spin, out = [ 0, 0, 0 ], planet = null ) {
+
+	if ( planet ) return orbitPosition( planet.r, planet.phase, planet.tilt, planet.omega, t, out );
 
 	if ( d.moon ) {
 
@@ -41,17 +45,14 @@ export function bodyPositionAt( d, t, spin, out = [ 0, 0, 0 ] ) {
 	}
 
 	const omega = 1 / ( Math.pow( d.orbitRadius, 1.5 ) + spin );
-	const th = d.orbitPhase + omega * t;
-	const x = d.orbitRadius * Math.cos( th ), zp = - d.orbitRadius * Math.sin( th );
-	out[ 0 ] = x;
-	out[ 1 ] = - Math.sin( d.orbitTilt ) * zp;
-	out[ 2 ] = Math.cos( d.orbitTilt ) * zp;
-	return out;
+	return orbitPosition( d.orbitRadius, d.orbitPhase, d.orbitTilt, omega, t, out );
 
 }
 
-// world coordinate velocity dX/dt ( central difference )
-export function bodyVelocityAt( d, t, spin ) {
+// World coordinate velocity dX/dt, analytic for a body in the gravity model.
+export function bodyVelocityAt( d, t, spin, planet = null ) {
+
+	if ( planet ) return orbitVelocity( planet.r, planet.phase, planet.tilt, planet.omega, t, [ 0, 0, 0 ] );
 
 	const h = 0.05;
 	const a = bodyPositionAt( d, t + h, spin ), b = bodyPositionAt( d, t - h, spin );
@@ -71,12 +72,12 @@ export function bodyPeriod( d, spin ) {
 export const captureRadius = ( d ) => Math.max( 2.5, 4 * d.radius );
 export const CAPTURE_SPEED = 0.01; // c, relative
 
-// The autopilot's aim point: where the body was AIM_LAG capture radii of travel ago, on its own orbit, with its velocity there. Planets
-// have no gravity here, so a ship parked off the body's orbit drifts away ( a slightly different radius is a slightly different period );
-// parked on the orbit itself, trailing the body with the orbit's own velocity, it keeps the same period and stays. A moon ( its orbit
-// rides on its planet's ) gets the point behind it along its velocity instead. A wormhole is aimed at dead on: the rendezvous ends
-// inside its throat, which takes the jump.
+// A transfer to a gravitating planet approaches above its orbit plane. A ship overtaken by the planet can reach that
+// point without crossing the surface. The point has the planet's velocity, since the orbit pole is fixed.
+// Without gravity the ship meets the body on its orbit, trailing it. Wormholes are aimed at dead on to take the jump.
 export const AIM_LAG = 0.5;
+// Targets carry the world's index. The gravity model has only planets and forks.
+export const targetPlanet = ( field, target ) => field?.bodies.find( ( b ) => b.index === target.index );
 function aimLag( d, t, spin ) {
 
 	if ( d.to ) return 0;
@@ -85,7 +86,16 @@ function aimLag( d, t, spin ) {
 
 }
 
-export function aimPositionAt( d, t, spin ) {
+export function aimPositionAt( d, t, spin, planet = null ) {
+
+	if ( planet ) {
+
+		const p = bodyPositionAt( d, t, spin, [], planet ), offset = AIM_LAG * captureRadius( d );
+		p[ 1 ] += offset * Math.cos( planet.tilt );
+		p[ 2 ] += offset * Math.sin( planet.tilt );
+		return p;
+
+	}
 
 	const k = aimLag( d, t, spin );
 	if ( ! d.moon ) return bodyPositionAt( d, t - k, spin );
@@ -94,9 +104,9 @@ export function aimPositionAt( d, t, spin ) {
 
 }
 
-export function aimVelocityAt( d, t, spin ) {
+export function aimVelocityAt( d, t, spin, planet = null ) {
 
-	return bodyVelocityAt( d, d.moon ? t : t - aimLag( d, t, spin ), spin );
+	return bodyVelocityAt( d, planet || d.moon ? t : t - aimLag( d, t, spin ), spin, planet );
 
 }
 

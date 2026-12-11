@@ -1,11 +1,11 @@
 // Trajectory prediction. Pure: the worker, the tests and the main thread share it. It coasts a state snapshot with the flight's own
 // rails step ( the orbit game's coastStep: the geodesic stepper ShipFlight runs under time warp ), held short of planet surfaces by the
-// planets' field, and reports the path and its frame events. The planets do not pull ( field.js ): the path is the one the flight flies.
+// planets' field, and reports the path and its frame events. Each coast step applies the live flight's planet kick when gravity is on.
 //
 //   predict( req ) -> {
 //     id, count, points: Float32Array( count * STRIDE ), nodeAt, events, node, end, T0, tau0
 //   }
-//   req = { id, state: { P, p, pt, t, tau }, timeOffset, model, spin, node: null | { tau, dv: [ pro, nrm, rad ] }, steps?, revs? }
+//   req = { id, state: { P, p, pt, t, tau }, timeOffset, model, spin, gravity?, node: null | { tau, dv: [ pro, nrm, rad ] }, steps?, revs? }
 //
 // Path point ( STRIDE floats ): x y z slot T tau branch. slot 0: the hole's frame, x y z the world position; slot k > 0: the
 // frame of model body k - 1, x y z the position relative to it ( drawn at the body's position then plus this ). branch 0
@@ -109,7 +109,7 @@ function simulator( req ) {
 
 	}
 	const q = req.state;
-	return { s: { P: q.P.slice(), p: q.p.slice(), pt: q.pt, t: q.t, tau: q.tau }, field: new PlanetField( req.model ), timeOffset: req.timeOffset };
+	return { s: { P: q.P.slice(), p: q.p.slice(), pt: q.pt, t: q.t, tau: q.tau }, field: new PlanetField( req.model ), timeOffset: req.timeOffset, gravity: req.gravity !== false };
 
 }
 
@@ -175,6 +175,7 @@ class Walk {
 
 		const { sim, field, out } = this;
 		const s = sim.s;
+		const escapeR = sim.gravity ? Math.max( R_ESCAPE, field.outerRadius ) : R_ESCAPE;
 		const apsis = new Extrema(), near = new Extrema();
 		let slot = - 1, nearBody = - 2, swept = 0, n = 0;
 		let prev = null;
@@ -183,8 +184,7 @@ class Walk {
 		let uPrev = null, rPrev = null;
 
 		// the starting point
-		const o0 = pointToOut( s.t, s.P, sp );
-		field.pull( o0.t + sim.timeOffset, K.fromKS( o0.P ) );
+		field.sample( s, sim.timeOffset );
 
 		for ( ;; ) {
 
@@ -232,17 +232,16 @@ class Walk {
 			if ( s.tau >= tauStop - 1e-9 ) return 'node';
 			if ( swept >= revs * 2 * Math.PI ) return 'revs';
 			if ( n >= steps ) return 'steps';
-			if ( r > R_ESCAPE && slot === 0 && - s.pt >= 1 && rPrev !== null && r > rPrev ) return 'escape'; // unbound ( E = - p_t >= 1 ) and outbound: a wide bound orbit runs to the step and revolution limits
+			if ( r > escapeR && slot === 0 && - s.pt >= 1 && rPrev !== null && r > rPrev ) return 'escape'; // unbound and outbound past every planet that can still bend the path
 			rPrev = slot === 0 ? r : null;
 
 			if ( n % SLICE_STEPS === SLICE_STEPS - 1 ) yield;
 			prev = sample();
-			coastStep( s, Math.min( tauStop - s.tau, field.cap ) );
+			coastStep( s, Math.min( tauStop - s.tau, field.cap ), sim.gravity ? sim : null );
 			n ++;
 			const rn = K.radius( s.P, sp );
-			const o = pointToOut( s.t, s.P, sp );
-			field.pull( o.t + sim.timeOffset, K.fromKS( o.P ) ); // the frame, the nearest body and the surfaces where the ship is now
-			const hit = field.hit >= 0 ? field.hit : field.sweep( prev.pos, prev.T ); // a surface passed between the samples counts too
+			if ( ! sim.gravity ) field.sample( s, sim.timeOffset );
+			const hit = ! sim.gravity && field.hit < 0 ? field.sweep( prev.pos, prev.T ) : field.hit;
 			if ( hit >= 0 ) {
 
 				const c = field.position( hit, field.T, [ 0, 0, 0 ] ), rel = [ field.pos[ 0 ] - c[ 0 ], field.pos[ 1 ] - c[ 1 ], field.pos[ 2 ] - c[ 2 ] ];

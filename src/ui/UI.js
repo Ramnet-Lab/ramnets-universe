@@ -89,7 +89,7 @@ export class UI {
    <div class="tk"><span>0</span><span>0.5</span><span>0.998</span></div></div>
  </div>
  <div class="lostscreen"><div class="lostc">
-  <h3 data-losttitle>Past the event horizon</h3><p>Your ship clock stopped at</p><div class="clock" data-lostclock>00:00:00.00</div>
+  <h3 data-losttitle style="overflow-wrap:anywhere">Past the event horizon</h3><p>Your ship clock stopped at</p><div class="clock" data-lostclock>00:00:00.00</div>
   <div class="sub" data-lostsub>Outside, that moment never arrives.</div>
   <button type="button" class="btn pri" data-a="return">Return to the start orbit<kbd>Space</kbd></button>
   <div class="sub" style="margin-top:12px" data-lostcount>Returning in 5 s</div></div></div>
@@ -463,16 +463,15 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 	}
 
-	// cause 'star': the ship flew into a star ( World centre 'star' ), otherwise it crossed the horizon
-	showLost( { shipClock, cause = null } ) {
+	showLost( { shipClock, cause = null, body = null } ) {
 
 		if ( this._hidden ) { this._lostReHide = true; this.setHidden( false ); } // the lost screen must be seen
 		this.$.lostclock.textContent = formatClock( shipClock );
-		const star = cause === 'star', root = this.$.lostclock.closest( '.lostc' );
+		const star = cause === 'star', planet = cause === 'planet', root = this.$.lostclock.closest( '.lostc' );
 		if ( root ) {
 
-			root.querySelector( '[data-losttitle]' ).textContent = star ? 'Burned up in the star' : 'Past the event horizon';
-			root.querySelector( '[data-lostsub]' ).textContent = star ? 'The hull reached the photosphere.' : 'Outside, that moment never arrives.';
+			root.querySelector( '[data-losttitle]' ).textContent = planet ? 'Crashed into ' + ( body || 'a planet' ) : star ? 'Burned up in the star' : 'Past the event horizon';
+			root.querySelector( '[data-lostsub]' ).textContent = planet ? 'Contact with the surface. Signal lost.' : star ? 'The hull reached the photosphere.' : 'Outside, that moment never arrives.';
 
 		}
 		this.setMode( 'lost' );

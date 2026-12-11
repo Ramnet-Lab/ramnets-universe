@@ -322,6 +322,7 @@ export class App {
 		// relativistic flight model: owns the craft's position in ship modes ( ShipControl keeps the steering )
 		this.clocks = new EarthClock();
 		this.flight = new ShipFlight( { startWorld: [ 0, 4, 40 ], timeRate: TIME_RATE } );
+		this.gravity = qs.get( 'gravity' ) !== '0';
 		// the orbit game: predicted orbit, target, maneuver node, autopilot transfer ( src/flight/orbit, its own worker )
 		this.orbit = new OrbitGame( { flight: this.flight, timeRate: TIME_RATE } );
 		this._autoSteer = new AutoSteer();
@@ -2414,7 +2415,7 @@ export class App {
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this.nav.keys( shipMode && ! walking && ! science && ! freeLook );
-		this.nav.beforeFlight( shipMode );
+		this.nav.beforeFlight( shipMode, this.gravity && shipMode && this.flight.state === 'flying' && ! this._prologue && ! this.world.isPrologue && ! this._travel );
 		const mapKeys = this.nav.map.active; // the map owns the keys ( Tab, Shift+Tab, Delete ): no pilot input, the autopilot flies on
 		this._orbitFrame( dt, shipMode, walking, science || freeLook || mapKeys ); // free look: the orbit keys are off too, the autopilot flies on
 		this._navFrame( dt, walking );
@@ -2477,7 +2478,13 @@ export class App {
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
 		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks
 		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
-		if ( ! this.clockPaused ) this.timeM += dt * warpNow * ( shipMode ? TIME_RATE * this.flight.dtdtau : FREE_TIME_RATE );
+		if ( ! this.clockPaused ) {
+
+			// While the planets pull, draw them at the coordinate time the integrator sampled, even on a long warped frame.
+			if ( flying && this.flight.field && ( this.flight.state === 'flying' || this.flight.crash >= 0 ) ) this.timeM = this.flight.timeOffset + ( this.flight.t0 + this.flight.tOut );
+			else this.timeM += dt * warpNow * ( shipMode ? TIME_RATE * this.flight.dtdtau : FREE_TIME_RATE );
+
+		}
 		this.world.update( dt, this.timeM );
 		// in the cockpit the cabin's opaque surfaces go first and the tracer skips the pixels they cover ( ShipRenderer.renderOpaque )
 		// ( not on a frame where the probe the cabin's materials reflect swaps in a new picture: they would show the old one )
@@ -2511,7 +2518,7 @@ export class App {
 		if ( shipMode && f.state === 'lost' && uiMode !== 'lost' && ! this._lostShown ) { // a loss comes first, the map open or not
 
 			this._lostShown = true;
-			ui.showLost( { shipClock: f.shipClock, cause: f.lostCause } );
+			ui.showLost( { shipClock: f.shipClock, cause: f.lostCause, body: f.lostBody } );
 
 		}
 
