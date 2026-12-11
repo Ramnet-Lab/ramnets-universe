@@ -376,6 +376,7 @@ export class UI {
 		window.removeEventListener( 'keydown', this._key );
 		window.removeEventListener( 'pointerdown', this._out, true );
 		clearInterval( this._lostTimer );
+		this.frameMeter.stop();
 		this.chart.destroy();
 		this.el.remove();
 

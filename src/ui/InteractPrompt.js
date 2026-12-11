@@ -39,6 +39,7 @@ export class InteractPrompt {
 		this.kbd.hidden = !! touch || loading; // no key cap on touch ( the pill is tapped ) or while loading
 		this.btn.disabled = loading;
 		this.el.dataset.show = t ? 'on' : 'off';
+		this.el.setAttribute( 'aria-hidden', t ? 'false' : 'true' ); // shown, its button is reachable: on touch it is the only way to act
 		this.live.textContent = t ? ( touch || loading ? t.text : t.text + ', press E' ) : '';
 
 	}

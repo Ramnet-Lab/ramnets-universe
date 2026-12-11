@@ -60,6 +60,10 @@
 .ru-ui .mark .fpsm canvas { width: 72px; height: 18px; display: block; }
 .ru-ui .mark .fpsm .fpsms { display: inline-flex; align-items: baseline; gap: 2px; }
 .ru-ui .mark .fpsm [data-fpsms] { font: 400 13px/20px var(--num); color: var(--ink2); }
+/* narrower desktops: the compact meter ( fps only ), so the mark row stays clear of the readouts at the top right */
+@media (max-width: 1023px) {
+	.ru-ui .mark .fpsm canvas, .ru-ui .mark .fpsm .fpsms { display: none; }
+}
 /* embedded: the site's visitors get the mode name, not the frame-rate meter ( a diagnostic ) */
 .ru-ui[data-embed] .mark .fpsm { display: none; }
 .ru-ui .mark p { font: 400 13px/18px var(--body); color: var(--ink2); margin-top: 6px; max-width: 300px; }
@@ -191,6 +195,12 @@
 .ru-ui[data-touch="on"] .interact { bottom: 24px; }
 .ru-ui[data-touch="on"] .interact button { height: 44px; padding: 0 20px; }
 .ru-ui[data-theme="light"] .interact { --ink: #e8e6e1; --hair: rgba(255, 255, 255, .08); --panel: rgba(10, 11, 12, .72); }
+/* the galaxy chart or the lost screen over the cabin: nothing to walk up to */
+.ru-ui[data-mode="galaxy"] .interact, .ru-ui[data-mode="lost"] .interact { display: none; }
+/* narrower desktops: the walking legend reaches the middle, so the prompt sits bottom right, above the view switcher */
+@media (max-width: 1100px) {
+	.ru-ui:not([data-touch="on"]) .interact { left: auto; right: 32px; transform: none; }
+}
 .ru-ui .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ru-ui .scinote { display: none; position: absolute; left: 50%; top: 22px; transform: translateX(-50%); align-items: center; gap: 14px; padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
 .ru-ui .scinote b { font-weight: 600; color: var(--ink); letter-spacing: .02em; }

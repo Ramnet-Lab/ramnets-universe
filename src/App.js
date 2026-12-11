@@ -1071,7 +1071,7 @@ export class App {
 			onTrack: ( key ) => this._onTrack( key ),
 			onVolume: ( v ) => this._onVolume( v ),
 			onThemeChange: () => {}, // the scene does not change with the theme
-			onInteract: () => { if ( this.mode === 'cockpit' && this.cockpit ) this._cockpitResult( this.cockpit.interact( window.innerWidth, window.innerHeight ), 0, 0, true ); },
+			onInteract: () => this._interact(),
 		} } );
 		if ( ui.chart && ui.chart.setAnomalies ) ui.chart.setAnomalies( this.anomalies );
 
@@ -1948,14 +1948,33 @@ export class App {
 
 	}
 
-	// on foot: the walk-up prompt names what the centre dot is on, and E ( or a tap on the prompt ) uses it as a click there would.
-	// Beside the chart table Q / E turn it, so the prompt stays off there
+	// on foot: what the walk-up prompt names ( the thing at the centre dot ), or null. The one check for showing the prompt and for
+	// using it by E or by a tap: on foot in the cockpit with the ship interface up ( not the galaxy chart or the lost screen over it ),
+	// and not beside the chart table, where Q / E turn it
+	_interactTarget() {
+
+		const c = this.cockpit;
+		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' ) return null;
+		if ( this.holoTable && this.holoTable.distance( c ) < 2 ) return null;
+		return c.interactTarget( window.innerWidth, window.innerHeight );
+
+	}
+
+	// E or a tap on the prompt: uses what it names as a click at the centre dot would
+	_interact() {
+
+		const t = this._interactTarget();
+		if ( ! t || t.loading ) return;
+		const W = window.innerWidth, H = window.innerHeight;
+		this._cockpitResult( this.cockpit.interact( W, H ), W / 2, H / 2, false );
+
+	}
+
+	// per walking frame: the prompt follows the target, and E uses it
 	_interactFrame() {
 
-		const c = this.cockpit, W = window.innerWidth, H = window.innerHeight;
-		const t = this.holoTable && this.holoTable.distance( c ) < 2 ? null : c.interactTarget( W, H );
-		this.ui.setInteract( t );
-		if ( t && ! t.loading && this.input.hit( 'KeyE' ) ) this._cockpitResult( c.interact( W, H ), W / 2, H / 2, false );
+		this.ui.setInteract( this._interactTarget() );
+		if ( this.input.hit( 'KeyE' ) ) this._interact();
 
 	}
 
@@ -2332,7 +2351,6 @@ export class App {
 					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
 					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
 						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
-					this._interactFrame();
 
 				}
 
@@ -2340,6 +2358,7 @@ export class App {
 				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
+				if ( this.cockpit.walking ) this._interactFrame(); // after the update: the prompt picks from the pose this frame renders
 				this._holoTableFrame( dt );
 
 			}

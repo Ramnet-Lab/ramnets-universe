@@ -6,7 +6,7 @@ const N = 90;          // sparkline samples
 const WIN = 0.5;       // seconds averaged for the numbers
 const TEXT_EVERY = 0.25; // seconds between text updates
 const MAX_MS = 50;     // fixed vertical scale, 0..50 ms
-const SKIP_DT = 0.25;  // a resume after a pause is not a frame time
+const SKIP_DT = 2;     // a gap this long is a stall or a resume, not a frame time ( a slow frame under it still counts )
 
 export class FrameMeter {
 
@@ -40,11 +40,14 @@ export class FrameMeter {
 		const tick = ( t ) => {
 
 			this._raf = requestAnimationFrame( tick );
-			if ( last && ! paused() ) this.push( ( t - last ) / 1000 );
-			else this.acc = 0;
+			if ( paused() ) { last = 0; return; } // the gap while paused is not a frame
+			if ( last ) this.push( ( t - last ) / 1000 );
 			last = t;
 
 		};
+		// a hidden tab gets no frames: the first one back starts a new baseline
+		this._vis = () => { last = 0; };
+		document.addEventListener( 'visibilitychange', this._vis );
 		this._raf = requestAnimationFrame( tick );
 
 	}
@@ -53,6 +56,8 @@ export class FrameMeter {
 
 		if ( this._raf ) cancelAnimationFrame( this._raf );
 		this._raf = 0;
+		if ( this._vis ) document.removeEventListener( 'visibilitychange', this._vis );
+		this._vis = null;
 
 	}
 

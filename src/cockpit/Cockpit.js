@@ -18,7 +18,8 @@ const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'gh
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
-const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack' };
+const ROBOT_NAME = 'Mars'; // the robot as the prompt names him: the one place to rename him
+const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen' };
 const screenName = ( k ) => SCREEN_NAMES[ k ] || ( ( n ) => n.charAt( 0 ).toUpperCase() + n.slice( 1 ) )( k.replace( /^(sci|crew|holo)_/, '' ).replace( /_/g, ' ' ) );
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
@@ -1011,7 +1012,7 @@ export class Cockpit {
 		if ( ! this.active || ! this.walking || this.zoomName ) return null;
 		const hit = this._pick( w / 2, h / 2, w, h );
 		if ( ! hit || hit.t > INTERACT_REACH ) return null;
-		if ( hit.body ) return { key: hit.name, text: hit.name === 'mars' ? 'Talk to Mars' : 'Use' };
+		if ( hit.body ) return { key: hit.name + ':body', text: hit.name === 'mars' ? 'Talk to ' + ROBOT_NAME : 'Use' }; // his body and his screen are two targets
 		const k = hit.tab ? 'tab:' + hit.name : hit.name;
 		return { key: k, text: hit.tab ? 'Main viewer' : 'Use ' + screenName( hit.name ) };
 
@@ -1126,7 +1127,7 @@ export class Cockpit {
 			const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
 			if ( action ) {
 
-				if ( action.zoom && ! zoomed ) this.zoomTo( hit.name );
+				if ( action.zoom && ! zoomed && ! this.walking ) this.zoomTo( hit.name ); // on foot the eye stays with the feet: no zoom
 				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
 				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
 				const hg = this._holoGroup( hit.name );
@@ -1139,7 +1140,7 @@ export class Cockpit {
 		}
 
 		if ( hit.name === 'mars' && this.onMarsClick ) this.onMarsClick(); // a tap on Mars: he says something
-		if ( this.zoomName !== hit.name || this.zoomDir < 0 ) this.zoomTo( hit.name );
+		if ( ( this.zoomName !== hit.name || this.zoomDir < 0 ) && ! this.walking ) this.zoomTo( hit.name ); // on foot the eye ignores a zoom, which would only linger
 		return { action: null, consumed: true };
 
 	}

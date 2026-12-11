@@ -234,6 +234,12 @@ async function runChecks() {
 		const ir = ix.getBoundingClientRect(), cap = pill.querySelector( 'kbd' ), legendCap = hk.querySelector( 'kbd' );
 		check( 'interact pill: hidden at first, then the E key cap and "Use Nav", centred at the bottom', off0 && shownNow() && cap.textContent === 'E' && getComputedStyle( cap ).display !== 'none' && pill.querySelector( '.t' ).textContent === 'Use Nav' && Math.abs( ir.left + ir.width / 2 - innerWidth / 2 ) < 2 && ir.bottom > innerHeight / 2, `${ pill.textContent }, centre ${ ( ir.left + ir.width / 2 ).toFixed( 1 ) } of ${ innerWidth }` );
 		check( 'interact pill: the legend\'s key cap, 150 ms fade, announced politely', getComputedStyle( cap ).fontSize === getComputedStyle( legendCap ).fontSize && getComputedStyle( cap ).borderRadius === getComputedStyle( legendCap ).borderRadius && /0\.15s/.test( getComputedStyle( ix ).transitionDuration ) && live.getAttribute( 'role' ) === 'status' && live.textContent === 'Use Nav, press E', live.textContent );
+		check( 'interact pill: shown, its button is in the accessibility tree', ix.getAttribute( 'aria-hidden' ) === 'false' && ! pill.closest( '[aria-hidden="true"]' ), ix.getAttribute( 'aria-hidden' ) );
+		ui.setMode( 'galaxy' );
+		const inChart = getComputedStyle( ix ).display;
+		ui.setMode( 'ship' );
+		check( 'interact pill: not shown over the galaxy chart', inChart === 'none' && getComputedStyle( ix ).display !== 'none', inChart );
+		ui.setMode( 'explore' );
 		const n0 = events.length;
 		pill.click();
 		check( 'interact pill: a tap on it asks for the interaction', events.length === n0 + 1 && events.at( - 1 )[ 0 ] === 'interact', JSON.stringify( events.at( - 1 ) ) );
@@ -245,7 +251,7 @@ async function runChecks() {
 		check( 'interact pill: clear of the key legend', ir.left >= hr.right - 1 || ir.bottom <= hr.top + 1, `pill ${ ir.left.toFixed( 0 ) }, legend right ${ hr.right.toFixed( 0 ) }` );
 		ui.setWalking( false );
 		await wait( 220 );
-		check( 'interact pill: sitting down puts it away', ! shownNow() && ix.dataset.show === 'off' && live.textContent === '', ix.dataset.show );
+		check( 'interact pill: sitting down puts it away, out of the accessibility tree', ! shownNow() && ix.dataset.show === 'off' && ix.getAttribute( 'aria-hidden' ) === 'true' && live.textContent === '', ix.dataset.show );
 
 		// the legend's glass panel in every desktop view, so it reads over the lit disk
 		const glass = [ 'explore', 'chase', 'cockpit' ].map( ( v ) => { ui.setView( v ); const c = getComputedStyle( hk ); return c.backgroundColor !== 'rgba(0, 0, 0, 0)' && c.borderTopStyle === 'solid'; } );
@@ -260,6 +266,10 @@ async function runChecks() {
 		ui.frameMeter.push( 5 ); // a resume after a pause is not a frame
 		const cv = $( '[data-fpsspark]' );
 		check( 'fps meter: a long pause is skipped, the sparkline has a backing store', Math.abs( ui.frameMeter.fps - 60 ) < 1 && cv.width > 0 && cv.height > 0, `${ ui.frameMeter.fps.toFixed( 1 ) } fps, ${ cv.width }x${ cv.height }` );
+		for ( let i = 0; i < 6; i ++ ) ui.frameMeter.push( 1 / 3 ); // a sustained 3 fps is slow frames, not pauses
+		const slow = parseFloat( $( '[data-fps]' ).textContent );
+		check( 'fps meter: a sustained 3 fps reads 3', Math.abs( ui.frameMeter.fps - 3 ) < 0.1 && slow === 3, `${ ui.frameMeter.fps.toFixed( 2 ) } fps, text ${ slow }` );
+		for ( let i = 0; i < 90; i ++ ) ui.frameMeter.push( 1 / 60 );
 		ui.el.dataset.embed = '';
 		const embedMeter = getComputedStyle( fm ).display, embedName = getComputedStyle( mn ).display;
 		delete ui.el.dataset.embed;
