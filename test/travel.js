@@ -62,7 +62,7 @@ async function run() {
 
 		// the cockpit HUD: only the reticle ( and a course cue ), no shade
 		ui.setHidden( false );
-		await wait( 600 );
+		await until( () => app.hud._drawn && app.hud._ops?.length > 0 );
 		const st = app._shipState( 1 / 60 );
 		const textOps = () => ( app.hud._ops || [] ).filter( ( o ) => o.k === 'text' ).length;
 		const lineOps = () => ( app.hud._ops || [] ).length;

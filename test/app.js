@@ -230,9 +230,11 @@ async function run() {
 		// tags on the real images ( labels are off on a first visit: key L turns them on )
 		check( 'labels: off on a first visit', app.labels === false, `labels ${ app.labels }` );
 		app.clockPaused = true; // Closing the chart restarted the clock. Hold the bodies still during asynchronous hit probes.
+		app.timeM = 0;
+		await frames( 2 );
 		app.setLabels( true );
 		app.selectByName( 'quest-hud', true, { centre: false } ); // Keep the test camera fixed while sampling tags.
-		placeCamera( app, new Vector3( 0, 6, 38 ), qb.position );
+		placeCamera( app, new Vector3( 0, 16, 85 ), qb.position );
 		await frames( 40 );
 		const tags = app.tags.slice();
 		const rows = [];
