@@ -291,11 +291,11 @@ export class UI {
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],
-			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'Y' ], 'Map' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
 			[ [ 'W', 'S' ], 'Thrust, reverse' ], [ [ '[', ']' ], 'Throttle ( Caps Lock: fine )' ], [ [ 'Shift' ], 'Afterburner, full' ],
 			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null, v === 'cockpit' && own ? [ [ 'U' ], 'Clear the main viewer' ] : null,
-			[ [ 'A', 'D' ], 'Roll' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
+			[ [ 'A', 'D' ], 'Roll' ], [ [ ',', '.' ], 'Warp drive level ( while W )' ], [ [ '/' ], 'Auto time warp' ], [ [ 'Y', '4–8' ], 'Map, holds ( Shift: opposite )' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
 		const el = this.$.hotkeys;
@@ -893,6 +893,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 		}
 
+		if ( k === 'Escape' && this._map ) return; // the map view's Esc closes the map only ( src/nav )
 		if ( k === 'Escape' ) { if ( this.selected ) { this.select( null ); if ( this.cb.onSelect ) this.cb.onSelect( null ); } return; }
 		if ( ( k === 'f' || k === 'F' ) && this.selected && ! e.repeat ) { if ( this.cb.onFly ) this.cb.onFly( this.selected ); return; }
 		if ( k === 'Enter' && ! onButton && this.selected ) { if ( this.cb.onFly ) this.cb.onFly( this.selected ); return; }

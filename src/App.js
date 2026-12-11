@@ -40,6 +40,7 @@ import { loadGalaxy, indexGraph, loadUncharted, registerSystem, rateLimitMessage
 import { routeTo } from './data/route.js';
 import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
+import { Nav } from './nav/Nav.js';
 import { HoloHud } from './hud/HoloHud.js';
 import { TagPass } from './render/TagPass.js';
 import { kerrParams } from './physics/kerr.js';
@@ -369,8 +370,10 @@ export class App {
 
 		}
 
+		this.nav = new Nav( this ); // ghzgod's orbital navigation ( src/nav ): frames, the predicted path, holds, nodes, the ball and the map
 		await GPU.pipelinesReady();
 		window.__app = this;
+		window.__nav = this.nav;
 		window.__flight = this.flight;
 		window.__orbit = this.orbit;
 		window.__resetFlight = () => this.onReturn();
@@ -586,7 +589,7 @@ export class App {
 	_plungeCheck() {
 
 		const p = this.camera.position;
-		if ( this.mode !== 'explore' || this._travel || this._fly || this.flight.state !== 'flying' ) { this._havePrevCam = false; return; }
+		if ( this.mode !== 'explore' || this._travel || this._fly || this.flight.state !== 'flying' || ( this.nav && this.nav.map.active ) ) { this._havePrevCam = false; return; } // the map's camera is no plunge
 		const a = this._prevCam, had = this._havePrevCam;
 		let hit = p.length() < PLUNGE_R ? p : null;
 		if ( ! hit && had ) {
@@ -1954,6 +1957,7 @@ export class App {
 		window.addEventListener( 'keydown', ( e ) => {
 
 			if ( e.code !== 'Escape' || this._prologue ) return;
+			if ( this.nav && this.nav.map.active ) return; // the map's own Esc ( Nav.keys ) closes it and nothing else
 			if ( ck() && ck().escape() ) return;
 			if ( this.shipCamera.free.on ) { this._freeToggle = true; return; } // free look has first claim on Esc: it leaves free look and nothing else
 			// Esc closes the holo card in any view ( the explore interface's own Esc clears the same selection )
@@ -2000,7 +2004,7 @@ export class App {
 	_interactTarget() {
 
 		const c = this.cockpit;
-		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' ) return null;
+		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' || this.nav.map.active ) return null;
 		if ( this.holoTable && this.holoTable.distance( c ) < 2 ) return null;
 		return c.interactTarget( window.innerWidth, window.innerHeight );
 
@@ -2179,6 +2183,7 @@ export class App {
 	// camera mode: 'explore' (free fly camera), 'chase', 'cockpit'
 	setMode( mode ) {
 
+		if ( this.nav ) this.nav.closeMap(); // first: closing puts the saved camera back, which must not overwrite the new mode's
 		const prev = this.mode;
 		this.mode = mode;
 		this._fly = null;
@@ -2228,7 +2233,7 @@ export class App {
 	_freeLookFrame( uiMode ) {
 
 		const sc = this.shipCamera, f = sc.free, inp = this.input;
-		const can = this.mode === 'chase' && uiMode === 'ship' && ! this._travel && ! this._prologue;
+		const can = this.mode === 'chase' && uiMode === 'ship' && ! this._travel && ! this._prologue && ! this.nav.map.active; // opening the map leaves free look
 		const toggle = inp.hit( 'KeyF' ) || this._freeToggle; // F, a double tap or Esc ( the keydown listener )
 		this._freeToggle = false;
 		if ( f.on && ! can ) sc.setFreeLook( false );
@@ -2404,13 +2409,17 @@ export class App {
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
-		this._orbitFrame( dt, shipMode, walking, science || freeLook ); // free look: the orbit keys are off too, the autopilot flies on
+		this.nav.keys( shipMode && ! walking && ! science && ! freeLook );
+		this.nav.beforeFlight( shipMode );
+		const mapKeys = this.nav.map.active; // the map owns the keys ( Tab, Shift+Tab, Delete ): no pilot input, the autopilot flies on
+		this._orbitFrame( dt, shipMode, walking, science || freeLook || mapKeys ); // free look: the orbit keys are off too, the autopilot flies on
 		this._navFrame( dt, walking );
-		this._throttleFrame( dt, shipMode, walking || science || freeLook );
+		this._throttleFrame( dt, shipMode, walking || science || freeLook || mapKeys );
 		this.shipControl.cmd = this.thrustCmd;
-		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook );
+		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook && ! this.nav.map.active ); // the map owns the pointer
 		this._warpFrame( shipMode, walking || science );
 		this._orbitSteer( dt );
+		this.nav.steer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
 		this._prologueStep( dt );
@@ -2451,6 +2460,7 @@ export class App {
 
 		}
 
+		this.nav.cameraFrame( dt );
 		this._cameraFrame( shipMode, dt );
 		// far out in the opening the disk's 1 / d^2 would leave the hull black: light it as if nearer, from the same direction
 		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
@@ -2477,6 +2487,7 @@ export class App {
 		this.tagPass.setDepth( this.trace.depthStore, this.post.tagSceneDepth() );
 		this.tagPass.record( s.x, s.y, this.world.bodies.length );
 		this._hoverStep();
+		this.nav.afterWorld( dt, shipMode );
 		this._hudFrame( dt, shipMode, s );
 		this.post.render();
 		this.post.endFrame();
@@ -2493,14 +2504,20 @@ export class App {
 		const uiMode = ui.mode;
 		let state = { mode: 'none', hidden: ui.hidden };
 
-		if ( shipMode ) {
+		if ( shipMode && f.state === 'lost' && uiMode !== 'lost' && ! this._lostShown ) { // a loss comes first, the map open or not
 
-			if ( f.state === 'lost' && uiMode !== 'lost' && ! this._lostShown ) {
+			this._lostShown = true;
+			ui.showLost( { shipClock: f.shipClock, cause: f.lostCause } );
 
-				this._lostShown = true;
-				ui.showLost( { shipClock: f.shipClock, cause: f.lostCause } );
+		}
 
-			}
+		if ( this.nav.map.active && ( uiMode === 'ship' || uiMode === 'explore' ) ) {
+
+			// the map: the planets' labels over the far view, no ship tapes
+			this.tags = this.labels ? this._tagFrame( dt, internal ) : [];
+			state = { mode: 'explore', hidden: ui.hidden, tags: this.tags, chevron: null };
+
+		} else if ( shipMode ) {
 
 			if ( uiMode === 'ship' ) {
 
@@ -2606,7 +2623,8 @@ export class App {
 		a.width = window.innerWidth; a.height = window.innerHeight; a.internal[ 0 ] = internal.x; a.internal[ 1 ] = internal.y;
 		a.lens = this.lens || a.lens;
 		const panels = this._panelRects();
-		a.avoid = this.mode === 'cockpit' ? panels.concat( this._cockpitRects() ) : this.mode === 'chase' ? panels.concat( HudLayer.shipAvoid( a.width, a.height ) ) : panels;
+		const map = this.nav && this.nav.map.active;
+		a.avoid = map ? panels : this.mode === 'cockpit' ? panels.concat( this._cockpitRects() ) : this.mode === 'chase' ? panels.concat( HudLayer.shipAvoid( a.width, a.height ) ) : panels;
 		return this.tagPass.update( a );
 
 	}
@@ -3113,6 +3131,7 @@ export class App {
 			level: 1, auto: this.autoWarp && shipMode && ! held, autopilot: shipMode ? o.autopilot : null, flight: shipMode ? this.flight : null,
 			timeRate: TIME_RATE, nodeInS, encounterInS, thrusting, blocked,
 		} );
+		if ( shipMode ) this.warp = this.nav.warpCap( this.warp ); // navigation's stops: near the hole, a planet's sphere, an impact, a node's burn
 		this.flight.warp = shipMode ? this.warp : 1;
 
 	}
@@ -3170,6 +3189,8 @@ export class App {
 		ctl.afterburner = ! onFoot && this.thrustCmd.afterburner;
 		const ap = this.orbit.command; // the orbit autopilot flies: its throttle, along the nose it turns ( any flight key cancels it first )
 		if ( ap && ! forced ) { ctl.throttle = ap.throttle; ctl.afterburner = ap.afterburner && ap.throttle > 0; }
+		const burn = ! forced && ! ap && ! onFoot && ! ctl.throttle && ! ctl.afterburner ? this.nav.throttle( dt ) : null; // a navigation node's burn, when no one else fires
+		if ( burn ) { ctl.throttle = burn; ship.update( 0, { throttle: Math.max( ship.throttle, burn ) } ); }
 		f.update( dt, ctl );
 		ship.position.set( f.positionOut[ 0 ], f.positionOut[ 1 ], f.positionOut[ 2 ] );
 
@@ -3201,7 +3222,7 @@ export class App {
 	_cameraFrame( shipMode, dt ) {
 
 		const p = this.camera.position;
-		this.trace.setCameraTetrad( shipMode ? this.flight.tetradAt( [ p.x, p.y, p.z ] ) : null );
+		this.trace.setCameraTetrad( shipMode && ! this.nav.map.active ? this.flight.tetradAt( [ p.x, p.y, p.z ] ) : null ); // the map looks from far out: the static view
 		// the crossing fade goes through the post's manual exposure: the auto exposure meters before it, so it cannot
 		// brighten the dimmed frame back, and the hull fades with the sky ( Trace's `fade` uniform stays 1 )
 		const T = this._travel;
