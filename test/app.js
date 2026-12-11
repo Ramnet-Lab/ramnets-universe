@@ -229,6 +229,7 @@ async function run() {
 
 		// tags on the real images ( labels are off on a first visit: key L turns them on )
 		check( 'labels: off on a first visit', app.labels === false, `labels ${ app.labels }` );
+		app.clockPaused = true; // Closing the chart restarted the clock. Hold the bodies still during asynchronous hit probes.
 		app.setLabels( true );
 		app.selectByName( 'quest-hud' );
 		placeCamera( app, new Vector3( 0, 6, 38 ), new Vector3( 0, 0, 0 ) );
@@ -375,26 +376,27 @@ async function run() {
 			await frames( 10 );
 			const q0 = app.ship.quaternion.clone();
 			keyEv( 'keydown', 'ArrowRight' );
-			await frames( 30 );
+			await until( () => Math.abs( app.shipControl.omega.y ) > 0.02, 40000 ); // the jets spool the rate up at about 4 deg/s^2 ( the frame loop may run slowly under load )
 			const yawOmega = app.shipControl.omega.y;
 			keyEv( 'keyup', 'ArrowRight' );
+			await until( () => Math.abs( app.shipControl.omega.y ) < 1e-6, 90000 ); // the damper brings it back to rest
 			keyEv( 'keydown', 'ArrowUp' );
-			await frames( 30 );
+			await until( () => Math.abs( app.shipControl.omega.x ) > 0.02, 40000 );
 			const pitchOmega = app.shipControl.omega.x;
 			keyEv( 'keyup', 'ArrowUp' );
-			await frames( 5 );
-			check( `ship: arrow keys pitch and yaw in the ${ view } view ( Up pushes the nose down )`, yawOmega < - 0.3 && pitchOmega < - 0.3 && q0.angleTo( app.ship.quaternion ) > 0.1, `yaw rate ${ yawOmega.toFixed( 3 ) }, pitch rate ${ pitchOmega.toFixed( 3 ) }, turned ${ q0.angleTo( app.ship.quaternion ).toFixed( 3 ) } rad` );
+			await until( () => Math.abs( app.shipControl.omega.x ) < 1e-6, 90000 );
+			check( `ship: arrow keys pitch and yaw in the ${ view } view ( Up pushes the nose down ), rate-limited to 15 deg/s`, yawOmega < - 0.02 && pitchOmega < - 0.02 && Math.abs( yawOmega ) <= 15 * Math.PI / 180 + 1e-9 && Math.abs( pitchOmega ) <= 15 * Math.PI / 180 + 1e-9 && q0.angleTo( app.ship.quaternion ) > 0.003, `yaw rate ${ yawOmega.toFixed( 3 ) }, pitch rate ${ pitchOmega.toFixed( 3 ) }, turned ${ q0.angleTo( app.ship.quaternion ).toFixed( 3 ) } rad` );
 
 		}
 
 		const selBefore = app.selected;
 		keyEv( 'keydown', 'KeyS' );
-		await frames( 5 );
+		await until( () => app._flightCtl.throttle < - 0.02, 40000 ); // the engine spools toward full over about 2 s
 		const thr = app._flightCtl.throttle;
 		const shiftOn = ( keyEv( 'keydown', 'ShiftLeft' ), await frames( 3 ), app._flightCtl.afterburner );
 		keyEv( 'keyup', 'ShiftLeft' );
 		keyEv( 'keyup', 'KeyS' );
-		check( 'ship: S commands reverse thrust ( throttle -1 ), Shift adds the afterburner', thr === - 1 && shiftOn === true, `throttle ${ thr }, afterburner ${ shiftOn }` );
+		check( 'ship: S commands reverse thrust ( a spooled negative throttle ), Shift adds the afterburner', thr < 0 && thr >= - 1 && shiftOn === true, `throttle ${ thr }, afterburner ${ shiftOn }` );
 		app.setMode( 'explore' );
 		app.clockPaused = true;
 		await frames( 5 );

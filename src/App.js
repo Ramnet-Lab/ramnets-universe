@@ -43,7 +43,7 @@ import { kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
 import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
 import { centerOf, isHoleLogin } from './data/seed.js';
-import { warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
+import { driveLevelFor, warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
 
 // GPU frame time the adaptive quality aims for (ms). It only changes the tracer's step budget ( see buildLadder ); it is calm:
 // a 2 s window median over 1.3 x target jumps at once to the rung that should fit ( 2 s apart at most ); between 1 x and 1.3 x it takes
@@ -202,7 +202,7 @@ export class App {
 		this._flightCtl = { forward: this._fwdA, up: this._upA, throttle: 0, afterburner: false };
 		this.throttleLevel = loadThrottle();
 		this.thrustCmd = { throttle: 0, afterburner: false, level: this.throttleLevel, fine: false }; // _throttleFrame's, for the engine and the plume
-		this.warpLevel = 1; // time warp the pilot asked for ( , and . step it ); autoWarp ( / ): the autopilot and nodes warp on their own
+		this.warpLevel = 1; // Selected forward drive level. Auto-warp ( / ) advances orbital transfers separately.
 		this.autoWarp = false;
 		this.warp = 1; // the warp this frame runs at ( _warpFrame )
 		this.timeWarp = this._timeWarpApi();
@@ -2287,9 +2287,9 @@ export class App {
 		this._orbitFrame( dt, shipMode, walking, science );
 		this._navFrame( dt, walking );
 		this._throttleFrame( dt, shipMode, walking || science );
-		this._warpFrame( shipMode, walking );
 		this.shipControl.cmd = this.thrustCmd;
 		this.shipControl.update( dt, shipMode && ! walking && ! science );
+		this._warpFrame( shipMode, walking || science );
 		this._orbitSteer( dt );
 		if ( this._centre && shipMode ) this._centreStep( dt, true );
 		if ( shipMode && ! this._travel && ! this._prologue ) this._flightStep( dt );
@@ -2949,9 +2949,7 @@ export class App {
 
 	}
 
-	// The time-warp API for other parts of the app ( the planet card's Warp button ): level ( asked, one of levels ), now ( the
-	// warp this frame actually runs at, after the caps ), auto ( auto-warp on ), set( x ) ( snaps to the nearest level at or below x ),
-	// setAuto( on )
+	// The helm sets the drive level; the planet card uses auto and now for orbital time warp.
 	_timeWarpApi() {
 
 		const app = this;
@@ -2966,9 +2964,7 @@ export class App {
 
 	}
 
-	// time warp: , and . step the level ( WARP_LEVELS ), / turns auto-warp on and off. warpFor holds it down near the autopilot's burns
-	// and arrival, a planned node or an encounter, to x4 under thrust, and to 1 in the opening, a jump, the explore view's glide and
-	// once the flight has ended. The flight runs at it ( ShipFlight.warp ), and so do the planets and the clocks ( the frame's timeM )
+	// Period and Comma select the forward drive level. Slash enables orbital time warp.
 	_warpFrame( shipMode, walking ) {
 
 		const inp = this.input;
@@ -2983,10 +2979,14 @@ export class App {
 
 		const o = this.orbit, v = o.view || {};
 		const forced = this.shipControl.forced;
-		const thrusting = shipMode && ( ( ! walking && ( forced ? forced.throttle : this.thrustCmd.throttle ) !== 0 ) || !! ( o.command && o.command.throttle > 0 ) ); // the autopilot's burns count on foot too
+		const thrusting = shipMode && ( ( ! walking && this.shipControl.engine !== 0 ) || !! ( o.command && o.command.throttle > 0 ) ); // Include spool-down and autopilot burns on foot.
+		const nodeInS = shipMode && v.node ? v.node.inS : NaN;
+		const encounterInS = shipMode && v.closest && v.closest.encounter ? v.closest.inS : NaN;
+		const held = shipMode && ! blocked && ! walking && ! o.command && ! forced && this.shipControl.engine > 0 && inp.down( 'KeyW' );
+		this.flight.warpLevel = driveLevelFor( this.warpLevel, held, this.thrustCmd, nodeInS, encounterInS );
 		this.warp = warpFor( {
-			level: this.warpLevel, auto: this.autoWarp && shipMode, autopilot: shipMode ? o.autopilot : null, flight: shipMode ? this.flight : null, timeRate: TIME_RATE,
-			nodeInS: shipMode && v.node ? v.node.inS : NaN, encounterInS: shipMode && v.closest && v.closest.encounter ? ( v.closest.inS ?? NaN ) : NaN, thrusting, blocked,
+			level: 1, auto: this.autoWarp && shipMode && ! held, autopilot: shipMode ? o.autopilot : null, flight: shipMode ? this.flight : null,
+			timeRate: TIME_RATE, nodeInS, encounterInS, thrusting, blocked,
 		} );
 		this.flight.warp = shipMode ? this.warp : 1;
 
@@ -3041,7 +3041,7 @@ export class App {
 		const forced = this.shipControl.forced;
 		const ctl = this._flightCtl;
 		const onFoot = this.mode === 'cockpit' && this.cockpit && this.cockpit.walking; // walking keys never fire the engines
-		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : this.thrustCmd.throttle; // the set level; S: reverse thrust
+		ctl.throttle = forced ? forced.throttle : onFoot ? 0 : this.shipControl.engine; // The main engine keeps spooling down after key release.
 		ctl.afterburner = ! onFoot && this.thrustCmd.afterburner;
 		const ap = this.orbit.command; // the orbit autopilot flies: its throttle, along the nose it turns ( any flight key cancels it first )
 		if ( ap && ! forced ) { ctl.throttle = ap.throttle; ctl.afterburner = ap.afterburner && ap.throttle > 0; }

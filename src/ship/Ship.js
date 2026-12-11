@@ -117,6 +117,7 @@ export class Ship {
 			th.scale.setScalar( n.throatR );
 			th.layers.set( LAYERS.TRANSPARENT );
 			th.frustumCulled = false;
+			th.visible = false;
 			this.hull.add( th );
 			this.throats.push( th );
 
@@ -237,15 +238,15 @@ export class Ship {
 		const th = this.throttle;
 		const t = this.time;
 
-		// ---- exhaust: length and brightness follow the throttle; at idle only the throat glow and a short wisp remain
+		// ---- exhaust: length and brightness follow the throttle and both go dark at idle
 		const flick = 1 + 0.08 * Math.sin( t * 61 ) + 0.06 * Math.sin( t * 97 + 1.3 ) + 0.05 * Math.sin( t * 143 + 0.4 );
 		const full = 36; // metres, about two ship lengths
-		const len = ( 2.2 + ( full - 2.2 ) * Math.pow( th, 1.1 ) ) * ( 0.97 + 0.03 * Math.sin( t * 37 ) );
-		const bright = 0.12 + 0.88 * Math.pow( th, 0.8 );
+		const len = full * Math.pow( th, 1.1 ) * ( 0.97 + 0.03 * Math.sin( t * 37 ) );
+		const bright = Math.pow( th, 0.8 );
 		for ( let i = 0; i < this.plumes.length; i ++ ) {
 
 			const m = this.plumes[ i ], L = m.userData.layer;
-			m.visible = ! m.userData.hidden;
+			m.visible = th > 0 && ! m.userData.hidden;
 			const r = L.width * m.userData.k * ( 0.8 + 0.2 * th );
 			m.scale.set( r, r, len * L.lenF );
 			const u = L.mat.uniforms;
@@ -256,10 +257,10 @@ export class Ship {
 
 		}
 
-		this.throatMat.uniforms.power.value = 0.9 + 0.7 * th;
-		for ( const m of this.throats ) m.visible = ! m.userData.hidden;
+		this.throatMat.uniforms.power.value = 1.6 * th;
+		for ( const m of this.throats ) m.visible = th > 0 && ! m.userData.hidden;
 
-		this.materials.nozzle.uniforms.heat.value += ( th - this.materials.nozzle.uniforms.heat.value ) * Math.min( 1, dt * 1.5 );
+		this.materials.nozzle.uniforms.heat.value = th;
 
 		// ---- RCS puffs
 		for ( const p of this.puffs ) {

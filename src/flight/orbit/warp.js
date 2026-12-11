@@ -1,4 +1,4 @@
-// Time warp levels for the app ( the ',' and '.' keys step them, '/' turns auto-warp on and off ).
+// The orbital clock and the forward drive share levels. Comma and Period select a drive level, and Slash toggles orbital auto-warp.
 //
 // The warp a frame runs at is the one asked for, held down near what must not be skipped: an autopilot burn, its mid-course
 // correction and its arrival, a planned node, a predicted encounter. Each of those caps the warp to the largest level that still
@@ -41,6 +41,15 @@ export function warpFor( ctx ) {
 	let out = 1;
 	for ( const L of WARP_LEVELS ) if ( L <= w ) out = L;
 	return ctx.thrusting ? Math.min( out, PHYSICS_WARP ) : out; // ( x4 under thrust is not one of the levels )
+
+}
+
+// A manual drive burn uses the forward key itself: the helm's minimum pulse and engine
+// spool can outlast the key, but neither should keep the drive engaged after release.
+export function driveLevelFor( level, held, command, nodeInS, encounterInS ) {
+
+	if ( ! held || command.throttle <= 0 || command.afterburner ) return 1;
+	return Math.min( level, capFor( nodeInS ), capFor( encounterInS ) );
 
 }
 

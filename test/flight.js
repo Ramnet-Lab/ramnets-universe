@@ -16,7 +16,10 @@ import * as K from '../src/physics/kerrCPU.js';
 import { pointToOut, jacobianToOut, mulMV, dot4, uFromState, stateFromU, zamoGamma } from '../src/flight/charts.js';
 import { exploreTetrad, viewTetrad, buildTetrad } from '../src/flight/tetrad.js';
 import { zamoU } from '../src/flight/charts.js';
-import { ShipFlight, BETA_CRUISE, BETA_AFTERBURNER, GAMMA_MAX } from '../src/flight/ShipFlight.js';
+import { ShipFlight, BETA_CRUISE, BETA_AFTERBURNER, GAMMA_MAX, THRUST, WARP_LEVELS } from '../src/flight/ShipFlight.js';
+import { ShipControl, ALPHA, INERTIA } from '../src/ship/ShipControl.js';
+import { Vector3, Quaternion } from '../src/engine/math/index.js';
+import { stepLevel } from '../src/flight/orbit/warp.js';
 import { stretchS, tidalGPerM, tideReadouts, TAIL_Z, NOSE_Z, HULL_LEN, TAU_LOST } from '../src/flight/tide.js';
 import { EXIT_Z, HULL } from '../src/ship/ShipGeometry.js';
 import { nozzleMaterial, setTideUniforms } from '../src/ship/ShipMaterials.js';
@@ -568,6 +571,197 @@ function checkForwardView() {
 
 }
 
+const D2R = Math.PI / 180;
+
+// a craft and a keyboard / mouse to drive ShipControl without the app
+function rig() {
+
+	const keys = new Set(), look = { x: 0, y: 0 };
+	const input = { down: ( c ) => keys.has( c ), consumeLook: () => { const o = { x: look.x, y: look.y }; look.x = look.y = 0; return o; } };
+	const ship = { quaternion: new Quaternion(), position: new Vector3(), velocity: new Vector3(), throttle: 0, update() {} };
+	return { keys, look, ship, ctl: new ShipControl( ship, input ) };
+
+}
+
+function flightOf( ctl, dt, secs, each ) {
+
+	for ( let i = 0, n = Math.round( secs / dt ); i < n; i ++ ) { ctl.update( dt, true ); if ( each ) each( i * dt + dt ); }
+
+}
+
+function checkAttitude() {
+
+	const dt = 1 / 60;
+	const deg = ( v ) => v / D2R;
+	// inertia, torque, acceleration from the box: about 4 deg/s^2 in pitch and yaw, 6 in roll
+	check( 'attitude: the 10 t, 14 x 6 x 2.5 m box on 850 N jets turns at about 4 deg/s^2 pitch and yaw, 6 deg/s^2 roll', Math.abs( deg( ALPHA.x ) - 4 ) < 0.5 && Math.abs( deg( ALPHA.y ) - 4 ) < 0.6 && Math.abs( deg( ALPHA.z ) - 6 ) < 0.6 && Math.abs( INERTIA.y - 10000 * ( 14 ** 2 + 6 ** 2 ) / 12 ) < 1, `pitch ${ deg( ALPHA.x ).toFixed( 2 ) }, yaw ${ deg( ALPHA.y ).toFixed( 2 ) }, roll ${ deg( ALPHA.z ).toFixed( 2 ) } deg/s^2; I = ${ Math.round( INERTIA.x ) }, ${ Math.round( INERTIA.y ) }, ${ Math.round( INERTIA.z ) } kg m^2` );
+
+	// step input per axis: acceleration never above the jets', rate never above the limit, full rate only after the ramp
+	for ( const [ ax, key, name, lim, minT ] of [ [ 'x', 'ArrowDown', 'pitch', 15, 3.5 ], [ 'y', 'ArrowLeft', 'yaw', 15, 3.5 ], [ 'z', 'KeyA', 'roll', 15, 2.5 ] ] ) {
+
+		const { keys, ctl } = rig();
+		keys.add( key );
+		let aMax = 0, wMax = 0, tFull = NaN, prev = 0;
+		flightOf( ctl, dt, 12, ( t ) => {
+
+			const w = Math.abs( ctl.omega[ ax ] );
+			aMax = Math.max( aMax, Math.abs( ( w - prev ) / dt ) );
+			wMax = Math.max( wMax, w );
+			prev = w;
+			if ( Number.isNaN( tFull ) && w >= lim * D2R - 1e-9 ) tFull = t;
+
+		} );
+		check( `attitude: ${ name } step input: acceleration <= ${ deg( ALPHA[ ax ] ).toFixed( 2 ) } deg/s^2, rate <= ${ lim } deg/s, full rate after >= ${ minT } s`, aMax <= ALPHA[ ax ] * 1.0001 && wMax <= lim * D2R + 1e-9 && tFull >= minT, `peak accel ${ deg( aMax ).toFixed( 3 ) } deg/s^2, peak rate ${ deg( wMax ).toFixed( 3 ) } deg/s, full rate at ${ tFull.toFixed( 2 ) } s` );
+
+	}
+
+	// Shift changes nothing in attitude; release: the damper counter-fires at the same acceleration, the rate decays to zero, no instant stop
+	{
+
+		const { keys, ctl } = rig();
+		keys.add( 'ArrowRight' ); keys.add( 'ShiftLeft' );
+		flightOf( ctl, dt, 10, null );
+		const wFull = Math.abs( ctl.omega.y );
+		keys.delete( 'ArrowRight' );
+		let aMax = 0, prev = wFull, tZero = NaN, early = 0, mono = true;
+		flightOf( ctl, dt, 8, ( t ) => {
+
+			const w = Math.abs( ctl.omega.y );
+			aMax = Math.max( aMax, Math.abs( ( w - prev ) / dt ) );
+			if ( w > prev + 1e-12 ) mono = false;
+			prev = w;
+			if ( Math.abs( t - 0.5 ) < dt / 2 ) early = w;
+			if ( Number.isNaN( tZero ) && w < 1e-9 ) tZero = t;
+
+		} );
+		check( 'attitude: Shift does not raise the rate; on release the rate damper counter-fires at the same acceleration and the rate decays to zero ( no instant stop )', Math.abs( deg( wFull ) - 15 ) < 1e-6 && aMax <= ALPHA.y * 1.0001 && mono && early > 0.5 * wFull && tZero > 3 && tZero < 5, `held ${ deg( wFull ).toFixed( 3 ) } deg/s with Shift, 0.5 s after release ${ deg( early ).toFixed( 2 ) } deg/s, zero after ${ tZero.toFixed( 2 ) } s, peak decel ${ deg( aMax ).toFixed( 3 ) } deg/s^2` );
+
+	}
+
+	// the mouse moves a virtual stick that springs back with a 0.35 s time constant; deflection x limit is the commanded rate
+	{
+
+		const { look, ctl } = rig();
+		look.x = 5000; // a huge flick: the stick clamps at full deflection
+		ctl.update( dt, true );
+		const s0 = Math.abs( ctl.stick.y );
+		let s1 = 0, wMax = Math.abs( ctl.omega.y );
+		flightOf( ctl, dt, 0.35, ( ) => { wMax = Math.max( wMax, Math.abs( ctl.omega.y ) ); } );
+		s1 = Math.abs( ctl.stick.y );
+		const tau = - 0.35 / Math.log( s1 / s0 );
+		flightOf( ctl, dt, 8, ( ) => { wMax = Math.max( wMax, Math.abs( ctl.omega.y ) ); } );
+		check( 'attitude: a mouse flick clamps the stick at 1, it springs back with about a 0.35 s time constant, the rate stays under 15 deg/s and returns to zero', s0 > 0.95 && s0 <= 1 && Math.abs( tau - 0.35 ) < 0.02 && wMax <= 15 * D2R + 1e-9 && Math.abs( ctl.omega.y ) < 1e-9, `stick ${ s0.toFixed( 3 ) } -> ${ s1.toFixed( 3 ) } in 0.35 s ( tau ${ tau.toFixed( 3 ) } s ), peak rate ${ deg( wMax ).toFixed( 3 ) } deg/s, final ${ ctl.omega.y.toExponential( 1 ) }` );
+
+	}
+
+	// the jets follow the real firing: full while the rate changes, zero while it coasts
+	{
+
+		const { keys, ctl } = rig();
+		keys.add( 'ArrowDown' );
+		let first = 0, cruise = 0, brake = 0;
+		flightOf( ctl, dt, 1, ( ) => { first = ctl.rcs.x; } );
+		flightOf( ctl, dt, 6, ( ) => { cruise = ctl.rcs.x; } );
+		keys.delete( 'ArrowDown' );
+		flightOf( ctl, dt, 1, ( ) => { brake = ctl.rcs.x; } );
+		check( 'attitude: the RCS signal is the actual jet firing: +1 while accelerating, 0 at the limit rate, -1 while the damper brakes', first > 0.99 && Math.abs( cruise ) < 1e-9 && brake < - 0.99, `accelerating ${ first.toFixed( 3 ) }, at limit ${ cruise.toFixed( 3 ) }, braking ${ brake.toFixed( 3 ) }` );
+
+	}
+
+	// the main engine spools: 2 s up, 1 s down
+	{
+
+		const { keys, ctl } = rig();
+		keys.add( 'KeyW' );
+		let half = 0;
+		flightOf( ctl, dt, 1, ( ) => { half = ctl.engine; } );
+		flightOf( ctl, dt, 1.02, null );
+		const full = ctl.engine;
+		keys.delete( 'KeyW' );
+		let mid = 0;
+		flightOf( ctl, dt, 0.5, ( ) => { mid = ctl.engine; } );
+		flightOf( ctl, dt, 0.52, null );
+		check( 'engine: thrust spools up in about 2 s and down in about 1 s ( no step )', Math.abs( half - 0.5 ) < 0.02 && full === 1 && Math.abs( mid - 0.5 ) < 0.02 && ctl.engine === 0, `1 s up ${ half.toFixed( 3 ) }, 2 s up ${ full }, 0.5 s down ${ mid.toFixed( 3 ) }, 1 s down ${ ctl.engine }` );
+
+	}
+
+	// Changing from pure roll to a combined command must respect the cap during the transition too.
+	const { ctl, keys } = rig();
+	keys.add( 'KeyA' );
+	flightOf( ctl, dt, 3 );
+	keys.add( 'ArrowDown' );
+	keys.add( 'ArrowLeft' );
+	let peak = 0;
+	flightOf( ctl, dt, 6, () => { peak = Math.max( peak, ctl.omega.length() ); } );
+	check( 'combined body rate stays within 15 deg/s while switching axes', peak <= 15 * D2R + 1e-9 && ctl.omega.x > 0 && ctl.omega.y > 0, deg( peak ).toFixed( 4 ) + ' deg/s' );
+
+}
+
+function checkDrive() {
+
+	// the warp drive: a level that acts only under W, time always at 1x
+	const DT = 1 / 60, ctlFor = ( throttle, extra = {} ) => ( { forward: [ 0, 0, 1 ], up: [ 0, 1, 0 ], throttle, afterburner: false, ...extra } );
+	const at = ( level ) => { const f = new ShipFlight(); f.setPose( { world: [ 0, 0, 200 ], beta: 0, dir: [ 0, 0, 1 ], observer: 'zamo' } ); f.warpLevel = level; return f; };
+	const run = ( f, frames, ctl, dt = DT ) => { for ( let i = 0; i < frames; i ++ ) f.update( dt, ctl ); return f; };
+
+	// 1. idle: Period taps change nothing over 5 s
+	const a = at( 1 ), b = at( 1 );
+	for ( let i = 0; i < WARP_LEVELS.length - 1; i ++ ) a.warpLevel = stepLevel( a.warpLevel, 1 );
+	run( a, 300, ctlFor( 0 ) ); run( b, 300, ctlFor( 0 ) );
+	const dPos = Math.hypot( ...a.positionOut.map( ( x, i ) => x - b.positionOut[ i ] ) ), dSpeed = Math.abs( a.speedC - b.speedC );
+	const dFwd = Math.hypot( ...a.forward.map( ( x, i ) => x - b.forward[ i ] ) );
+	check( 'warp drive: idle with Period stepped to maximum moves nothing over 5 s', a.warpLevel === 1000 && dPos === 0 && dSpeed === 0 && dFwd === 0 && a.s.tau === b.s.tau, `level ${ a.warpLevel }, position diff ${ dPos }, speed diff ${ dSpeed }, nose diff ${ dFwd }` );
+
+	// 2. W held: acceleration along the nose rises with the level, the speed cap rises with it, always under c
+	const acc = [], top = [], dir = [];
+	for ( const L of WARP_LEVELS ) {
+
+		const f = at( L ), p0 = f.positionOut.slice();
+		run( f, 6, ctlFor( 1 ), 1 / 12000 ); // Sample before even the highest level hits its cap.
+		acc.push( Math.atanh( f.speedC ) / ( 6 / 12000 * f.timeRate ) ); // rapidity per M of proper time ( the proper acceleration, c per M )
+		// Let thrust dominate the initial transverse frame dragging before measuring direction.
+		run( f, 6, ctlFor( 1 ), 1 / 120 );
+		const p1 = f.positionOut.slice(), d = p1.map( ( x, i ) => x - p0[ i ] ), dl = Math.hypot( ...d );
+		dir.push( d[ 2 ] / dl );
+		run( f, 1200, ctlFor( 1 ) ); // 20 s: 200 M
+		top.push( f.speedC );
+
+	}
+
+	check( 'warp drive: with W held a higher level gives a higher proper acceleration', acc.every( ( v, i ) => i === 0 || v > acc[ i - 1 ] * 0.999 ) && WARP_LEVELS.every( ( L, i ) => Math.abs( acc[ i ] / ( THRUST * L ) - 1 ) < 0.03 ), `rapidity per M ( THRUST x level ): ${ acc.map( ( v ) => fmt( v, 3 ) ).join( ', ' ) }` );
+	check( 'warp drive: the top speed rises with the level, level 1 holds 0.2 c, the top level nears the Lorentz cap, never c', Math.abs( top[ 0 ] - BETA_CRUISE ) < 0.01 && top.every( ( v, i ) => v < 1 && ( i === 0 || v > top[ i - 1 ] ) ) && Math.abs( 1 / Math.sqrt( 1 - top.at( - 1 ) ** 2 ) - GAMMA_MAX ) < 0.5, `speed in c: ${ top.map( ( v ) => fmt( v, 5 ) ).join( ', ' ) }` );
+	check( 'warp drive: the push is along the nose at every level', dir.every( ( c ) => c > 0.99 ), `cos to the nose: ${ dir.map( ( v ) => fmt( v, 5 ) ).join( ', ' ) }` );
+
+	// 3. Comma steps down and holds at 1; Period holds at the top
+	check( 'warp drive: Comma steps down, Period steps up, both stop at the ends', stepLevel( 1000, - 1 ) === 100 && stepLevel( 50, - 1 ) === 10 && stepLevel( 1, - 1 ) === 1 && stepLevel( 1000, 1 ) === 1000 && stepLevel( 1, 1 ) === 2, `${ stepLevel( 1000, - 1 ) } ${ stepLevel( 50, - 1 ) } ${ stepLevel( 1, - 1 ) } ${ stepLevel( 1000, 1 ) } ${ stepLevel( 1, 1 ) }` );
+
+	// 4. proper time runs at exactly 1x the wall clock times timeRate: idle, level 1000 under W, afterburner
+	const taus = [];
+	for ( const [ lvl, ctl ] of [ [ 1000, ctlFor( 0 ) ], [ 1000, ctlFor( 1 ) ], [ 100, ctlFor( 1, { afterburner: true } ) ], [ 1, ctlFor( 1 ) ] ] ) {
+
+		const f = run( at( lvl ), 300, ctl );
+		taus.push( f.s.tau / ( 300 * DT * f.timeRate ) );
+
+	}
+
+	check( 'warp drive: tau advances at exactly 1x the wall clock times timeRate in every case', taus.every( ( v ) => Math.abs( v - 1 ) < 1e-9 ), `tau / ( wall x rate ): ${ taus.map( ( v ) => fmt( v, 12 ) ).join( ', ' ) }` );
+
+	for ( const ctl of [ ctlFor( - 1 ), ctlFor( 1, { afterburner: true } ) ] ) {
+
+		const ordinary = run( at( 1 ), 10, ctl ), selected = run( at( 1000 ), 10, ctl );
+		check( 'reverse and afterburner retain their ordinary thrust with the drive selected', selected.dvTotal === ordinary.dvTotal && selected.speedC === ordinary.speedC, ctl.afterburner ? 'afterburner' : 'reverse' );
+
+	}
+
+	// 5. W released: the level is kept and the engine is off
+	const c = at( 50 );
+	run( c, 120, ctlFor( 1 ) );
+	const sp0 = c.speedC;
+	run( c, 120, ctlFor( 0 ) );
+	check( 'warp drive: W released keeps the level and the engine is off ( speed coasts )', c.warpLevel === 50 && Math.abs( c.speedC - sp0 ) < 1e-3, `level ${ c.warpLevel }, speed ${ fmt( sp0 ) } to ${ fmt( c.speedC ) }` );
+
+}
+
 try {
 
 	await GPU.init( { canvas: document.createElement( 'canvas' ) } );
@@ -579,6 +773,8 @@ try {
 	checkEscape();
 	checkThrustEscape();
 	checkForwardView();
+	checkAttitude();
+	checkDrive();
 	await checkTetradRoundTrip();
 	await checkErgosphereTrace();
 	window.__result = { checks };
