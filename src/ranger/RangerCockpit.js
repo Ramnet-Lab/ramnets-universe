@@ -166,6 +166,7 @@ export class RangerCockpit {
 	setActive( on ) {
 
 		this.active = !! on;
+		if ( this.music ) this.music.setVisible( on ); // the music bar ( MusicHolo ): its frame stops with this cockpit's update
 		if ( ! on ) {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
@@ -605,7 +606,7 @@ export class RangerCockpit {
 
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
-		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); this.music.wheel( dy ); return true; } // scrolls the open track list
+		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); return this.music.wheel( dy ); } // scrolls the open track list; folded, the page has it
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );

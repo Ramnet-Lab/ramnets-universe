@@ -521,6 +521,8 @@ export class App {
 		this._audioS = { proximity: 0, thrust: 0, stress: 0, inside: false };
 		a.mountMusic( this.ui.$.sndhost );
 		a.onMusicError( () => this.ui.setMusicError( true ) );
+		// a track the audio moved to by itself ( one ended or failed ) shows in the Sound menu too; never switched again from here
+		a.onTrackChange( () => { const k = a.trackKey; if ( k && k !== this.ui.track ) this.ui.setTrack( k ); } );
 		// music is on by default: try now ( browsers that allow autoplay start it at once ), the first gesture starts it otherwise.
 		// Embedded it waits for the host's first ramnet:resume ( _autoAudio )
 		if ( this.ui.musicOn && ! EMBED ) a.playMusic();

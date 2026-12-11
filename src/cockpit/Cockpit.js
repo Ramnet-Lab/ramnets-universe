@@ -421,6 +421,7 @@ export class Cockpit {
 	setActive( on ) {
 
 		this.active = !! on;
+		if ( this.music ) this.music.setVisible( on ); // the music bar ( MusicHolo ): its frame stops with this cockpit's update
 		if ( ! on ) {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
@@ -1171,7 +1172,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && ( hit.tab || hit.scrim ) ) return true; // the scrim carries its source's name: it stops here, before the NAV zoom
-		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); this.music.wheel( dy ); return true; } // scrolls the open track list
+		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); return this.music.wheel( dy ); } // scrolls the open track list; folded, the page has it
 		// the picture: the source's own hover at this u, v first ( a screen's wheel may scroll what is under its hover, as the
 		// browser's does, and the pointer may have stopped there before the picture could be hit ), then its wheel, if it has one
 		if ( hit && hit.viewer ) this._hover( hit.name, hit.u, hit.v, hit.px, true );

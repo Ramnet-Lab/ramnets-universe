@@ -1,9 +1,9 @@
-import { Mesh, Vector3 } from '../engine/index.js';
+import { Mesh, Vector3, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { holoMaterial, beamMaterial, scrimMaterial } from './holo/materials.js';
-import { beamGeometry, scrimGeometry, sheet } from './holo/geometry.js';
+import { beamGeometry, scrimGeometry } from './holo/geometry.js';
 import { adapt } from './holo/exposure.js';
 import { K, SANS, rr, paneFrame } from './holo/style.js';
 import { Screen, fit } from './screens/theme.js';
@@ -41,6 +41,9 @@ const clock = ( s ) => { s = Math.max( 0, Math.floor( s ) ); return Math.floor( 
 
 // the bar's controls, layout px from the bar's top
 const BTN = { back: [ 16, 22, 74, 74 ], play: [ 98, 16, 86, 86 ], next: [ 192, 22, 74, 74 ], title: [ 280, 10, 384, 92 ], list: [ 672, 22, 72, 74 ] };
+// the list's page buttons, in its right column ( layout px from the list's top ): a tap pages it where a wheel is not to hand
+const COL = W - 84, RW = COL - 20; // the column's left, the rows' width
+const PAGE = { up: [ COL, HEAD + 4, 72, ROWS * ROW / 2 - 8 ], down: [ COL, HEAD + ROWS * ROW / 2 + 4, 72, ROWS * ROW / 2 - 8 ] };
 const inBox = ( b, x, y ) => x >= b[ 0 ] && x <= b[ 0 ] + b[ 2 ] && y >= b[ 1 ] && y <= b[ 1 ] + b[ 3 ];
 
 // the canvas: paints from the audio's state ( state() ) and its own: open ( 0 .. 1 ), the scroll and the control hovered
@@ -53,10 +56,11 @@ class MusicScreen extends Screen {
 		this.barY = down ? 0 : LIST; // the bar's and the list's tops on the canvas
 		this.listY = down ? BAR : 0;
 		this.btn = Object.fromEntries( Object.entries( BTN ).map( ( [ k, [ x, y, w, h ] ] ) => [ k, [ x, y + this.barY, w, h ] ] ) );
+		this.page = Object.fromEntries( Object.entries( PAGE ).map( ( [ k, [ x, y, w, h ] ] ) => [ k, [ x, y + this.listY, w, h ] ] ) );
 		this.open = 0;
 		this.scroll = 0; // the first list row shown
-		this.hov = null; // 'back' | 'play' | 'next' | 'title' | 'list' | 'row:i' | 'panel'
-		this.s = { key: null, playing: false, time: null };
+		this.hov = null; // 'back' | 'play' | 'next' | 'title' | 'list' | 'up' | 'down' | 'row:i' | 'panel'
+		this.s = { key: null, playing: false, wanted: false, time: null }; // playing: heard now; wanted: asked to play
 
 	}
 
@@ -65,9 +69,10 @@ class MusicScreen extends Screen {
 
 		if ( y >= this.barY && y <= this.barY + BAR ) { for ( const k in this.btn ) if ( inBox( this.btn[ k ], x, y ) ) return k; return 'panel'; }
 		if ( this.open < 0.5 ) return null;
+		for ( const k in this.page ) if ( inBox( this.page[ k ], x, y ) ) return k;
 		y -= this.listY;
 		const r = Math.floor( ( y - HEAD ) / ROW );
-		if ( y >= HEAD && r >= 0 && r < ROWS && x >= 12 && x <= W - 12 && this.scroll + r < KEYS().length ) return 'row:' + ( this.scroll + r );
+		if ( y >= HEAD && r >= 0 && r < ROWS && x >= 12 && x <= 12 + RW && this.scroll + r < KEYS().length ) return 'row:' + ( this.scroll + r );
 		return 'panel';
 
 	}
@@ -75,7 +80,9 @@ class MusicScreen extends Screen {
 	scrollBy( n ) {
 
 		const max = Math.max( 0, KEYS().length - ROWS ), s = Math.min( max, Math.max( 0, this.scroll + n ) );
-		if ( s !== this.scroll ) { this.scroll = s; this.dirty = true; }
+		if ( s === this.scroll ) return false;
+		this.scroll = s; this.dirty = true;
+		return true;
 
 	}
 
@@ -112,15 +119,17 @@ class MusicScreen extends Screen {
 		btn( 'list', ( cx, cy ) => {
 
 			for ( let i = 0; i < 3; i ++ ) ctx.fillRect( cx - 16, cy - 13 + i * 11, 32, 5 );
-			ctx.beginPath(); const up = ( this.open > 0.5 ) !== this.down ? 1 : - 1; // the chevron points the way the list goes ctx.moveTo( cx + 20, cy + 6 * up ); ctx.lineTo( cx + 27, cy - 3 * up ); ctx.lineTo( cx + 34, cy + 6 * up ); ctx.fill();
+			const up = ( this.open > 0.5 ) !== this.down ? 1 : - 1; // the chevron points the way the list goes
+			ctx.beginPath(); ctx.moveTo( cx + 20, cy + 6 * up ); ctx.lineTo( cx + 27, cy - 3 * up ); ctx.lineTo( cx + 34, cy + 6 * up ); ctx.fill();
 
 		} );
 
 		// the title, its credit, and the time
 		const [ tx, ty, tw ] = BTN.title, th = this.hov === 'title';
 		if ( th ) { ctx.fillStyle = K.box; rr( ctx, tx, ty, tw, BTN.title[ 3 ], 10 ); ctx.fill(); }
-		ctx.font = SANS( 19, 600 ); ctx.letterSpacing = '3px'; ctx.fillStyle = s.playing ? K.green : K.dim;
-		ctx.fillText( s.playing ? 'NOW PLAYING' : 'PAUSED', tx + 12, ty + 25 ); ctx.letterSpacing = '0px';
+		// what is heard, not what was asked: asked for but silent ( a browser waiting for a gesture, a track loading, none that plays )
+		ctx.font = SANS( 19, 600 ); ctx.letterSpacing = '3px'; ctx.fillStyle = s.playing ? K.green : s.wanted ? K.amber : K.dim;
+		ctx.fillText( s.playing ? 'NOW PLAYING' : s.wanted ? 'NOT PLAYING' : 'PAUSED', tx + 12, ty + 25 ); ctx.letterSpacing = '0px';
 		ctx.font = SANS( 33, 600 ); ctx.fillStyle = th ? K.bright : K.text;
 		ctx.fillText( fit( ctx, t.label, tw - 24 ), tx + 12, ty + 60 );
 		const cr = credit( t ), tm = s.time ? clock( s.time.t ) + ' / ' + clock( s.time.d ) : '';
@@ -155,7 +164,7 @@ class MusicScreen extends Screen {
 			const i = this.scroll + r, key = keys[ i ];
 			if ( ! key ) break;
 			const t = TRACKS[ key ], y = HEAD + r * ROW, cur = key === this.s.key, hov = this.hov === 'row:' + i;
-			if ( cur || hov ) { ctx.fillStyle = hov ? K.boxHi : K.tabOn; rr( ctx, 12, y + 3, W - 44, ROW - 6, 9 ); ctx.fill(); }
+			if ( cur || hov ) { ctx.fillStyle = hov ? K.boxHi : K.tabOn; rr( ctx, 12, y + 3, RW, ROW - 6, 9 ); ctx.fill(); }
 			if ( hov ) { ctx.strokeStyle = K.ruleHi; ctx.lineWidth = 2; ctx.stroke(); }
 			ctx.font = SANS( 20, 500 ); ctx.fillStyle = K.dim; ctx.fillText( String( i + 1 ).padStart( 2, '0' ), 26, y + 34 );
 			if ( cur ) { // the playing mark: three level bars
@@ -163,18 +172,28 @@ class MusicScreen extends Screen {
 				for ( let b = 0; b < 3; b ++ ) { const bh = this.s.playing ? [ 16, 24, 12 ][ b ] : 8; ctx.fillRect( 64 + b * 8, y + 38 - bh, 5, bh ); }
 			}
 			ctx.font = SANS( 27, cur ? 700 : 500 ); ctx.fillStyle = cur || hov ? K.bright : K.text;
-			ctx.fillText( fit( ctx, t.label, W - 330 ), 100, y + 35 );
+			ctx.fillText( fit( ctx, t.label, RW - 290 ), 100, y + 35 );
 			const c = credit( t );
-			if ( c ) { ctx.font = SANS( 19, 500 ); ctx.fillStyle = K.dim; ctx.textAlign = 'right'; ctx.fillText( fit( ctx, c, 190 ), W - 50, y + 34 ); ctx.textAlign = 'left'; }
+			if ( c ) { ctx.font = SANS( 19, 500 ); ctx.fillStyle = K.dim; ctx.textAlign = 'right'; ctx.fillText( fit( ctx, c, 170 ), RW - 4, y + 34 ); ctx.textAlign = 'left'; }
 
 		}
-		// the scroll bar
+		// the scroll bar, and the page buttons beside it ( dim at their end )
 		const n = keys.length;
 		if ( n > ROWS ) {
 
-			const sh = ROWS * ROW, bh = sh * ROWS / n, by = HEAD + ( sh - bh ) * this.scroll / ( n - ROWS );
-			ctx.fillStyle = K.rule; ctx.fillRect( W - 22, HEAD + 4, 4, sh - 8 );
-			ctx.fillStyle = K.accent; ctx.fillRect( W - 23, by + 4, 6, bh - 8 );
+			const sh = ROWS * ROW, bh = sh * ROWS / n, by = HEAD + ( sh - bh ) * this.scroll / ( n - ROWS ), sx = COL - 12;
+			ctx.fillStyle = K.rule; ctx.fillRect( sx, HEAD + 4, 4, sh - 8 );
+			ctx.fillStyle = K.accent; ctx.fillRect( sx - 1, by + 4, 6, bh - 8 );
+			for ( const k in PAGE ) {
+
+				const [ x, y, w, h ] = PAGE[ k ], end = k === 'up' ? this.scroll <= 0 : this.scroll >= n - ROWS, hov = this.hov === k && ! end, dir = k === 'up' ? - 1 : 1;
+				ctx.fillStyle = hov ? K.boxHi : K.box; rr( ctx, x, y, w, h, 10 ); ctx.fill();
+				ctx.strokeStyle = hov ? K.ruleHi : K.rule; ctx.lineWidth = hov ? 3 : 2; ctx.stroke();
+				const cx = x + w / 2, cy = y + h / 2;
+				ctx.fillStyle = end ? K.rule : hov ? K.bright : K.accent;
+				ctx.beginPath(); ctx.moveTo( cx - 18, cy - 8 * dir ); ctx.lineTo( cx, cy + 10 * dir ); ctx.lineTo( cx + 18, cy - 8 * dir ); ctx.closePath(); ctx.fill();
+
+			}
 
 		}
 		ctx.restore();
@@ -220,19 +239,23 @@ export class MusicHolo {
 		// off the overlay ( the Ranger ) it goes through the craft's own pass and lit cabin: stronger there
 		const post = app.post, overlay = !! ( post && post.holo && post.holo.add && post.holo.camera ), k = overlay ? 1 : SCENE_GAIN;
 		this.mat = holoMaterial( 'music', this.tex, { gain: 1.35 * k, deep: 0.6 } );
-		this.pane = this._add( 'music_holo', new Mesh( quadGeometry( quad ), this.mat ) );
-		this.beam = this._add( 'music_holo_beam', new Mesh( beamGeometry( a, b, quad, 0 ), beamMaterial( { gain: 2.5 * k } ) ) );
-		this.barScrim = this._add( 'music_holo_scrim', new Mesh( scrimGeometry( sub( s.barY, s.barY + BAR ), 0.008 ), scrimMaterial( { dark: this.dark } ) ) );
-		this.listScrim = this._add( 'music_holo_list_scrim', new Mesh( scrimGeometry( sub( s.listY, s.listY + LIST ), 0.008 ), scrimMaterial( { dark: 0 } ) ) );
+		this.listQuad = sub( s.listY, s.listY + LIST );
+		const barQuad = sub( s.barY, s.barY + BAR ); // the beam rises to the bar's foot ( down, not on through the list below it )
+		// in the craft's transparent pass the scrims draw first, then the light over them ( the order is explicit: they share an origin )
+		this.barScrim = this._add( 'music_holo_scrim', new Mesh( scrimGeometry( barQuad, 0.008 ), scrimMaterial( { dark: this.dark } ) ), 1 );
+		this.listScrim = this._add( 'music_holo_list_scrim', new Mesh( scrimGeometry( this.listQuad, 0.008 ), scrimMaterial( { dark: 0 } ) ), 1 );
+		this.pane = this._add( 'music_holo', new Mesh( quadGeometry( quad ), this.mat ), 2 );
+		this.beam = this._add( 'music_holo_beam', new Mesh( beamGeometry( a, b, barQuad, 0 ), beamMaterial( { gain: 2.5 * k } ) ), 2 );
 		// the post's hologram overlay draws them at output resolution once the chart table has given it its camera ( the Asterline's );
 		// without one ( the Ranger flown first ) they stay in the craft's transparent pass
 		if ( overlay ) post.holo.add( [ this.pane, this.beam ] );
 
 	}
 
-	_add( name, mesh ) {
+	_add( name, mesh, order ) {
 
 		mesh.castShadow = false;
+		mesh.renderOrder = order;
 		this.c.ship.addInterior( name, mesh );
 		this.meshes.push( mesh );
 		return mesh;
@@ -241,12 +264,45 @@ export class MusicHolo {
 
 	get open() { return this.want > 0; }
 
+	// shown with its cockpit: the Ranger's update stops while it is inactive, so it is hidden here too ( setActive ), not only in frame
+	setVisible( on ) {
+
+		for ( const m of this.meshes ) m.material.visible = !! on;
+		if ( ! on && this._item ) this._item.cut = null;
+
+	}
+
+	// where the open list lies over the flight screen ( the Ranger's opens down over it ), the screen's crisp redraw after the upscale
+	// ( ScreenOverlay ) leaves those pixels to the scene, where the list's scrim and light are drawn over the screen
+	_cut() {
+
+		const items = this.app.post && this.app.post.screens && this.app.post.screens.items, meshes = this.c.meshes;
+		if ( ! items || ! meshes || ! meshes.flight ) return;
+		const it = this._item && this._item.mesh === meshes.flight ? this._item : ( this._item = items.find( ( i ) => i.mesh === meshes.flight ) );
+		if ( ! it ) return;
+		const s = this.screen, f = this.c.quads.flight, q = this.listQuad, k = s.open, e = k * k * ( 3 - 2 * k );
+		if ( e <= 0.001 || ! this.c.active || this.app.cockpit !== this.c ) { it.cut = null; return; }
+		// the part of the list shown ( as _list clips it ): down, from its top; up, from its foot. In the flight screen's u, v
+		const v0 = this.down ? 0 : 1 - e, v1 = this.down ? e : 1;
+		let u0 = 1, w0 = 1, u1 = 0, w1 = 0;
+		for ( const v of [ v0, v1 ] ) for ( const u of [ 0, 1 ] ) {
+
+			_v.copy( q.center ).addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h ).sub( f.center );
+			const fu = _v.dot( f.right ) / f.w + 0.5, fv = 0.5 - _v.dot( f.up ) / f.h;
+			u0 = Math.min( u0, fu ); u1 = Math.max( u1, fu ); w0 = Math.min( w0, fv ); w1 = Math.max( w1, fv );
+
+		}
+		u0 = Math.max( 0, u0 ); w0 = Math.max( 0, w0 ); u1 = Math.min( 1, u1 ); w1 = Math.min( 1, w1 );
+		it.cut = u1 > u0 && w1 > w0 ? [ u0, w0, u1, w1 ] : null;
+
+	}
+
 	// ---- the audio, through the Sound menu's own paths
 
 	_state() {
 
 		const a = this.app.audio;
-		return { key: a ? a.trackKey : this.app.ui.track, playing: !! a && a.musicWanted, time: a ? a.musicTime : null };
+		return { key: a ? a.trackKey : this.app.ui.track, playing: !! a && a.musicPlaying, wanted: !! a && a.musicWanted, time: a ? a.musicTime : null };
 
 	}
 
@@ -263,7 +319,7 @@ export class MusicHolo {
 		const app = this.app;
 		app.ui.setTrack( key );
 		if ( app.audio ) app._onTrack( key );
-		if ( ! this.screen.s.playing ) this._setPlaying( true ); // a track picked is a track to hear
+		if ( ! this.screen.s.wanted ) this._setPlaying( true ); // a track picked is a track to hear
 
 	}
 
@@ -281,7 +337,8 @@ export class MusicHolo {
 
 	toggle() {
 
-		// from what the bar showed: a press is also the gesture that starts the audio, which may set the music going under it
+		// from what the bar showed, its icon: playing, a press pauses; silent, a press plays ( asked for but silent too: a press is the
+		// gesture a browser waits for, or another try ). The press is also the gesture that starts the audio under it
 		this._setPlaying( ! this.screen.s.playing );
 
 	}
@@ -333,6 +390,7 @@ export class MusicHolo {
 		else if ( k === 'back' ) this.step( - 1 );
 		else if ( k === 'next' ) this.step( 1 );
 		else if ( k === 'title' || k === 'list' ) this.expand();
+		else if ( k === 'up' || k === 'down' ) this.screen.scrollBy( ( k === 'up' ? - 1 : 1 ) * ( ROWS - 1 ) );
 		else if ( k && k.startsWith( 'row:' ) ) this._choose( KEYS()[ + k.slice( 4 ) ] );
 		this.screen.dirty = true;
 		return k;
@@ -342,7 +400,7 @@ export class MusicHolo {
 	// a control's middle as the canvas' u, v ( 'play', 'row:3' ... ), and a point on the bar ( eye space ): for the tests
 	uvOf( k ) {
 
-		const s = this.screen, b = k.startsWith( 'row:' ) ? [ 12, s.listY + HEAD + ( + k.slice( 4 ) - s.scroll ) * ROW, W - 24, ROW ] : s.btn[ k ];
+		const s = this.screen, b = k.startsWith( 'row:' ) ? [ 12, s.listY + HEAD + ( + k.slice( 4 ) - s.scroll ) * ROW, RW, ROW ] : s.btn[ k ] || s.page[ k ];
 		return [ ( b[ 0 ] + b[ 2 ] / 2 ) / W, ( b[ 1 ] + b[ 3 ] / 2 ) / H ];
 
 	}
@@ -354,9 +412,12 @@ export class MusicHolo {
 
 	}
 
+	// true when the open list took it; folded, the wheel goes on to the page
 	wheel( dy ) {
 
-		if ( this.screen.open > 0.5 ) this.screen.scrollBy( dy > 0 ? 1 : dy < 0 ? - 1 : 0 );
+		if ( this.screen.open <= 0.5 ) return false;
+		this.screen.scrollBy( dy > 0 ? 1 : dy < 0 ? - 1 : 0 );
+		return true;
 
 	}
 
@@ -366,7 +427,8 @@ export class MusicHolo {
 
 		if ( ! this.ok ) return;
 		const c = this.c, on = c.active && this.app.cockpit === c;
-		for ( const m of this.meshes ) m.material.visible = on;
+		this.setVisible( on );
+		this._cut();
 		if ( ! on || c.eye.distanceTo( this.quad.center ) > NEAR ) return;
 		const s = this.screen;
 
@@ -376,7 +438,7 @@ export class MusicHolo {
 
 		const st = this._state(), o = s.s;
 		const sec = ( x ) => x ? Math.floor( x.t ) : - 1;
-		if ( st.key !== o.key || st.playing !== o.playing || sec( st.time ) !== sec( o.time ) || !! st.time !== !! o.time ) { s.s = st; s.dirty = true; }
+		if ( st.key !== o.key || st.playing !== o.playing || st.wanted !== o.wanted || sec( st.time ) !== sec( o.time ) || !! st.time !== !! o.time ) { s.s = st; s.dirty = true; }
 
 		const g = adapt( this.app, dt );
 		this.mat.set( 'gain', this.mat.baseGain * g );
@@ -397,10 +459,18 @@ export class MusicHolo {
 
 }
 
-// a quad mesh's geometry, uv ( 0, 0 ) at the top left as in the canvas
+// a quad mesh's geometry, uv ( 0, 0 ) at the top left as in the canvas, wound as the cockpit's screens are: its front ( the
+// hologram's full light ) toward the pilot
 function quadGeometry( q ) {
 
-	const P = ( sx, sy ) => q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 );
-	return sheet( P( - 1, 1 ), P( 1, 1 ), P( - 1, - 1 ), P( 1, - 1 ), q.normal );
+	const P = ( sx, sy ) => q.center.clone().addScaledVector( q.right, sx * q.w / 2 ).addScaledVector( q.up, sy * q.h / 2 ).toArray();
+	const tl = P( - 1, 1 ), tr = P( 1, 1 ), br = P( 1, - 1 ), bl = P( - 1, - 1 );
+	const g = new BufferGeometry();
+	g.setAttribute( 'position', new Float32BufferAttribute( new Float32Array( [ ...tl, ...bl, ...br, ...tl, ...br, ...tr ] ), 3 ) );
+	const N = []; for ( let i = 0; i < 6; i ++ ) N.push( q.normal.x, q.normal.y, q.normal.z );
+	g.setAttribute( 'normal', new Float32BufferAttribute( new Float32Array( N ), 3 ) );
+	g.setAttribute( 'uv', new Float32BufferAttribute( new Float32Array( [ 0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0 ] ), 2 ) );
+	g.userData.keepUV = true;
+	return g;
 
 }

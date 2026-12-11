@@ -10,7 +10,7 @@ function musicUrl( file ) {
 
 function lofi( label, slug ) {
 
-	return { label, url: musicUrl( 'lofi/' + slug + '.webm' ), fallback: musicUrl( 'lofi/' + slug + '.m4a' ), kind: 'file' };
+	return { label, credit: 'Chill Astronaut', url: musicUrl( 'lofi/' + slug + '.webm' ), fallback: musicUrl( 'lofi/' + slug + '.m4a' ), kind: 'file' };
 
 }
 
@@ -22,9 +22,9 @@ export const TRACKS = {
 	no_time_for_caution: lofi( 'No Time for Caution', 'no_time_for_caution' ),
 	detach: lofi( 'Detach', 'detach' ),
 	cornfield_chase: lofi( 'Cornfield Chase', 'cornfield_chase' ),
-	immersed: { label: 'Immersed', url: musicUrl( 'immersed.mp3' ), kind: 'file' },
-	mirage: { label: 'Mirage', url: musicUrl( 'mirage.mp3' ), kind: 'file' },
-	eternal_hope: { label: 'Eternal Hope', url: musicUrl( 'eternal_hope.mp3' ), kind: 'file' },
+	immersed: { label: 'Immersed', credit: 'Kevin MacLeod', url: musicUrl( 'immersed.mp3' ), kind: 'file' },
+	mirage: { label: 'Mirage', credit: 'Kevin MacLeod', url: musicUrl( 'mirage.mp3' ), kind: 'file' },
+	eternal_hope: { label: 'Eternal Hope', credit: 'Kevin MacLeod', url: musicUrl( 'eternal_hope.mp3' ), kind: 'file' },
 	sc_main: { label: 'Interstellar main theme', url: 'https://soundcloud.com/ziad-a-mahmoud/interstellar-main-theme-extra-extended-soundtrack-by-hans-zimmer', kind: 'soundcloud' },
 	sc_alt1: { label: 'Lo-fi main theme', url: 'https://soundcloud.com/subestro/interstellar', kind: 'soundcloud' },
 	sc_alt2: { label: 'Stay', url: 'https://soundcloud.com/joonglemusic/interstellarstay', kind: 'soundcloud' }
@@ -178,6 +178,7 @@ export class SpaceAudio {
 		this._errorCbs = [];
 		this._errorFired = false;
 		this._failed = new Set();
+		this._trackCbs = []; // onTrackChange's listeners
 		this._disposed = false;
 
 	}
@@ -652,7 +653,9 @@ export class SpaceAudio {
 	// move to a track now; resumes if music is wanted
 	_switch( track ) {
 
+		const was = this._track;
 		this._track = track;
+		if ( was !== track ) for ( const cb of this._trackCbs ) cb( track );
 		this._fileUrl = null;
 		this._musicPlaying = false;
 
@@ -690,6 +693,14 @@ export class SpaceAudio {
 			} catch { /* ignore */ }
 
 		}
+
+	}
+
+	// cb( track ) whenever the chosen track changes, by a caller's setTrack or by the audio itself ( a track ended or failed: _advance,
+	// _trackFailed ), so the Sound menu and the cockpit's music bar can follow without switching it again
+	onTrackChange( cb ) {
+
+		if ( typeof cb === 'function' ) this._trackCbs.push( cb );
 
 	}
 

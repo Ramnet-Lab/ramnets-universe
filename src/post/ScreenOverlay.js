@@ -38,7 +38,8 @@ export class ScreenOverlay {
 	}
 
 	// a screen: its mesh ( matrixWorld, visibility ), its quad in the mesh's space ( center, right, up, normal, w, h; uv 0,0 at
-	// the top left ), its canvas texture, and the material's look ( gain, an optional seam across the middle, metres )
+	// the top left ), its canvas texture, and the material's look ( gain, an optional seam across the middle, metres ). An item's
+	// cut ( [ u0, v0, u1, v1 ] or null ) leaves that part of the screen to the scene, for what is drawn there over it
 	add( { mesh, quad, texture, gain = 1.35, seam = 0 } ) {
 
 		const uniforms = new UniformBlock( 'ScreenOverlayItem', {
@@ -47,6 +48,7 @@ export class ScreenOverlay {
 			p0: [ 'vec4f', new Vector4() ], pu: [ 'vec4f', new Vector4() ], pv: [ 'vec4f', new Vector4() ], // camera relative position at ( u, v )
 			nrm: [ 'vec4f', new Vector4() ], // world normal, w: the material's gain
 			look: [ 'vec4f', new Vector4() ], // x: seam half width ( m ), y: quad width ( m ), z: sharpen
+			cut: [ 'vec4f', new Vector4( 2, 2, - 1, - 1 ) ], // a u, v rectangle ( u0, v0, u1, v1 ) left to the scene: none while empty
 		}, { label: 'screen overlay' } );
 		const pass = new FullscreenPass( {
 			label: 'crisp screen',
@@ -100,6 +102,8 @@ fn fragment( in: FSIn ) -> vec4f {
 	e = e / max( 1.0, frame.exposure );
 	// in front of the camera and facing it
 	if ( h.z == 0.0 || cw <= 0.0 || ndv <= 0.0 ) { cov = 0.0; }
+	// where something drawn in the scene over the screen hides it ( the music list's scrim ), the scene's own pixels stay
+	if ( all( uv > ov.cut.xy ) && all( uv < ov.cut.zw ) ) { cov = 0.0; }
 	// visibility against the scene's depth ( reversed Z: nearer is larger ), the 4 nearest internal texels: a texel more than
 	// 1.5 % nearer than the screen is an occluder
 	let g = textureGather( ovDepth, smpNearestClamp, uvFull );
@@ -112,7 +116,7 @@ fn fragment( in: FSIn ) -> vec4f {
 }
 `,
 		} );
-		this.items.push( { mesh, quad, texture, gain, seam, uniforms, pass, rect: [ 0, 0, 0, 0 ] } );
+		this.items.push( { mesh, quad, texture, gain, seam, uniforms, pass, rect: [ 0, 0, 0, 0 ], cut: null } );
 
 	}
 
@@ -152,6 +156,7 @@ fn fragment( in: FSIn ) -> vec4f {
 			const gain = it.mesh.material?.uniforms?.gain?.value ?? it.gain;
 			U.nrm.value.set( _n.x, _n.y, _n.z, gain );
 			U.look.value.set( it.seam / 2, q.w, this.sharpen, 0 );
+			if ( it.cut ) U.cut.value.set( ...it.cut ); else U.cut.value.set( 2, 2, - 1, - 1 );
 			// the pixel rectangle: the projected corners, or the whole view when a corner is behind the camera
 			let x0 = Infinity, y0 = Infinity, x1 = - Infinity, y1 = - Infinity, behind = false;
 			for ( const [ su, sv ] of [ [ 0, 0 ], [ 1, 0 ], [ 0, 1 ], [ 1, 1 ] ] ) {

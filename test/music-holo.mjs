@@ -1,9 +1,12 @@
 // The music bar over the flight screen: node test/music-holo.mjs [outDir]
 //   Seated in the Asterline: the bar is there above the flight screen; play / pause toggles the music and the Sound menu agrees;
 //   next and back step through TRACKS in order and wrap; the title opens the track list, a click there plays that track, the wheel
-//   scrolls it, Escape folds it; hover lights a button; a touch tap works. On foot the E prompt names it and E works the button under
-//   the centre dot. Then the Ranger ( ?ship=ranger ), embedded ( ?embed=1 ) and phone views. No page errors. Screenshots ( mh_*.png )
-//   go to outDir.
+//   scrolls it, its page buttons page it ( a touch tap too ), Escape folds it; hover lights a button; a touch tap works; a wheel over
+//   the folded bar goes on to the page. On foot the E prompt names it and E works the button under the centre dot. Then the Ranger
+//   ( ?ship=ranger: its list keeps the flight screen's crisp redraw off, it hides on leaving the cockpit ), embedded ( ?embed=1 ) and
+//   phone views, and a SoundCloud that will not load ( the audio moves on by itself, the Sound menu and the bar follow ). The
+//   SoundCloud widget is stubbed elsewhere ( silent, never failing ), so the playlist order does not hang on the network. No page
+//   errors. Screenshots ( mh_*.png ) go to outDir.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +24,15 @@ let fails = 0;
 const ok = ( c, msg ) => { console.log( `${ c ? 'ok  ' : 'FAIL' } ${ msg }` ); if ( ! c ) fails ++; };
 const shoot = async ( page, name ) => { const p = `${ out }/mh_${ name }.png`; await page.screenshot( { path: p } ); console.log( `shot ${ name }: ${ p }` ); };
 
-async function open( query, viewport = { width: 1440, height: 900 }, touch = false ) {
+// the SoundCloud widget: 'stub' ( its api answers, its player never plays nor fails ) or 'blocked' ( the api script will not load )
+const SC_STUB = `window.SC = { Widget: Object.assign( () => ( { bind() {}, unbind() {}, play() {}, pause() {}, setVolume() {}, load( u, o ) { if ( o && o.callback ) setTimeout( o.callback, 0 ); } } ),
+	{ Events: { READY: 'ready', PLAY: 'play', PAUSE: 'pause', FINISH: 'finish', ERROR: 'error' } } ) };`;
+
+async function open( query, viewport = { width: 1440, height: 900 }, touch = false, sc = 'stub' ) {
 
 	const page = await ( await browser.newContext( { viewport, colorScheme: 'dark', hasTouch: touch, isMobile: touch } ) ).newPage();
+	await page.route( /^https:\/\/w\.soundcloud\.com\//, ( r ) => sc === 'blocked' ? r.abort()
+		: r.fulfill( /api\.js/.test( r.request().url() ) ? { contentType: 'text/javascript', body: SC_STUB } : { contentType: 'text/html', body: '<html></html>' } ) );
 	page.setDefaultTimeout( 120000 );
 	page.on( 'pageerror', ( e ) => { console.log( `[exception] ${ e.message }` ); fails ++; } );
 	page.on( 'console', ( m ) => { if ( /WGSL error/i.test( m.text() ) ) { console.log( `[console] ${ m.text() }` ); fails ++; } } );
@@ -52,8 +61,14 @@ async function open( query, viewport = { width: 1440, height: 900 }, touch = fal
 
 }
 
+const touchTap = ( page, x, y ) => page.evaluate( ( [ x, y ] ) => {
+
+	const c = document.querySelector( 'canvas' ), o = { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, button: 0, buttons: 1, bubbles: true };
+	c.dispatchEvent( new PointerEvent( 'pointerdown', o ) ); c.dispatchEvent( new PointerEvent( 'pointerup', { ...o, buttons: 0 } ) );
+
+}, [ x, y ] );
 const click = async ( page, k ) => { const [ x, y ] = await page.evaluate( ( k ) => __mh.at( k ), k ); await page.mouse.move( x, y ); await page.waitForTimeout( 80 ); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout( 250 ); };
-const state = ( page ) => page.evaluate( () => ( { key: __app.audio.trackKey, wanted: __app.audio.musicWanted, playing: __app.audio.musicPlaying, ui: __app.ui.track, uiOn: __app.ui.musicOn, pressed: __app.ui.el.querySelector( '[data-track][aria-pressed=true]' )?.dataset.track, open: __app.cockpit.music.screen.open, hov: __app.cockpit.music.screen.hov } ) );
+const state = ( page ) => page.evaluate( () => ( { key: __app.audio.trackKey, wanted: __app.audio.musicWanted, playing: __app.audio.musicPlaying, bar: __app.cockpit.music.screen.s.playing, barKey: __app.cockpit.music.screen.s.key, ui: __app.ui.track, uiOn: __app.ui.musicOn, pressed: __app.ui.el.querySelector( '[data-track][aria-pressed=true]' )?.dataset.track, open: __app.cockpit.music.screen.open, hov: __app.cockpit.music.screen.hov } ) );
 const KEYS = [ 'day_one', 'stay', 'mountains', 'no_time_for_caution', 'detach', 'cornfield_chase', 'immersed', 'mirage', 'eternal_hope', 'sc_main', 'sc_alt1', 'sc_alt2' ];
 
 // the controls, seated in a ship: play / pause, next / back, the list, hover, wheel, touch, Escape
@@ -66,25 +81,26 @@ async function controls( page, name ) {
 	const above = await page.evaluate( () => { const c = __app.cockpit, q = c.quads.flight, s = c.music.screen, m = c.music.pointAt( 0.5, ( s.barY + 128 ) / s.height ); return m.clone().sub( q.center ).dot( q.up ) > q.h / 2; } );
 	ok( above, `${ name }: its foot stands above the flight screen's top edge` );
 
-	// play / pause
-	let s0 = await state( page );
-	await click( page, 'play' );
-	await page.waitForTimeout( 900 );
+	// play / pause, from what the bar shows: silent, a press plays; playing, a press pauses
+	const heard = () => page.waitForFunction( () => __app.audio.musicPlaying && __app.cockpit.music.screen.s.playing, null, { timeout: 8000 } ).then( () => true, () => false );
 	let s1 = await state( page );
-	ok( s1.wanted !== s0.wanted && s1.uiOn === s1.wanted, `${ name }: play / pause toggles the music ( ${ s0.wanted } -> ${ s1.wanted } ) and the Sound menu agrees ( ${ s1.uiOn } )` );
-	if ( ! s1.wanted ) { await click( page, 'play' ); await page.waitForTimeout( 1500 ); s1 = await state( page ); }
-	ok( s1.wanted && s1.uiOn, `${ name }: playing again` );
-	ok( await page.waitForFunction( () => __app.audio.musicPlaying, null, { timeout: 8000 } ).then( () => true, () => false ), `${ name }: audio.musicPlaying` );
+	if ( ! s1.bar ) { await click( page, 'play' ); s1 = await state( page ); ok( s1.wanted && s1.uiOn, `${ name }: play on a silent bar asks for the music, the Sound menu agrees` ); }
+	ok( await heard(), `${ name }: the music plays and the bar says so` );
 	await click( page, 'play' );
 	s1 = await state( page );
-	ok( ! s1.wanted && ! s1.playing && ! s1.uiOn, `${ name }: pause stops it, the Sound menu shows Off` );
+	ok( ! s1.wanted && ! s1.playing && ! s1.uiOn && ! s1.bar, `${ name }: pause stops it, the Sound menu shows Off` );
 	await click( page, 'play' );
+	s1 = await state( page );
+	ok( s1.wanted && s1.uiOn && await heard(), `${ name }: play starts it again` );
 
 	// next and back, in TRACKS order, wrapping
 	await page.evaluate( () => { __app.ui.setTrack( 'eternal_hope' ); __app._onTrack( 'eternal_hope' ); } );
 	await click( page, 'next' );
+	await page.waitForTimeout( 300 );
 	s1 = await state( page );
 	ok( s1.key === 'sc_main' && s1.ui === 'sc_main' && s1.pressed === 'sc_main', `${ name }: next goes eternal_hope -> sc_main, the Sound menu agrees ( ${ s1.key } ${ s1.ui } ${ s1.pressed } )` );
+	// the stubbed widget never plays: asked for, silent, and the bar says that rather than NOW PLAYING
+	ok( s1.wanted && ! s1.playing && ! s1.bar && await page.evaluate( () => __app.cockpit.music.screen.s.wanted ), `${ name }: a silent track shows as not playing ( wanted ${ s1.wanted }, playing ${ s1.playing }, bar ${ s1.bar } )` );
 	await click( page, 'next' ); await click( page, 'next' ); await click( page, 'next' );
 	s1 = await state( page );
 	ok( s1.key === 'day_one' && s1.pressed === 'day_one', `${ name }: next wraps to day_one ( ${ s1.key } )` );
@@ -106,6 +122,9 @@ async function controls( page, name ) {
 	ok( ( await state( page ) ).hov === 'next' && cur === 'pointer', `${ name }: hover lights next, hand cursor ( ${ cur } )` );
 	await shoot( page, name + '_hover' );
 
+	// a wheel over the folded bar is not taken ( the host page may scroll )
+	ok( await page.evaluate( () => { const [ x, y ] = __mh.at( 'title' ); return __app.cockpit.wheel( x, y, 120, innerWidth, innerHeight ) === false; } ), `${ name }: a wheel over the folded bar goes on to the page` );
+
 	// the list
 	await click( page, 'title' );
 	await page.waitForTimeout( 500 );
@@ -117,6 +136,18 @@ async function controls( page, name ) {
 	const sc1 = await page.evaluate( () => __app.cockpit.music.screen.scroll );
 	ok( sc1 === sc0 + 1, `${ name }: the wheel scrolls the list ( ${ sc0 } -> ${ sc1 } )` );
 	await page.waitForTimeout( 300 );
+	// the page buttons: a touch tap on down pages the list, a click on up back
+	const [ dx, dy ] = await page.evaluate( () => __mh.at( 'down' ) );
+	const yaw0 = await page.evaluate( () => __app.cockpit.yaw );
+	await touchTap( page, dx, dy ); await page.waitForTimeout( 300 );
+	const sc2 = await page.evaluate( () => __app.cockpit.music.screen.scroll );
+	ok( sc2 > sc1 && await page.evaluate( ( y ) => Math.abs( __app.cockpit.yaw - y ) < 1e-3, yaw0 ), `${ name }: a touch tap on the list's down button pages it ( ${ sc1 } -> ${ sc2 } ), the view stays` );
+	await click( page, 'up' );
+	const sc3 = await page.evaluate( () => __app.cockpit.music.screen.scroll );
+	ok( sc3 < sc2, `${ name }: up pages it back ( ${ sc2 } -> ${ sc3 } )` );
+	if ( name === 'ranger' ) ok( await page.evaluate( () => { const c = __app.cockpit, it = __app.post.screens.items.find( ( i ) => i.mesh === c.meshes.flight ); return !! it && !! it.cut; } ), `${ name }: the open list keeps the flight screen's crisp redraw off where it covers it` );
+	await page.mouse.move( ...await page.evaluate( () => __mh.at( 'row:' + ( __app.cockpit.music.screen.scroll + 1 ) ) ) );
+	await page.waitForTimeout( 400 );
 	await shoot( page, name + '_list' );
 	const pickRow = await page.evaluate( () => __app.cockpit.music.screen.scroll + 2 );
 	await click( page, 'row:' + pickRow );
@@ -135,12 +166,7 @@ async function controls( page, name ) {
 	// a touch tap on next
 	const k0 = ( await state( page ) ).key;
 	const [ tx, ty ] = await page.evaluate( () => __mh.at( 'next' ) );
-	await page.evaluate( ( [ x, y ] ) => {
-
-		const c = document.querySelector( 'canvas' ), o = { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y, button: 0, buttons: 1, bubbles: true };
-		c.dispatchEvent( new PointerEvent( 'pointerdown', o ) ); c.dispatchEvent( new PointerEvent( 'pointerup', { ...o, buttons: 0 } ) );
-
-	}, [ tx, ty ] );
+	await touchTap( page, tx, ty );
 	await page.waitForTimeout( 250 );
 	const k1 = ( await state( page ) ).key;
 	ok( KEYS.indexOf( k1 ) === ( KEYS.indexOf( k0 ) + 1 ) % KEYS.length && await page.evaluate( () => __app.cockpit.zoomName === null ), `${ name }: a touch tap on next ( ${ k0 } -> ${ k1 } ), no zoom` );
@@ -202,6 +228,10 @@ try {
 	await shoot( page, 'ranger_seat' );
 	await controls( page, 'ranger' );
 	await onFoot( page, 'ranger' );
+	await page.evaluate( () => __app.setMode( 'chase' ) );
+	await page.waitForTimeout( 800 );
+	ok( await page.evaluate( () => __app.cockpit.music.meshes.every( ( m ) => ! m.material.visible ) ), 'ranger: the bar hides on leaving the cockpit' );
+	await shoot( page, 'ranger_chase' );
 	await page.close();
 
 	// embedded: the same bar; the host's pause and resume stop and restart the music
@@ -222,6 +252,23 @@ try {
 	await shoot( page, 'embed' );
 	await page.close();
 
+	// SoundCloud blocked: a SoundCloud track that will not load moves on by itself to a hosted one; the Sound menu and the bar follow
+	page = await open( '', undefined, false, 'blocked' );
+	await page.waitForTimeout( 1500 );
+	await page.evaluate( () => __mh.look() );
+	await page.waitForTimeout( 600 );
+	if ( ! await page.evaluate( () => __app.audio.musicWanted ) ) await click( page, 'play' );
+	await page.evaluate( () => { __app.ui.setTrack( 'eternal_hope' ); __app._onTrack( 'eternal_hope' ); } );
+	await click( page, 'next' );
+	const fb = await page.waitForFunction( () => __app.audio.trackKey === 'day_one', null, { timeout: 15000 } ).then( () => true, () => false );
+	await page.waitForTimeout( 400 );
+	const sf = await state( page );
+	ok( fb && sf.ui === 'day_one' && sf.pressed === 'day_one' && sf.barKey === 'day_one', `fallback: sc_main fails, the audio moves to day_one; Sound menu ${ sf.ui } / ${ sf.pressed }, bar ${ sf.barKey }` );
+	await page.evaluate( () => { __app.ui.setTrack( 'eternal_hope' ); __app._onTrack( 'eternal_hope' ); } );
+	await click( page, 'next' );
+	ok( ( await state( page ) ).key === 'day_one', 'fallback: next then passes the SoundCloud tracks by' );
+	await page.close();
+
 	// phones: the seated view as it opens, then turned onto the bar
 	for ( const [ w, h ] of [ [ 390, 844 ], [ 844, 390 ] ] ) {
 
@@ -238,6 +285,14 @@ try {
 		await page.waitForTimeout( 300 );
 		ok( await page.evaluate( ( k0 ) => __app.audio.trackKey !== k0, k0 ), `phone ${ w }x${ h }: a tap on next works with the view turned onto the bar` );
 		await shoot( page, `phone_${ w }x${ h }_bar` );
+		await page.touchscreen.tap( ...await page.evaluate( () => __mh.at( 'title' ) ) );
+		await page.waitForTimeout( 500 );
+		const p0 = await page.evaluate( () => __app.cockpit.music.screen.scroll );
+		await page.touchscreen.tap( ...await page.evaluate( () => __mh.at( 'down' ) ) );
+		await page.waitForTimeout( 300 );
+		const p1 = await page.evaluate( () => __app.cockpit.music.screen.scroll );
+		ok( p1 > p0, `phone ${ w }x${ h }: a tap on the list's down button scrolls it ( ${ p0 } -> ${ p1 } )` );
+		await shoot( page, `phone_${ w }x${ h }_list` );
 		await page.close();
 
 	}
