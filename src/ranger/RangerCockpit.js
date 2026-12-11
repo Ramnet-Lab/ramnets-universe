@@ -166,6 +166,7 @@ export class RangerCockpit {
 	setActive( on ) {
 
 		this.active = !! on;
+		if ( this.music ) this.music.setVisible( on ); // the music bar ( MusicHolo ): its frame stops with this cockpit's update
 		if ( ! on ) {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
@@ -221,6 +222,7 @@ export class RangerCockpit {
 
 	escape() {
 
+		if ( this.music && this.music.open ) { this.music.expand( false ); return true; } // the music bar's open track list folds first
 		if ( this.zoomName === null || this.zoomDir < 0 ) return false;
 		this.zoomTo( null );
 		return true;
@@ -381,6 +383,7 @@ export class RangerCockpit {
 			generateMipmaps( this.tex[ k ] );
 
 		}
+		if ( this.music ) this.music.frame( dt ); // the music bar over the flight screen ( MusicHolo )
 
 	}
 
@@ -470,7 +473,7 @@ export class RangerCockpit {
 
 		}
 
-		return best;
+		return ( this.music && this.music.pick( x, y, w, h, best ? best.t : 1e9 ) ) || best; // the music bar ( MusicHolo ) if nearer
 
 	}
 
@@ -480,6 +483,7 @@ export class RangerCockpit {
 		if ( ! this.active || ! this.walking || this.zoomName ) return null;
 		const hit = this._pick( w / 2, h / 2, w, h );
 		if ( ! hit || hit.t > INTERACT_REACH ) return null;
+		if ( hit.music ) return { key: 'music', text: 'Use music' };
 		return { key: hit.name, text: 'Use ' + SCREEN_NAMES[ hit.name ] };
 
 	}
@@ -550,7 +554,8 @@ export class RangerCockpit {
 
 		const hit = this._pick( x, y, w, h );
 		this.hoverXY[ 0 ] = x; this.hoverXY[ 1 ] = y;
-		if ( hit ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+		if ( this.music ) this.music.hover( hit && hit.music ? [ hit.u, hit.v ] : null );
+		if ( hit && ! hit.music ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
 		const plain = hit && hit.name === 'nav' && this.zoomName === 'nav' && this.zoomDir > 0 && ! this.screens.nav.pointsAt;
 		this.cursor = hit && ! plain ? 'pointer' : this.zoomName ? 'default' : 'grab';
 		return { action: null, consumed: true, cursor: this.cursor };
@@ -560,6 +565,7 @@ export class RangerCockpit {
 	// the pointer left the view: no screen is hovered
 	pointerLeave() {
 
+		if ( this.music ) this.music.hover( null );
 		if ( ! this.down ) this._hover( null, 0, 0 );
 
 	}
@@ -579,6 +585,7 @@ export class RangerCockpit {
 			return { action: null, consumed: true, empty: true };
 
 		}
+		if ( hit.music ) { this.music.click( hit.u, hit.v ); return { action: null, consumed: true }; } // the music bar's own controls
 
 		const zoomed = this.zoomName === hit.name && this.zoomDir > 0;
 		const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
@@ -599,6 +606,7 @@ export class RangerCockpit {
 
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
+		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); return this.music.wheel( dy ); } // scrolls the open track list; folded, the page has it
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );

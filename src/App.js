@@ -33,6 +33,7 @@ import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
 import { HoloBrowser } from './cockpit/HoloBrowser.js';
+import { MusicHolo } from './cockpit/MusicHolo.js';
 import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
@@ -520,6 +521,8 @@ export class App {
 		this._audioS = { proximity: 0, thrust: 0, stress: 0, inside: false };
 		a.mountMusic( this.ui.$.sndhost );
 		a.onMusicError( () => this.ui.setMusicError( true ) );
+		// a track the audio moved to by itself ( one ended or failed ) shows in the Sound menu too; never switched again from here
+		a.onTrackChange( () => { const k = a.trackKey; if ( k && k !== this.ui.track ) this.ui.setTrack( k ); } );
 		// music is on by default: try now ( browsers that allow autoplay start it at once ), the first gesture starts it otherwise.
 		// Embedded it waits for the host's first ramnet:resume ( _autoAudio )
 		if ( this.ui.musicOn && ! EMBED ) a.playMusic();
@@ -707,6 +710,7 @@ export class App {
 			this.cockpit.setActive( this.mode === 'cockpit' );
 
 		} else this._asterlineCockpit();
+		if ( ! this.cockpit.music ) this.cockpit.music = new MusicHolo( this, this.cockpit ); // the music bar over the flight screen
 		if ( ! first ) return this.cockpit;
 		this._screens = this.cockpit.screens;
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
