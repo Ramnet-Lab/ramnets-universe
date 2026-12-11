@@ -67,6 +67,14 @@ export const GAMMA_CRUISE = 1 / Math.sqrt( 1 - BETA_CRUISE * BETA_CRUISE );
 export const BETA_AFTERBURNER = 0.5;
 export const BETA_BOOST = BETA_AFTERBURNER; // the afterburner's speed cap under its older name
 export const GAMMA_AFTERBURNER = 1 / Math.sqrt( 1 - BETA_AFTERBURNER * BETA_AFTERBURNER );
+// Each drive level raises the speed ceiling by the same factor in Lorentz gamma.
+export function warpGamma( level ) {
+
+	const i = Math.max( 0, WARP_LEVELS.indexOf( level ) );
+	return GAMMA_CRUISE * ( GAMMA_MAX / GAMMA_CRUISE ) ** ( i / ( WARP_LEVELS.length - 1 ) );
+
+}
+
 const FORECAST_NEAR = 15; // M: the escape forecast exists only this close to the hole
 const FORECAST_EVERY = 250; // ms between forecast recomputes
 const FORECAST_TAU = 300; // M of proper time before a burn that has not failed counts as escaped
@@ -121,6 +129,14 @@ export function afterburnerGain( P, full = AFTERBURNER ) {
 // is given; a kick that lowers it always applies ). Returns whether it applied. Shared by the flight and the orbit predictor.
 export function kickState( s, dv, fwd, cap = GAMMA_MAX ) {
 
+	return appliedKick( s, dv, fwd, cap ) !== 0;
+
+}
+
+// Warp kicks can exceed unit rapidity in one substep. A Lorentz boost keeps the
+// velocity timelike, and fitting the kick to the cap keeps the burn log accurate.
+function appliedKick( s, dv, fwd, cap, drive = false ) {
+
 	const Jf = jacobianToOut( s.P, sp );
 	const o = pointToOut( 0, s.P, sp );
 	const uIn = uFromState( s.P, s.p, s.pt, sp );
@@ -131,15 +147,42 @@ export function kickState( s, dv, fwd, cap = GAMMA_MAX ) {
 	const c = dot4( g, uOut, n );
 	const v = n.map( ( x, i ) => x + c * uOut[ i ] );
 	const vn = Math.sqrt( dot4( g, v, v ) );
-	if ( ! ( vn > 1e-9 ) ) return false;
+	if ( ! ( vn > 1e-9 ) ) return 0;
 	const eIn = mulMV( invert4( Jf ), v.map( ( x ) => x / vn ) );
-	const st = stateFromU( s.P, uIn.map( ( x, i ) => x + dv * eIn[ i ] ), sp );
+	const kicked = ( d ) => {
+
+		const along = drive ? Math.sinh( d ) : d, rest = drive ? Math.cosh( d ) : 1;
+		return stateFromU( s.P, uIn.map( ( x, i ) => rest * x + along * eIn[ i ] ), sp );
+
+	};
+	let st = kicked( dv );
 	const gNew = zamoGamma( s.P, st.p, st.pt, sp );
-	if ( ! Number.isFinite( gNew ) ) return false;
-	if ( gNew > cap && gNew > zamoGamma( s.P, s.p, s.pt, sp ) ) return false;
+	if ( ! Number.isFinite( gNew ) ) return 0;
+	if ( gNew > cap ) {
+
+		const g0 = zamoGamma( s.P, s.p, s.pt, sp );
+		if ( gNew > g0 ) {
+
+			if ( ! drive || g0 >= cap ) return 0;
+			let lo = 0, hi = dv;
+			for ( let i = 0; i < 16; i ++ ) {
+
+				const mid = ( lo + hi ) * 0.5;
+				const candidate = kicked( mid );
+				if ( zamoGamma( s.P, candidate.p, candidate.pt, sp ) <= cap ) { lo = mid; st = candidate; }
+				else hi = mid;
+
+			}
+
+			if ( ! lo ) return 0;
+			dv = lo;
+
+		}
+
+	}
 	s.p = st.p;
 	s.pt = st.pt;
-	return true;
+	return dv;
 
 }
 
@@ -178,6 +221,7 @@ export class ShipFlight {
 		this.s.tau = 0;
 		this.state = 'flying';
 		this.epoch = ( this.epoch || 0 ) + 1; // a new state ( reset, respawn, setPose ): plans built on the old one are void
+		this.warpLevel = 1; // Active forward drive multiplier, independent of orbital time warp.
 		this.dvTotal = 0; // delta-v the engines delivered since this state began ( c )
 		this.dvVec = [ 0, 0, 0 ]; // the same as a world vector
 		this.crossT = 0; // seconds into the crossing
@@ -229,13 +273,14 @@ export class ShipFlight {
 	advanceProper( dtau, controls = null, { force = false } = {} ) {
 
 		const s = this.s;
-		let A = 0, fwd = null, cap = GAMMA_MAX;
+		let A = 0, fwd = null, cap = GAMMA_MAX, drive = 1;
 		if ( controls && ( this.state === 'flying' || force ) && controls.throttle ) {
 
 			const th = Math.max( - 1, Math.min( 1, controls.throttle ) );
-			A = this.thrust * Math.abs( th ) * ( controls.afterburner ? this._afterburnerGain( s.P ) : 1 );
+			drive = th > 0 && ! controls.afterburner ? controls.warp || 1 : 1;
+			A = this.thrust * Math.abs( th ) * ( controls.afterburner ? this._afterburnerGain( s.P ) : drive );
 			fwd = norm3( controls.forward ).map( ( x ) => x * Math.sign( th ) );
-			cap = controls.afterburner ? GAMMA_AFTERBURNER : GAMMA_CRUISE;
+			cap = controls.afterburner ? GAMMA_AFTERBURNER : drive > 1 ? warpGamma( drive ) : GAMMA_CRUISE;
 
 		}
 
@@ -247,7 +292,7 @@ export class ShipFlight {
 			const r = K.radius( s.P, sp );
 			if ( r < Math.max( R_STOP, surfaceRadius() ) || ! Number.isFinite( r ) ) break;
 			const h = Math.min( left, flightSubstep( s.P ) );
-			this._substep( s, h, A, fwd, cap );
+			this._substep( s, h, A, fwd, cap, drive > 1 );
 			if ( ! finiteState( s ) ) { save( s, good ); break; }
 			save( good, s );
 			left -= h;
@@ -289,23 +334,24 @@ export class ShipFlight {
 	}
 
 	// one RK4 step of the geodesic, then the engine kick
-	_substep( s, h, A, fwd, cap = GAMMA_MAX ) {
+	_substep( s, h, A, fwd, cap = GAMMA_MAX, drive = false ) {
 
 		K.shipStep( s, null, h, sp );
-		if ( A > 0 && this._kick( s, A * h, fwd, cap ) && s === this.s ) {
+		const dv = A > 0 ? this._kick( s, A * h, fwd, cap, drive ) : 0;
+		if ( dv && s === this.s ) {
 
 			// delta-v the engines delivered ( c ), total and as a world vector: the orbit game's burn guide and log read it
-			this.dvTotal += A * h;
-			for ( let i = 0; i < 3; i ++ ) this.dvVec[ i ] += A * h * fwd[ i ];
+			this.dvTotal += dv;
+			for ( let i = 0; i < 3; i ++ ) this.dvVec[ i ] += dv * fwd[ i ];
 
 		}
 
 	}
 
-	// see kickState
-	_kick( s, dv, fwd, cap = GAMMA_MAX ) {
+	// The orbit predictor can apply an impulse through the same kick as the flight.
+	_kick( s, dv, fwd, cap = GAMMA_MAX, drive = false ) {
 
-		return kickState( s, dv, fwd, cap );
+		return appliedKick( s, dv, fwd, cap, drive );
 
 	}
 
@@ -390,7 +436,7 @@ export class ShipFlight {
 		if ( thrusting ) w = Math.min( w, PHYSICS_WARP );
 		this.warpNow = w; // the warp this frame actually ran at
 		if ( w > PHYSICS_WARP ) this.coastProper( dtWall * this.timeRate * w );
-		else this.advanceProper( dtWall * this.timeRate * w, ctl.forward ? { forward: this.forward, throttle: ctl.throttle || 0, afterburner: !! ctl.afterburner } : null );
+		else this.advanceProper( dtWall * this.timeRate * w, ctl.forward ? { forward: this.forward, throttle: ctl.throttle || 0, afterburner: !! ctl.afterburner, warp: this.warpLevel } : null );
 		const r = K.radius( this.s.P, sp );
 		const rS = surfaceRadius();
 		if ( this.state === 'flying' && rS > 0 && r <= rS * 1.001 ) {

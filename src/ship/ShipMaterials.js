@@ -572,7 +572,7 @@ export function nozzleMaterial() {
 	s.roughness = 0.38 + 0.08 * n + 0.1 * t;
 	// thin hot rim right at the throat
 	let rim = exp( - ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) * ( p.z - ${ (NOZZLES[0].exitZ-0.03).toFixed(4) } ) / 0.008 );
-	s.emissive = vec3f( 1.0, 0.45, 0.16 ) * ( 0.25 + 0.75 * mat.heat ) * 0.5 * rim * ( 0.7 + 0.5 * n );
+	s.emissive = vec3f( 1.0, 0.45, 0.16 ) * mat.heat * 0.5 * rim * ( 0.7 + 0.5 * n );
 `,
 	} );
 
@@ -614,7 +614,7 @@ export function plumeMaterial( name, blackbody, { falloff = 1.6, sharp = 1.4, fl
 // end, radius flaring from 1 to ~1.5), additive, depth tested. The opacity follows the angle between the view
 // ray and the surface normal, so the silhouette dissolves and no cone outline shows; along the axis it falls off
 // as exp( -metres / ef ) with animated noise streaking down the length, and optional shock diamonds near the nozzle.
-export function exhaustMaterial( name, { ef = 7, sharp = 1.2, power = 0.1, diamonds = 0 } = {} ) {
+export function exhaustMaterial( name, { ef = 7, sharp = 1.2, power = 0, diamonds = 0 } = {} ) {
 
 	return tideFadeMaterial( {
 		name, varyings: VARY, vertex: VERT,
@@ -646,7 +646,7 @@ export function throatMaterial() {
 	return tideFadeMaterial( {
 		name: 'throat glow', varyings: VARY, vertex: VERT,
 		lit: false, transparent: true, blending: 'additive', side: 'double', depthWrite: false, velocityWeight: 0,
-		uniforms: { power: [ 'f32', 1 ] },
+		uniforms: { power: [ 'f32', 0 ] },
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let r = length( p.xy );

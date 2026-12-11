@@ -62,7 +62,7 @@ async function run() {
 
 		// the cockpit HUD: only the reticle ( and a course cue ), no shade
 		ui.setHidden( false );
-		await wait( 600 );
+		await until( () => app.hud._drawn && app.hud._ops?.length > 0 );
 		const st = app._shipState( 1 / 60 );
 		const textOps = () => ( app.hud._ops || [] ).filter( ( o ) => o.k === 'text' ).length;
 		const lineOps = () => ( app.hud._ops || [] ).length;
@@ -70,7 +70,7 @@ async function run() {
 		check( 'hud: the shade is off in the cockpit', app.hud.params.shadeAmt.value === 0, `shadeAmt ${ app.hud.params.shadeAmt.value }` );
 		const pick = app.world.bodies.find( ( b ) => b.kind === 'planet' );
 		app.setCourse( pick.repo.name, true );
-		await wait( 600 );
+		await until( () => textOps() === 1 );
 		check( 'hud: a course adds the heading cue and nothing else', app.hud._drawn && textOps() === 1 && lineOps() < 14, `${ lineOps() } ops, ${ textOps() } text` );
 		app.setCourse( null, true );
 
@@ -78,9 +78,30 @@ async function run() {
 		const pressed = () => [ ...ui.el.querySelectorAll( '[data-view]' ) ].filter( ( b ) => b.getAttribute( 'aria-pressed' ) === 'true' ).map( ( b ) => b.dataset.view ).join();
 		check( 'views: three buttons, the cockpit pressed', ui.el.querySelectorAll( '[data-view]' ).length === 3 && pressed() === 'cockpit', pressed() );
 		ui.el.querySelector( '[data-view=chase]' ).click();
-		await wait( 300 );
+		await until( () => app.hud.params.shadeAmt.value > 0.5 && textOps() > 6 );
 		check( 'views: the Chase button switches the view', app.mode === 'chase' && pressed() === 'chase', `mode ${ app.mode }, pressed ${ pressed() }` );
 		check( 'views: chase keeps the full HUD with its shade', app.hud.params.shadeAmt.value > 0.5 && textOps() > 6, `shadeAmt ${ app.hud.params.shadeAmt.value }, ${ textOps() } text ops` );
+		// Check the actual helm bindings while a tap pulse and the spool can still produce ordinary thrust.
+		const nextFrame = async () => { const frame = app.engine.frame; return until( () => app.engine.frame > frame ); };
+		key( 'Period', '.' );
+		await nextFrame();
+		check( 'Period selects the next forward level without firing the drive or reversing time', app.warpLevel === 2 && app.flight.warpLevel === 1 && app.flight.warpNow === 1 && app._flightCtl.throttle === 0, app.warpLevel );
+		window.dispatchEvent( new KeyboardEvent( 'keydown', { code: 'KeyW', key: 'w' } ) );
+		await until( () => app.shipControl.engine >= app.throttleLevel * 0.9 );
+		check( 'W engages the selected drive at the spooled engine level', app.flight.warpLevel === 2 && app._flightCtl.throttle === app.shipControl.engine && app.flight.warpNow === 1, app.shipControl.engine );
+		window.dispatchEvent( new KeyboardEvent( 'keyup', { code: 'KeyW', key: 'w' } ) );
+		await nextFrame();
+		check( 'releasing W disengages the drive during spool-down and keeps the selected level', app.flight.warpLevel === 1 && app.warpLevel === 2 && app.flight.warpNow === 1 && app.shipControl.engine > 0, app.shipControl.engine );
+		key( 'Comma', ',' );
+		await until( () => app.shipControl.engine === 0 );
+		const ship = app.ship;
+		const dark = () => ship.plumes.every( ( m ) => ! m.visible && m.userData.layer.mat.uniforms.power.value === 0 ) &&
+			ship.throats.every( ( m ) => ! m.visible ) && ship.throatMat.uniforms.power.value === 0 && ship.materials.nozzle.uniforms.heat.value === 0;
+		ship.update( 0, { throttle: 1 } );
+		const lit = ship.plumes.length > 0 && ship.throats.length > 0 && ship.plumes.every( ( m ) => m.visible && m.userData.layer.mat.uniforms.power.value > 0 ) &&
+			ship.throats.every( ( m ) => m.visible ) && ship.throatMat.uniforms.power.value > 0;
+		ship.update( 0, { throttle: 0 } );
+		check( 'Asterline plumes and throats light under thrust and go dark at zero throttle', lit && dark(), ship.plumes.length + ' plume meshes, ' + ship.throats.length + ' throats' );
 		key( 'Digit3', '3' );
 		await wait( 300 );
 		check( 'views: key 3 is Explore', app.mode === 'explore' && pressed() === 'explore', `mode ${ app.mode }` );
