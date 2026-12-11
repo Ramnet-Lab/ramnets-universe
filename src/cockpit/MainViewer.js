@@ -565,7 +565,8 @@ export class MainViewer {
 	_keydown( e ) {
 
 		const c = this.cockpit;
-		if ( ! this.focus || ! this.source || ! c.active || ( this.app && this.app.mode !== 'cockpit' ) ) return;
+		// only while this cockpit is the one flown ( after a swap to the Ranger, the Asterline's stays built, with its viewer )
+		if ( ! this.focus || ! this.source || ! c.active || ( this.app && ( this.app.mode !== 'cockpit' || this.app.cockpit !== c ) ) ) return;
 		const t = e.target;
 		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
 		if ( /^F\d{1,2}$/.test( e.key ) || e.ctrlKey || e.metaKey || e.altKey ) return;
