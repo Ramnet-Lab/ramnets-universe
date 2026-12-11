@@ -13,7 +13,13 @@ Engine: Tidewater by Dan Greenheck (MIT), https://github.com/dgreenheck/tidewate
 ## ghzgod's rack (engineering bay)
 Rack design after ghzgod's splash page, https://ghzgod.github.io/. The projects, their descriptions, screenshots, plugin icons and avatar are ghzgod's work, read live from his page; the copies in public/ghz/ and src/data/ghzRack.json are the offline fallback (tools/ghz-rack-snapshot.mjs).
 
-## Music (self-hosted in public/music/, Creative Commons Attribution 4.0, re-encoded to MP3 160 kbps)
+## Music
+Lo-fi covers (self-hosted in public/music/lofi/, cut from the source video, gain-trimmed and re-encoded to Opus WebM and AAC M4A):
+- "Interstellar but it's lofi beats" by Chill Astronaut: https://www.youtube.com/watch?v=c1UYzuk_B9E
+- Spotify playlist: https://open.spotify.com/playlist/6kAnIWKTWXM4Ud6KgpnjsP
+- Covers of Hans Zimmer's Interstellar score: Day One, Stay, Mountains, No Time for Caution, Detach, Cornfield Chase.
+
+Extra tracks (self-hosted in public/music/, Creative Commons Attribution 4.0, re-encoded to MP3 160 kbps):
 Music by Kevin MacLeod (incompetech.com), licensed under Creative Commons: By Attribution 4.0 License, https://creativecommons.org/licenses/by/4.0/
 - "Immersed": https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1600010
 - "Mirage": https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100877

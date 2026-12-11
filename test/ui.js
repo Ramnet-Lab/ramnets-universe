@@ -142,9 +142,10 @@ async function runChecks() {
 	check( 'Music toggle: Off, onMusic(false)', $( '[data-a=music]' ).getAttribute( 'aria-pressed' ) === 'false' && $( '[data-a=music]' ).textContent === 'Off' && events.at( - 1 )[ 0 ] === 'music' && events.at( - 1 )[ 1 ] === false, JSON.stringify( events.at( - 1 ) ) );
 	$( '[data-a=music]' ).click();
 	const tr = [ ...ui.el.querySelectorAll( '[data-track]' ) ];
-	const preTrack = tr.map( ( b ) => b.getAttribute( 'aria-pressed' ) ).join();
-	tr[ 2 ].click();
-	check( 'Track picker: six labelled options ( hosted first, SoundCloud under its heading ), one pressed, onTrack', tr.map( ( b ) => b.textContent ).join( '|' ) === 'Immersed|Mirage|Eternal Hope|Interstellar main theme|Lo-fi main theme|Stay' && tr.map( ( b ) => b.getAttribute( 'aria-pressed' ) ).join() === 'false,false,true,false,false,false' && preTrack === 'false,false,false,true,false,false' && ui.$.msnote.hidden && tr.every( ( b ) => b.type === 'button' ) && ui.el.querySelector( '.snd .subhead' )?.textContent === 'SoundCloud' && events.at( - 1 )[ 0 ] === 'track' && events.at( - 1 )[ 1 ] === 'eternal_hope', JSON.stringify( events.at( - 1 ) ) );
+	const pressed = () => tr.filter( ( b ) => b.getAttribute( 'aria-pressed' ) === 'true' ).map( ( b ) => b.dataset.track ).join();
+	const preTrack = pressed();
+	$( '[data-track=eternal_hope]' ).click();
+	check( 'Track picker: nine hosted tracks, then SoundCloud, with one option pressed', tr.map( ( b ) => b.textContent ).join( '|' ) === 'Day One|Stay|Mountains|No Time for Caution|Detach|Cornfield Chase|Immersed|Mirage|Eternal Hope|Interstellar main theme|Lo-fi main theme|Stay' && pressed() === 'eternal_hope' && preTrack === 'day_one' && ui.$.msnote.hidden && tr.every( ( b ) => b.type === 'button' ) && ui.el.querySelector( '.snd .subhead' )?.textContent === 'SoundCloud' && events.at( - 1 )[ 0 ] === 'track' && events.at( - 1 )[ 1 ] === 'eternal_hope', JSON.stringify( events.at( - 1 ) ) );
 	tr[ 0 ].click();
 	const vv = $( '[data-vol]' );
 	vv.value = '0.25'; vv.dispatchEvent( new Event( 'input' ) );

@@ -133,7 +133,8 @@
 .ru-ui .spin .tk { display: flex; justify-content: space-between; font: 400 10px/1 var(--num); color: var(--ink3); margin-top: 10px; }
 
 /* sound: music on or off, the track, one volume slider */
-.ru-ui .snd { left: 32px; bottom: 76px; width: 300px; padding: 14px 16px 16px; display: none; flex-direction: column; gap: 12px; }
+.ru-ui .snd { left: 32px; bottom: 76px; width: 300px; max-height: calc(100dvh - 92px); padding: 14px 16px 16px; display: none; flex-direction: column; gap: 12px; overflow-y: auto; }
+.ru-ui .snd > * { flex-shrink: 0; }
 /* the sound panel opens from the Sound button ( click ), outside the fade layer so it works with the interface hidden; the legend steps aside */
 .ru-ui .snd.open { display: flex; pointer-events: auto; z-index: 3; }
 .ru-ui:has(.snd.open) .hotkeys { visibility: hidden; }
