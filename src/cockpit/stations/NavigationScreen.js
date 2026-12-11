@@ -17,7 +17,7 @@
 
 import { Screen, font as mono, fit } from '../screens/theme.js';
 import { KeyPad, K, SANS, rr, paneField, paneFrame } from '../holo/index.js';
-import { missionLog } from './data.js';
+import { missionLog, account } from './data.js';
 import { wing } from '../layout.js';
 
 // degrees and metres about the seated eye and the operator's facing ( yaw + toward the operator's right; at nav the left is the aisle )
@@ -217,7 +217,8 @@ class RoutePane extends HoloPane {
 	body( ctx ) {
 
 		const st = this.station, m = st.model(), W = this.width, H = this.height;
-		this.sheet( ctx, 'NAVIGATION', `course & route · ${ m.here || '--' }`, m.mode );
+		const ac = m.here ? account( m.here, { peek: true } ).data : null;
+		this.sheet( ctx, 'NAVIGATION', `course & route · ${ m.here || '--' }${ ac ? ` · ${ num( ac.publicRepos ) } repos · ★ ${ num( ac.stars ) } · ${ num( ac.followers ) } followers` : '' }`, m.mode );
 
 		// ---- left column: the in-system course
 		const LX = 40, LW = 470;
@@ -422,7 +423,8 @@ class LogPane extends HoloPane {
 			if ( e.kind === 'hole' ) { ctx.strokeStyle = HK.amber; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc( X + 24, y + RH / 2, 8, 0, Math.PI * 2 ); ctx.stroke(); }
 			else glow( ctx, X + 24, y + RH / 2, 6, here ? RGBA.amber : RGBA.cyan, 0.8 );
 			txt( ctx, e.login, X + 46, y + 30, { size: 24, weight: 600, color: here ? HK.amber : dest ? HK.green : HK.bright, max: RW - 200 } );
-			txt( ctx, `${ e.kind === 'hole' ? 'black hole' : e.kind === 'star' ? 'star' : 'system' } · ${ num( e.worlds ) } worlds · ${ num( e.visits ) } visit${ e.visits === 1 ? '' : 's' }`, X + 46, y + 55, { size: 19, color: HK.dim, max: RW - 200 } );
+			const ac = account( e.login, { peek: true } ).data; // the account's live record, when this browser has it
+			txt( ctx, `${ ac ? `${ num( ac.publicRepos ) } repos · ★ ${ num( ac.stars ) }` : `${ e.kind === 'hole' ? 'black hole' : e.kind === 'star' ? 'star' : 'system' } · ${ num( e.worlds ) } worlds` } · ${ num( e.visits ) } visit${ e.visits === 1 ? '' : 's' }`, X + 46, y + 55, { size: 19, color: HK.dim, max: RW - 200 } );
 			txt( ctx, here ? 'HERE' : dest ? 'COURSE' : ago( e.at ), X + RW - 14, y + 40, { size: here || dest ? 15 : 18, color: here ? HK.amber : dest ? HK.green : HK.text, align: 'right', mono: here || dest, weight: here || dest ? 600 : 400, ls: here || dest ? 2 : 0 } );
 
 		} );

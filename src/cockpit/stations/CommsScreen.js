@@ -1,7 +1,8 @@
 // COMMS: incoming signals. The public GitHub activity of the system the ship is in ( its account ) and of the accounts it follows ( the
 // galaxy's follow links: the wormholes out of here, then the home account's follows ), one channel at a time, newest first: pushes and
-// their commit lines, releases, issues, pull requests, stars, forks, new repositories. Fetched through data.events: by way of the relay,
-// cached, one account at a time.
+// their commit lines, releases, issues, pull requests, stars, forks, new repositories. Fetched through data.signals: by way of the relay,
+// cached, one account at a time. GitHub keeps only 90 days of public events, so when an account's are sparse its repositories fill in:
+// each one's last push and creation as signals dated from its record ( labelled with the date, not an age ), stars and forks with them.
 //
 // The station is a holographic comms desk ( CommsStation ): three panes of light over the desk and a control pad projected on its top.
 //   channels   left, toed in: the channels as a tuner's band, each with its signal strength and a two-week activity trace
@@ -22,8 +23,11 @@
 import { fit, ago } from './ui.js';
 import { Screen } from '../screens/theme.js';
 import { K, SANS, MONO, rr, paneField, paneFrame, KeyPad } from '../holo/index.js';
-import { events, limited, onData } from './data.js';
+import { signals, limited, onData } from './data.js';
 import { wing } from '../layout.js';
+
+// a repository record's date, as the feed labels it ( UTC, so it reads the same everywhere )
+const dateOf = ( t ) => t ? new Date( t ).toISOString().slice( 0, 10 ) : '';
 
 // ------------------------------------------------------------------------------------------------ the shared state
 
@@ -81,16 +85,16 @@ export class CommsModel {
 
 	}
 
-	// the tuned channel now: { login, ev ( data.events ), list ( band and search applied ), pages, rows ( this page ), status [ text, colour ] }
+	// the tuned channel now: { login, ev ( data.signals ), list ( band and search applied ), pages, rows ( this page ), status [ text, colour ] }
 	view() {
 
-		const login = this.login, ev = events( login ), q = this.query.trim().toLowerCase();
+		const login = this.login, ev = signals( login ), q = this.query.trim().toLowerCase();
 		const list = ev.list.filter( ( e ) => inBand( this.band, e.kind ) && ( ! q || `${ e.repo } ${ e.text } ${ e.by } ${ e.ref }`.toLowerCase().includes( q ) ) );
 		const pages = Math.max( 1, Math.ceil( list.length / FEED_ROWS ) );
 		this.page = Math.min( this.page, pages - 1 );
 		const rows = list.slice( this.page * FEED_ROWS, this.page * FEED_ROWS + FEED_ROWS );
 		this.cursor = Math.max( 0, Math.min( this.cursor, rows.length - 1 ) );
-		const status = ev.status === 'ok' ? [ `LINK OK · ${ ago( ev.at ) } ago`, '#66e39a' ] : ev.status === 'rate limited' || limited() ? [ 'RATE LIMITED · CACHED', '#ffc163' ] : ev.status === 'error' ? [ 'NO LINK · RETRYING', '#ff8686' ] : [ 'LISTENING…', '#ffc163' ];
+		const status = ev.status === 'ok' ? ev.from === 'repos' ? [ `REPOSITORY LOG · no public events in 90 days`, '#7fe3ff' ] : [ `LINK OK · ${ ago( ev.at ) } ago${ ev.from === 'mixed' ? ' · events + repositories' : '' }`, '#66e39a' ] : ev.status === 'rate limited' || limited() ? [ 'RATE LIMITED · CACHED', '#ffc163' ] : ev.status === 'error' ? [ 'NO LINK · RETRYING', '#ff8686' ] : [ 'LISTENING…', '#ffc163' ];
 		return { login, ev, list, pages, rows, status };
 
 	}
@@ -146,7 +150,7 @@ export class CommsModel {
 
 	}
 
-	refresh() { events( this.login, { refresh: true } ); this.touch(); return { op: 'refresh' }; }
+	refresh() { signals( this.login, { refresh: true } ); this.touch(); return { op: 'refresh' }; }
 
 	type( s ) { this.query = ( this.query + s ).slice( 0, 40 ); this.page = 0; this.cursor = 0; this.touch(); return { op: 'search', query: this.query }; }
 
@@ -343,7 +347,7 @@ export class FeedPane extends HoloPane {
 		const top = 134, rh = 58, x0 = 22, rw = W - 44;
 		if ( ! v.rows.length ) {
 
-			const why = v.ev.list.length ? ( m.query ? `nothing on this channel matches “${ m.query }”` : 'no signals in this band' ) : v.ev.status === 'ok' ? 'no public signals on this channel' : v.ev.status === 'rate limited' || limited() ? 'the public API allowance is spent: no signals cached for this channel yet' : v.ev.status === 'error' ? 'no link: retrying in a moment' : 'listening for the first contact…';
+			const why = v.ev.list.length ? ( m.query ? `nothing on this channel matches “${ m.query }”` : 'no signals in this band' ) : v.ev.status === 'ok' ? 'no public events or repositories on this channel' : v.ev.status === 'rate limited' || limited() ? 'the public API allowance is spent: no signals cached for this channel yet' : v.ev.status === 'error' ? 'no link: retrying in a moment' : 'listening for the first contact…';
 			put( ctx, why, W / 2, top + 5 * rh, SANS( 28, 500 ), v.ev.list.length || v.ev.status === 'ok' ? HK.dim : HK.amber, 'center' );
 			if ( ! v.ev.list.length ) put( ctx, 'tune another channel with ← → or the dial; SCAN retries', W / 2, top + 5 * rh + 44, MONO( 17, 400 ), HK.dim, 'center' );
 
@@ -369,8 +373,8 @@ export class FeedPane extends HoloPane {
 			ctx.font = SANS( 24, 400 );
 			put( ctx, fit( ctx, e.text, rw - 170 - 320 - 200 ), x0 + 490, mid + 1, SANS( 24, 400 ), HK.bright, 'left', 'middle' );
 			ctx.font = MONO( 15, 400 );
-			put( ctx, fit( ctx, e.by || '', 130 ), x0 + rw - 90, mid + 1, MONO( 15, 400 ), HK.dim, 'right', 'middle' );
-			put( ctx, ago( e.at ), x0 + rw - 18, mid + 1, MONO( 17, 500 ), HK.text, 'right', 'middle' );
+			if ( e.src !== 'repos' ) put( ctx, fit( ctx, e.by || '', 130 ), x0 + rw - 90, mid + 1, MONO( 15, 400 ), HK.dim, 'right', 'middle' );
+			put( ctx, e.src === 'repos' ? dateOf( e.at ) : ago( e.at ), x0 + rw - 18, mid + 1, MONO( 17, 500 ), e.src === 'repos' ? '#7fe3ff' : HK.text, 'right', 'middle' );
 
 		} );
 
@@ -402,7 +406,7 @@ export class ChannelPane extends HoloPane {
 		if ( ! src.length ) put( ctx, 'no channels: enter a system', W / 2, 300, SANS( 22, 500 ), HK.dim, 'center' );
 		src.forEach( ( s, i ) => {
 
-			const y = top + i * rh, on = s.login === login, ev = on ? events( s.login ) : events( s.login, { peek: true } ), n = ev.list.length; // only the tuned channel fetches
+			const y = top + i * rh, on = s.login === login, ev = on ? signals( s.login ) : signals( s.login, { peek: true } ), n = ev.list.length; // only the tuned channel fetches
 			const hov = this.region( 14, y, W - 28, rh - 6, 'src:' + s.login, () => m.tune( s.login ) );
 			ctx.fillStyle = on ? HK.sel : hov ? HK.rowHi : HK.row;
 			rr( ctx, 14, y, W - 28, rh - 6, 8 ); ctx.fill();
@@ -518,7 +522,7 @@ export class ScopePane extends HoloPane {
 		put( ctx, g, 34, dy + 56, SANS( 34, 700 ), gc, 'center', 'middle' );
 		ctx.font = SANS( 28, 700 );
 		put( ctx, fit( ctx, e.name, W - 120 ), 64, dy + 66, SANS( 28, 700 ), this.model.worldOf( e ) ? HK.cyan : HK.bright );
-		put( ctx, `${ word.toUpperCase() } · ${ ago( e.at ) } ago${ e.by ? ' · ' + e.by : '' }`, 64, dy + 92, MONO( 14, 500 ), gc );
+		put( ctx, `${ word.toUpperCase() } · ${ e.src === 'repos' ? 'repository record · ' + dateOf( e.at ) : ago( e.at ) + ' ago' }${ e.by ? ' · ' + e.by : '' }`, 64, dy + 92, MONO( 14, 500 ), gc );
 		// the text, wrapped to three lines
 		ctx.font = SANS( 22, 400 );
 		const words = String( e.text || '' ).split( ' ' ), lines = [ '' ];
@@ -697,7 +701,7 @@ export class CommsStation {
 		this.panes = { channels: new ChannelPane( this.model, res ), feed: new FeedPane( this.model, res ), scope: new ScopePane( this.model, res ) };
 		this.pad = new CommsPad( this.model, res );
 		this.active = false;
-		this._unsub = onData( ( k ) => { if ( this.active && String( k ).startsWith( 'ev:' ) ) this.model.touch(); } );
+		this._unsub = onData( ( k ) => { if ( this.active && /^(ev|ac):/.test( String( k ) ) ) this.model.touch(); } );
 
 	}
 

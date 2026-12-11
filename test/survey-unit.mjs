@@ -13,6 +13,7 @@ const fakeCtx = () => {
 			if ( k in t ) return t[ k ];
 			if ( k === 'measureText' ) return ( s ) => ( { width: String( s ).length * ( parseFloat( /(\d+(\.\d+)?)px/.exec( t.font )?.[ 1 ] ) || 10 ) * 0.6 } );
 			if ( k === 'createRadialGradient' || k === 'createLinearGradient' ) return () => ( { addColorStop() {} } );
+			if ( k === 'fillText' ) return ( s ) => { if ( globalThis.__texts ) globalThis.__texts.push( String( s ) ); };
 			return () => {};
 
 		},
@@ -255,6 +256,37 @@ const m = st.model;
 	const row = ss.rows.find( ( r ) => r.id === 'b:2' );
 	const a = row && ss.pick( row );
 	check( 'legacy screen: a row selects its world', a && a.op === 'select' && app.selected === 2 );
+
+}
+
+// ---- the account's live record ( data.account, read through the relay on entering the system ): the scan pane shows its repositories,
+// stars, forks, followers, following, languages and last push, and the panes repaint when it lands
+{
+
+	const Data = await import( '../src/cockpit/stations/data.js' );
+	const { GH_RELAY } = await import( '../src/data/gh.js' );
+	Data._resetForTests();
+	const reads = [];
+	Data.setFetch( async ( url ) => {
+
+		reads.push( url );
+		const ok = ( body ) => ( { ok: true, status: 200, headers: { get: () => null }, json: async () => body } );
+		const path = url.startsWith( GH_RELAY ) ? url.slice( GH_RELAY.length ) : '';
+		if ( path === 'users/Ramnet-Lab' ) return ok( { login: 'Ramnet-Lab', followers: 1234, following: 56, public_repos: 63 } );
+		if ( path.startsWith( 'users/Ramnet-Lab/repos?' ) ) return ok( Array.from( { length: 63 }, ( _, i ) => ( { name: 'r' + i, full_name: 'Ramnet-Lab/r' + i, owner: { login: 'Ramnet-Lab' }, stargazers_count: i, forks_count: 1, language: i % 3 ? 'Python' : 'C', pushed_at: new Date( Date.now() - ( i + 1 ) * 864e5 ).toISOString(), created_at: '2020-01-01T00:00:00Z' } ) ) );
+		return { ok: false, status: 404, headers: { get: () => null }, json: async () => ( {} ) };
+
+	} );
+	const sp = st.screens.scan, paint = () => { globalThis.__texts = []; sp.dirty = true; sp.draw(); const t = globalThis.__texts; globalThis.__texts = null; return t.join( ' | ' ); };
+	m.refresh();
+	const before = m.rev, t0 = paint();
+	check( 'account: before the record lands the scan pane says it is reading it', /ACCOUNT RECORD · reading/.test( t0 ), t0.slice( 0, 300 ) );
+	Data.account( 'Ramnet-Lab' );
+	for ( let i = 0; i < 100 && Data.account( 'Ramnet-Lab', { peek: true } ).status !== 'ok'; i ++ ) await new Promise( ( r ) => setTimeout( r, 5 ) );
+	m.refresh();
+	check( 'account: the record lands through the relay and the panes are told to repaint', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && m.rev > before, reads.join( ' ' ) );
+	const t1 = paint();
+	check( 'account: the scan pane shows repositories, stars, forks, followers, following, last push and languages', /63 REPOS · ★ 1953 · 63 FORKS · 1234 FOLLOWERS · 56 FOLLOWING/.test( t1 ) && /last push 24h ago/.test( t1 ) && /Python 42 · C 21/.test( t1 ), t1.slice( 0, 400 ) );
 
 }
 

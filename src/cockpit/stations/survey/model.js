@@ -6,6 +6,7 @@
 // refresh() rebuilds the contact list ( at the station's tick rate, not per frame ); rev counts changes the panes must repaint for.
 
 import { repoInfo, requestDetail, rateLimited } from '../../../science/RepoData.js';
+import { account } from '../data.js';
 
 export const FILTERS = [ 'all', 'world', 'fork', 'throat' ];
 export const FILTER_LABEL = { all: 'ALL', world: 'WORLDS', fork: 'FORKS', throat: 'THROATS' };
@@ -82,7 +83,7 @@ export class SurveyModel {
 		const pages = Math.max( 1, Math.ceil( this.contacts().length / PAGE ) );
 		this.page = Math.max( 0, Math.min( this.page, pages - 1 ) );
 		const sel = this.selected();
-		const sig = [ this.list.length, this.list.map( ( e ) => scanState( e.info )[ 0 ] ).join( '' ), sel ? sel.name : '', app && app.course, app && app.courseSystem, this.anoms.length, rateLimited(), this.filter, this.page, this.apage, this.acursor, this.zoom, this.log.length && this.log[ 0 ].t ].join( '|' );
+		const sig = [ this.list.length, this.list.map( ( e ) => scanState( e.info )[ 0 ] ).join( '' ), sel ? sel.name : '', app && app.course, app && app.courseSystem, this.anoms.length, rateLimited(), this.filter, this.page, this.apage, this.acursor, this.zoom, this.log.length && this.log[ 0 ].t, app && app.world && app.world.login ? account( app.world.login, { peek: true } ).at : '' ].join( '|' );
 		if ( sig !== this._sig ) { this._sig = sig; this.rev ++; }
 		return this;
 
