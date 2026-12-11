@@ -32,6 +32,8 @@ try {
 	const page = await open();
 	const S = ( fn, arg ) => page.evaluate( fn, arg );
 	check( 'boot: explore mode, interface hidden', await S( () => __app.mode === 'explore' && __app.ui.hidden ), 'ok' );
+	const mk = await S( () => ( { name: document.querySelector( '[data-modename]' ).textContent, vis: getComputedStyle( document.querySelector( '[data-fpsm]' ) ).visibility, mvis: getComputedStyle( document.querySelector( '[data-modename]' ) ).visibility } ) );
+	check( 'boot: the mode name says Explore, and it and the fps meter hide with the interface', mk.name === 'Explore' && mk.vis === 'hidden' && mk.mvis === 'hidden', JSON.stringify( mk ) );
 
 	// ---- G with the interface hidden opens the chart, Escape closes it and hides again
 	await page.keyboard.press( 'g' );

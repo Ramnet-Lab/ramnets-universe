@@ -29,7 +29,7 @@ export function renderFallback( root, home ) {
 	}
 
 	const item = ( r ) => `<a class="it" href="${ esc( r.url || r.html_url ) }" rel="noopener"><b>${ esc( r.name ) }</b><span>${ esc( r.description || '' ) }</span></a>`;
-	const repos = home.repos || [];
+	const repos = ( home.repos || [] ).filter( ( r ) => ! r.special ); // a special world ( no repository behind it ) has no link to list
 	const el = document.createElement( 'div' );
 	el.className = 'ru-fall';
 	el.innerHTML = `<h1>Ramnets Universe</h1>

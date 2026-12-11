@@ -64,6 +64,9 @@ try {
 	check( 'phone explore: thrust buttons hidden', await S( () => getComputedStyle( document.querySelector( '[data-thrust]' ) ).display === 'none' ), 'display none' );
 	const leg = await S( () => { const e = document.querySelector( '[data-hotkeys]' ); return { d: getComputedStyle( e ).display, t: e.textContent }; } );
 	check( 'phone explore (?ui=1): legend shows gestures', leg.d !== 'none' && leg.t.includes( 'Drag: look around' ) && leg.t.includes( 'Pinch' ) && leg.t.includes( 'Tap a planet' ), `${ leg.d }: ${ leg.t }` );
+	const mk = await S( () => { const r = ( s ) => document.querySelector( s ).getBoundingClientRect(), h = r( '.mark h1' ), n = r( '[data-modename]' ), f = r( '[data-fpsm]' ), v = r( '[data-views]' );
+		return { name: document.querySelector( '[data-modename]' ).textContent, under: n.top >= h.bottom - 1 && n.left < h.left + 2, meter: f.width > 0 && Math.abs( f.top - n.top ) < 6, spark: getComputedStyle( document.querySelector( '[data-fpsspark]' ) ).display, clear: Math.max( n.right, f.right ) <= v.left || Math.max( n.bottom, f.bottom ) <= v.top }; } );
+	check( 'phone explore: the mode name and fps sit under the title ( no sparkline ), clear of the view switcher', mk.name === 'Explore' && mk.under && mk.meter && mk.spark === 'none' && mk.clear, JSON.stringify( mk ) );
 	await page.screenshot( { path: `${ OUT }/phone_explore_ui.png` } );
 
 	// ship modes

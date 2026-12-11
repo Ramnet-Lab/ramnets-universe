@@ -1078,6 +1078,7 @@ export class App {
 			onTrack: ( key ) => this._onTrack( key ),
 			onVolume: ( v ) => this._onVolume( v ),
 			onThemeChange: () => {}, // the scene does not change with the theme
+			onInteract: () => this._interact(),
 		} } );
 		if ( ui.chart && ui.chart.setAnomalies ) ui.chart.setAnomalies( this.anomalies );
 
@@ -1916,10 +1917,7 @@ export class App {
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
 			if ( this._navDot ) { this._navDot = false; return; } // its press worked the card
 			const [ x, y ] = this._pointerAt( c, e );
-			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
-			if ( r.action ) this._cockpitAction( r.action );
-			else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
-			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
+			this._cockpitResult( c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button ), x, y, e.pointerType === 'touch' );
 
 		} );
 		canvas.addEventListener( 'wheel', ( e ) => {
@@ -1960,6 +1958,46 @@ export class App {
 		} );
 		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons || e.pointerType === 'touch' ? null : [ e.clientX, e.clientY ]; } );
 		canvas.addEventListener( 'pointerleave', () => { if ( this.cockpit ) this.cockpit.pointerLeave(); this._hoverXY = null; this.hoverId = - 1; this._pickHover = - 1; canvas.style.cursor = ''; } );
+
+	}
+
+	// what a cockpit click ( or E on foot ) gave: the App's action, a crew station's, or a pass through the windshield
+	_cockpitResult( r, x, y, touch ) {
+
+		if ( ! r ) return;
+		if ( r.action ) this._cockpitAction( r.action );
+		else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
+		else if ( r.empty ) this._sceneTap( x, y, touch );
+
+	}
+
+	// on foot: what the walk-up prompt names ( the thing at the centre dot ), or null. The one check for showing the prompt and for
+	// using it by E or by a tap: on foot in the cockpit with the ship interface up ( not the galaxy chart or the lost screen over it ),
+	// and not beside the chart table, where Q / E turn it
+	_interactTarget() {
+
+		const c = this.cockpit;
+		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' ) return null;
+		if ( this.holoTable && this.holoTable.distance( c ) < 2 ) return null;
+		return c.interactTarget( window.innerWidth, window.innerHeight );
+
+	}
+
+	// E or a tap on the prompt: uses what it names as a click at the centre dot would
+	_interact() {
+
+		const t = this._interactTarget();
+		if ( ! t || t.loading ) return;
+		const W = window.innerWidth, H = window.innerHeight;
+		this._cockpitResult( this.cockpit.interact( W, H ), W / 2, H / 2, false );
+
+	}
+
+	// per walking frame: the prompt follows the target, and E uses it
+	_interactFrame() {
+
+		this.ui.setInteract( this._interactTarget() );
+		if ( this.input.hit( 'KeyE' ) ) this._interact();
 
 	}
 
@@ -2378,6 +2416,7 @@ export class App {
 				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
+				if ( this.cockpit.walking ) this._interactFrame(); // after the update: the prompt picks from the pose this frame renders
 				this._holoTableFrame( dt );
 
 			}

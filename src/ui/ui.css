@@ -50,6 +50,22 @@
 /* explore chrome */
 .ru-ui .mark { position: absolute; left: 32px; top: 30px; pointer-events: auto; color: var(--ink); }
 .ru-ui .mark h1 { font: 600 16px/20px var(--body); }
+/* the mode name and the frame-rate meter beside the wordmark, each after a hairline */
+.ru-ui .mark .mrow { display: flex; align-items: baseline; gap: 10px; }
+.ru-ui .mark .modename { font: 500 13px/20px var(--body); color: var(--ink2); padding-left: 10px; border-left: 1px solid var(--hair); }
+.ru-ui .mark .modename, .ru-ui .mark .fpsm { text-shadow: 0 0 3px rgba(0, 0, 0, .9), 0 1px 6px rgba(0, 0, 0, .8); } /* the lit disk can sit right behind them */
+.ru-ui .mark .fpsm { display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; border-left: 1px solid var(--hair); pointer-events: none; }
+.ru-ui .mark .fpsm b { font: 500 15px/20px var(--num); color: var(--ink); font-variant-numeric: tabular-nums; }
+.ru-ui .mark .fpsm i { font: 400 12px/20px var(--body); font-style: normal; color: var(--ink3); }
+.ru-ui .mark .fpsm canvas { width: 72px; height: 18px; display: block; }
+.ru-ui .mark .fpsm .fpsms { display: inline-flex; align-items: baseline; gap: 2px; }
+.ru-ui .mark .fpsm [data-fpsms] { font: 400 13px/20px var(--num); color: var(--ink2); }
+/* narrower desktops: the compact meter ( fps only ), so the mark row stays clear of the readouts at the top right */
+@media (max-width: 1023px) {
+	.ru-ui .mark .fpsm canvas, .ru-ui .mark .fpsm .fpsms { display: none; }
+}
+/* embedded: the site's visitors get the mode name, not the frame-rate meter ( a diagnostic ) */
+.ru-ui[data-embed] .mark .fpsm { display: none; }
 .ru-ui .mark p { font: 400 13px/18px var(--body); color: var(--ink2); margin-top: 6px; max-width: 300px; }
 .ru-ui .topright { position: absolute; right: 32px; top: 30px; display: flex; gap: 32px; align-items: flex-start; }
 .ru-ui .reads { display: flex; gap: 32px; align-items: flex-start; }
@@ -111,7 +127,7 @@
 
 /* hotkey legend: bottom left, stacked above the dock. Hidden while the sound panel is open, on the phone, and with the interface ( it lives in the fade layer ). */
 .ru-ui .hotkeys { position: absolute; left: 32px; bottom: 68px; display: grid; grid-template-columns: max-content max-content; column-gap: 12px; row-gap: 3px; align-items: center; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; pointer-events: none; z-index: 2; }
-.ru-ui[data-camera="cockpit"]:not([data-touch="on"]) .hotkeys { padding: 10px 12px; margin: 0 0 -10px -12px; background: rgba(10, 11, 12, .55); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } /* the lit cabin wall sits behind the legend */
+.ru-ui:not([data-touch="on"]) .hotkeys { padding: 10px 12px; margin: 0 0 -10px -12px; background: rgba(10, 11, 12, .55); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } /* the lit cabin wall or the disk can sit behind the legend, in every view */
 .ru-ui .hotkeys .k { display: flex; gap: 4px; justify-self: end; }
 .ru-ui .hotkeys kbd { font: 400 11px/1 var(--num); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; padding: 4px 6px; min-width: 22px; text-align: center; background: var(--panel); }
 .ru-ui[data-keys="off"] .hotkeys, .ru-ui[data-mode="lost"] .hotkeys, .ru-ui[data-mode="galaxy"] .hotkeys { display: none; }
@@ -171,6 +187,22 @@
 .ru-ui .confirm[hidden] { display: none; }
 .ru-ui .reticle { display: none; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: rgba(255, 255, 255, .85); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); pointer-events: none; }
 .ru-ui[data-walk="on"] .reticle { display: block; }
+/* walk-up prompt ( InteractPrompt ): a pill centred at the bottom, outside the fade layer, key cap and glass as the legend. 150 ms fade. */
+.ru-ui .interact { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 3; opacity: 0; visibility: hidden; transition: opacity .15s ease, visibility 0s linear .15s; pointer-events: none; }
+.ru-ui .interact[data-show="on"] { opacity: 1; visibility: visible; transition: opacity .15s ease, visibility 0s; }
+.ru-ui .interact button { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 16px 0 10px; border: 1px solid var(--hair); border-radius: 999px; background: rgba(10, 11, 12, .55); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); color: var(--ink); font: 400 14px/1 var(--body); white-space: nowrap; pointer-events: none; }
+.ru-ui .interact[data-show="on"] button { pointer-events: auto; }
+.ru-ui .interact kbd { font: 400 11px/1 var(--num); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; padding: 4px 6px; min-width: 22px; text-align: center; background: var(--panel); }
+.ru-ui[data-touch="on"] .interact { bottom: 24px; }
+.ru-ui[data-touch="on"] .interact button { height: 44px; padding: 0 20px; }
+.ru-ui[data-theme="light"] .interact { --ink: #e8e6e1; --hair: rgba(255, 255, 255, .08); --panel: rgba(10, 11, 12, .72); }
+/* the galaxy chart or the lost screen over the cabin: nothing to walk up to */
+.ru-ui[data-mode="galaxy"] .interact, .ru-ui[data-mode="lost"] .interact { display: none; }
+/* narrower desktops: the walking legend reaches the middle, so the prompt sits bottom right, above the view switcher */
+@media (max-width: 1100px) {
+	.ru-ui:not([data-touch="on"]) .interact { left: auto; right: 32px; transform: none; }
+}
+.ru-ui .sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .ru-ui .scinote { display: none; position: absolute; left: 50%; top: 22px; transform: translateX(-50%); align-items: center; gap: 14px; padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
 .ru-ui .scinote b { font-weight: 600; color: var(--ink); letter-spacing: .02em; }
 .ru-ui .apnote { position: absolute; left: 50%; top: 22px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 10px; max-width: min(640px, calc(100vw - 32px)); padding: 8px 14px; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; background: rgba(10, 11, 12, .6); border: 1px solid rgba(224, 160, 64, .35); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); pointer-events: none; z-index: 2; }
@@ -283,6 +315,14 @@
 @media (max-width: 767px) {
 	.ru-ui .mark { left: 14px; top: 14px; }
 	.ru-ui .mark p { display: none; }
+	/* the mode name and the meter wrap under the title: beside it they run into the dock */
+	.ru-ui .mark .mrow { flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
+	.ru-ui .mark .mrow h1 { flex: 0 0 100%; }
+	.ru-ui .mark .modename { font-size: 12px; line-height: 16px; padding-left: 0; border-left: 0; pointer-events: none; }
+	.ru-ui .mark .fpsm { padding-left: 0; border-left: 0; gap: 3px; }
+	.ru-ui .mark .fpsm canvas { display: none; }
+	.ru-ui .mark .fpsm b, .ru-ui .mark .fpsm i, .ru-ui .mark .fpsm [data-fpsms] { font-size: 11px; line-height: 16px; }
+	.ru-ui .mark .fpsm .fpsms { display: none; } /* the frame time runs under the view switcher: the fps number is enough here */
 	.ru-ui .topright { right: 14px; top: 10px; gap: 0; }
 	.ru-ui .reads .r { display: none; }
 	.ru-ui .main .hidebtn .txt, .ru-ui .main .hidebtn kbd { display: none; }
@@ -330,7 +370,7 @@
 	.ru-ui .lostc { top: 50%; width: 92%; }
 }
 @media (prefers-reduced-motion: reduce) {
-	.ru-ui .layer { transition: none; }
+	.ru-ui .layer, .ru-ui .interact, .ru-ui .interact[data-show="on"] { transition: none; }
 }
 
 /* talking with Mars ( src/mars/ChatBox.js ): captions above a slim text bar at the bottom centre */
