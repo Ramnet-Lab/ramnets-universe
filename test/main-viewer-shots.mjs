@@ -55,6 +55,25 @@ try {
 		await shoot( page, 'src_' + k );
 
 	}
+	if ( want( 'disk' ) ) {
+
+		// the ship turned toward the black hole, its bright disk behind the picture
+		await page.evaluate( () => {
+
+			const a = __app, V = a.ship.position.constructor, R = 60, u = [ 0.6, 0.18, 0.78 ], l = Math.hypot( ...u ), pos = u.map( ( x ) => x / l * R );
+			a.clockPaused = true;
+			const F = a.flight;
+			F.setPose( { world: pos, beta: 0, dir: pos.map( ( x ) => - x / R ) } );
+			F.update = () => {};
+			a.ship.position.set( ...F.positionOut );
+			a.ship.lookAt( new V( 0, 4, 0 ) );
+			a.cockpit.viewer.pass( 'crew_comms_feed' );
+
+		} );
+		await page.waitForTimeout( 3500 );
+		await shoot( page, 'disk_comms_feed' );
+
+	}
 	if ( want( 'walk' ) ) {
 
 		await page.evaluate( () => __app.cockpit.viewer.pass( 'crew_comms_feed' ) );

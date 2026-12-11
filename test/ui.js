@@ -210,7 +210,7 @@ async function runChecks() {
 	check( 'legend: chase rows ( steer with the mouse )', rc.length <= 13 && has( rc, 'W S', 'Thrust, reverse' ) && has( rc, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rc, 'Shift', 'Afterburner, full' ) && has( rc, 'Arrows Mouse', 'Steer' ) && rc.length === 13 && has( rc, ', .', 'Time warp ( / auto )' ) && has( rc, 'O', 'Holo HUD' ) && has( rc, 'R', 'Reset' ) && has( rc, 'K', 'Hide keys' ) && has( rc, 'A D', 'Roll' ) && has( rc, '1 2 3', 'Views' ), JSON.stringify( rc ) );
 	ui.setView( 'cockpit' );
 	const rk = rowsOf();
-	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 15 && has( rk, ', .', 'Time warp ( / auto )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
+	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 16 && has( rk, 'U', 'Clear the main viewer' ) && has( rk, ', .', 'Time warp ( / auto )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
 	ui.setMode( 'ship' );
 	const vis = ( el ) => el.getClientRects().length > 0 && getComputedStyle( el ).visibility !== 'hidden';
 	const shown = vis( hk );

@@ -3,7 +3,7 @@ import { Material } from '../engine/render/Material.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
-import { holoMaterial, beamMaterial, scrimMaterial } from './holo/materials.js';
+import { holoMaterial } from './holo/materials.js';
 import { adapt } from './holo/exposure.js';
 import { K, SANS, rr } from './holo/style.js';
 import { STATIONS } from './layout.js';
@@ -33,12 +33,25 @@ const V3 = ( a ) => new Vector3( a[ 0 ] - SEAT.x, a[ 1 ] - SEAT.y, a[ 2 ] - SEAT
 // the lens: under the lamp's housing, where its light strip was ( eye space )
 const LENS_A = V3( LAMP.a ).add( new Vector3( 0, - 0.045, 0 ) ), LENS_B = V3( LAMP.b ).add( new Vector3( 0, - 0.045, 0 ) );
 const APERTURE = 0.16; // m either side of the lens' middle the beams leave from
-// the picture: its centre ( eye space ) and the largest it may be
-export const VIEWER = { center: new Vector3( 0, 0.24, - 2.55 ), maxW: 1.7, maxH: 0.64, tilt: 4 * Math.PI / 180 };
+// the picture, as seen from the helm eye at rest ( tangents of the view angle; the view at 1440 x 900 spans 2.68 across, 1.68 up ):
+// at most 62% of the view's width and half its height, its lower edge just over the console, D metres ahead. A wide source fills the
+// width; a tall one fills the height and is narrower
+export const VIEWER = { tanW: 1.665, tanH: 0.84, bottom: - 0.19, D: 1.4 };
+// the picture for a source of aspect a: its centre ( eye space ), size in metres and tilt. Upright, square to the view at rest ( a
+// plane tilted to face the eye would show keystoned in the view's rectilinear projection ), and near enough to stand in front of the
+// canopy's struts
+export function viewerBox( a ) {
+
+	const th = Math.min( VIEWER.tanH, VIEWER.tanW / a ), tw = th * a, tc = VIEWER.bottom + th / 2, D = VIEWER.D;
+	return { center: new Vector3( 0, D * tc, - D ), w: tw * D, h: th * D, tilt: 0 };
+
+}
+const SCRIM = 0.7, BEAM = 1.0; // the scrim's darkness, the beam's strength
+const PICK_PAD = 0.012; // m: a tab's hit area beyond its edges
 const NEAR_R = 4.2; // m: a screen's tab shows to an eye within this of the screen
 const OPEN_T = 0.9, CLOSE_T = 0.45; // s
 // the tab's canvas: a row per state
-const TAB_W = 512, TAB_H = 92, ROWS = [ [ 'PASS TO MAIN VIEWER', 0 ], [ 'PASS TO MAIN VIEWER', 1 ], [ 'ON MAIN VIEWER', 2 ], [ 'CLEAR MAIN VIEWER', 0 ], [ 'CLEAR MAIN VIEWER', 1 ] ];
+const TAB_W = 512, TAB_H = 128, ROWS = [ [ 'MAIN VIEWER', 0 ], [ 'MAIN VIEWER', 1 ], [ 'ON VIEWER', 2 ], [ 'CLEAR VIEWER', 0 ], [ 'CLEAR VIEWER', 1 ] ];
 const LABEL_W = 1024, LABEL_H = 72;
 
 // a cockpit screen that can go on the main viewer: every pane on the bridge, not the desk pads and keyboards, nor Mars
@@ -138,6 +151,55 @@ function lensMaterial() {
 
 }
 
+// the projection: four sheets from the lens' aperture to the picture's edges ( uv.y 0 at the lens, 1 at the picture; uv.x 0 and 1 the
+// corner rays ). A faint volume, brightest near the lens and fading toward the picture, its corner rays a little brighter, sheets seen
+// edge on thicker than seen face on ( as a lit haze would be ), and a few motes of dust drifting through it
+function frustumMaterial( gain ) {
+
+	const m = new Material( {
+		name: 'main viewer beam', lit: false, transparent: true, blending: 'additive', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
+		uniforms: { gain: [ 'f32', gain ] },
+		surface: /* wgsl */`
+	let u = in.uv.x; let v = in.uv.y;
+	let t = frame.time;
+	let fall = pow( 1.0 - v, 2.2 ) * 0.9 + 0.1 * ( 1.0 - v ) + 0.18 * smoothstep( 0.93, 1.0, v );
+	let graze = clamp( 0.22 / max( abs( dot( in.N, in.V ) ), 0.22 ), 0.0, 1.0 );
+	let cu = min( u, 1.0 - u );
+	let corner = exp( - cu * cu * 9000.0 );
+	let rays = 0.8 + 0.2 * sin( u * 90.0 + sin( u * 17.0 + t * 0.6 ) * 2.0 );
+	let cell = vec2f( u * 70.0, v * 110.0 - t * 0.35 );
+	let id = floor( cell );
+	let h = fract( sin( dot( id, vec2f( 127.1, 311.7 ) ) ) * 43758.5453 );
+	let f = fract( cell ) - vec2f( 0.5 );
+	let mote = select( 0.0, 1.0, h > 0.982 ) * exp( - dot( f, f ) * 40.0 ) * ( 0.5 + 0.5 * sin( t * 2.0 + h * 60.0 ) ) * ( 1.0 - v );
+	s.albedo = vec3f( 0.0 );
+	s.emissive = vec3f( 0.25, 0.72, 1.0 ) * ( 0.035 * fall * graze * rays + 0.09 * corner * ( 0.25 + fall ) + 0.18 * mote ) * mat.gain / max( 1.0, frame.exposure );
+	s.alpha = 1.0;
+`,
+	} );
+	m.baseGain = gain;
+	return m;
+
+}
+
+// behind the picture, a smoked field in the scene ( normal blending ) so the picture reads over a bright sky; its edges feathered over
+// the margin the mesh has beyond the picture ( FEATHER of its size each side )
+const FEATHER = 0.05;
+function featherScrim( dark ) {
+
+	const m = new Material( {
+		name: 'main viewer scrim', lit: false, transparent: true, blending: 'normal', depthWrite: false, side: 'double', receiveShadows: false, velocityWeight: 0,
+		uniforms: { dark: [ 'f32', dark ], feather: [ 'f32', FEATHER ] },
+		surface: /* wgsl */`
+	let e = min( min( in.uv.x, 1.0 - in.uv.x ), min( in.uv.y, 1.0 - in.uv.y ) );
+	s.albedo = vec3f( 0.0, 0.01, 0.018 );
+	s.alpha = mat.dark * smoothstep( 0.0, mat.feather * 1.6, e ) * select( 0.5, 1.0, in.front );
+`,
+	} );
+	return m;
+
+}
+
 // a tab: one row of the shared tab canvas ( row, of ROWS.length ), additive like the panes
 function tabMaterial( texture ) {
 
@@ -194,14 +256,14 @@ function paintTabs( c ) {
 		rr( ctx, 3, y + 3, TAB_W - 6, TAB_H - 6, 14 ); ctx.fill();
 		ctx.strokeStyle = on || hov ? K.ruleHi : K.rule; ctx.lineWidth = 3; ctx.stroke();
 		// the projector glyph: a lens and its cone
-		const gx = 44, gy = y + TAB_H / 2;
+		const gx = 58, gy = y + TAB_H / 2;
 		ctx.fillStyle = on ? K.bright : K.accent;
-		ctx.fillRect( gx - 22, gy - 16, 10, 32 );
-		ctx.beginPath(); ctx.moveTo( gx - 12, gy - 6 ); ctx.lineTo( gx + 20, gy - 18 ); ctx.lineTo( gx + 20, gy + 18 ); ctx.lineTo( gx - 12, gy + 6 ); ctx.closePath();
+		ctx.fillRect( gx - 32, gy - 24, 14, 48 );
+		ctx.beginPath(); ctx.moveTo( gx - 18, gy - 9 ); ctx.lineTo( gx + 30, gy - 28 ); ctx.lineTo( gx + 30, gy + 28 ); ctx.lineTo( gx - 18, gy + 9 ); ctx.closePath();
 		ctx.globalAlpha = 0.55; ctx.fill(); ctx.globalAlpha = 1;
-		ctx.font = SANS( 38, 700 ); ctx.fillStyle = on || hov ? K.bright : K.text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-		ctx.letterSpacing = '3px';
-		ctx.fillText( label, TAB_W / 2 + 30, gy + 2, TAB_W - 110 );
+		ctx.font = SANS( 54, 700 ); ctx.fillStyle = on || hov ? K.bright : K.text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+		ctx.letterSpacing = '2px';
+		ctx.fillText( label, TAB_W / 2 + 46, gy + 3, TAB_W - 130 );
 		ctx.letterSpacing = '0px';
 
 	} );
@@ -241,14 +303,15 @@ export class MainViewer {
 		// the picture, its scrim ( in the scene ), the beams and the caption
 		this.screenMat = holoMaterial( 'main viewer', () => ( this.shown && this.cockpit.tex[ this.shown ] ) || this.idleTex, { gain: 1.25, deep: 0.8 } );
 		this.screen = add( 'main_viewer_screen', new Mesh( unitQuad(), this.screenMat ) );
-		this.scrim = add( 'main_viewer_scrim', new Mesh( unitQuad(), scrimMaterial( { dark: 0.62 } ) ), false );
-		this.beamMat = beamMaterial( { gain: 1.6 } );
+		this.scrim = add( 'main_viewer_scrim', new Mesh( unitQuad(), featherScrim( SCRIM ) ), false );
+		this.beamMat = frustumMaterial( BEAM );
 		this.beam = add( 'main_viewer_beam', new Mesh( this._beamGeometry( 1, 1 ), this.beamMat ) );
 		this.labelMat = holoMaterial( 'main viewer label', this.labelTex, { desk: true, gain: 1.3 } );
 		this.label = add( 'main_viewer_label', new Mesh( unitQuad(), this.labelMat ) );
-		for ( const m of [ this.screen, this.scrim, this.label ] ) { m.position.copy( VIEWER.center ); m.rotation.x = VIEWER.tilt; }
 		this.beam.position.copy( this.aperture );
-		this.size = [ VIEWER.maxW, VIEWER.maxH ];
+		this.box = viewerBox( 16 / 9 );
+		this.size = [ this.box.w, this.box.h ];
+		this._place();
 
 		// the pilot's console: CLEAR MAIN VIEWER over the clocks
 		this.clearTab = this._tab( '__clear', this._clearQuad(), 3 );
@@ -275,7 +338,7 @@ export class MainViewer {
 		if ( this.tabs[ k ] || ! passable( k ) ) return;
 		const q = this.cockpit.quads[ k ];
 		if ( ! q ) return;
-		const w = Math.min( 0.2, Math.max( 0.1, q.w * 0.3 ) ), h = w * TAB_H / TAB_W, gap = 0.006;
+		const w = Math.min( 0.34, Math.max( 0.15, q.w * 0.3 ) ), h = w * TAB_H / TAB_W, gap = 0.006;
 		const off = k.startsWith( 'crew_' ) || k.startsWith( 'sci_' ) || k.startsWith( 'web_' ) ? 0.004 : 0.02; // clear of a console screen's bezel
 		const center = q.center.clone().addScaledVector( q.right, q.w / 2 - w / 2 ).addScaledVector( q.up, q.h / 2 + gap + h / 2 ).addScaledVector( q.normal, off );
 		this._tab( k, { center, right: q.right, up: q.up, normal: q.normal, w, h }, 0 );
@@ -300,7 +363,7 @@ export class MainViewer {
 	// over the clocks screen's top left corner ( the helm's middle ), or before the seat when there is none
 	_clearQuad() {
 
-		const q = this.cockpit.quads.clocks, w = 0.15, h = w * TAB_H / TAB_W;
+		const q = this.cockpit.quads.clocks, w = 0.17, h = w * TAB_H / TAB_W;
 		if ( ! q ) return { center: new Vector3( 0, - 0.3, - 0.8 ), right: new Vector3( 1, 0, 0 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( 0, 0, 1 ), w, h };
 		const center = q.center.clone().addScaledVector( q.right, - q.w / 2 + w / 2 ).addScaledVector( q.up, q.h / 2 + 0.006 + h / 2 ).addScaledVector( q.normal, 0.02 );
 		return { center, right: q.right, up: q.up, normal: q.normal, w, h };
@@ -311,18 +374,19 @@ export class MainViewer {
 	// for a picture w x h metres. One sheet per edge, uv.y 0 at the lens
 	_beamGeometry( w, h ) {
 
-		const A = this.aperture, a0 = new Vector3( - APERTURE, 0, 0 ), a1 = new Vector3( APERTURE, 0, 0 );
-		const c = VIEWER.center.clone().sub( A ), up = new Vector3( 0, Math.cos( VIEWER.tilt ), Math.sin( VIEWER.tilt ) );
+		const A = this.aperture, a0 = new Vector3( - APERTURE, 0, 0 ), a1 = new Vector3( APERTURE, 0, 0 ), box = this.box || viewerBox( 16 / 9 );
+		const c = box.center.clone().sub( A ), up = new Vector3( 0, Math.cos( box.tilt ), Math.sin( box.tilt ) );
 		const corner = ( sx, sy ) => c.clone().add( new Vector3( sx * w / 2, 0, 0 ) ).addScaledVector( up, sy * h / 2 );
 		const TL = corner( - 1, 1 ), TR = corner( 1, 1 ), BL = corner( - 1, - 1 ), BR = corner( 1, - 1 );
-		const P = [], UV = [];
+		const P = [], UV = [], N = [];
 		const sheet = ( p0, p1, q0, q1 ) => {
 
-			for ( const [ p, uv ] of [ [ p0, [ 0, 0 ] ], [ p1, [ 1, 0 ] ], [ q1, [ 1, 1 ] ], [ p0, [ 0, 0 ] ], [ q1, [ 1, 1 ] ], [ q0, [ 0, 1 ] ] ] ) { P.push( ...p.toArray() ); UV.push( ...uv ); }
+			const n = q1.clone().sub( p0 ).cross( p1.clone().sub( p0 ).add( q0.clone().sub( p0 ) ) ).normalize();
+			for ( const [ p, uv ] of [ [ p0, [ 0, 0 ] ], [ p1, [ 1, 0 ] ], [ q1, [ 1, 1 ] ], [ p0, [ 0, 0 ] ], [ q1, [ 1, 1 ] ], [ q0, [ 0, 1 ] ] ] ) { P.push( ...p.toArray() ); UV.push( ...uv ); N.push( n.x, n.y, n.z ); }
 
 		};
 		sheet( a0, a1, TL, TR ); sheet( a0, a1, BL, BR ); sheet( a0, a0, TL, BL ); sheet( a1, a1, TR, BR );
-		return geometry( P, UV );
+		return geometry( P, UV, N );
 
 	}
 
@@ -357,15 +421,25 @@ export class MainViewer {
 	// the screen's texture is the source's: is k the one shown ( its screen keeps running while it is )?
 	feeds( k ) { return !! this.source && this.source === k; }
 
-	// the picture keeps the source's aspect, as large as fits VIEWER.maxW x maxH
+	// the picture keeps the source's aspect, as large as the box allows ( viewerBox )
 	_fit() {
 
-		const s = this.cockpit.screens[ this.shown ], a = s.width / s.height;
-		const w = Math.min( VIEWER.maxW, VIEWER.maxH * a ), h = w / a;
-		this.size = [ w, h ];
-		this.beam.geometry = this._beamGeometry( w, h );
-		const lw = 0.8, lh = lw * LABEL_H / LABEL_W, up = new Vector3( 0, Math.cos( VIEWER.tilt ), Math.sin( VIEWER.tilt ) );
-		this.label.position.copy( VIEWER.center ).add( new Vector3( - w / 2 + lw / 2, 0, 0 ) ).addScaledVector( up, - h / 2 - lh / 2 - 0.014 );
+		const s = this.cockpit.screens[ this.shown ];
+		this.box = viewerBox( s.width / s.height );
+		this.size = [ this.box.w, this.box.h ];
+		this.beam.geometry = this._beamGeometry( this.box.w, this.box.h );
+		this._place();
+
+	}
+
+	// the picture, its scrim and its caption ( over the picture's top left: under it, it would meet the console's tabs ) at the box
+	_place() {
+
+		const { center, w, h, tilt } = this.box, up = new Vector3( 0, Math.cos( tilt ), Math.sin( tilt ) ), n = new Vector3( 0, - Math.sin( tilt ), Math.cos( tilt ) );
+		for ( const m of [ this.screen, this.scrim, this.label ] ) { m.position.copy( center ); m.rotation.x = tilt; }
+		this.scrim.position.addScaledVector( n, - 0.01 );
+		const lw = Math.min( 0.75, Math.max( 0.55, w * 0.3 ) ), lh = lw * LABEL_H / LABEL_W;
+		this.label.position.add( new Vector3( - w / 2 + lw / 2, 0, 0 ) ).addScaledVector( up, h / 2 + lh / 2 + 0.012 );
 		this.label.scale.set( lw, lh, 1 );
 
 	}
@@ -420,7 +494,7 @@ export class MainViewer {
 			const d = _v.copy( q.center ).sub( o ).dot( q.normal ) / dn;
 			if ( d <= 0 || d >= tMax ) continue;
 			_v.copy( o ).addScaledVector( dir, d ).sub( q.center );
-			if ( Math.abs( _v.dot( q.right ) ) > q.w / 2 + 0.004 || Math.abs( _v.dot( q.up ) ) > q.h / 2 + 0.004 ) continue;
+			if ( Math.abs( _v.dot( q.right ) ) > q.w / 2 + PICK_PAD || Math.abs( _v.dot( q.up ) ) > q.h / 2 + PICK_PAD ) continue;
 			tMax = d; best = { name: k, tab: true, t: d, u: 0, v: 0, body: false };
 
 		}
@@ -479,11 +553,11 @@ export class MainViewer {
 		// the picture opens from a bright line across its middle to its full height
 		const hy = Math.max( 0.004, h * img * img * ( 3 - 2 * img ) );
 		this.screen.scale.set( w * ( 0.92 + 0.08 * img ), hy, 1 );
-		this.scrim.scale.set( w * ( 0.92 + 0.08 * img ), hy, 1 );
+		this.scrim.scale.set( w * ( 0.92 + 0.08 * img ) * ( 1 + 2 * FEATHER ), hy + h * 2 * FEATHER * img, 1 );
 		this.screenMat.baseGain = 1.25 * ( 0.35 + 0.65 * img ) * ( 1 + 1.5 * ( 1 - img ) * smooth( 0.3, 0.4, o ) );
-		this.scrim.material.set( 'dark', 0.62 * img );
+		this.scrim.material.set( 'dark', SCRIM * img );
 		this.labelMat.baseGain = 1.3 * smooth( 0.8, 1, o );
-		this.beamMat.baseGain = 1.6 * ( 1 - 0.5 * img );
+		this.beamMat.baseGain = BEAM * ( 1 - 0.4 * img );
 
 	}
 

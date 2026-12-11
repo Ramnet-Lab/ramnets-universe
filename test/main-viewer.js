@@ -8,7 +8,7 @@
 //   replace    passing another screen replaces the first; one source at a time
 //   clear      the helm's CLEAR MAIN VIEWER tab and the G key clear it; the beam and the lens light only while projecting
 import { CABIN_LIGHTS, SEAT } from '../src/ship/ShipGeometry.js';
-import { VIEWER, passable, caption, CLEAR_KEY } from '../src/cockpit/MainViewer.js';
+import { VIEWER, viewerBox, passable, caption, CLEAR_KEY } from '../src/cockpit/MainViewer.js';
 import { STATIONS, cockpitView } from '../src/cockpit/layout.js';
 
 const checks = [];
@@ -24,10 +24,13 @@ async function run() {
 	check( 'projector: one lamp is the projector, the helm\'s overhead one ( over the seat, a little forward )', proj.length === 1 && Math.abs( proj[ 0 ].a[ 0 ] + proj[ 0 ].b[ 0 ] ) < 1e-9 && proj[ 0 ].a[ 1 ] - SEAT.y > 1 && proj[ 0 ].a[ 2 ] < SEAT.z && proj[ 0 ].a[ 2 ] > SEAT.z - 1.5, JSON.stringify( proj[ 0 ] ) );
 	{
 
-		const c = VIEWER.center, r = c.length(), elev = Math.atan2( c.y, - c.z ) * 180 / Math.PI;
-		const { fov } = cockpitView( 16 / 9 ), half = fov / 2;
-		const top = Math.atan2( c.y + VIEWER.maxH / 2, - c.z ) * 180 / Math.PI, bot = Math.atan2( c.y - VIEWER.maxH / 2, - c.z ) * 180 / Math.PI;
-		check( 'projector: the picture stands in the windshield before the seat, in view at rest', c.x === 0 && - c.z > 2 && r < 3.2 && top < half && bot > - half && Math.atan2( VIEWER.maxW / 2, - c.z ) * 180 / Math.PI < half * 16 / 9, `elev ${ elev.toFixed( 1 ) } deg, ${ top.toFixed( 1 ) } .. ${ bot.toFixed( 1 ) }, fov ${ fov.toFixed( 1 ) }` );
+		// from the helm eye at rest ( pitch 0, fov 80 at 1440 x 900 ): the share of the view's width and height the picture takes
+		const { fov } = cockpitView( 1440 / 900 ), ty = Math.tan( fov / 2 * Math.PI / 180 ), tx = ty * 1440 / 900;
+		const span = ( b ) => { const y0 = ( b.center.y - b.h / 2 ) / - b.center.z, y1 = ( b.center.y + b.h / 2 ) / - b.center.z; return { w: b.w / - b.center.z / ( 2 * tx ), h: ( y1 - y0 ) / ( 2 * ty ), y0, y1 }; };
+		const wide = span( viewerBox( 1536 / 800 ) ), tall = span( viewerBox( 768 / 800 ) ), all = [ 4.81, 1.92, 0.42 ].map( ( a ) => span( viewerBox( a ) ) );
+		check( 'projector: a wide source ( the comms feed ) takes 55 to 65% of the view\'s width from the helm, centred', wide.w > 0.55 && wide.w < 0.65 && viewerBox( 2 ).center.x === 0, `${ ( wide.w * 100 ).toFixed( 1 ) }% wide, ${ ( wide.h * 100 ).toFixed( 1 ) }% high` );
+		check( 'projector: a tall source ( archive stacks ) fits the height: narrower, as tall as the widest', Math.abs( tall.h - wide.h ) < 1e-6 && tall.w < wide.w && tall.w > 0.25, `${ ( tall.w * 100 ).toFixed( 1 ) }% wide` );
+		check( 'projector: every picture sits in view, its lower edge just over the console', all.every( ( b ) => b.y0 > - ty && b.y1 < ty && Math.abs( b.y0 - VIEWER.bottom ) < 1e-6 ), all.map( ( b ) => b.y0.toFixed( 2 ) + '..' + b.y1.toFixed( 2 ) ).join( ' ' ) );
 
 	}
 	check( 'projector: captions name the station and the pane', caption( 'crew_comms_feed' ) === 'COMMS · SIGNAL FEED' && caption( 'nav' ) === 'HELM · NAV PLOT' && caption( 'web_pane' ) === 'HOLO BROWSER' && caption( 'sci_radio' ).startsWith( 'SCIENCE · ' ), caption( 'crew_comms_feed' ) );
