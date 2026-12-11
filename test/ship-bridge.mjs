@@ -48,9 +48,7 @@ assert( Math.max( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) > Math.PI / 2, '
 assert( Math.min( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) < -Math.PI / 2, 'port glazing wraps past 90 degrees at the bow' );
 console.log( 'Twenty-five planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
 
-// TARS docks at the pilot's starboard shoulder, a little aft, full height ( 1.83 m ): every corner of his bars and dock, seen
-// from the seated eye, lies to the right of the forward window band ( the front panes the helm looks through ) and of the helm
-// screens' sightlines, so he covers neither.
+// TARS docks beside the helm's starboard wing, forward of the seat: in the seated forward view, at full height ( 1.83 m ).
 const sillElevation = yaw => {
 	const dx = Math.sin( yaw ), dz = - Math.cos( yaw );
 	let best = null;
@@ -62,22 +60,70 @@ const sillElevation = yaw => {
 	}
 	return best.e;
 };
-const FORWARD_BAND = 60; // degrees either side of the bow: the forward window band from the seat
-const helmQuads = Object.entries( screenQuads() ).filter( ( [ k ] ) => k !== 'mars' && k !== 'ghz' ).map( ( [ , q ] ) => q );
-const helmEdge = Math.max( ...helmQuads.flatMap( q => [ - 1, 1 ].map( s => {
-	const p = q.center.clone().addScaledVector( q.right, s * q.w / 2 );
-	return Math.atan2( p.x, - p.z ) * 180 / Math.PI;
-} ) ) );
-const marsYaw = Math.atan2( MARS.base.x, - MARS.base.z ) * 180 / Math.PI;
-assert( Math.hypot( MARS.base.x, MARS.base.z ) < 1.6 && MARS.base.z > 0, 'TARS docks at the pilot\'s starboard shoulder, a little aft of the eye' );
-let nearest = Infinity;
-for ( const u of [ - 0.5, 0, 0.5 ] ) for ( const v of [ MARS.d / 2, - MARS.post.back ] ) {
-	const p = MARS.base.clone().addScaledVector( MARS.right, u ).addScaledVector( MARS.normal, v );
-	nearest = Math.min( nearest, Math.atan2( p.x, - p.z ) * 180 / Math.PI );
+const marsYaw = Math.atan2( MARS.base.x, - MARS.base.z ) * 180 / Math.PI, marsDist = Math.hypot( MARS.base.x, MARS.base.z );
+assert( marsDist > 1.4 && marsDist < 2 && marsYaw > 30 && marsYaw < 52, `TARS stands beside the helm, forward of the seat, inside the seated view ( ${ marsDist.toFixed( 2 ) } m, ${ marsYaw.toFixed( 0 ) } degrees right )` );
+// his body as a box in his own frame: across his bars ( right ), front to back ( normal ), floor to top
+const HALF_W = 2 * MARS.pitch, bodyAt = ( u, v, y ) => MARS.base.clone().addScaledVector( MARS.right, u ).addScaledVector( MARS.normal, v ).setY( MARS.base.y + y );
+const toBody = p => { const q = p.clone().sub( MARS.base ); return [ q.dot( MARS.right ), q.y, q.dot( MARS.normal ) ]; };
+const HALF = [ HALF_W, MARS.h / 2, MARS.d / 2 ], CEN = [ 0, MARS.h / 2, 0 ];
+// the helm screens stay whole from the seat: no sightline from the eye to any point of them passes through his body first ( he may
+// stand behind a nearer screen; that screen is then in front of him )
+{
+	const quads = screenQuads(), ray = new Ray(), hit = new Vector3();
+	const box = { min: new Vector3( - HALF_W, 0, - MARS.d / 2 ), max: new Vector3( HALF_W, MARS.h, MARS.d / 2 ) };
+	let blocked = [];
+	for ( const k of [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ] ) {
+		const q = quads[ k ];
+		for ( let i = 0; i <= 6; i ++ ) for ( let j = 0; j <= 6; j ++ ) {
+			const pt = q.center.clone().addScaledVector( q.right, ( i / 6 - 0.5 ) * q.w ).addScaledVector( q.up, ( j / 6 - 0.5 ) * q.h );
+			// the ray in his frame, against his box ( slab test )
+			const o = toBody( new Vector3() ), e = toBody( pt ), d = e.map( ( x, n ) => x - o[ n ] );
+			let t0 = 0, t1 = 1;
+			const lo = [ box.min.x, box.min.y, box.min.z ], hi = [ box.max.x, box.max.y, box.max.z ];
+			for ( let n = 0; n < 3 && t0 <= t1; n ++ ) {
+				if ( Math.abs( d[ n ] ) < 1e-12 ) { if ( o[ n ] < lo[ n ] || o[ n ] > hi[ n ] ) t1 = - 1; continue; }
+				let a = ( lo[ n ] - o[ n ] ) / d[ n ], b = ( hi[ n ] - o[ n ] ) / d[ n ];
+				if ( a > b ) [ a, b ] = [ b, a ];
+				t0 = Math.max( t0, a ); t1 = Math.min( t1, b );
+			}
+			if ( t0 <= t1 && t1 > 0 && t0 < 0.999 ) blocked.push( k );
+		}
+	}
+	assert( ! blocked.length, `TARS stays out of the helm screens' sightlines from the seat ( blocked: ${ [ ...new Set( blocked ) ].join( ', ' ) || 'none' } )` );
 }
-assert( nearest > FORWARD_BAND, `TARS stays out of the forward window band ( nearest corner ${ nearest.toFixed( 0 ) } degrees right )` );
-assert( nearest > helmEdge + 10, `TARS stays out of the helm screens' sightlines ( their edge ${ helmEdge.toFixed( 0 ) } degrees right )` );
-console.log( `TARS docks ${ Math.hypot( MARS.base.x, MARS.base.z ).toFixed( 2 ) } m from the seat, ${ marsYaw.toFixed( 0 ) } degrees right, clear of the forward band and the helm screens` );
+// his 1.83 m clears the canopy frame, the glass and sill, the console's wing, the walls and the doors where he docks: no triangle of
+// them cuts his body's box ( separating axes, the box shrunk by 2 mm )
+{
+	const geos = [ 'frame', 'wall', 'glass', 'dash', 'seat', 'lamps' ].map( k => ck[ k ] ).concat( Object.values( ck.cabin ), ck.doors );
+	const H = HALF.map( h => h - 0.002 );
+	const sub = ( a, b ) => [ a[ 0 ] - b[ 0 ], a[ 1 ] - b[ 1 ], a[ 2 ] - b[ 2 ] ];
+	const cross = ( a, b ) => [ a[ 1 ] * b[ 2 ] - a[ 2 ] * b[ 1 ], a[ 2 ] * b[ 0 ] - a[ 0 ] * b[ 2 ], a[ 0 ] * b[ 1 ] - a[ 1 ] * b[ 0 ] ];
+	const dot = ( a, b ) => a[ 0 ] * b[ 0 ] + a[ 1 ] * b[ 1 ] + a[ 2 ] * b[ 2 ];
+	const overlaps = ( v ) => {
+		const e = [ sub( v[ 1 ], v[ 0 ] ), sub( v[ 2 ], v[ 1 ] ), sub( v[ 0 ], v[ 2 ] ) ];
+		const axes = [ [ 1, 0, 0 ], [ 0, 1, 0 ], [ 0, 0, 1 ], cross( e[ 0 ], e[ 1 ] ) ];
+		for ( const u of [ [ 1, 0, 0 ], [ 0, 1, 0 ], [ 0, 0, 1 ] ] ) for ( const ed of e ) axes.push( cross( u, ed ) );
+		for ( const ax of axes ) {
+			if ( dot( ax, ax ) < 1e-18 ) continue;
+			const p = v.map( x => dot( x, ax ) ), r = H[ 0 ] * Math.abs( ax[ 0 ] ) + H[ 1 ] * Math.abs( ax[ 1 ] ) + H[ 2 ] * Math.abs( ax[ 2 ] );
+			if ( Math.min( ...p ) > r || Math.max( ...p ) < - r ) return false;
+		}
+		return true;
+	};
+	let cut = 0, near = Infinity;
+	for ( const g of geos ) {
+		const p = g.attributes.position.array, idx = g.index?.array, n = idx ? idx.length : p.length / 3;
+		for ( let t = 0; t < n; t += 3 ) {
+			const v = [ 0, 1, 2 ].map( o => { const i = ( idx ? idx[ t + o ] : t + o ) * 3; const b = toBody( new Vector3( p[ i ], p[ i + 1 ], p[ i + 2 ] ) ); return sub( b, CEN ); } );
+			if ( v.some( x => Math.abs( x[ 0 ] ) > 3 || Math.abs( x[ 2 ] ) > 3 ) ) continue;
+			if ( overlaps( v ) ) cut ++;
+		}
+	}
+	assert.equal( cut, 0, `no cabin, canopy, glass or console triangle cuts TARS' docked body ( ${ cut } do )` );
+	// and his top stays under the glass above him: the window line over his dock sits above his top, seen from the eye
+	const top = Math.max( ...[ - HALF_W, HALF_W ].map( u => { const p = bodyAt( u, MARS.d / 2, MARS.h ); return Math.atan2( p.y, Math.hypot( p.x, p.z ) ) - sillElevation( Math.atan2( p.x, - p.z ) ); } ) );
+	console.log( `TARS docks ${ marsDist.toFixed( 2 ) } m from the seat, ${ marsYaw.toFixed( 0 ) } degrees right; clear of the helm screens' sightlines and of every cabin triangle ( top ${ ( top * 180 / Math.PI ).toFixed( 1 ) } degrees ${ top > 0 ? 'over' : 'under' } the sill line behind him )` );
+}
 
 const walk = Object.create( Cockpit.prototype );
 Object.assign( walk, { _walk: CABIN_WALK, feet: new Vector3( ...CABIN_WALK.seat ), walking: true, walkYaw: 0, walkPitch: 0 } );
@@ -98,7 +144,7 @@ for ( let i = 0; i < 900 && walk.feet.z + SEAT.z <= 3.6; i ++ ) walk.walkStep( 1
 assert( walk.feet.z + SEAT.z > 3.5 && Math.abs( walk.feet.x ) < 0.1, 'aft cabin connects to the bridge without a step' );
 for ( const b of CABIN_WALK.obstacles ) assert.equal( walk._floorAt( ( b.min[ 0 ] + b.max[ 0 ] ) / 2, ( b.min[ 2 ] + b.max[ 2 ] ) / 2 ), null, 'furniture blocks feet' );
 assert.equal( walk.feet.y, CABIN_WALK.floor );
-// Starboard aisle: a walker gets from the bow to the aft cabin around TARS, who docks at the pilot's shoulder.
+// Starboard aisle: a walker gets from the bow to the aft cabin around TARS, who docks beside the helm.
 {
 	const step = 0.1, start = [ 1.5, - 3.0 ], goal = z => z + SEAT.z > 3.5, seen = new Set(), queue = [ start ];
 	let found = false;

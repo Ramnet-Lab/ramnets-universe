@@ -121,7 +121,8 @@ const mesh = () => ( { position: new Vector3( 9, 9, 9 ), quaternion: new Quatern
 		let d = 0, a = 0, tilt = 0;
 		for ( const p of parts ) {
 
-			d = Math.max( d, p.mesh.position.length() );
+			// how far the part's own pivot moves ( its slide ): the mesh offset alone also holds the turn about a pivot far from the origin
+			d = Math.max( d, p.pivot.clone().applyQuaternion( p.mesh.quaternion ).add( p.mesh.position ).sub( p.pivot ).length() );
 			a = Math.max( a, 2 * Math.acos( Math.min( 1, Math.abs( p.mesh.quaternion.w ) ) ) );
 			tilt = Math.max( tilt, Math.abs( p.mesh.quaternion.x ), Math.abs( p.mesh.quaternion.z ) );
 
@@ -136,7 +137,7 @@ const mesh = () => ( { position: new Vector3( 9, 9, 9 ), quaternion: new Quatern
 	assert( still.d < 1e-9 && still.a < 1e-9, 'silent: the parts stay in the docked pose' );
 	let peak = { d: 0, a: 0, tilt: 0 };
 	for ( let k = 0; k < 240; k ++ ) { rig.update( DT, true, 0.8 ); const w = worst(); peak = { d: Math.max( peak.d, w.d ), a: Math.max( peak.a, w.a ), tilt: Math.max( peak.tilt, w.tilt ) }; }
-	assert( peak.a > 1 * DEG && peak.a < 4 * DEG && peak.d > 0.005 && peak.d < 0.06 && peak.tilt < 1e-9, `speaking: a small turn and slide about the vertical ( ${ ( peak.a / DEG ).toFixed( 2 ) } degrees, ${ ( peak.d * 1000 ).toFixed( 0 ) } mm )` );
+	assert( peak.a > 1 * DEG && peak.a < 4 * DEG && peak.d > 0.005 && peak.d < 0.025 && peak.tilt < 1e-9, `speaking: a small turn and slide about the vertical ( ${ ( peak.a / DEG ).toFixed( 2 ) } degrees, ${ ( peak.d * 1000 ).toFixed( 0 ) } mm )` );
 	for ( let k = 0; k < 300; k ++ ) rig.update( DT, false, 0 );
 	const after = worst();
 	assert( after.d < 1e-9 && after.a < 1e-9, 'after the line: back in the docked pose' );

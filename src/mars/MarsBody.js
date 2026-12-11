@@ -2,7 +2,7 @@
 // with doors and the player in the way ), and where his slabs are ( the meshes' transforms ). Eye-frame metres.
 //
 // Behaviours ( `mode` ):
-//   docked   standing in his dock at the pilot's shoulder ( the layout's MARS pose: every slab exactly where the ship builds it )
+//   docked   standing in his dock beside the helm's starboard wing ( the layout's MARS pose: every slab exactly where the ship builds it )
 //   roam     touring purposeful spots ( a window, the science desk, the chart table, the lounge, systems, engineering ... ),
 //            idling at each, then back to the dock to rest; the default while the cockpit is open
 //   come     to the player, stopping a little short and turning to face them
