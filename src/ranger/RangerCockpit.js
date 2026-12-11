@@ -1,11 +1,15 @@
 import './tarsPlace.js'; // first: it sets the robot's place from the craft's constants
-import { Mesh, Vector3, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
+import { Mesh, Vector3, Vector4, Quaternion, Euler, Matrix4, BufferGeometry, Float32BufferAttribute } from '../engine/index.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from '../cockpit/screens/index.js';
 import { screenMaterial } from '../cockpit/CockpitMaterials.js';
-import { Cockpit } from '../cockpit/Cockpit.js';
+import { Cockpit, ROBOT_NAME } from '../cockpit/Cockpit.js';
+import { MARS } from '../cockpit/layout.js';
+import { TarsRig, TARS_GLB } from '../cockpit/TarsRig.js';
+import { MarsBody } from '../mars/MarsBody.js';
+import { SEAT_X, SEAT_Y, SEAT_Z } from './seat.js';
 import { TARS, DEG, cockpitView, seatPitch } from './layout.js';
 import { COCKPIT_EYE, CABIN_WALK } from './RangerGeometry.js';
 
@@ -18,7 +22,7 @@ import { COCKPIT_EYE, CABIN_WALK } from './RangerGeometry.js';
 // table or robot. The stand-ins below ( crew, viewer, science, station, seatSpecs ) answer the App's questions about them.
 //
 // The robot: ghzgod's TARS stands in his bay behind the seats. He is left out until the Asterline's robot is replaced with him;
-// `tars` keeps his spot ( tarsPlace.js ) and the floor he may walk ( the cabin's walk areas ).
+// TARS stands in his bay behind the seats ( tarsPlace.js ) and walks the aisle ( the TARS section below ).
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks' ];
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
@@ -35,6 +39,29 @@ const WALK_SPEED = 1.4, RUN_SPEED = 2.6, WALK_LOOK = 0.0022, WALK_PITCH = 80 * D
 const HEAD_ROOM = 0.22;
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a dash screen this close along the centre ray ( as the Asterline's )
 const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks' }; // m: the eye stays this far under the cabin's sloping ceiling
+
+// ---- TARS: his docked pose, his floor and his places ( eye frame unless said )
+// His size is his model's ( the Asterline's MARS numbers ); his place is ghzgod's bay ( tarsPlace.js ). The bay opens forward, to
+// the cabin behind the seats, so the porch is in front of him ( negative ): he walks out forwards and backs in ( MarsBody ).
+const TARS_LAYOUT = { h: MARS.h, d: MARS.d, slab: MARS.slab, gap: MARS.gap, hinge: MARS.hinge, pitch: MARS.pitch, screen: MARS.screen, base: TARS.base, normal: TARS.normal, right: TARS.right, porch: - 0.6 };
+const TARS_SEAT = { x: SEAT_X, y: SEAT_Y, z: SEAT_Z };
+// The floor his centre may stand on, hull metres: the aisle between the seat backs and the aft step, as wide as the cabin's
+// sloping ceiling leaves him ( he is 1.83 m tall and 0.91 m wide; the ceiling is 1.93 m over the centre line and lower toward
+// the walls and the stern ), and a strip from his porch to the aisle. test/ranger.mjs checks the aisle against the ceiling. The porch is as near the
+// bay as lets him turn: the bay is as wide as the bunk beside it allows, and his outer bar passes over the bunk's end there.
+const TARS_FLOOR = [ { x0: - 0.36, z0: 0.19, x1: 0.36, z1: 2.91 }, { x0: 0.34, z0: 2.09, x1: 0.86, z1: 2.31 } ];
+const TARS_WALK = {
+	radius: 0.5, // MarsNav's clearance: the areas are already his centre's, so nothing is grown
+	areas: TARS_FLOOR.map( ( a ) => ( { min: [ a.x0 - SEAT_X, CABIN_WALK.floor, a.z0 - SEAT_Z ], max: [ a.x1 - SEAT_X, CABIN_WALK.floor, a.z1 - SEAT_Z ] } ) ),
+};
+// where he goes on a tour or when asked ( the names the chat knows, src/mars/actions.js ): hull metres, and what he looks at
+const TARS_SPOTS = {
+	bow: { at: [ 0, 0.3 ], look: [ 0, - 5 ], say: 'the bow' },
+	window: { at: [ 0.2, 1.4 ], look: [ 3, 1.4 ], say: 'the starboard windows' },
+	portWindow: { at: [ - 0.2, 1.4 ], look: [ - 3, 1.4 ], say: 'the port windows' },
+	aft: { at: [ 0, 2.8 ], look: [ 0, 7 ], say: 'the aft hatch' },
+};
+const _none = [];
 
 const _v = new Vector3();
 const _e = new Euler( 0, 0, 0, 'YXZ' );
@@ -91,9 +118,9 @@ export class RangerCockpit {
 		this.holoGroups = [];
 		this.crew = NO_CREW;
 		this.viewer = NO_VIEWER;
-		this.mars = null;
-		// the robot's place for when he comes aboard: where he stands ( eye frame, metres ), how he faces, his size, and his floor
-		this.tars = { base: TARS.base.clone(), normal: TARS.normal.clone(), right: TARS.right.clone(), h: TARS.h, d: TARS.d, halfW: TARS.halfW, walk: CABIN_WALK };
+		// the robot's place: where he stands ( eye frame, metres ), how he faces, his size, and the floor his centre may stand on
+		this.tars = { base: TARS.base.clone(), normal: TARS.normal.clone(), right: TARS.right.clone(), h: TARS.h, d: TARS.d, halfW: TARS.halfW, walk: TARS_WALK };
+		this.mars = null; // his body ( _buildTars, below )
 
 		// head: yaw / pitch ( radians, relative to the ship ), targets and smoothed values
 		this.yawT = 0; this.pitchT = 0; this.yaw = 0; this.pitch = 0;
@@ -143,6 +170,7 @@ export class RangerCockpit {
 
 		}
 
+		this._buildTars();
 		this._updateHead( 0 );
 
 	}
@@ -324,7 +352,7 @@ export class RangerCockpit {
 		const steps = Math.max( 1, Math.ceil( Math.hypot( dx, dz ) / 0.08 ) );
 		for ( let i = 0; i < steps; i ++ ) {
 
-			for ( const [ mx, mz ] of [ [ dx / steps, dz / steps ], [ dx / steps, 0 ], [ 0, dz / steps ] ] ) if ( ( mx || mz ) && this._floorAt( f.x + mx, f.z + mz ) ) { f.x += mx; f.z += mz; break; }
+			for ( const [ mx, mz ] of [ [ dx / steps, dz / steps ], [ dx / steps, 0 ], [ 0, dz / steps ] ] ) if ( ( mx || mz ) && this._floorAt( f.x + mx, f.z + mz ) && ! this.mars.blocksWalker( f.x + mx, f.z + mz ) ) { f.x += mx; f.z += mz; break; }
 
 		}
 
@@ -363,8 +391,7 @@ export class RangerCockpit {
 		} else this.screens.nav.setView( 0, 1 );
 
 		this._updateHead( dt );
-		// Mars' screen has no place on this dash, but his lines still run through it to the voice and the chat ( App )
-		this.screens.mars.update( dt );
+		this._tarsFrame( dt );
 
 		// one screen repaints and uploads per frame besides the zoomed one and first pictures: each upload regenerates a mip chain
 		let budget = 1;
@@ -473,6 +500,7 @@ export class RangerCockpit {
 
 		}
 
+		best = this._pickTars( best, bt );
 		return ( this.music && this.music.pick( x, y, w, h, best ? best.t : 1e9 ) ) || best; // the music bar ( MusicHolo ) if nearer
 
 	}
@@ -484,6 +512,7 @@ export class RangerCockpit {
 		const hit = this._pick( w / 2, h / 2, w, h );
 		if ( ! hit || hit.t > INTERACT_REACH ) return null;
 		if ( hit.music ) return { key: 'music', text: 'Use music' };
+		if ( hit.name === 'mars' ) return { key: 'mars:body', text: 'Talk to ' + ROBOT_NAME }; // his body and his display are one target here
 		return { key: hit.name, text: 'Use ' + SCREEN_NAMES[ hit.name ] };
 
 	}
@@ -494,6 +523,77 @@ export class RangerCockpit {
 		if ( ! this.interactTarget( w, h ) ) return null;
 		this.pointerDown( w / 2, h / 2, w, h, 0 );
 		return this.pointerUp( w / 2, h / 2, w, h, 0 );
+
+	}
+
+	// ---- TARS ---------------------------------------------------------------------------------------
+	// The Asterline's robot aboard the Ranger: the same model ( public/tars/tars.glb, TarsRig ), the same legs and behaviours
+	// ( MarsBody ) and the same display painter ( screens.mars, shared between the two cockpits ), docked in ghzgod's bay.
+
+	_buildTars() {
+
+		const ship = this.ship, L = TARS_LAYOUT;
+		// his display: the model's dark window, with the painter the Asterline's TARS shows
+		const q = this.quads.mars = ship.cockpitQuads.tars;
+		this.marsQuad0 = { ...q, center: q.center.clone(), right: q.right.clone(), up: q.up.clone(), normal: q.normal.clone() };
+		const sc = this.screens.mars;
+		const t = this.tex.mars = new Texture( { label: 'ranger cockpit mars', width: sc.canvas.width, height: sc.canvas.height, format: 'rgba8unorm-srgb', usage: [ 'sample', 'copyDst', 'copySrc', 'render' ], mips: true, sampler: 'anisoClamp' } );
+		t.getGPU();
+		this.last.mars = - 1;
+		// the display joins the ship with his model: a display with no body would hang in the air
+		this.meshes.mars = new Mesh( quadGeometry( q ), screenMaterial( 'mars', t ) );
+		this.meshes.mars.visible = false;
+		this.keys.push( 'mars' );
+
+		this.mars = new MarsBody( { walk: TARS_WALK, seat: TARS_SEAT, layout: L, spots: TARS_SPOTS } );
+		this.rig = new TarsRig( { reduced: typeof matchMedia === 'function' && matchMedia( '(prefers-reduced-motion: reduce)' ).matches, layout: L } );
+		this.tarsParts = [];
+		this.tarsReady = this.rig.load( new URL( TARS_GLB, document.baseURI ).href ).then( ( parts ) => {
+
+			if ( ! parts ) return false;
+			for ( const p of parts ) ship.addInterior( 'tars_' + p.node + '_' + p.prim, p.mesh );
+			this.tarsParts = parts;
+			ship.addInterior( 'cockpit_screen_mars', this.meshes.mars ).visible = true;
+			this._tarsBodyU = null; // the new materials take the current pose on the next frame
+			return true;
+
+		} );
+
+	}
+
+	// his walk, his display riding the inner bars, and the bars' shift while his voice plays
+	_tarsFrame( dt ) {
+
+		const m = this.mars, L = TARS_LAYOUT;
+		m.update( dt, this.walking ? this.feet : null );
+		m.applyTo( _none, this._tarsInner ||= [ this.meshes.mars ], this.quads.mars, this.marsQuad0 );
+		if ( ! this.tarsParts.length ) return;
+		const sc = this.screens.mars;
+		this.rig.update( dt, sc.speaking, sc.level );
+		m.applyParts( this.tarsParts );
+		// the metal's light lookups follow him ( tarsGlbMaterial )
+		const g = m.gait.hip, x = m.docked ? L.base.x : g.x, z = m.docked ? L.base.z : g.z, y = m.docked ? 0 : m.yaw - m.dockYaw;
+		const b = this._tarsBodyU;
+		if ( ! b || b.x !== x || b.y !== z || b.z !== y ) {
+
+			const u = this._tarsBodyU = new Vector4( x, z, y, 0 );
+			for ( const mat of this.rig.materials ) if ( mat.uniformBlock && mat.uniforms.marsBody ) mat.set( 'marsBody', u );
+
+		}
+
+	}
+
+	// his body under the ray, nearer than `best` ( the front plane of his four bars, wherever he stands ): it counts as the 'mars' target
+	_pickTars( best, bt ) {
+
+		if ( ! this.tarsParts.length ) return best && best.name === 'mars' ? null : best;
+		const q = this.quads.mars, L = TARS_LAYOUT, dn = _dir.dot( q.normal );
+		if ( dn >= - 1e-4 ) return best;
+		const t = _v.copy( q.center ).sub( _o ).dot( q.normal ) / dn;
+		if ( t <= 0 || t >= bt ) return best;
+		_v.copy( _o ).addScaledVector( _dir, t ).sub( q.center );
+		const lx = _v.dot( q.right ), ly = _v.dot( q.up ), y0 = L.base.y - this.marsQuad0.center.y;
+		return Math.abs( lx ) <= L.pitch * 2 && ly >= y0 && ly <= y0 + L.h ? { name: 'mars', u: - 1, v: - 1, t, body: true } : best;
 
 	}
 
@@ -587,6 +687,8 @@ export class RangerCockpit {
 		}
 		if ( hit.music ) { this.music.click( hit.u, hit.v ); return { action: null, consumed: true }; } // the music bar's own controls
 
+		// a click on TARS: he says something ( App: marsVoice.click ). He stands behind the seats, so nothing zooms onto him
+		if ( hit.name === 'mars' ) { if ( this.onMarsClick ) this.onMarsClick(); return { action: null, consumed: true }; }
 		const zoomed = this.zoomName === hit.name && this.zoomDir > 0;
 		const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
 		if ( action ) {

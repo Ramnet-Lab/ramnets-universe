@@ -709,6 +709,9 @@ export class App {
 			this.shipCamera.cockpit = this.cockpit;
 			this.post.addCockpitScreens( this.cockpit );
 			this.cockpit.setActive( this.mode === 'cockpit' );
+			// TARS is aboard the Ranger too: his walk and a click on him, as on the Asterline
+			this._marsWalkSetup();
+			this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
 
 		} else this._asterlineCockpit();
 		if ( ! this.cockpit.music ) this.cockpit.music = new MusicHolo( this, this.cockpit ); // the music bar over the flight screen

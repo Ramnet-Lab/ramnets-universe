@@ -26,6 +26,23 @@ const SLIDE = 0.018; // peak slide, metres
 const _up = new Vector3( 0, 1, 0 );
 const _v = new Vector3();
 
+// the model's file and its decoded images, fetched once however many cockpits build him ( the Asterline's and the Ranger's )
+const _files = new Map();
+const fetchModel = ( url ) => {
+
+	if ( ! _files.has( url ) ) _files.set( url, ( async () => {
+
+		const gltf = await loadGLB( url );
+		if ( ! gltf.nodes.some( ( n ) => /^tars_s0_top$/.test( n.name || '' ) ) ) throw new Error( 'no tars segments' );
+		const pixels = [];
+		for ( const im of gltf.images ) { pixels.push( await decodeImage( im.bytes, im.mimeType ) ); await new Promise( ( r ) => setTimeout( r, 30 ) ); }
+		return { gltf, pixels };
+
+	} )().catch( ( e ) => { _files.delete( url ); throw e; } ) ); // a failed fetch is tried again by the next cockpit
+	return _files.get( url );
+
+};
+
 const toFloat = ( a ) => ( a.array instanceof Float32Array ? a.array : Float32Array.from( a.array ) );
 
 export class TarsRig {
@@ -68,13 +85,9 @@ export class TarsRig {
 	// fetch, decode and build tars.glb; resolves to the parts or null ( missing or unreadable: the slabs stay )
 	async load( url = TARS_GLB ) {
 
-		let gltf;
 		try {
 
-			gltf = await loadGLB( url );
-			if ( ! gltf.nodes.some( ( n ) => /^tars_s0_top$/.test( n.name || '' ) ) ) throw new Error( 'no tars segments' );
-			const pixels = [];
-			for ( const im of gltf.images ) { pixels.push( await decodeImage( im.bytes, im.mimeType ) ); await new Promise( ( r ) => setTimeout( r, 30 ) ); }
+			const { gltf, pixels } = await fetchModel( url );
 			this.parts = this._build( gltf, pixels );
 			this.loaded = true;
 			return this.parts;

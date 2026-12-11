@@ -103,12 +103,12 @@ try {
 		const f1 = await fwd();
 		assert( f0[ 0 ] * f1[ 0 ] + f0[ 1 ] * f1[ 1 ] + f0[ 2 ] * f1[ 2 ] > 0.995, 'the view is kept from chase into the cockpit' );
 		await frames( page, 90 );
-		const legend = await page.evaluate( () => document.getElementById( 'ui-root' ).textContent );
-		assert( ! /main viewer/i.test( legend ), 'the legend leaves out the Asterline\'s main viewer key' );
+		const legend = await page.evaluate( () => document.querySelector( '[data-hotkeys]' ).textContent );
+		assert( /Steer|Drag/.test( legend ) && ! /main viewer/i.test( legend ), 'the legend leaves out the Asterline\'s main viewer key: ' + legend.slice( 0, 300 ) );
 		const c = await page.evaluate( () => { const k = __app.cockpit; return { keys: k.keys, painted: k.keys.every( ( n ) => k.last[ n ] >= 0 ), active: k.active, table: !! __app.holoTable, lights: !! __app.cabinLights, browser: !! __app.holoBrowser, mars: k.mars, clip: __app.cockpit.windowPolygon( innerWidth, innerHeight, __app.camera.fov ).length, tars: k.tars.base.toArray() }; } );
-		assert.deepEqual( c.keys, [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks' ] );
+		assert.deepEqual( c.keys, [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars' ] ); // the dash's five and TARS' display
 		assert( c.active && c.painted, 'every dash screen has its picture' );
-		assert( ! c.table && ! c.lights && ! c.browser && c.mars === null, 'none of the Asterline-only systems is made' );
+		assert( ! c.table && ! c.lights && ! c.browser, 'none of the Asterline-only systems is made' );
 		assert( c.clip > 0, 'the HUD has window panes to show through: ' + c.clip );
 		assert( c.tars.every( Number.isFinite ), 'the robot\'s spot is kept' );
 		await page.waitForTimeout( 800 );
@@ -155,11 +155,11 @@ try {
 			await new Promise( ( r ) => requestAnimationFrame( () => requestAnimationFrame( r ) ) );
 			const t = __app._interactTarget();
 			__app._interact();
-			return { t, legend: document.getElementById( 'ui-root' ).textContent };
+			return { t, legend: document.querySelector( '[data-hotkeys]' ).textContent };
 
 		} );
 		assert( use.t && use.t.text === 'Use Nav', 'the E prompt names the dash screen: ' + JSON.stringify( use.t ) );
-		assert( ! /Call (Mars|TARS)|chart table/i.test( use.legend ), 'on foot the legend leaves out the Asterline-only rows' );
+		assert( ! /chart table|science or browser desk/i.test( use.legend ) && /Call TARS|Hold Thrust/.test( use.legend ), 'on foot the legend leaves out the Asterline-only rows and keeps the call for TARS: ' + use.legend.slice( 0, 900 ) );
 		// stand amidships, looking forward at the cockpit, then aft
 		await page.evaluate( () => { const k = __app.cockpit, a = k._walk.areas; k.feet.set( 0, a[ 0 ].min[ 1 ], 1.6 ); const fl = k._floorAt( 0, 1.6 ); if ( fl ) k.feet.y = fl.min[ 1 ]; k.walkYaw = 0; k.walkPitch = - 0.05; } );
 		await frames( page, 40 );
@@ -265,6 +265,100 @@ try {
 		assert( ok.data === null && ok.fetch === null, 'the decoded atlases are not kept once the meshes are built' );
 		await frames( page, 30 );
 		console.log( 'load: a failed fetch is retried, a withdrawn request swaps nothing, the decoded model is released' );
+		await ctx.close();
+
+	}
+
+	// ---- 6. TARS aboard the Ranger: his model, his dock, a walk and back, the prompt, his ship's name, and a swap both ways
+	{
+
+		const { ctx, page } = await open( { w: 1440, h: 900 }, '/?ship=ranger&prologue=0&mode=cockpit' );
+		let glb = 0;
+		page.on( 'request', ( r ) => { if ( /tars\/tars\.glb/.test( r.url() ) ) glb ++; } );
+		await ready( page );
+		await page.waitForFunction( () => __app.cockpit && __app.cockpit.tarsParts.length > 0, null, { timeout: 60000 } );
+		await page.evaluate( () => __app.ship.craftReady );
+		const d = await page.evaluate( () => {
+
+			const k = __app.cockpit, m = k.mars, W = k._walk, a = k.tars.walk.areas[ 0 ];
+			// the aisle he walks: his top ( 1.83 m ) under the cabin's ceiling at his four corners, facing along and across the cabin
+			let low = 9;
+			for ( let x = a.min[ 0 ]; x <= a.max[ 0 ] + 1e-6; x += 0.06 ) for ( let z = a.min[ 2 ]; z <= a.max[ 2 ] + 1e-6; z += 0.1 )
+				for ( const [ hx, hz ] of [ [ 0.455, 0.115 ], [ 0.115, 0.455 ] ] ) for ( const sx of [ - 1, 1 ] ) for ( const sz of [ - 1, 1 ] ) low = Math.min( low, W.ceilingAt( x + sx * hx, z + sz * hz ) - W.floor );
+			return { parts: k.tarsParts.length, docked: m.docked, pinned: m.pinned, off: Math.hypot( m.x - k.tars.base.x, m.z - k.tars.base.z ), low, shown: k.meshes.mars.visible, seatZ: k.tars.walk.areas[ 0 ].min[ 2 ] };
+
+		} );
+		assert( d.parts >= 8 && d.docked && d.off < 0.01 && d.shown, 'TARS is built from his model and docked at his spot: ' + JSON.stringify( d ) );
+		assert( d.low >= 1.83, 'his aisle has headroom for him: ' + d.low.toFixed( 3 ) + ' m' );
+		assert( d.seatZ > 1, 'his floor is behind the seats, out of the forward view' );
+
+		// stand up and turn round: he is in his bay
+		await page.evaluate( () => { const k = __app.cockpit; k.setWalking( true ); k.feet.x = 0.9; k.feet.z = 1.9; k.walkYaw = Math.PI + 0.3; k.walkPitch = - 0.3; __app.ui.setKeys?.( false, false ); } );
+		await frames( page, 40 );
+		await page.screenshot( { path: `${ out }/ranger_tars_bay.png` } );
+
+		// the walk-up prompt and a click on him
+		const talk = await page.evaluate( async () => {
+
+			const k = __app.cockpit, q = k.quads.mars;
+			k.feet.x = q.center.x - 0.25; k.feet.z = q.center.z - 1.3;
+			k.walkYaw = Math.PI + Math.atan2( 0.25, 1.3 ); k.walkPitch = - 0.25;
+			await new Promise( ( r ) => requestAnimationFrame( () => requestAnimationFrame( r ) ) );
+			let clicks = 0; const was = k.onMarsClick; k.onMarsClick = () => { clicks ++; };
+			const t = __app._interactTarget(); __app._interact();
+			k.onMarsClick = was;
+			return { t, clicks, wired: typeof was === 'function' };
+
+		} );
+		assert( talk.t && talk.t.text === 'Talk to TARS' && talk.clicks === 1 && talk.wired, 'the prompt offers a talk and E gives it: ' + JSON.stringify( talk ) );
+		await frames( page, 20 );
+		await page.screenshot( { path: `${ out }/ranger_tars_prompt.png` } );
+
+		// he walks to a place and back, staying on his floor the whole way once out of the bay
+		const state = () => page.evaluate( () => { const k = __app.cockpit, m = k.mars; return { mode: m.mode, moving: m.moving, x: m.x, z: m.z, on: k.tars.walk.areas.some( ( a ) => m.x >= a.min[ 0 ] - 0.06 && m.x <= a.max[ 0 ] + 0.06 && m.z >= a.min[ 2 ] - 0.06 && m.z <= a.max[ 2 ] + 0.06 ) || Math.abs( m.x - k.tars.base.x ) < 0.02 }; } );
+		const until = async ( done, label, shotAt = - 1 ) => {
+
+			for ( let i = 0; i < 60; i ++ ) {
+
+				await page.waitForTimeout( 1000 );
+				const s = await state();
+				assert( s.on, label + ': he stays on his floor: ' + JSON.stringify( s ) );
+				if ( i === shotAt ) await page.screenshot( { path: `${ out }/ranger_tars_walk.png` } );
+				if ( done( s ) ) return s;
+
+			}
+
+			assert.fail( label + ': not done in a minute: ' + JSON.stringify( await state() ) );
+
+		};
+		await page.evaluate( () => { const k = __app.cockpit; k.feet.x = 0.3; k.feet.z = 1.2; k.walkYaw = Math.PI - 0.25; k.walkPitch = - 0.2; } ); // the pilot stands by the port seat's back, looking aft
+		assert( await page.evaluate( () => { const m = __app.cockpit.mars; m.pinned = false; return m.command( 'goto', 'aft' ); } ), 'he takes a walk to the aft hatch' );
+		const there = await until( ( s ) => s.mode === 'stay' && ! s.moving, 'the walk out', 7 );
+		const spot = await page.evaluate( () => __app.cockpit.mars.spotPose( 'aft' ) );
+		assert( Math.hypot( there.x - spot.x, there.z - spot.z ) < 0.1, 'he arrives at the place asked for' );
+		assert( await page.evaluate( () => __app.cockpit.mars.command( 'come' ) ), 'he comes when called' );
+		const came = await until( ( s ) => ! s.moving, 'the walk to the pilot' );
+		const gap = await page.evaluate( () => { const k = __app.cockpit; return Math.hypot( k.mars.x - k.feet.x, k.mars.z - k.feet.z ); } );
+		assert( gap > 0.7 && gap < 2.2, 'he stops short of the pilot: ' + gap.toFixed( 2 ) + ' m' );
+		await page.evaluate( () => __app.cockpit.mars.command( 'dock' ) );
+		await until( ( s ) => s.mode === 'docked', 'the walk home' );
+
+		// he knows which ship he is aboard, through a swap and back; one TARS shown at a time, the model fetched once
+		const craft = () => page.evaluate( async () => ( await import( '/src/mars/context.js' ) ).snapshot( __app ).craft );
+		assert.equal( await craft(), 'Ranger', 'he says the ship is the Ranger' );
+		const ranger = await page.evaluateHandle( () => __app.cockpit );
+		await page.evaluate( () => __app.shipChoice.set( 'asterline' ) );
+		await frames( page, 30 );
+		await page.waitForFunction( () => __app.cockpit.tarsParts && __app.cockpit.tarsParts.length > 0, null, { timeout: 60000 } );
+		const aboard = await page.evaluate( ( r ) => ( { other: __app.cockpit !== r, body: !! __app.cockpit.mars && __app.cockpit.mars !== r.mars, hidden: ! r.ship.group.visible, painter: __app.cockpit.screens.mars === r.screens.mars } ), ranger );
+		assert( aboard.other && aboard.body && aboard.hidden && aboard.painter, 'on the Asterline its own TARS stands, the Ranger\'s is hidden, and one display painter serves both: ' + JSON.stringify( aboard ) );
+		assert.equal( await craft(), 'Asterline 07', 'he says the ship is the Asterline' );
+		await page.evaluate( () => __app.shipChoice.set( 'ranger' ) );
+		await frames( page, 30 );
+		const back = await page.evaluate( ( r ) => ( { same: __app.cockpit === r, docked: r.mars.docked, shown: r.ship.group.visible } ), ranger );
+		assert( back.same && back.docked && back.shown, 'back on the Ranger its TARS is where he was left: ' + JSON.stringify( back ) );
+		assert.equal( glb, 1, 'his model is fetched once for both ships' );
+		console.log( `tars: docked in the bay, walked to the aft hatch and home ( headroom ${ d.low.toFixed( 2 ) } m ), prompt and ship name right, swapped both ways` );
 		await ctx.close();
 
 	}
