@@ -15,6 +15,9 @@ const ALLOW = [
 	[ /^users\/[^/?#]+\/repos$/, [ 'sort', 'per_page', 'type', 'page' ] ],
 	[ /^users\/[^/?#]+\/following$/, [ 'per_page', 'page' ] ],
 	[ /^users\/[^/?#]+\/events\/public$/, [ 'per_page', 'page' ] ],
+	[ /^users\/[^/?#]+\/starred$/, [ 'per_page', 'page' ] ],
+	[ /^users\/[^/?#]+\/followers$/, [ 'per_page', 'page' ] ],
+	[ /^repos\/[^/?#]+\/[^/?#]+$/, [] ],
 	[ /^repos\/[^/?#]+\/[^/?#]+\/languages$/, [] ],
 	[ /^repos\/[^/?#]+\/[^/?#]+\/releases$/, [ 'per_page', 'page' ] ],
 ];

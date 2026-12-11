@@ -2,13 +2,16 @@
 //   events( login )      an account's public events ( the comms station's signals ): the events API, one account at a time,
 //                        cached 10 minutes in memory and localStorage, never while the API's rate limit is spent ( shared with
 //                        src/science/RepoData.js, whose rateLimited() this also respects ), backing off on failure
-//   account( login )     an account's profile ( users/:u: followers, following, public repos ) and its repositories ( users/:u/repos,
-//                        newest push first, up to three pages ): stars, forks, languages, first and last push. Every station reads
-//                        the account the ship is in from here, charted or not: graph.json keeps only a few repositories per account,
-//                        this keeps them all. Cached 30 minutes; the bridge asks for it once on entering a system
+//   account( login )     an account's profile ( users/:u: followers, following, public repos ), its repositories ( users/:u/repos,
+//                        newest push first, up to three pages ) and its 30 latest stars ( users/:u/starred ): stars, forks, languages,
+//                        first and last push. Every station reads the account the ship is in from here, charted or not: graph.json
+//                        keeps only a few repositories per account, this keeps them all. Cached 30 minutes; the bridge asks for it once on entering a system
 //   signals( login )     the comms feed: the account's public events, and when those are sparse ( GitHub keeps 90 days of them ) its
 //                        repositories' pushes and creations as dated signals ( src: 'repos' ), so an account with public repositories
 //                        never shows an empty feed
+//   fillWorld( world )   the records ( repos/:o/:r ) of the system's worlds that are neither the account's own nor in its recent stars
+//                        ( the graph charts what an account starred ), one at a time, only for the system the ship is in; cached six
+//                        hours. enrichWorld puts every record's facts on the worlds
 //   license( repo )      a repository's licence, read from its LICENSE file on raw.githubusercontent.com ( no API quota ) and
 //                        matched to its SPDX id, cached three days
 //   missionLog()         the systems the ship has visited, newest first ( logVisit adds one ), kept in localStorage
@@ -18,7 +21,7 @@ import { rateLimited } from '../../science/RepoData.js';
 import { ghFetch } from '../../data/gh.js';
 
 const KEY = 'ru-stations-v1', LOG_KEY = 'ru-stations-log-v1';
-const EVENTS_TTL = 10 * 60e3, ACCOUNT_TTL = 30 * 60e3, ACCOUNTS_KEPT = 16, SPARSE = 10, LICENSE_TTL = 3 * 864e5, FAIL_BACKOFF = 2 * 60e3;
+const EVENTS_TTL = 10 * 60e3, ACCOUNT_TTL = 30 * 60e3, REPO_TTL = 6 * 3600e3, STARRED = 30, ACCOUNTS_KEPT = 16, SPARSE = 10, LICENSE_TTL = 3 * 864e5, FAIL_BACKOFF = 2 * 60e3;
 let fetchFn = typeof fetch !== 'undefined' ? ( ...a ) => fetch( ...a ) : null;
 let store = null, rateUntil = 0, busy = false;
 const pending = new Map(); // key -> { kind, arg }
@@ -129,8 +132,9 @@ export function compactRepo( r ) {
 }
 
 // what a station shows of an account: { login, name, followers, following, publicRepos, repos ( compact, newest push first ), stars ( on
-// its own repositories, forks left out ), forks, languages ( [ [ name, repos ] ], most first ), lastPush, firstRepo }
-export function summarize( user, repos ) {
+// its own repositories, forks left out ), forks, languages ( [ [ name, repos ] ], most first ), lastPush, firstRepo, starred ( compact,
+// the repositories it starred most recently, or null when the relay could not say ) }
+export function summarize( user, repos, starred = null ) {
 
 	const own = repos.filter( ( r ) => ! r.fork ), langs = new Map();
 	for ( const r of own ) if ( r.lang ) langs.set( r.lang, ( langs.get( r.lang ) || 0 ) + 1 );
@@ -140,6 +144,7 @@ export function summarize( user, repos ) {
 		login: user.login, name: user.name || '', followers: user.followers ?? null, following: user.following ?? null, publicRepos: user.public_repos ?? repos.length,
 		repos, stars: own.reduce( ( a, r ) => a + ( r.sg || 0 ), 0 ), forks: own.reduce( ( a, r ) => a + ( r.forks || 0 ), 0 ),
 		languages: [ ...langs ].sort( ( a, b ) => b[ 1 ] - a[ 1 ] ), lastPush: pushed.length ? Math.max( ...pushed ) : null, firstRepo: created.length ? Math.min( ...created ) : null,
+		starred,
 	};
 
 }
@@ -160,12 +165,13 @@ export function account( login, { refresh = false, peek = false } = {} ) {
 const LIVE_FIELDS = [ 'pushed', 'created', 'forks', 'topics', 'homepage', 'size', 'archived', 'db' ];
 export function enrichWorld( world, data ) {
 
-	if ( ! world || ! data || ! Array.isArray( data.repos ) ) return 0;
-	const byFull = new Map( data.repos.map( ( r ) => [ String( r.full ).toLowerCase(), r ] ) );
+	if ( ! world ) return 0;
+	const byFull = new Map( [ ...( ( data && data.starred ) || [] ), ...( ( data && data.repos ) || [] ) ].map( ( r ) => [ String( r.full ).toLowerCase(), r ] ) );
 	let n = 0;
 	for ( const b of world.bodies || [] ) {
 
-		const r = b.repo, live = r && r.full ? byFull.get( String( r.full ).toLowerCase() ) : null;
+		const r = b.repo, full = r && r.full ? String( r.full ) : null;
+		const live = full ? byFull.get( full.toLowerCase() ) || ( load()[ 'rp:' + full.toLowerCase() ] || {} ).v : null;
 		if ( ! live ) continue;
 		let took = false;
 		for ( const k of LIVE_FIELDS ) {
@@ -183,16 +189,44 @@ export function enrichWorld( world, data ) {
 
 }
 
-// the account's repositories that are not worlds of this system ( graph.json and an uncharted scan keep only a few per account ), as
-// stand-in bodies the stations can list: { kind: 'planet', offChart: true, repo ( a planet's repo fields ) }
+// the worlds of a system still without a live record ( a world the account starred, not its own ): their repository records are asked
+// for one at a time, the next when the last lands ( Stations calls this on entering a system and on each record ), only while the ship
+// is in that system. Returns how many still lack one
+export function fillWorld( world ) {
+
+	if ( ! world || world.isPrologue ) return 0;
+	const missing = ( world.bodies || [] ).filter( ( b ) => b.repo && b.repo.full && ! b.repo.live && /^[^/]+\/[^/]+$/.test( b.repo.full ) );
+	for ( const b of missing ) {
+
+		const k = 'rp:' + String( b.repo.full ).toLowerCase();
+		if ( cached( k, REPO_TTL ) || Date.now() - ( failed.get( k ) || 0 ) < FAIL_BACKOFF ) continue; // on file ( enrichWorld applies it ) or just failed: the next
+		if ( ! pending.has( k ) ) request( k, 'repo', b.repo.full );
+		break; // one at a time
+
+	}
+
+	return missing.length;
+
+}
+
+// the account's repositories, then the ones it starred, that are not worlds of this system ( graph.json and an uncharted scan keep only
+// a few per account ), as stand-in bodies the stations can list: { kind: 'planet', offChart: true, starred?, repo ( a planet's fields ) }
 export function offChartWorlds( world, data ) {
 
 	if ( ! world || ! data || ! Array.isArray( data.repos ) ) return [];
-	const here = new Set( ( world.bodies || [] ).filter( ( b ) => b.repo && b.repo.full ).map( ( b ) => String( b.repo.full ).toLowerCase() ) );
-	return data.repos.filter( ( r ) => r.full && ! here.has( String( r.full ).toLowerCase() ) ).map( ( r ) => ( {
-		kind: r.fork ? 'fork' : 'planet', offChart: true,
-		repo: { ...r, live: true, name: r.n, description: r.d, language: r.lang, stars: r.sg, branches: r.db ? [ r.db ] : [], branchCount: null, url: 'https://github.com/' + r.full },
-	} ) );
+	const seen = new Set( ( world.bodies || [] ).filter( ( b ) => b.repo && b.repo.full ).map( ( b ) => String( b.repo.full ).toLowerCase() ) ), out = [];
+	const add = ( r, starred ) => {
+
+		const k = String( r.full || '' ).toLowerCase();
+		if ( ! k || seen.has( k ) ) return;
+		seen.add( k );
+		out.push( { kind: r.fork ? 'fork' : 'planet', offChart: true, starred,
+			repo: { ...r, live: true, name: r.n, description: r.d, language: r.lang, stars: r.sg, branches: r.db ? [ r.db ] : [], branchCount: null, url: 'https://github.com/' + r.full } } );
+
+	};
+	for ( const r of data.repos ) add( r, false );
+	for ( const r of data.starred || [] ) add( r, true );
+	return out;
 
 }
 
@@ -321,7 +355,17 @@ async function run( kind, arg ) {
 
 		}
 
-		return summarize( user, repos );
+		// what it starred lately ( the archive lists them ): a failure here costs only that list
+		const starred = await getJSON( `users/${ name }/starred?per_page=${ STARRED }` ).then( ( j ) => Array.isArray( j ) ? j.map( compactRepo ) : null, () => null );
+		return summarize( user, repos, starred );
+
+	}
+
+	if ( kind === 'repo' ) {
+
+		const [ o, r ] = String( arg ).split( '/' ), j = await getJSON( `repos/${ encodeURIComponent( o ) }/${ encodeURIComponent( r ) }` );
+		if ( ! j || typeof j !== 'object' || ! j.full_name ) throw new Error( 'bad payload' );
+		return compactRepo( j );
 
 	}
 
@@ -341,7 +385,7 @@ function pump() {
 
 	if ( busy || ! pending.size ) return;
 	const [ k, { kind, arg } ] = pending.entries().next().value;
-	if ( ( kind === 'events' || kind === 'account' ) && limited() ) { pending.delete( k ); failed.set( k, Date.now() ); return; }
+	if ( kind !== 'license' && limited() ) { pending.delete( k ); failed.set( k, Date.now() ); return; }
 	busy = k;
 	run( kind, arg ).then( ( v ) => { save( k, v ); failed.delete( k ); } ).catch( () => failed.set( k, Date.now() ) ).finally( () => {
 

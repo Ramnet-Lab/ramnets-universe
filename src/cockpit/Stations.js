@@ -5,7 +5,7 @@ import { STATIONS, stationPose, paneQuad, padQuad, GLASS_LIFT, CABIN_PRACTICALS,
 import { CABIN_WALK } from '../ship/ShipGeometry.js';
 import { cabinMaterial } from '../ship/ShipMaterials.js';
 import { propLedMaterial } from '../ship/BridgeProps.js';
-import { logVisit, account, enrichWorld, onData } from './stations/data.js';
+import { logVisit, account, enrichWorld, fillWorld, onData } from './stations/data.js';
 
 // The crew stations: one continuous desk round the aft half of the bridge ( layout STATIONS ), and the working positions along it.
 // Each side leaves the door frame along the aft bulkhead as a standing-height workstation, turns the corner on a fillet and runs
@@ -688,17 +688,22 @@ export class CrewStations {
 		if ( ! w || w.isPrologue || ! w.login || w.login === this._login || app._travel || app._prologue ) return;
 		this._login = w.login;
 		logVisit( w.login, { kind: w.center ? w.center.kind : null, worlds: ( w.bodies || [] ).filter( ( b ) => b.kind === 'planet' || b.kind === 'fork' ).length } );
-		// the account in full ( profile and every repository ), charted or not: the stations read it from the cache, and the worlds here
-		// take the live facts the graph does not keep ( push and creation dates, forks, topics )
+		// the account in full ( profile, every repository, what it starred lately ), charted or not: the stations read it from the cache,
+		// and the worlds here take the live facts the graph does not keep ( push and creation dates, forks, topics ). Worlds that are not
+		// the account's own ( the graph charts what it starred ) get their repository records one at a time, while the ship is here
 		const ac = account( w.login );
-		if ( ac.data ) enrichWorld( w, ac.data );
+		enrichWorld( w, ac.data );
+		if ( ac.data ) fillWorld( w );
 		if ( ! this._acSub ) {
 
 			this._acSub = true;
 			onData( ( k ) => {
 
 				const here = this.app && this.app.world;
-				if ( here && k === 'ac:' + here.login ) enrichWorld( here, account( here.login, { peek: true } ).data );
+				if ( ! here || here.isPrologue || ( k !== 'ac:' + here.login && ! String( k ).startsWith( 'rp:' ) ) ) return;
+				const data = account( here.login, { peek: true } ).data;
+				enrichWorld( here, data );
+				if ( data ) fillWorld( here ); // the next world still without a record, once the account's own list has answered
 
 			} );
 

@@ -332,8 +332,8 @@ export class ArchiveStation {
 
 	// ---- data
 
-	// the system's worlds and the account's other repositories from its live record ( data.account: graph.json keeps only a few per
-	// account ), each of those an off-chart entry, most starred first ( the catalogue's base order ). Kept while the world and the record stand, so
+	// the system's worlds, the account's other repositories and what it starred lately from its live record ( data.account: graph.json
+	// keeps only a few per account ), each of those an off-chart entry, most starred first ( the catalogue's base order ). Kept while the world and the record stand, so
 	// an entry is the same object from tick to tick
 	worlds() {
 
@@ -612,7 +612,7 @@ export class ArchiveStation {
 			txt( ctx, r.name, 62, y + 29, { size: 25, w: on ? 600 : 500, color: on ? P.amber : P.bright, max: W - 260 } );
 			txt( ctx, `★ ${ num( r.stars ?? r.sg ?? 0 ) }`, W - 36, y + 28, { f: MONO, size: 18, color: P.text, align: 'right' } );
 			const pushed = Date.parse( r.pushed );
-			txt( ctx, [ lang || '', b.kind === 'fork' || r.fork ? 'fork' : '', b.offChart ? 'off chart' : '', Number.isFinite( pushed ) ? 'pushed ' + ago( pushed ) + ' ago' : '' ].filter( Boolean ).join( '  ·  ' ), 62, y + 49, { size: 16, color: P.dim, max: W - 110 } );
+			txt( ctx, [ lang || '', b.kind === 'fork' || r.fork ? 'fork' : '', b.offChart ? b.starred ? 'starred by ' + ( this.app.world.login || 'this account' ) : 'off chart' : '', Number.isFinite( pushed ) ? 'pushed ' + ago( pushed ) + ' ago' : '' ].filter( Boolean ).join( '  ·  ' ), 62, y + 49, { size: 16, color: P.dim, max: W - 110 } );
 
 		} );
 

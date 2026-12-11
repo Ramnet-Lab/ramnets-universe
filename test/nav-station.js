@@ -321,7 +321,7 @@ async function accounts() {
 	const texts = [];
 	for ( const k of [ 'route', 'log' ] ) { const s = st.screens[ k ], f = s.ctx.fillText.bind( s.ctx ); s.ctx.fillText = ( t, ...a ) => { texts.push( String( t ) ); return f( t, ...a ); }; s.dirty = true; s.draw(); }
 	const all = texts.join( ' | ' );
-	check( 'account: read through the relay ( profile, repositories )', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ), reads.join( ' ' ) );
+	check( 'account: read through the relay ( profile, repositories, starred )', reads.length === 3 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ), reads.join( ' ' ) );
 	check( 'account: the route sheet shows the system\'s repositories, stars and followers', /here-sys · 63 repos · ★ 900 · 237k followers/.test( all ), all.slice( 0, 400 ) );
 	check( 'account: its log row shows them too', /^63 repos · ★ 900 · 1 visit$/m.test( texts.join( '\n' ) ), all.slice( - 400 ) );
 

@@ -284,7 +284,7 @@ const m = st.model;
 	Data.account( 'Ramnet-Lab' );
 	for ( let i = 0; i < 100 && Data.account( 'Ramnet-Lab', { peek: true } ).status !== 'ok'; i ++ ) await new Promise( ( r ) => setTimeout( r, 5 ) );
 	m.refresh();
-	check( 'account: the record lands through the relay and the panes are told to repaint', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && m.rev > before, reads.join( ' ' ) );
+	check( 'account: the record lands through the relay ( profile, repositories, starred ) and the panes are told to repaint', reads.length === 3 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && m.rev > before, reads.join( ' ' ) );
 	const t1 = paint();
 	check( 'account: the scan pane shows repositories, stars, forks, followers, following, last push and languages', /63 REPOS · ★ 1953 · 63 FORKS · 1234 FOLLOWERS · 56 FOLLOWING/.test( t1 ) && /last push 24h ago/.test( t1 ) && /Python 42 · C 21/.test( t1 ), t1.slice( 0, 400 ) );
 
