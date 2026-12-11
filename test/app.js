@@ -231,8 +231,8 @@ async function run() {
 		check( 'labels: off on a first visit', app.labels === false, `labels ${ app.labels }` );
 		app.clockPaused = true; // Closing the chart restarted the clock. Hold the bodies still during asynchronous hit probes.
 		app.setLabels( true );
-		app.selectByName( 'quest-hud' );
-		placeCamera( app, new Vector3( 0, 6, 38 ), new Vector3( 0, 0, 0 ) );
+		app.selectByName( 'quest-hud', true, { centre: false } ); // Keep the test camera fixed while sampling tags.
+		placeCamera( app, new Vector3( 0, 6, 38 ), qb.position );
 		await frames( 40 );
 		const tags = app.tags.slice();
 		const rows = [];

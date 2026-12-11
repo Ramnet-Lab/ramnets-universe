@@ -78,7 +78,7 @@ async function run() {
 		const pressed = () => [ ...ui.el.querySelectorAll( '[data-view]' ) ].filter( ( b ) => b.getAttribute( 'aria-pressed' ) === 'true' ).map( ( b ) => b.dataset.view ).join();
 		check( 'views: three buttons, the cockpit pressed', ui.el.querySelectorAll( '[data-view]' ).length === 3 && pressed() === 'cockpit', pressed() );
 		ui.el.querySelector( '[data-view=chase]' ).click();
-		await wait( 300 );
+		await until( () => app.hud.params.shadeAmt.value > 0.5 && textOps() > 6 );
 		check( 'views: the Chase button switches the view', app.mode === 'chase' && pressed() === 'chase', `mode ${ app.mode }, pressed ${ pressed() }` );
 		check( 'views: chase keeps the full HUD with its shade', app.hud.params.shadeAmt.value > 0.5 && textOps() > 6, `shadeAmt ${ app.hud.params.shadeAmt.value }, ${ textOps() } text ops` );
 		// Check the actual helm bindings while a tap pulse and the spool can still produce ordinary thrust.
