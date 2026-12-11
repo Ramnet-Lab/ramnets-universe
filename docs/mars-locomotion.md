@@ -71,7 +71,7 @@ between increments. Paths are therefore straight legs joined by pivot turns: Mar
 target is behind him.
 
 **Docked pose.** Standing pose and docked pose are the same: both pairs upright, every sole flat on the floor, rails
-at zero. The dock stands beside the helm's starboard wing, 1.7 m from the pilot's eye and 43 degrees right of the bow, in the seated forward view. It is two guide posts either side of him with nothing spanning between them (the old cradle's rails would
+at zero. The dock is two guide posts either side of him with nothing spanning between them (the old cradle's rails would
 have blocked him), tucked into the corner of the helm console. Undocking is a straight walk backwards between the posts
 to a porch 0.95 m behind the dock; docking is the reverse: a walk forwards in from the porch, then a pivot to face the helm.
 
@@ -98,7 +98,7 @@ foot strike when the player is on his leg ahead and replans around the player if
   the player; stay; go to a named spot; return to the dock. He holds still while his screen is zoomed.
 - **Asking him** (`src/mars/actions.js`): in the chat, "come here", "follow me", "stay", "go back to your dock",
   "wander around", "go to the lounge" (any spot by its usual name). Ship places are read before planet names. Seated,
-  "come here" brings him back to his dock beside the helm.
+  "come here" brings him back to his dock at the pilot's shoulder.
 - **Key**: P calls him while walking; P again once he is beside you makes him follow; P while he follows makes him
   stay; Shift+P sends him to his dock.
 - **Automation**: under `navigator.webdriver` he stays docked (the screenshot suites stay deterministic) unless the page

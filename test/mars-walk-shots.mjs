@@ -1,9 +1,8 @@
-// TARS on his feet, frame by frame: node test/mars-walk-shots.mjs [outDir] [ONLY=step,turn,door,dock,docked,talk,seat,seatFwd,seatRight] [VIEW=WxH]
+// TARS on his feet, frame by frame: node test/mars-walk-shots.mjs [outDir] [ONLY=step,turn,door,dock,docked,talk,seatFwd,seatRight]
 //   step: two steps from the side, every 80 ms of his clock   turn: a quarter turn in place, from in front
 //   door: through the bridge's aft door into the corridor     dock: backing out of the dock, seen from the pilot seat
 //   docked: standing in his dock, from the aisle              talk: the same while a line plays ( speech motion, level meter )
-//   seatFwd, seatRight: from the pilot seat, looking ahead ( he docks in that view, right of the helm ) and looking right
-//   seat: the default seated view as the page opens. VIEW=WxH sets the viewport ( default 960x600 )
+//   seatFwd, seatRight: from the pilot seat, looking ahead and looking right at his dock
 // The app's own clock keeps running ( lights, doors ); Mars' clock is stepped here, so the frames are evenly spaced in his time.
 // Each sequence is also saved as one contact sheet ( <name>_sheet.png ) when Python with Pillow is present.
 import { createServer } from 'vite';
@@ -17,7 +16,6 @@ const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const PORT = Number( process.env.TEST_PORT || 5352 );
 const out = process.argv[ 2 ] || '/tmp/mars-walk';
 mkdirSync( out, { recursive: true } );
-const VIEW = ( ( [ w, h ] ) => ( { width: w, height: h } ) )( ( process.env.VIEW || '960x600' ).split( 'x' ).map( Number ) );
 const ONLY = process.env.ONLY ? process.env.ONLY.split( ',' ) : null;
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
 await server.listen();
@@ -30,17 +28,16 @@ const SEQ = {
 	door: { cam: [ [ 0.2, - 1.66, 11.6 ], [ 0, - 0.9, 5.5 ] ], mars: [ 0, 5.2, 0 ], act: ( m ) => m.command( 'goto', 'systems' ), frames: 16, dt: 0.5, skip: 0 },
 	dock: { cam: null, mars: null, act: ( m ) => m.command( 'goto', 'chart' ), frames: 12, dt: 0.5, skip: 0 },
 	// docked beside the helm, from the aisle in front of him, and the same while a line plays ( the bars' speech motion, the meter )
-	docked: { cam: [ [ - 0.6, - 1.66, - 0.7 ], [ 1.15, - 0.8, - 1.25 ] ], mars: null, act: () => {}, frames: 2, dt: 0.5, skip: 0 },
-	// from the pilot seat: looking forward ( he stands right of the helm ), as the page opens, and looking right ( past him )
+	docked: { cam: [ [ - 0.1, - 1.66, - 1.3 ], [ 1.2, - 0.8, 0.15 ] ], mars: null, act: () => {}, frames: 2, dt: 0.5, skip: 0 },
+	// from the pilot seat: looking forward ( he is out of the window band ) and looking right at him in his dock
 	seatFwd: { cam: null, look: 0, mars: null, act: () => {}, frames: 1, dt: 0.5, skip: 0 },
-	seat: { cam: null, mars: null, act: () => {}, frames: 1, dt: 0.5, skip: 0 },
 	seatRight: { cam: null, look: - 95, mars: null, act: () => {}, frames: 1, dt: 0.5, skip: 0 },
-	talk: { cam: [ [ 0.75, - 1.66, - 0.4 ], [ 1.15, - 0.2, - 1.25 ] ], mars: null, act: ( m ) => { const s = __app.cockpit.screens.mars; s.chatLine( 'mars', 'Humor is at seventy five percent. That was not a joke.' ); s.beginSpeech(); s.setLevel( 0.7 ); }, frames: 8, dt: 0.4, skip: 0, end: () => __app.cockpit.screens.mars.endSpeech() },
+	talk: { cam: [ [ 0.2, - 1.66, - 0.9 ], [ 1.2, - 0.2, 0.15 ] ], mars: null, act: ( m ) => { const s = __app.cockpit.screens.mars; s.chatLine( 'mars', 'Humor is at seventy five percent. That was not a joke.' ); s.beginSpeech(); s.setLevel( 0.7 ); }, frames: 8, dt: 0.4, skip: 0, end: () => __app.cockpit.screens.mars.endSpeech() },
 };
 
 try {
 
-	const ctx = await browser.newContext( { viewport: VIEW, colorScheme: 'dark' } );
+	const ctx = await browser.newContext( { viewport: { width: 960, height: 600 }, colorScheme: 'dark' } );
 	const page = await ctx.newPage();
 	page.setDefaultTimeout( 120000 );
 	page.on( 'pageerror', ( e ) => console.log( `[exception] ${ e.message }` ) );
