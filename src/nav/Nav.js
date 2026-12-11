@@ -79,6 +79,7 @@ export class Nav {
 		this._ballData = { radS: [ 0, 1, 0 ], northS: [ 0, 0, - 1 ], eastS: [ 1, 0, 0 ], marks: [] };
 		this._panel = { ball: false, compact: false, speedText: '', frameText: '', warp: 1, hold: 'off', node: null, nodeVisible: false, labels: this.overlay.labels, map: false, focus: '' };
 		this._assisted = - 1; // the engine frame ShipControl last called assist on
+		this._rev = 0; // node revisions only go up, across nodes too: a prediction is of the node only when its rev matches
 		this._pending = null; // last frame's burn command: { node, dv0 } ( the flight's dvTotal before it ), settled against what was delivered
 		if ( app.shipControl ) app.shipControl.assist = ( dt, steering, tgt ) => this.assist( dt, steering, tgt );
 		this._bindMapPointer( app.engine.canvas );
@@ -167,11 +168,16 @@ export class Nav {
 
 		const w = this.app.world, spin = K.cpuParams.spin;
 		const key = `${ w.login }|${ w._moonStart }|${ w.bodies.length }|${ spin.toFixed( 4 ) }`;
-		if ( key === this._key ) return;
+		if ( key === this._key ) return; // the cheap check: nothing in the world changed
 		this._key = key;
 		const m = buildNavModel( w, spin );
 		m.bodies = m.bodies.slice( 0, BODY_SLOTS );
+		// the navigation bodies decide: a focus adding or removing moons changes the world's count, not the planets, and keeps the node
+		const sig = spin.toFixed( 4 ) + JSON.stringify( m.bodies );
+		if ( sig === this._sig ) return;
+		this._sig = sig;
 		this.model = m;
+		this.motion.frame = - 1; // an index into the old bodies ( Explore does not run beforeFlight to refresh it )
 		this.field = new PlanetField( m );
 		this.node = null;
 		this.predictor.clear();
@@ -218,7 +224,7 @@ export class Nav {
 	_nodeInfo() {
 
 		const info = this.result && this.result.node, node = this.node;
-		return info && node && info.rev === ( node.rev || 0 ) ? info : null;
+		return info && node && node.rev != null && info.rev === node.rev ? info : null;
 
 	}
 
@@ -278,22 +284,31 @@ export class Nav {
 		const node = this.node, f = this.flight;
 		if ( ! this.enabled || ! node || this.hold.mode !== 'maneuver' || f.state !== 'flying' ) return null;
 		const { bm, start, end } = burnWindow( node, f.timeRate );
-		if ( node.total0 && f.s.tau > end ) { this.deleteNode(); return null; } // the burn is over
-		if ( f.s.tau < start || f.s.tau > end ) return null;
+		if ( f.s.tau > end ) {
+
+			// the window closed: done, or short ( the nose or the prediction came late ) with what is left kept on the node and shown
+			if ( node.total0 && dvMagnitude( node.dv ) <= 1e-3 * node.total0 ) this.deleteNode();
+			else if ( node.total0 ) node.short = true;
+			return null;
+
+		}
+
+		if ( f.s.tau < start ) return null;
 		if ( ! this._nodeInfo() || this.hold.error > BURN_ALIGN ) return 0; // the nose is not on the burn yet, or the edit is not predicted yet
-		return this._burnTick( node, bm, dt );
+		return this._burnTick( node, end - f.s.tau, dt );
 
 	}
 
-	// one frame's command: the throttle that spreads the whole delta-v over the window at the warp this frame will run at ( a burn holds
-	// time warp to PHYSICS_WARP ), no more than is left
-	_burnTick( node, bm, dt ) {
+	// one frame's command: the throttle that spreads what is left over what is left of the window ( a late start burns harder ), at the
+	// warp this frame will run at ( a burn holds time warp to PHYSICS_WARP ), no more than is left
+	_burnTick( node, tauLeft, dt ) {
 
-		const f = this.flight, total = nodeTotal( node );
-		node.total0 = total;
+		const f = this.flight;
+		node.total0 = nodeTotal( node );
 		const w = Math.min( Math.max( 1, f.warp || 1 ), PHYSICS_WARP );
-		const thrust = f.thrust || THRUST, step = thrust * dt * f.timeRate * w; // c a full throttle delivers this frame
-		const th = Math.min( 1, total / bm / thrust, dvMagnitude( node.dv ) / step );
+		const thrust = f.thrust || THRUST, dtau = dt * f.timeRate * w, step = thrust * dtau; // c a full throttle delivers this frame
+		const left = dvMagnitude( node.dv );
+		const th = Math.min( 1, left / Math.max( tauLeft, dtau ) / thrust, left / step );
 		f.maneuver = true;
 		this._pending = { node, dv0: f.dvTotal };
 		return th;
@@ -357,10 +372,11 @@ export class Nav {
 	_request() {
 
 		const f = this.flight, s = f.s, node = this.node;
+		if ( node && node.rev == null ) node.rev = ++ this._rev; // a node's first request stamps it
 		// a burn under way keeps its remaining delta-v in the prediction, applied as an impulse now, once its node time has passed
 		const live = node && ( node.total0 || s.tau <= burnWindow( node, f.timeRate ).end ) && node.tau <= s.tau;
 		return { state: { P: s.P.slice(), p: s.p.slice(), pt: s.pt, t: s.t, tau: s.tau }, timeOffset: this.timeOffset, model: this.model, spin: K.cpuParams.spin, rSurface: K.shipParams.rSurface || 0,
-			node: live ? { tau: s.tau + 1e-6, dv: node.dv.slice(), rev: node.rev || 0 } : node ? { tau: node.tau, dv: node.dv.slice(), rev: node.rev || 0 } : null };
+			node: live ? { tau: s.tau + 1e-6, dv: node.dv.slice(), rev: node.rev } : node ? { tau: node.tau, dv: node.dv.slice(), rev: node.rev } : null };
 
 	}
 
@@ -453,7 +469,7 @@ export class Nav {
 			if ( d && this.node ) {
 
 				dragHandle( this.node, d.h.k, ( dx * d.h.dx + dy * d.h.dy ) * DV_PER_PX );
-				this.node.rev = ( this.node.rev || 0 ) + 1; // a new revision: no burn until it is predicted
+				this.node.rev = ++ this._rev; // a new revision: no burn until it is predicted
 				this.hold.error = Math.PI;
 				this.predictor.refresh();
 

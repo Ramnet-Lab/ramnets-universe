@@ -59,7 +59,10 @@ const CSS = `
 	.ru-ui .dock .navtog { display: none; } /* no room in the phone's dock: the switch stays on, the map button sits with the holds */
 	.ru-ui .navhud .nb-map { left: auto; right: calc(100% + 14px); bottom: 128px; }
 	.ru-ui .navhud .nb-map kbd { display: none; }
+	/* Explore hides the holds and their Map button: on a touch phone this one, right of the view row, is the way in */
+	.ru-ui[data-touch="on"][data-mode="explore"][data-nav="on"]:not([data-map="on"]) .nb-xmap { display: inline-flex; align-items: center; justify-content: center; height: 32px; position: absolute; right: 14px; top: 54px; }
 }
+.ru-ui .nb-xmap { display: none; }
 `;
 
 const el = ( tag, cls, text ) => { const e = document.createElement( tag ); if ( cls ) e.className = cls; if ( text !== undefined ) e.textContent = text; return e; };
@@ -133,7 +136,12 @@ export class NavPanel {
 		const layer = root.querySelector( '.layer' ) || root;
 		this.mapBar = el( 'div', 'navmap' ); // the map's focus and its keys
 		this.mapBar.hidden = true;
-		layer.append( this.hud, this.node, this.labels, this.mapBar );
+		const xmap = el( 'button', 'nb-hold nb-xmap' ); // Explore's way into the map on a touch phone ( the CSS shows it )
+		xmap.type = 'button';
+		xmap.textContent = 'Map';
+		xmap.setAttribute( 'aria-label', 'Map view' );
+		xmap.addEventListener( 'click', () => nav.toggleMap() );
+		layer.append( this.hud, this.node, this.labels, this.mapBar, xmap );
 		this._txt = new Map();
 		this._R = 0;
 
@@ -196,8 +204,8 @@ export class NavPanel {
 
 			this._set( 'dv', this.nd.dv, formatDv( n.total ) );
 			this._set( 'burn', this.nd.burn, formatSpan( n.burnS ) );
-			this._set( 'start', this.nd.start, n.burning ? 'burning' : n.startIn < 0 ? 'passed' : formatSpan( n.startIn ) );
-			this.nd.remrow.hidden = ! n.burning; // the remaining delta-v counts down only while the burn runs
+			this._set( 'start', this.nd.start, n.burning ? 'burning' : n.short ? 'ended short' : n.startIn < 0 ? 'passed' : formatSpan( n.startIn ) );
+			this.nd.remrow.hidden = ! n.burning && ! n.short; // the remaining delta-v counts down while the burn runs, and shows what a short burn left
 			this._set( 'rem', this.nd.rem, formatDv( n.remaining ) );
 
 		}

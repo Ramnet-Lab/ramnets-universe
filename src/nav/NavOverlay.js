@@ -135,7 +135,9 @@ export class NavOverlay {
 		const bodies = this.nav.model.bodies, e = cam.matrixWorld.elements, o = this.offsets, q = this._q, q2 = [ 0, 0, 0 ];
 		for ( const i of this.emph ) {
 
-			const b = bodies[ i ], k = ( i + 1 ) * 4, R = b.frame;
+			const b = bodies[ i ];
+			if ( ! b ) continue; // an index from before the model was rebuilt
+			const k = ( i + 1 ) * 4, R = b.frame;
 			if ( ! this.project( o[ k ], o[ k + 1 ], o[ k + 2 ], q2 ) || ! this.project( o[ k ] + e[ 0 ] * R, o[ k + 1 ] + e[ 1 ] * R, o[ k + 2 ] + e[ 2 ] * R, q ) ) continue;
 			const r = Math.hypot( q[ 0 ] - q2[ 0 ], q[ 1 ] - q2[ 1 ] );
 			if ( r < 6 || r > 4000 ) continue;

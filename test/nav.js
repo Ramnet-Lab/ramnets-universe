@@ -12,6 +12,7 @@ import { shipMotion, makeMotion } from '../src/nav/frame.js';
 import { warpAllowed } from '../src/nav/warp.js';
 import { Hold, HOLDS } from '../src/nav/hold.js';
 import { Nav } from '../src/nav/Nav.js';
+import { NavOverlay } from '../src/nav/NavOverlay.js';
 import { Quaternion } from '../src/engine/math/index.js';
 import { runScenario } from './nav_scenario.js';
 
@@ -133,7 +134,7 @@ try {
 		const f = simAt( 15 );
 		f.advanceProper( 50 );
 		const node = { tau: 30, dv: [ 0.01, 0, 0 ], total0: 0.02 };
-		const fake = { flight: { s: f.s, timeRate: f.timeRate }, timeOffset: 0, node, model: EMPTY };
+		const fake = { flight: { s: f.s, timeRate: f.timeRate }, timeOffset: 0, node, model: EMPTY, _rev: 0 };
 		const req = Nav.prototype._request.call( fake );
 		const res = predict( { id: 1, ...req, revs: 1 } );
 		const idle = Nav.prototype._request.call( { ...fake, node: { tau: 30, dv: [ 0.01, 0, 0 ] } } ); // never begun, its window long over
@@ -145,7 +146,7 @@ try {
 	{
 
 		const f = simAt( 15 ), dv = 0.01, DT = 1 / 60; // circular speed at 15 M is about 0.26 c, over the main engine's 0.2 c cap
-		const node = { tau: 20, dv: [ dv, 0, 0 ] };
+		const node = { tau: 20, dv: [ dv, 0, 0 ], rev: 0 };
 		const fake = { enabled: true, node, hold: { mode: 'maneuver', error: 0 }, flight: f, result: { node: { rev: 0 } }, _pending: null, deleteNode() { this.node = null; } };
 		for ( const k of [ '_nodeInfo', '_burnTick', '_settle' ] ) fake[ k ] = Nav.prototype[ k ];
 		const speed0 = f.speedC;
@@ -173,6 +174,65 @@ try {
 		g.node.tau = g.flight.s.tau + 0.1;
 		const held = Nav.prototype.throttle.call( g, DT );
 		check( 'a node edited since its prediction does not burn', held === 0, `throttle ${ held }` );
+
+	}
+
+	// ------------------------------------------------------------------ 7e. the model follows the navigation bodies, not the world's count
+	{
+
+		const planet = ( index, r ) => ( { index, kind: 'planet', radius: 0.5, repo: { name: 'P' + index, stars: 10 }, params: { orbitRadius: r, orbitPhase: index, orbitTilt: 0 } } );
+		const world = ( bodies, login = 'a' ) => ( { login, _moonStart: bodies.length, bodies } );
+		const four = [ planet( 0, 30 ), planet( 1, 45 ), planet( 2, 60 ), planet( 3, 80 ) ];
+		const fake = { app: { world: world( four ) }, motion: makeMotion(), predictor: { clear() {} }, map: { focus: 0 }, node: null, _key: '', _sig: '' };
+		Nav.prototype._syncModel.call( fake );
+		fake.node = { tau: 5, dv: [ 0.01, 0, 0 ] };
+		// a focus adds moons: the world's count changes ( and the cheap key ), the planets do not
+		fake.app.world = { ...world( four ), _moonStart: 4, bodies: [ ...four, { index: 4, kind: 'moon', radius: 0.1, params: {} } ] };
+		Nav.prototype._syncModel.call( fake );
+		const kept = !! fake.node;
+		// Explore leaves motion.frame on the old model; a jump to a system with one planet rebuilds it
+		fake.motion.frame = 3;
+		fake.app.world = world( [ planet( 0, 30 ) ], 'b' );
+		Nav.prototype._syncModel.call( fake );
+		let threw = null;
+		try {
+
+			const ov = { nav: { model: fake.model, map: { active: true, focusBody: () => - 1 }, motion: fake.motion }, emph: new Set(), offsets: new Float32Array( 64 ), _q: [ 0, 0, 0 ], project: ( x, y, z, q ) => { q[ 0 ] = x; q[ 1 ] = y; return true; } };
+			NavOverlay.prototype._emphasis.call( ov, null );
+			ov.emph.add( 3 ); // a stale index all the same
+			NavOverlay.prototype._soiRings.call( ov, { screen() {} }, { matrixWorld: { elements: [ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 ] } } );
+
+		} catch ( e ) { threw = e.message; }
+		check( 'a moon added by a focus keeps the node; a rebuilt model resets the frame and a stale index draws nothing', kept && ! fake.node && fake.motion.frame === - 1 && fake.model.bodies.length === 1 && ! threw,
+			`node kept ${ kept }, frame ${ fake.motion.frame }, bodies ${ fake.model.bodies.length }, ${ threw || 'no throw' }` );
+
+	}
+
+	// ------------------------------------------------------------------ 7f. a replacement node never matches the old node's prediction
+	{
+
+		const f = simAt( 30 );
+		const fake = { flight: { s: f.s, timeRate: f.timeRate }, timeOffset: 0, model: EMPTY, _rev: 0, node: { tau: 50, dv: [ 0.01, 0, 0 ] } };
+		const a = Nav.prototype._request.call( fake );
+		fake.result = { node: { rev: a.node.rev } }; // the old node's prediction, still cached
+		const oldOk = !! Nav.prototype._nodeInfo.call( fake );
+		fake.node = { tau: 50, dv: [ - 0.01, 0, 0 ] }; // deleted and placed again
+		const b = Nav.prototype._request.call( fake );
+		check( 'a new node gets a revision the old prediction cannot match', oldOk && b.node.rev > a.node.rev && ! Nav.prototype._nodeInfo.call( fake ), `old rev ${ a.node.rev }, new rev ${ b.node.rev }` );
+
+	}
+
+	// ------------------------------------------------------------------ 7g. a fast step through a small planet is an impact
+	{
+
+		const r = 40, rad = 0.5, mass = 1e-4, soi = soiRadius( r, mass );
+		const field = new PlanetField( { spin: A, bodies: [ { index: 0, name: 'P', r, phase: 0, tilt: 0, omega: 0, mass, radius: rad, soi, frame: frameRadius( soi, rad ) } ] } );
+		const c = field.position( 0, 0, [ 0, 0, 0 ] );
+		field.pull( 0, [ c[ 0 ] - 1, c[ 1 ], c[ 2 ] ] );
+		const p0 = field.pos.slice(), hit0 = field.hit;
+		field.pull( 0.01, [ c[ 0 ] + 1, c[ 1 ], c[ 2 ] ] ); // 2 M in 0.01 M of time: past light, the planet's 1 M width in between
+		const across = field.sweep( p0, 0 ), beside = ( () => { field.pull( 0.01, [ c[ 0 ] + 1, c[ 1 ] + 2, c[ 2 ] ] ); return field.sweep( [ c[ 0 ] - 1, c[ 1 ] + 2, c[ 2 ] ], 0 ); } )();
+		check( 'a step across a small planet between samples is caught, one beside it is not', hit0 < 0 && across === 0 && beside === - 1, `samples inside ${ hit0 }, across ${ across }, beside ${ beside }` );
 
 	}
 

@@ -64,6 +64,7 @@ export function describe( node, tau, timeRate ) {
 	const total = nodeTotal( node );
 	const { bm, start, end } = burnWindow( node, timeRate );
 	const burning = tau >= start && tau <= end;
-	return { total, remaining: tau > end ? 0 : dvMagnitude( node.dv ), burnS: toSeconds( bm, timeRate ), startIn: toSeconds( start - tau, timeRate ), burning, burnStart: start };
+	const short = !! node.short; // the window closed with delta-v undelivered ( Nav.throttle ): what is left stays on show
+	return { total, remaining: tau > end && ! short ? 0 : dvMagnitude( node.dv ), burnS: toSeconds( bm, timeRate ), startIn: toSeconds( start - tau, timeRate ), burning, burnStart: start, short };
 
 }

@@ -66,9 +66,6 @@ function clashes( rects ) {
 		const a = rects[ i ], b = rects[ j ];
 		if ( a[ 4 ].startsWith( 'hud ' ) && b[ 4 ].startsWith( 'hud ' ) && ( a[ 4 ].endsWith( ' tape' ) || b[ 4 ].endsWith( ' tape' ) || a[ 4 ] === 'hud thrust bar' || b[ 4 ] === 'hud thrust bar' ) ) continue;
 		const pair = a[ 4 ] + '|' + b[ 4 ];
-		// the one exemption: ui.css's glass legend ( every desktop view ) reaches up to 10 px under the dock's top edge through its negative
-		// bottom margin; its rows never do. Anything deeper is a real overlap
-		if ( pair.startsWith( 'legend|dock' ) && a[ 3 ] - b[ 1 ] <= 10 ) continue;
 		if ( hit( a, b ) ) bad.push( `${ a[ 4 ] } [${ fmt( a ) }] x ${ b[ 4 ] } [${ fmt( b ) }]` );
 
 	}

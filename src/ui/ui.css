@@ -126,7 +126,7 @@
 .ru-ui .btn .short { display: none; }
 
 /* hotkey legend: bottom left, stacked above the dock. Hidden while the sound panel is open, on the phone, and with the interface ( it lives in the fade layer ). */
-.ru-ui .hotkeys { position: absolute; left: 32px; bottom: 68px; display: grid; grid-template-columns: max-content max-content; column-gap: 12px; row-gap: 3px; align-items: center; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; pointer-events: none; z-index: 2; }
+.ru-ui .hotkeys { position: absolute; left: 32px; bottom: 72px; display: grid; grid-template-columns: max-content max-content; column-gap: 12px; row-gap: 3px; align-items: center; font: 400 13px/1 var(--body); color: var(--ink2); white-space: nowrap; pointer-events: none; z-index: 2; }
 .ru-ui:not([data-touch="on"]) .hotkeys { padding: 10px 12px; margin: 0 0 -10px -12px; background: rgba(10, 11, 12, .55); border: 1px solid var(--hair); border-radius: var(--r); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); } /* the lit cabin wall or the disk can sit behind the legend, in every view */
 .ru-ui .hotkeys .k { display: flex; gap: 4px; justify-self: end; }
 .ru-ui .hotkeys kbd { font: 400 11px/1 var(--num); color: var(--ink); border: 1px solid var(--hair); border-radius: 4px; padding: 4px 6px; min-width: 22px; text-align: center; background: var(--panel); }
@@ -318,6 +318,11 @@
 	/* the mode name and the meter wrap under the title: beside it they run into the dock */
 	.ru-ui .mark .mrow { flex-wrap: wrap; align-items: baseline; gap: 0 7px; }
 	.ru-ui .mark .mrow h1 { flex: 0 0 100%; }
+	/* the wordmark keeps 8 px left of the dock ( 214 px wide; 54 px in from the right, 14 with the interface hidden ): it shrinks to 12 px,
+	   then ellipsizes. The dock never moves */
+	.ru-ui .mark { --room: calc(100vw - 290px); max-width: var(--room); }
+	.ru-ui.is-hidden .mark { --room: calc(100vw - 250px); }
+	.ru-ui .mark h1 { font-size: clamp(12px, calc(var(--room) / 8.2), 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.ru-ui .mark .modename { font-size: 12px; line-height: 16px; padding-left: 0; border-left: 0; pointer-events: none; }
 	.ru-ui .mark .fpsm { padding-left: 0; border-left: 0; gap: 3px; }
 	.ru-ui .mark .fpsm canvas { display: none; }

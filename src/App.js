@@ -2411,9 +2411,10 @@ export class App {
 		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this.nav.keys( shipMode && ! walking && ! science && ! freeLook );
 		this.nav.beforeFlight( shipMode );
-		this._orbitFrame( dt, shipMode, walking, science || freeLook ); // free look: the orbit keys are off too, the autopilot flies on
+		const mapKeys = this.nav.map.active; // the map owns the keys ( Tab, Shift+Tab, Delete ): no pilot input, the autopilot flies on
+		this._orbitFrame( dt, shipMode, walking, science || freeLook || mapKeys ); // free look: the orbit keys are off too, the autopilot flies on
 		this._navFrame( dt, walking );
-		this._throttleFrame( dt, shipMode, walking || science || freeLook );
+		this._throttleFrame( dt, shipMode, walking || science || freeLook || mapKeys );
 		this.shipControl.cmd = this.thrustCmd;
 		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook && ! this.nav.map.active ); // the map owns the pointer
 		this._warpFrame( shipMode, walking || science );

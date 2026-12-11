@@ -213,7 +213,7 @@ class Walk {
 			if ( nb !== nearBody ) { near.reset(); nearBody = nb; }
 			if ( nb >= 0 ) {
 
-				const m = near.push( field.T, field.dist, field.rel, s.tau );
+				const m = near.push( field.T, field.nearDist, field.nearRel, s.tau ); // about nb itself: the frame body can be another
 				if ( m && m.kind === 'min' && m.v < 2.5 * field.bodies[ nb ].frame && ( ! out.closest || m.v < out.closest.dist ) ) out.closest = { kind: 'closest', slot: nb + 1, rel: m.rel, dist: m.v, T: m.T, tau: m.tau, body: nb, name: field.bodies[ nb ].name, branch };
 
 			}
@@ -242,10 +242,11 @@ class Walk {
 			const rn = K.radius( s.P, sp );
 			const o = pointToOut( s.t, s.P, sp );
 			field.pull( o.t + sim.timeOffset, K.fromKS( o.P ) ); // the frame, the nearest body and the surfaces where the ship is now
-			if ( field.hit >= 0 ) {
+			const hit = field.hit >= 0 ? field.hit : field.sweep( prev.pos, prev.T ); // a surface passed between the samples counts too
+			if ( hit >= 0 ) {
 
-				const hit = field.hit;
-				this._event( 'impact', hit + 1, field.rel, field.bodies[ hit ].radius, field.T, s.tau, branch, hit );
+				const c = field.position( hit, field.T, [ 0, 0, 0 ] ), rel = [ field.pos[ 0 ] - c[ 0 ], field.pos[ 1 ] - c[ 1 ], field.pos[ 2 ] - c[ 2 ] ];
+				this._event( 'impact', hit + 1, rel, field.bodies[ hit ].radius, field.T, s.tau, branch, hit );
 				this._point( field.frame + 1, branch );
 				return 'impact';
 
