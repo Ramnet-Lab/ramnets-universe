@@ -5,3 +5,5 @@ docs/superpowers/
 tools/.cache/
 .impeccable/
 test/.shots/
+__pycache__/
+tools/local.env
