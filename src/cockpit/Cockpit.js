@@ -450,7 +450,7 @@ export class Cockpit {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
 			this._hover( null, 0, 0 );
-			if ( this.viewer ) this.viewer.hover( null );
+			if ( this.viewer ) { this.viewer.hover( null ); this.viewer.focus = false; }
 			this.walking = false; // leaving the cockpit view puts the pilot back in the seat
 			this.station = 'helm';
 			this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0;
@@ -935,9 +935,7 @@ export class Cockpit {
 		const m = this._lastMove;
 		if ( this.walking && g.near && m && ! this.down ) {
 
-			const hit = this._pick( m[ 0 ], m[ 1 ], m[ 2 ], m[ 3 ] );
-			this.viewer.hover( hit && hit.tab ? hit.name : null );
-			if ( hit && ! hit.body && ! hit.tab ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+			this._hoverHit( this._pick( m[ 0 ], m[ 1 ], m[ 2 ], m[ 3 ] ) );
 
 		}
 
@@ -999,8 +997,13 @@ export class Cockpit {
 
 		}
 
-		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it
-		return this.viewer.pick( _o, _dir, best ? best.t : 1e9 ) || best;
+		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it, then the main viewer's picture ( the source screen
+		// at the u, v there ) if nearer than any screen: a tab wins over the picture where they overlap
+		const tab = this.viewer.pick( _o, _dir, best ? best.t : 1e9 );
+		if ( tab ) return tab;
+		const pic = this.viewer.pickPicture( _o, _dir, best ? best.t : 1e9 );
+		if ( pic && ! pic.scrim ) pic.px = this.screens[ pic.name ].width / this.viewer.screen.scale.x * pic.t * 2 * this.th / h / Math.max( 0.3, - pic.dn );
+		return pic || best;
 
 	}
 
@@ -1014,6 +1017,7 @@ export class Cockpit {
 		const hit = this._pick( w / 2, h / 2, w, h );
 		if ( ! hit || hit.t > INTERACT_REACH ) return null;
 		if ( hit.body ) return { key: hit.name + ':body', text: hit.name === 'mars' ? 'Talk to ' + ROBOT_NAME : 'Use' }; // his body and his screen are two targets
+		if ( hit.viewer ) return hit.scrim ? null : { key: 'viewer:' + hit.name, text: 'Use main viewer' }; // the picture: its source, there
 		const k = hit.tab ? 'tab:' + hit.name : hit.name;
 		return { key: k, text: hit.tab ? 'Main viewer' : 'Use ' + screenName( hit.name ) };
 
@@ -1028,11 +1032,22 @@ export class Cockpit {
 
 	}
 
-	_hover( name, u, v, px ) {
+	// direct: the hover is on the main viewer's picture, which works its source as a zoomed screen does
+	_hover( name, u, v, px, direct = false ) {
 
 		if ( this.hoverName && this.hoverName !== name ) this.screens[ this.hoverName ].hover( - 1, - 1 );
 		this.hoverName = name;
-		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: this.zoomName === name && this.zoomDir > 0 } );
+		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: direct || ( this.zoomName === name && this.zoomDir > 0 ) } );
+
+	}
+
+	// the hover for what a pick found: a tab lights; a screen, or the picture on the main viewer ( its source ), takes it at its u, v.
+	// The picture stays the screen in use ( it keeps the keys ) only while the pointer is on it
+	_hoverHit( hit ) {
+
+		this.viewer.hover( hit && hit.tab ? hit.name : null );
+		if ( ! hit || ! hit.viewer ) this.viewer.focus = false;
+		if ( hit && ! hit.body && ! hit.tab && ! hit.scrim ) this._hover( hit.name, hit.u, hit.v, hit.px, !! hit.viewer ); else this._hover( null, 0, 0 );
 
 	}
 
@@ -1087,11 +1102,11 @@ export class Cockpit {
 		const hit = this._pick( x, y, w, h );
 		this._lastMove = [ x, y, w, h ];
 		this.hoverXY[ 0 ] = x; this.hoverXY[ 1 ] = y;
-		this.viewer.hover( hit && hit.tab ? hit.name : null );
-		if ( hit && ! hit.body && ! hit.tab ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
-		// the zoomed NAV plot shows the hand over a marker only ( a click there picks; elsewhere on it does nothing much )
-		const plain = hit && hit.name === 'nav' && this.zoomName === 'nav' && this.zoomDir > 0 && ! this.screens.nav.pointsAt;
-		this.cursor = hit && ! plain ? 'pointer' : this.zoomName ? 'default' : 'grab';
+		this._hoverHit( hit );
+		// the zoomed NAV plot ( or the plot on the main viewer ) shows the hand over a marker only ( a click there picks; elsewhere on
+		// it does nothing much ); the scrim round the viewer's picture is not a control
+		const plain = hit && ( hit.scrim || hit.name === 'nav' && ( hit.viewer || this.zoomName === 'nav' && this.zoomDir > 0 ) && ! this.screens.nav.pointsAt );
+		this.cursor = hit && ! plain ? 'pointer' : this.zoomName || hit ? 'default' : 'grab';
 		return { action: null, consumed: true, cursor: this.cursor };
 
 	}
@@ -1099,6 +1114,7 @@ export class Cockpit {
 	// the pointer left the view: no screen is hovered
 	pointerLeave() {
 
+		this.viewer.focus = false;
 		if ( ! this.down ) this._hover( null, 0, 0 );
 
 	}
@@ -1119,7 +1135,19 @@ export class Cockpit {
 
 		}
 
-		if ( hit.tab ) { this.viewer.act( hit.name ); return { action: null, viewer: hit.name, consumed: true }; } // pass to ( or clear ) the main viewer
+		if ( hit.tab ) { this.viewer.focus = false; this.viewer.act( hit.name ); return { action: null, viewer: hit.name, consumed: true }; } // pass to ( or clear ) the main viewer
+
+		// the main viewer's picture: its source screen's own click at the same u, v, acting on the content directly ( as on a zoomed
+		// screen: a click that would zoom there first acts at once ), never moving the camera. The picture is then the screen in use
+		if ( hit.viewer ) {
+
+			if ( hit.scrim ) return { action: null, consumed: true };
+			this.viewer.focus = true;
+			const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed: true } );
+			return ( action && this._screenResult( hit.name, action ) ) || { action: null, consumed: true };
+
+		}
+		this.viewer.focus = false;
 
 		if ( ! hit.body ) {
 
@@ -1129,12 +1157,7 @@ export class Cockpit {
 			if ( action ) {
 
 				if ( action.zoom && ! zoomed && ! this.walking ) this.zoomTo( hit.name ); // on foot the eye stays with the feet: no zoom
-				// the science deck works the app itself ( ScienceDeck ): its actions are not the App's cockpit actions
-				if ( hit.name.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
-				const hg = this._holoGroup( hit.name );
-				if ( hg ) { if ( hg.act ) hg.act( action, hit.name ); return { action: null, holo: action, consumed: true }; } // a holo kit station's, inside the click
-				if ( hit.name.startsWith( 'crew_' ) ) return { action: null, crew: action, consumed: true }; // and so do the crew stations
-				return { action, consumed: true };
+				return this._screenResult( hit.name, action );
 
 			}
 
@@ -1146,6 +1169,18 @@ export class Cockpit {
 
 	}
 
+	// where a screen's click action goes: the science deck works the app itself ( ScienceDeck ), and a holo kit station's or a crew
+	// station's is theirs ( inside the click ); the rest are the App's cockpit actions
+	_screenResult( k, action ) {
+
+		if ( k.startsWith( 'sci_' ) ) return { action: null, science: action, consumed: true };
+		const hg = this._holoGroup( k );
+		if ( hg ) { if ( hg.act ) hg.act( action, k ); return { action: null, holo: action, consumed: true }; }
+		if ( k.startsWith( 'crew_' ) ) return { action: null, crew: action, consumed: true };
+		return { action, consumed: true };
+
+	}
+
 	// wheel over the worlds screen scrolls it ( dy as the event gave it ); over the NAV screen it zooms the plot ( opts.px: dy in css
 	// px whatever the event's deltaMode, opts.pinch: a trackpad pinch )
 	wheel( x, y, dy, w, h, opts = {} ) {
@@ -1153,7 +1188,8 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
-		if ( hit && hit.tab ) return true;
+		if ( hit && ( hit.tab || hit.scrim ) ) return true;
+		if ( hit && hit.viewer ) { const sc = this.screens[ hit.name ]; if ( sc.wheel ) sc.wheel( dy ); return true; } // the picture: its source's wheel, if it has one
 		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
