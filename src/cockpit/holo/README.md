@@ -112,6 +112,10 @@ On an additive hologram, dark is see-through and alpha is strength.
 
 **`exposure.js`** has `adapt( app, dt )`, which reads back the auto exposure for all stations, four times a second and only while some station is near. `HoloStation.frame` calls it.
 
+## The main viewer
+
+`src/cockpit/MainViewer.js` is built from this kit's materials but is not a station. Every screen added through `Cockpit._addScreen` gets a PASS TO MAIN VIEWER tab above its top-right corner. Pressing it projects that screen in the windshield before the helm seat, from the lens under the helm's overhead lamp. The picture samples the screen's own texture, so there is no copy or second render. Only one source shows at a time. The helm's CLEAR MAIN VIEWER tab or the U key clears it. While a screen is on the viewer, `viewer.feeds( k )` keeps it updating and uploading even when nobody is near its station.
+
 ## Cost
 
 - A far station costs one distance check a frame, and its canvases neither repaint nor upload.

@@ -602,6 +602,7 @@ export class CrewStations {
 
 		const c = this.cockpit, k = key.split( '_' )[ 0 ];
 		if ( ! c.active || ! this.poses[ k ] ) return false;
+		if ( c.viewer && c.viewer.source && c.viewer.source.startsWith( 'crew_' + k + '_' ) ) return true; // one of its panes is on the main viewer
 		if ( ! c.walking ) return c.station === 'crew:' + k;
 		const p = this.poses[ k ].base;
 		return Math.hypot( c.feet.x - p.x, c.feet.z - p.z ) < S.nearR;

@@ -5,6 +5,7 @@ import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
 import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS } from './layout.js';
 import { CrewStations } from './Stations.js';
+import { MainViewer } from './MainViewer.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
 import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
@@ -150,6 +151,7 @@ export class Cockpit {
 		this.tex = {};
 		this.meshes = {};
 		this.last = {};
+		this.viewer = new MainViewer( this ); // the helm's overhead projector: any screen on the bridge passed to the windshield ( each gets its tab in _addScreen )
 		for ( const k of SCREEN_KEYS ) this._addScreen( k );
 
 		// MARS lettering: baked once into a small canvas ( Michroma ), amber paint on the second slab
@@ -176,6 +178,7 @@ export class Cockpit {
 		const mat = matFn ? matFn( k, t ) : k === 'mars' ? screenMaterial( k, t, { seam: MARS.gap, width: q.w } ) : screenMaterial( k, t );
 		this.meshes[ k ] = this.ship.addInterior( 'cockpit_screen_' + k, new Mesh( quadGeometry( q, false ), mat ) );
 		if ( ! this.keys.includes( k ) ) this.keys.push( k );
+		if ( this.viewer ) this.viewer.attach( k ); // its PASS TO MAIN VIEWER tab
 
 	}
 
@@ -208,6 +211,7 @@ export class Cockpit {
 
 		if ( ! this.active ) return false;
 		if ( this.station === 'science' && ! this.walking ) return true;
+		if ( this.viewer && this.viewer.source && this.viewer.source.startsWith( 'sci_' ) ) return true; // one of its screens is on the main viewer
 		return this.walking && Math.hypot( this.feet.x - SCIENCE_STATION.base.x, this.feet.z - SCIENCE_STATION.base.z ) < SCI_NEAR;
 
 	}
@@ -440,6 +444,7 @@ export class Cockpit {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
 			this._hover( null, 0, 0 );
+			if ( this.viewer ) this.viewer.hover( null );
 			this.walking = false; // leaving the cockpit view puts the pilot back in the seat
 			this.station = 'helm';
 			this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0;
@@ -708,10 +713,11 @@ export class Cockpit {
 		for ( const k of this.keys ) {
 
 			const s = this.screens[ k ];
+			const fed = this.viewer.feeds( k ); // on the main viewer: it runs wherever the pilot is
 			if ( k.startsWith( 'sci_' ) && ! sciOn && this.last[ k ] >= 0 ) continue; // the station's holograms keep their last picture ( after a first ) until someone is near
 			const hg = this.holoGroups.length ? this._holoGroup( k ) : null;
-			if ( hg && ! hg.on && this.last[ k ] >= 0 ) continue; // the holo kit's stations' too ( after a first picture )
-			if ( k.startsWith( 'crew_' ) && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
+			if ( hg && ! hg.on && ! fed && this.last[ k ] >= 0 ) continue; // the holo kit's stations' too ( after a first picture )
+			if ( k.startsWith( 'crew_' ) && ! fed && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
 			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
@@ -753,6 +759,7 @@ export class Cockpit {
 
 		}
 
+		this.viewer.frame( dt );
 		if ( this._letterPending ) { this._letterPending = false; this._letterUpload(); }
 		this.ms += ( performance.now() - t0 - this.ms ) * 0.05; // smoothed ms per frame: the screens' paints and uploads
 
@@ -923,7 +930,8 @@ export class Cockpit {
 		if ( this.walking && g.near && m && ! this.down ) {
 
 			const hit = this._pick( m[ 0 ], m[ 1 ], m[ 2 ], m[ 3 ] );
-			if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+			this.viewer.hover( hit && hit.tab ? hit.name : null );
+			if ( hit && ! hit.body && ! hit.tab ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
 
 		}
 
@@ -985,7 +993,8 @@ export class Cockpit {
 
 		}
 
-		return best;
+		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it
+		return this.viewer.pick( _o, _dir, best ? best.t : 1e9 ) || best;
 
 	}
 
@@ -1048,7 +1057,8 @@ export class Cockpit {
 		const hit = this._pick( x, y, w, h );
 		this._lastMove = [ x, y, w, h ];
 		this.hoverXY[ 0 ] = x; this.hoverXY[ 1 ] = y;
-		if ( hit && ! hit.body ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
+		this.viewer.hover( hit && hit.tab ? hit.name : null );
+		if ( hit && ! hit.body && ! hit.tab ) this._hover( hit.name, hit.u, hit.v, hit.px ); else this._hover( null, 0, 0 );
 		// the zoomed NAV plot shows the hand over a marker only ( a click there picks; elsewhere on it does nothing much )
 		const plain = hit && hit.name === 'nav' && this.zoomName === 'nav' && this.zoomDir > 0 && ! this.screens.nav.pointsAt;
 		this.cursor = hit && ! plain ? 'pointer' : this.zoomName ? 'default' : 'grab';
@@ -1078,6 +1088,8 @@ export class Cockpit {
 			return { action: null, consumed: true, empty: true };
 
 		}
+
+		if ( hit.tab ) { this.viewer.act( hit.name ); return { action: null, viewer: hit.name, consumed: true }; } // pass to ( or clear ) the main viewer
 
 		if ( ! hit.body ) {
 
@@ -1111,6 +1123,7 @@ export class Cockpit {
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
+		if ( hit && hit.tab ) return true;
 		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
