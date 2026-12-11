@@ -1041,12 +1041,19 @@ export class Cockpit {
 
 	}
 
+	// the picture stays the screen in use only while the pointer is on the picture itself ( not its scrim )
+	_keepFocus( hit ) {
+
+		if ( ! hit || ! hit.viewer || hit.scrim ) this.viewer.focus = false;
+
+	}
+
 	// the hover for what a pick found: a tab lights; a screen, or the picture on the main viewer ( its source ), takes it at its u, v.
 	// The picture stays the screen in use ( it keeps the keys ) only while the pointer is on it
 	_hoverHit( hit ) {
 
 		this.viewer.hover( hit && hit.tab ? hit.name : null );
-		if ( ! hit || ! hit.viewer ) this.viewer.focus = false;
+		this._keepFocus( hit );
 		if ( hit && ! hit.body && ! hit.tab && ! hit.scrim ) this._hover( hit.name, hit.u, hit.v, hit.px, !! hit.viewer ); else this._hover( null, 0, 0 );
 
 	}
@@ -1093,6 +1100,7 @@ export class Cockpit {
 
 			}
 
+			if ( this.viewer.focus ) this._keepFocus( this._pick( x, y, w, h ) ); // a drag off the picture lets it go too
 			d.px = x; d.py = y;
 			this.cursor = this.zoomName ? 'default' : 'grabbing';
 			return { action: null, consumed: true, cursor: this.cursor };
@@ -1124,9 +1132,10 @@ export class Cockpit {
 		const d = this.down;
 		this.down = null;
 		if ( ! this.active || ! d || button !== 0 ) return { action: null, consumed: !! d };
+		const hit = this._pick( x, y, w, h );
+		this._keepFocus( hit ); // released off the picture ( a drag included ): it is no longer the screen in use
 		if ( d.moved >= CLICK_SLOP ) return { action: null, consumed: true };
 
-		const hit = this._pick( x, y, w, h );
 		if ( ! hit ) {
 
 			// empty: a click on no screen with the view at the seat, which the App passes through the windshield to the planets
@@ -1187,9 +1196,12 @@ export class Cockpit {
 
 		if ( ! this.active ) return false;
 		const hit = this._pick( x, y, w, h );
+		if ( hit && ( hit.tab || hit.scrim ) ) return true; // the scrim carries its source's name: it stops here, before the NAV zoom
+		// the picture: the source's own hover at this u, v first ( a screen's wheel may scroll what is under its hover, as the
+		// browser's does, and the pointer may have stopped there before the picture could be hit ), then its wheel, if it has one
+		if ( hit && hit.viewer ) this._hover( hit.name, hit.u, hit.v, hit.px, true );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
-		if ( hit && ( hit.tab || hit.scrim ) ) return true;
-		if ( hit && hit.viewer ) { const sc = this.screens[ hit.name ]; if ( sc.wheel ) sc.wheel( dy ); return true; } // the picture: its source's wheel, if it has one
+		if ( hit && hit.viewer ) { const sc = this.screens[ hit.name ]; if ( sc.wheel ) sc.wheel( dy ); return true; }
 		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );

@@ -129,6 +129,10 @@ try {
 	const r1 = await page.evaluate( () => __app.cockpit.screens.nav.rOutT );
 	ok( r1 !== r0, `nav: the wheel on the picture zooms the plot ( ${ r0 } -> ${ r1 } )` );
 	ok( await page.evaluate( () => __app.cockpit.zoomName === null ), 'nav: still no camera zoom' );
+	await page.mouse.move( ...( await at( - 0.02, 0.5 ) ) );
+	const r2 = await page.evaluate( () => __app.cockpit.screens.nav.rOutT );
+	await page.mouse.wheel( 0, 200 ); await page.waitForTimeout( 200 );
+	ok( await page.evaluate( ( r2 ) => __app.cockpit.screens.nav.rOutT === r2, r2 ), 'nav: the wheel on the scrim does nothing' );
 
 	// typing: the survey takes 1 .. 4 for its filters while its picture is in use ( clicked, the pointer on it ), and not before
 	await pass( 'crew_survey_scan' );
@@ -161,7 +165,25 @@ try {
 		await shoot( page, 'hover_browser_typing' );
 		await page.keyboard.press( 'Escape' ); await page.waitForTimeout( 100 );
 		ok( await page.evaluate( () => ! __app.cockpit.viewer.focus && __app.cockpit.station === 'helm' && ! __app.cockpit.walking ), 'Esc lets the picture go and nothing else ( still seated at the helm )' );
+		// focus is kept only on the picture itself: onto the scrim round it lets it go, and so does a drag off it
+		await clickAt( ab.u, ab.v );
+		ok( await page.evaluate( () => __app.cockpit.viewer.focus ), 'web_pane: in use again after a click' );
+		await page.mouse.move( ...( await at( - 0.025, 0.5 ) ) ); await page.waitForTimeout( 100 );
+		ok( await page.evaluate( () => { const c = __app.cockpit, h = c._pick( ...__vc.at( - 0.025, 0.5 ), innerWidth, innerHeight ); return !! ( h && h.scrim ); } ), 'the pointer is on the scrim' );
+		ok( await page.evaluate( () => ! __app.cockpit.viewer.focus ), 'onto the scrim: the picture is let go' );
+		await clickAt( ab.u, ab.v );
+		await page.mouse.down(); await page.mouse.move( 20, 20, { steps: 6 } ); await page.waitForTimeout( 100 );
+		ok( await page.evaluate( () => ! __app.cockpit.viewer.focus ), 'a drag off the picture lets it go ( while dragging )' );
+		await page.mouse.up(); await page.waitForTimeout( 100 );
+		ok( await page.evaluate( () => ! __app.cockpit.viewer.focus ), 'and it stays let go on release' );
 		await page.evaluate( () => { __app.cockpit.screens.web_pane.addr.focus = false; } );
+
+		// the wheel refreshes the source's hover at its own u, v first ( the browser scrolls what is under its hover )
+		await page.evaluate( () => { const c = __app.cockpit; c.yawT = c.yaw = 0; c.pitchT = c.pitch = 0; } ); await page.waitForTimeout( 400 ); // the drag turned the head
+		await page.mouse.move( ...( await at( 0.5, 0.6 ) ) ); await page.waitForTimeout( 100 );
+		await page.evaluate( () => { __app.cockpit.screens.web_pane.hoverAt = null; } );
+		await page.mouse.wheel( 0, 120 ); await page.waitForTimeout( 100 );
+		ok( await page.evaluate( () => { const h = __app.cockpit.screens.web_pane.hoverAt; const s = __app.cockpit.screens.web_pane; return !! h && Math.abs( h[ 1 ] / h[ 0 ] / ( 1.2 * s.height / s.width ) - 1 ) < 0.05; } /* the layout's px: u 0.5, v 0.6 */ ), 'web_pane: the wheel on the picture hovers at its own u, v first' );
 
 	}
 
@@ -211,10 +233,29 @@ try {
 	await page.waitForTimeout( 400 );
 	const tgt = await page.evaluate( () => __app._interactTarget() );
 	ok( !! tgt && tgt.text === 'Use main viewer', `on foot: the prompt names the picture ( ${ JSON.stringify( tgt ) }, feet ${ aim.feet.map( ( v ) => v.toFixed( 2 ) ) } )` );
-	await page.evaluate( () => __app._interact() );
-	await page.waitForTimeout( 150 );
+	await page.keyboard.press( 'KeyE' );
+	await page.waitForTimeout( 200 );
 	ok( await page.evaluate( () => __app.cockpit.screens.crew_survey_scan.model.filter === 'world' ), 'on foot: E on the picture presses the button at the centre dot' );
 	await shoot( page, 'walk_prompt' );
+
+	// a science pane on foot: E works the band under the dot and the picture is in use; the next E still works the dot ( the next
+	// band ), not the science pad's own E ( HOLD )
+	await pass( 'sci_spectrum' );
+	await page.evaluate( () => { const s = __app.cockpit.screens.sci_spectrum; s.setBand( 'VIS' ); if ( s.ref ) s.press( { id: 'hold' } ); } );
+	const aimBand = async ( id ) => page.evaluate( ( id ) => {
+
+		const c = __app.cockpit, V = c.viewer, s = c.screens.sci_spectrum, b = s.buttons.find( ( x ) => x.id === id ), S = V.screen.scale;
+		const p = V.box.center.clone(); p.x += ( ( b.x + b.w / 2 ) / s.width - 0.5 ) * S.x; p.y += ( 0.5 - ( b.y + b.h / 2 ) / s.height ) * S.y;
+		const d = p.sub( c.eye );
+		c.walkYaw = Math.atan2( - d.x, - d.z ); c.walkPitch = Math.atan2( d.y, Math.hypot( d.x, d.z ) );
+
+	}, id );
+	await aimBand( 'band:UV' ); await page.waitForTimeout( 400 );
+	await page.keyboard.press( 'KeyE' ); await page.waitForTimeout( 200 );
+	ok( await page.evaluate( () => __app.cockpit.screens.sci_spectrum.band === 'UV' && __app.cockpit.viewer.focus ), 'on foot: E on the spectrum picture picks UV, the picture in use' );
+	await aimBand( 'band:IR' ); await page.waitForTimeout( 400 );
+	await page.keyboard.press( 'KeyE' ); await page.waitForTimeout( 200 );
+	ok( await page.evaluate( () => { const s = __app.cockpit.screens.sci_spectrum; return s.band === 'IR' && ! s.ref; } ), `on foot: the next E works the control at the dot ( IR ), not the pad's HOLD ( band ${ await page.evaluate( () => __app.cockpit.screens.sci_spectrum.band ) } )` );
 
 } finally {
 

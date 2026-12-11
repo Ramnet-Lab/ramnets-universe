@@ -570,6 +570,8 @@ export class MainViewer {
 		const t = e.target;
 		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
 		if ( /^F\d{1,2}$/.test( e.key ) || e.ctrlKey || e.metaKey || e.altKey ) return;
+		// on foot, E belongs to the walk-up prompt while it shows ( App._interactTarget ): it works what the centre dot is on
+		if ( e.code === 'KeyE' && c.walking && this.app && this.app._interactTarget && this.app._interactTarget() ) return;
 		if ( e.code === 'Escape' ) { this.focus = false; e.preventDefault(); e.stopImmediatePropagation(); return; }
 		const ev = { key: e.key, code: e.code, id: e.code, shift: e.shiftKey, ctrl: false, meta: false, alt: false, repeat: e.repeat, desk: false };
 		if ( this.key( ev ) ) { e.preventDefault(); e.stopImmediatePropagation(); }
