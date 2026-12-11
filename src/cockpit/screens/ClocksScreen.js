@@ -27,7 +27,7 @@ export function formatDilation( k ) {
 const LEFT = 26, LEFT_W = 112; // logical px ( canvas / 4 ): the canvas is 298 wide
 const RIGHT_X = 166, RIGHT_W = 112;
 
-// Two clocks: the ship's proper time and the outside ( distant observer's ) time, tenths of a second while under a day, and
+// The ship and Earth start at the same local time. Their faces show tenths of a second while under a day, and
 // the time dilation factor dt / dtau between them. setClocks repaints only when a printed digit changes.
 export class ClocksScreen extends Screen {
 
@@ -35,8 +35,8 @@ export class ClocksScreen extends Screen {
 
 		super( 1192, 248 );
 		this.tenths = false;
-		this.ship = formatClock( 872 );
-		this.outside = formatClock( 11528, true );
+		this.ship = formatClock( 0 );
+		this.outside = this.ship;
 		this.dilation = '';
 		this.warp = '';
 
@@ -45,7 +45,7 @@ export class ClocksScreen extends Screen {
 	// warp: the time warp both clocks run at ( printed from x2 up, or with auto-warp on )
 	setClocks( shipSeconds, outsideSeconds, dilation, warp = 1, autoWarp = false ) {
 
-		const a = formatClock( shipSeconds, false, this.tenths ), b = formatClock( outsideSeconds, true, this.tenths );
+		const a = formatClock( shipSeconds, false, this.tenths ), b = formatClock( outsideSeconds, false, this.tenths );
 		const k = dilation === undefined ? '' : formatDilation( dilation );
 		const w = warp > 1 || autoWarp ? `WARP x${ warp }${ autoWarp ? ' AUTO' : '' }` : '';
 		if ( a === this.ship && b === this.outside && k === this.dilation && w === this.warp ) return;
@@ -69,7 +69,7 @@ export class ClocksScreen extends Screen {
 		// the bezel lip hides a few pixels at each edge and the glass is viewed at a slant: a wide safe margin on every side
 		text( ctx, 'SHIP', LEFT, 17, { size: 6, color: C.dim, ls: 1 } );
 		if ( this.warp ) text( ctx, this.warp, LEFT + LEFT_W, 17, { size: 6, color: C.amber, align: 'right' } );
-		text( ctx, 'OUTSIDE', RIGHT_X, 17, { size: 6, color: C.dim, ls: 1 } );
+		text( ctx, 'EARTH', RIGHT_X, 17, { size: 6, color: C.dim, ls: 1 } );
 		if ( this.dilation ) text( ctx, 'dt/dτ ' + this.dilation, RIGHT_X + RIGHT_W, 17, { size: 6, color: C.amber, align: 'right' } );
 		this.numerals( ctx, this.ship, LEFT, LEFT_W, C.text );
 		this.numerals( ctx, this.outside, RIGHT_X, RIGHT_W, C.amber );

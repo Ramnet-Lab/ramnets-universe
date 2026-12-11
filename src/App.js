@@ -15,6 +15,8 @@ import { ShipRenderer, applyDiskLight } from './ship/ShipRenderer.js';
 import { ShipCamera } from './ship/ShipCamera.js';
 import { ShipControl } from './ship/ShipControl.js';
 import { World } from './world/World.js';
+import { EarthClock } from './flight/earthClock.js';
+import { MILLER_REPO } from './data/special.js';
 import { ShipFlight } from './flight/ShipFlight.js';
 import { OrbitGame } from './flight/orbit/OrbitGame.js';
 import { AutoSteer } from './flight/orbit/steer.js';
@@ -75,6 +77,7 @@ const rungPixels = ( r ) => ( 11 * r.rest / STEP_RUNGS[ 0 ][ 0 ] + 5.8 ) / 16.8;
 const DT_MIN = 1 / 240, DT_MAX = 1 / 20, DT_EMA = 2 / ( 8 + 1 ); // the simulation's smoothed dt: an EMA over about 8 frames
 // simulation time in M per real second
 const TIME_RATE = 10;
+const FREE_TIME_RATE = 2; // The inner repository planets move about two degrees per second from the free camera.
 // embedded in the top section of ramnet-lab.github.io ( ?embed=1, in a frame on the same origin ): the host page pauses the view while it
 // is hidden or scrolled away, since browsers throttle only cross-origin frames on their own
 const _MARS_EAR = { x: 0, z: 0 }; // the seated pilot's ears ( eye frame ), for Mars' footfalls
@@ -140,7 +143,7 @@ async function homeData() {
 
 		const snap = await ( await fetch( './data/home.json' ) ).json();
 		for ( const r of snap.repos ) r.kind = r.fork ? 'fork' : 'planet';
-		return { account: snap.account, repos: snap.repos, built: snap.built, live: false };
+		return { account: snap.account, repos: snap.repos, specials: [ MILLER_REPO ], built: snap.built, live: false };
 
 	}
 
@@ -298,7 +301,7 @@ export class App {
 		const [ home, galaxy ] = await dataLoading;
 		this.home = home;
 		this.timeM = 0;
-		this.world = new World( { trace: this.trace, starfield: this.starfield, home, galaxy } );
+		this.world = new World( { trace: this.trace, starfield: this.starfield, home, galaxy, realScale: qs.get( 'scale' ) === 'real' } );
 		this.post = new SpacePost( { camera, color: this.color, depth: this.depth, velocity: this.velocity } );
 		this.tagPass = new TagPass();
 		this._installHud();
@@ -314,6 +317,7 @@ export class App {
 		this._installEnvProbe( qs );
 		this.shipControl = new ShipControl( this.ship, this.input );
 		// relativistic flight model: owns the craft's position in ship modes ( ShipControl keeps the steering )
+		this.clocks = new EarthClock();
 		this.flight = new ShipFlight( { startWorld: [ 0, 4, 40 ], timeRate: TIME_RATE } );
 		// the orbit game: predicted orbit, target, maneuver node, autopilot transfer ( src/flight/orbit, its own worker )
 		this.orbit = new OrbitGame( { flight: this.flight, timeRate: TIME_RATE } );
@@ -344,7 +348,7 @@ export class App {
 		}
 
 		this._initQuality( qs );
-		if ( qs.has( 'scale' ) ) {
+		if ( qs.has( 'scale' ) && qs.get( 'scale' ) !== 'real' ) {
 
 			this.adaptive = false;
 			this.setRenderScale( Number( qs.get( 'scale' ) ) || 1 );
@@ -365,6 +369,7 @@ export class App {
 		window.__flight = this.flight;
 		window.__orbit = this.orbit;
 		window.__resetFlight = () => this.onReturn();
+		engine.clock.reset();
 		engine.start( ( dt ) => this._frame( dt ) );
 		if ( EMBED ) this._bindHost();
 		this._revealWhenReady();
@@ -471,6 +476,7 @@ export class App {
 			if ( ctx && a.started && ctx.state === 'suspended' ) ctx.resume().catch( () => {} );
 			if ( this._musicWas ) a.playMusic();
 			if ( this._audioPending ) this._autoAudio();
+			this.engine.clock.reset();
 			this.engine.start( ( dt ) => this._frame( dt ) );
 
 		}
@@ -1189,7 +1195,9 @@ export class App {
 		this.selected = i;
 		this.world.focus( i );
 		const worm = i >= 0 && this.world.bodies[ i ].kind === 'wormhole';
-		if ( EMBED && ! fromHost && i >= 0 && ! worm && ! this.world.isPrologue ) {
+		const special = this.world.bodies[ i ]?.repo?.special;
+		if ( EMBED && ! fromHost && special ) window.parent.postMessage( { type: 'ramnet:deselected' }, location.origin );
+		if ( EMBED && ! fromHost && i >= 0 && ! worm && ! special && ! this.world.isPrologue ) {
 
 			// the host lights its station: its own data for a project it lists, else a plain card from this repo's GitHub data. In
 			// another account's system full ( owner/name ) and owner let it link the repo on GitHub
@@ -1280,6 +1288,7 @@ export class App {
 		const strs = ( a ) => Array.isArray( a ) ? a.filter( ( x ) => typeof x === 'string' || typeof x === 'number' ).map( String ) : [];
 		let info;
 		if ( b && b.kind === 'wormhole' ) info = this._wormholeCard( b );
+		else if ( br.special ) info = { name, kicker: 'Water world', desc: br.description, links: [], science };
 		else if ( p ) {
 
 			const cls = !! p.classified;
@@ -1390,6 +1399,8 @@ export class App {
 		f.t = ( performance.now() - f.t0 ) / 1000; // wall clock: a slow frame must not stretch the glide
 		const s = easeInOut( Math.min( 1, f.t / FLY_SECONDS ) );
 		const sun = _tmp.copy( b.position ).negate().normalize();
+		// Approach the close water world from outside its orbit so the camera stays above the horizon.
+		if ( b.repo?.special ) sun.negate();
 		const target = _tmp2.copy( b.position ).addScaledVector( sun, FLY_BODY_RADII * b.radius );
 		const pos = this.camera.position.copy( f.from.pos ).lerp( target, s );
 		const d = _tmp3.copy( b.position ).sub( pos );
@@ -2296,6 +2307,8 @@ export class App {
 		this._prologueStep( dt );
 		this._travelStep( dt );
 		if ( shipMode ) this._wormholeCheck();
+		const flying = shipMode && ! this._travel && ! this._prologue;
+		this.clocks.advance( this._manual ? rawDt : this.engine.clock.getDelta(), flying ? this.flight.dtdtau : 1, flying ? this.flight.warpNow : 1 );
 		this._tideFrame();
 		this._audioFrame( dt, shipMode );
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
@@ -2339,7 +2352,7 @@ export class App {
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
 		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks
 		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
-		if ( ! this.clockPaused ) this.timeM += dt * TIME_RATE * warpNow * ( shipMode ? this.flight.dtdtau : 1 );
+		if ( ! this.clockPaused ) this.timeM += dt * warpNow * ( shipMode ? TIME_RATE * this.flight.dtdtau : FREE_TIME_RATE );
 		this.world.update( dt, this.timeM );
 		// in the cockpit the cabin's opaque surfaces go first and the tracer skips the pixels they cover ( ShipRenderer.renderOpaque )
 		// ( not on a frame where the probe the cabin's materials reflect swaps in a new picture: they would show the old one )
@@ -2606,7 +2619,8 @@ export class App {
 
 		const o = this._shipS;
 		o.speedC = f.speedC; o.radiusM = f.radiusM; o.rHorizon = f.rHorizon; o.rSurface = f.rSurface; o.rPhoton = f.rPhoton; o.rIsco = f.rIsco; o.thrust = this._thrust;
-		o.shipClock = f.shipClock; o.outsideClock = f.outsideClock; o.warn = f.warn; o.nearest = nearest; o.bearingDeg = bearingDeg; o.course = course; o.tide = f.state === 'stretching' ? f.tide : null; o.fpm = fpm; o.cockpit = this.mode === 'cockpit';
+		const now = Date.now();
+		o.shipClock = this.clocks.ship( now ); o.outsideClock = this.clocks.earth( now ); o.earthRatio = this.clocks.ratio; o.warn = f.warn; o.nearest = nearest; o.bearingDeg = bearingDeg; o.course = course; o.tide = f.state === 'stretching' ? f.tide : null; o.fpm = fpm; o.cockpit = this.mode === 'cockpit';
 		o.forecast = f.radiusM < 15 && f.state === 'flying' ? f.escapeForecast( FORECAST_BUDGET_MS ) : null;
 		return o;
 
