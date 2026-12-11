@@ -1,5 +1,7 @@
 import * as THREE from '../engine/index.js';
 
+const _qRoll = new THREE.Quaternion();
+const _AZ = new THREE.Vector3( 0, 0, 1 );
 const RESPONSE = 4.5; // 1/s: the velocity's pull toward the keys' target
 const GESTURE_SECONDS = 1.5; // a pinch across the whole screen flies this long at WASD speed
 
@@ -14,6 +16,7 @@ export class FlyCamera {
 		this.input = input;
 		this.yaw = 0;
 		this.pitch = 0;
+		this.roll = 0; // carried over from a ship view so the horizon does not snap upright; the first look input eases it out
 		this.speed = 6;
 		this.enabled = true;
 		this.velocity = new THREE.Vector3();
@@ -26,11 +29,13 @@ export class FlyCamera {
 
 	}
 
-	setPose( position, yaw, pitch ) {
+	setPose( position, yaw, pitch, roll = 0 ) {
 
 		this.camera.position.copy( position );
 		this.yaw = yaw;
 		this.pitch = pitch;
+		this.roll = roll;
+		this._leveling = false;
 		this.apply();
 
 	}
@@ -38,6 +43,7 @@ export class FlyCamera {
 	apply() {
 
 		this.camera.rotation.set( this.pitch, this.yaw, 0, 'YXZ' );
+		if ( this.roll !== 0 ) this.camera.quaternion.multiply( _qRoll.setFromAxisAngle( _AZ, this.roll ) );
 
 	}
 
@@ -46,6 +52,9 @@ export class FlyCamera {
 		if ( ! this.enabled ) return;
 		const inp = this.input;
 		const look = inp.consumeLook();
+		// a carried roll levels out once the visitor first looks around, and keeps easing on the frames after until it is gone
+		if ( this.roll !== 0 && ( look.x !== 0 || look.y !== 0 ) ) this._leveling = true;
+		if ( this._leveling ) { this.roll = Math.abs( this.roll ) < 1e-3 ? 0 : this.roll * Math.exp( - dt * 4 ); if ( this.roll === 0 ) this._leveling = false; }
 		this.yaw -= look.x * 0.0022;
 		this.pitch -= look.y * 0.0022;
 		this.pitch = Math.max( - 1.55, Math.min( 1.55, this.pitch ) );
@@ -54,7 +63,7 @@ export class FlyCamera {
 		const fast = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
 		const speed = this.speed * ( fast ? 6 : 1 );
 		this.camera.getWorldDirection( this._fwd );
-		this._right.crossVectors( this._fwd, this.camera.up ).normalize();
+		this._right.set( 1, 0, 0 ).applyQuaternion( this.camera.quaternion ); // the camera's own right: a carried roll tilts the strafe with the screen
 		const move = this._move.set( 0, 0, 0 );
 		if ( inp.down( 'KeyW' ) ) move.add( this._fwd );
 		if ( inp.down( 'KeyS' ) ) move.sub( this._fwd );
