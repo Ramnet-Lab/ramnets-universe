@@ -763,6 +763,51 @@ export class SpaceAudio {
 
 	}
 
+	// the track chosen ( a TRACKS entry, or a url's stand-in ), and its TRACKS key ( null for a url outside TRACKS )
+	get track() {
+
+		return this._track;
+
+	}
+
+	get trackKey() {
+
+		return Object.keys( TRACKS ).find( ( k ) => TRACKS[ k ].url === this._track.url ) || null;
+
+	}
+
+	// the TRACKS key step places from the chosen track ( 1 next, - 1 back ), in TRACKS order and wrapping, past tracks that failed
+	// this visit ( as _advance passes them ). Only the key: the caller switches through its own path ( App._onTrack ), so the Sound
+	// menu and the cockpit's music bar stay in step
+	trackKeyAt( step ) {
+
+		const keys = Object.keys( TRACKS ), i = Math.max( 0, keys.indexOf( this.trackKey ) ), n = keys.length;
+		for ( let j = 1; j <= n; j ++ ) {
+
+			const k = keys[ ( ( i + step * j ) % n + n ) % n ];
+			if ( ! this._failed.has( TRACKS[ k ].url ) ) return k;
+
+		}
+		return keys[ i ];
+
+	}
+
+	// a hosted track's place: { t, d } seconds, or null where the source gives none ( a SoundCloud widget, nothing loaded yet )
+	get musicTime() {
+
+		const el = this._el;
+		if ( ! el || this._track.kind !== 'file' || ! isFinite( el.duration ) || el.duration <= 0 ) return null;
+		return { t: el.currentTime, d: el.duration };
+
+	}
+
+	// back to the start of a hosted track ( a player's back button after its first seconds )
+	restartTrack() {
+
+		if ( this._el && this._track.kind === 'file' ) { try { this._el.currentTime = 0; } catch { /* not seekable yet */ } }
+
+	}
+
 	// accepts a TRACKS entry or a url
 	setTrack( track ) {
 
