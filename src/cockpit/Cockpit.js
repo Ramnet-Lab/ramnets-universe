@@ -103,12 +103,13 @@ function quadGeometry( q, withColor ) {
 //   pointer:  const { action, consumed } = cockpit.pointerDown / pointerMove / pointerUp( x, y, viewW, viewH, button )
 export class Cockpit {
 
-	constructor( { ship, camera } ) {
+	// screens: the helm's screen painters when another cockpit already made them ( the Ranger's, src/ranger ): both then show the same ones
+	constructor( { ship, camera, screens = null } ) {
 
 		ship.ensureInterior();
 		this.ship = ship;
 		this.camera = camera;
-		this.screens = createScreens();
+		this.screens = screens || createScreens();
 		this.screens.ghz = new GhzRackScreen(); // ghzgod's rack in the aft systems bay: a canvas quad like the screens
 		this.quads = { ...ship.cockpitQuads, ghz: ghzRackQuad( SHIP_GEO.SEAT ) };
 		this.keys = []; // the screens with a texture and a mesh: SCREEN_KEYS, then the science station's once mounted

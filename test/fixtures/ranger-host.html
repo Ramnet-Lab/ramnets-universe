@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- A stand-in for the site's page around the embedded view ( test/ranger.mjs ): it sends ramnet:ship and logs what comes back. -->
+<meta charset="utf-8">
+<style>html, body, iframe { margin: 0; width: 100%; height: 100%; border: 0; display: block; background: #000; }</style>
+<iframe src="/?embed=1&prologue=0&mode=cockpit"></iframe>
+<script>
+	window.log = [];
+	window.addEventListener( 'message', ( e ) => { if ( e.data && e.data.type === 'ramnet:ship' ) window.log.push( e.data ); } );
+	window.send = ( ship ) => window.frames[ 0 ].postMessage( { type: 'ramnet:ship', ship }, location.origin );
+</script>
