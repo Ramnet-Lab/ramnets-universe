@@ -309,7 +309,8 @@ const clickOn = ( pane, pred ) => {
 	check( 'off chart: before the record lands the stacks hold the charted world only', ks.worlds().length === 1, ks.worlds().length );
 	Data.account( 'karp' );
 	for ( let i = 0; i < 100 && Data.account( 'karp', { peek: true } ).status !== 'ok'; i ++ ) await tick();
-	check( 'off chart: the record is read through the relay ( profile, then repositories newest push first )', reads.length === 2 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && reads[ 1 ].endsWith( 'users/karp/repos?sort=pushed&per_page=100' ), reads.join( ' ' ) );
+	check( 'off chart: the record is read through the relay ( profile, repositories newest push first, then what it starred )', reads.length === 3 && reads.every( ( u ) => u.startsWith( GH_RELAY ) ) && reads[ 1 ].endsWith( 'users/karp/repos?sort=pushed&per_page=100' ) && reads[ 2 ].endsWith( 'users/karp/starred?per_page=30' ), reads.join( ' ' ) );
+	check( 'off chart: a starred list the relay will not give costs only that list', Data.account( 'karp', { peek: true } ).data.starred === null && Data.account( 'karp', { peek: true } ).data.repos.length === 3 );
 	const w = ks.worlds();
 	check( 'off chart: the stacks list every repository, the charted one once, most starred first', w.length === 3 && w[ 0 ] === kb[ 1 ] && w.slice( 1 ).every( ( b ) => b.offChart ) && w.map( ( b ) => b.repo.name ).join( ',' ) === 'nanoGPT,micrograd,arxiv-sanity', w.map( ( b ) => b.repo.name ).join( ',' ) );
 	check( 'off chart: the list is stable from tick to tick', ks.worlds() === w );
@@ -325,6 +326,52 @@ const clickOn = ( pane, pred ) => {
 	ks.act( { op: 'pick', name: 'micrograd' } );
 	kapp.selectByName( 'nanoGPT' ); sel = 1; // the helm selects something: the off-chart filing gives way
 	check( 'off chart: a selection in the app takes the file back', ks.act( { op: 'pick', name: 'micrograd' } ) && ks.current().repo.name === 'micrograd' && ( sel = - 1, ks.current() === kb[ 1 ] ), ks.current().repo.name );
+	Data.setFetch( fakeFetch );
+
+}
+
+// ---- a charted system whose worlds include repositories the account starred ( karpathy's build-your-own-x, tensorflow ): the ones in
+// its recent stars take their facts from that list, the rest are read one at a time ( repos/:o/:r ), only for the system the ship is in;
+// the stacks also list what it starred lately
+{
+
+	const { GH_RELAY } = await import( '../src/data/gh.js' );
+	const gh = ( name, sg, d ) => ( { name: name.split( '/' )[ 1 ], full_name: name, owner: { login: name.split( '/' )[ 0 ] }, stargazers_count: sg, forks_count: Math.round( sg / 10 ), language: 'C', pushed_at: new Date( now - d * 864e5 ).toISOString(), created_at: '2015-05-05T00:00:00Z', topics: [ 't' ] } );
+	const DETAIL = { 'big/tensor': gh( 'big/tensor', 190000, 1 ), 'web/ui': gh( 'web/ui', 160000, 3 ) };
+	const reads = [];
+	Data.setFetch( async ( url ) => {
+
+		reads.push( url );
+		const ok = ( body ) => ( { ok: true, status: 200, headers: { get: () => null }, json: async () => body } );
+		const path = url.startsWith( GH_RELAY ) ? url.slice( GH_RELAY.length ) : '';
+		if ( path === 'users/sky' ) return ok( { login: 'sky', followers: 10, following: 2, public_repos: 1 } );
+		if ( path.startsWith( 'users/sky/repos?' ) ) return ok( [ gh( 'sky/own', 50, 2 ) ] );
+		if ( path.startsWith( 'users/sky/starred?' ) ) return ok( [ gh( 'cc/build-x', 500000, 4 ), gh( 'neat/lib', 900, 9 ) ] );
+		const m = /^repos\/([^/]+)\/([^/]+)$/.exec( path );
+		if ( m && DETAIL[ m[ 1 ] + '/' + m[ 2 ] ] ) return ok( DETAIL[ m[ 1 ] + '/' + m[ 2 ] ] );
+		return { ok: false, status: 404, headers: { get: () => null }, json: async () => ( {} ) };
+
+	} );
+	const P = ( full, sg ) => ( { kind: 'planet', repo: { name: full.split( '/' )[ 1 ], n: full.split( '/' )[ 1 ], full, sg, stars: sg } } );
+	const sb = [ { kind: 'star' }, P( 'sky/own', 50 ), P( 'cc/build-x', 500000 ), P( 'big/tensor', 190000 ), P( 'web/ui', 160000 ), P( 'gone/away', 5 ) ];
+	const world = { login: 'sky', isPrologue: false, bodies: sb };
+	const sapp = { world, selected: - 1, selectByName() {} };
+	const ss = new ArchiveStation( { app: sapp } );
+	// as the bridge does on entering the system ( Stations._log and its onData listener )
+	Data.onData( ( k ) => { if ( k === 'ac:sky' || String( k ).startsWith( 'rp:' ) ) { const d = Data.account( 'sky', { peek: true } ).data; Data.enrichWorld( world, d ); if ( d ) Data.fillWorld( world ); } } );
+	Data.account( 'sky' );
+	for ( let i = 0; i < 200 && ! ( sb[ 3 ].repo.live && sb[ 4 ].repo.live && reads.some( ( u ) => u.endsWith( 'repos/gone/away' ) ) ); i ++ ) await tick();
+	await tick();
+	const repoReads = reads.filter( ( u ) => /\/gh\/repos\//.test( u ) ).map( ( u ) => u.slice( GH_RELAY.length ) );
+	check( 'starred worlds: the account\'s own and its recent stars take their facts from its record, no extra read', sb[ 1 ].repo.live && sb[ 2 ].repo.live && sb[ 2 ].repo.pushed && ! repoReads.includes( 'repos/cc/build-x' ), repoReads.join( ' ' ) );
+	check( 'starred worlds: the others are read one at a time through the relay ( repos/:o/:r ), each once', repoReads.join( ',' ) === 'repos/big/tensor,repos/web/ui,repos/gone/away', repoReads.join( ',' ) );
+	const ti = RepoData.repoInfo( sb[ 3 ].repo );
+	check( 'starred worlds: no more "--": push, creation, forks and topics', ti.pushed && ti.created && ti.forks === 19000 && ti.topics.length === 1 && sb[ 4 ].repo.pushed, JSON.stringify( ti ).slice( 0, 200 ) );
+	check( 'starred worlds: one the relay cannot find keeps its graph facts, and is not asked for again at once', ! sb[ 5 ].repo.live && ( Data.fillWorld( world ), reads.filter( ( u ) => u.endsWith( 'repos/gone/away' ) ).length === 1 ) );
+	const names = ss.worlds().filter( ( b ) => b.offChart ).map( ( b ) => b.repo.name );
+	check( 'starred worlds: the stacks list what it starred lately that is not a world here, marked starred', names.join( ',' ) === 'lib' && ss.worlds().find( ( b ) => b.offChart ).starred, names.join( ',' ) );
+	for ( const k in ss.screens ) { ss.screens[ k ].dirty = true; ss.screens[ k ].draw(); }
+	check( 'starred worlds: the panes paint', ! ss.error );
 	Data.setFetch( fakeFetch );
 
 }

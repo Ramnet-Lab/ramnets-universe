@@ -58,14 +58,15 @@ try {
 			return !! d;
 
 		}, login, { timeout: 60000 } ).catch( () => {} );
-		await page.waitForTimeout( 8000 );
+		await page.waitForTimeout( 15000 ); // the account, then the charted worlds' records one at a time
 		report[ login ] = await page.evaluate( async ( login ) => {
 
 			const data = await import( '/src/cockpit/stations/data.js' );
 			const a = data.account( login, { peek: true } ), s = data.signals( login, { peek: true } );
 			const w = __app.world;
 			return { account: a.status, repos: a.data && a.data.repos.length, publicRepos: a.data && a.data.publicRepos, stars: a.data && a.data.stars, followers: a.data && a.data.followers,
-				feed: s.list.length, from: s.from, feedStatus: s.status, charted: w.bodies.filter( ( b ) => b.repo ).length, live: w.bodies.filter( ( b ) => b.repo && b.repo.live ).length };
+				feed: s.list.length, from: s.from, feedStatus: s.status, charted: w.bodies.filter( ( b ) => b.repo ).length, live: w.bodies.filter( ( b ) => b.repo && b.repo.live ).length,
+				starred: a.data && a.data.starred ? a.data.starred.length : null, noPush: w.bodies.filter( ( b ) => b.repo && ! b.repo.pushed ).map( ( b ) => b.repo.full ) };
 
 		}, login );
 		console.log( login, JSON.stringify( report[ login ] ) );

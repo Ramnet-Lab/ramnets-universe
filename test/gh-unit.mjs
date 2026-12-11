@@ -153,8 +153,8 @@ for ( const [ name, relay ] of [ [ 'unreachable', 'down' ], [ '502', 502 ], [ '5
 
 // ---------------------------------------------------------------- the allowlist
 
-check( 'allowlist: allowed shapes', [ 'users/a', 'users/a/repos?sort=pushed&per_page=100&type=owner&page=2', 'users/a/following?per_page=30', 'users/a/events/public?per_page=40&page=1', 'repos/a/b/languages', 'repos/a/b/releases?per_page=30' ].every( ghAllowed ) );
-check( 'allowlist: refused shapes', ! [ 'users/a?x=1', 'users/a/repos?q=x', 'users/a/following?sort=x', 'repos/a/b/languages?per_page=1', 'repos/a/b', 'users/a/starred', 'users/a/events', 'repos/a/b/releases?type=x', 'orgs/a/repos' ].some( ghAllowed ) );
+check( 'allowlist: allowed shapes', [ 'users/a', 'users/a/repos?sort=pushed&per_page=100&type=owner&page=2', 'users/a/following?per_page=30', 'users/a/events/public?per_page=40&page=1', 'repos/a/b/languages', 'repos/a/b/releases?per_page=30', 'repos/a/b', 'users/a/starred?per_page=30&page=2', 'users/a/followers?per_page=100' ].every( ghAllowed ) );
+check( 'allowlist: refused shapes', ! [ 'users/a?x=1', 'users/a/repos?q=x', 'users/a/following?sort=x', 'repos/a/b/languages?per_page=1', 'repos/a/b?per_page=1', 'repos/a/b/c', 'users/a/starred?sort=updated', 'users/a/followers?sort=x', 'users/a/events', 'repos/a/b/releases?type=x', 'orgs/a/repos' ].some( ghAllowed ) );
 
 // ---------------------------------------------------------------- every read the game makes, through the relay
 
