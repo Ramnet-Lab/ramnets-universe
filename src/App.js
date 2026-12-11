@@ -34,6 +34,7 @@ import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockp
 import { HoloTable } from './cockpit/HoloTable.js';
 import { HoloBrowser } from './cockpit/HoloBrowser.js';
 import { MusicHolo } from './cockpit/MusicHolo.js';
+import { ViewerHolo } from './cockpit/ViewerHolo.js';
 import { ScienceStandby } from './cockpit/ScienceStandby.js';
 import { startFeed } from './data/feed.js';
 import { loadHome } from './data/home.js';
@@ -712,6 +713,7 @@ export class App {
 
 		} else this._asterlineCockpit();
 		if ( ! this.cockpit.music ) this.cockpit.music = new MusicHolo( this, this.cockpit ); // the music bar over the flight screen
+		if ( ! this.cockpit.viewerList && this.cockpit.viewer.tabs ) this.cockpit.viewerList = new ViewerHolo( this, this.cockpit ); // the main viewer list over the galaxy screen ( the Asterline's )
 		if ( ! first ) return this.cockpit;
 		this._screens = this.cockpit.screens;
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars

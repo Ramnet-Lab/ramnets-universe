@@ -422,6 +422,7 @@ export class Cockpit {
 
 		this.active = !! on;
 		if ( this.music ) this.music.setVisible( on ); // the music bar ( MusicHolo ): its frame stops with this cockpit's update
+		if ( this.viewerList ) this.viewerList.setVisible( on ); // the main viewer list ( ViewerHolo )
 		if ( ! on ) {
 
 			this.zoomName = null; this.zoomDir = 0; this.zoomK = 0; this.down = null;
@@ -482,6 +483,7 @@ export class Cockpit {
 	escape() {
 
 		if ( this.music && this.music.open ) { this.music.expand( false ); return true; } // the open track list folds first
+		if ( this.viewerList && this.viewerList.open ) { this.viewerList.expand( false ); return true; } // the open main viewer list too
 		if ( this.zoomName === null || this.zoomDir < 0 ) return false;
 		this.zoomTo( null );
 		return true;
@@ -736,6 +738,7 @@ export class Cockpit {
 
 		this.viewer.frame( dt );
 		if ( this.music ) this.music.frame( dt );
+		if ( this.viewerList ) this.viewerList.frame( dt );
 		this.ms += ( performance.now() - t0 - this.ms ) * 0.05; // smoothed ms per frame: the screens' paints and uploads
 
 	}
@@ -974,7 +977,9 @@ export class Cockpit {
 		if ( pic && ! pic.scrim ) pic.px = this.screens[ pic.name ].width / this.viewer.screen.scale.x * pic.t * 2 * this.th / h / Math.max( 0.3, - pic.dn );
 		// the music bar over the flight screen ( MusicHolo ), if nearer: it stands in front of the window and the hull
 		const near = pic || best, mu = this.music && this.music.pick( x, y, w, h, near ? near.t : 1e9 );
-		return mu || near;
+		// and the main viewer list over the galaxy screen ( ViewerHolo ), the same way
+		const vl = this.viewerList && this.viewerList.pick( x, y, w, h, ( mu || near ) ? ( mu || near ).t : 1e9 );
+		return vl || mu || near;
 
 	}
 
@@ -990,6 +995,7 @@ export class Cockpit {
 		if ( hit.body ) return { key: hit.name + ':body', text: hit.name === 'mars' ? 'Talk to ' + ROBOT_NAME : 'Use' }; // his body and his screen are two targets
 		if ( hit.viewer ) return hit.scrim ? null : { key: 'viewer:' + hit.name, text: 'Use main viewer' }; // the picture: its source, there
 		if ( hit.music ) return { key: 'music', text: 'Use music' };
+		if ( hit.vlist ) return { key: 'viewer_list', text: 'Use main viewer list' };
 		const k = hit.tab ? 'tab:' + hit.name : hit.name;
 		return { key: k, text: hit.tab ? 'Main viewer' : 'Use ' + screenName( hit.name ) };
 
@@ -1027,7 +1033,8 @@ export class Cockpit {
 		this.viewer.hover( hit && hit.tab ? hit.name : null );
 		this._keepFocus( hit );
 		if ( this.music ) this.music.hover( hit && hit.music ? [ hit.u, hit.v ] : null );
-		if ( hit && ! hit.body && ! hit.tab && ! hit.scrim && ! hit.music ) this._hover( hit.name, hit.u, hit.v, hit.px, !! hit.viewer ); else this._hover( null, 0, 0 );
+		if ( this.viewerList ) this.viewerList.hover( hit && hit.vlist ? [ hit.u, hit.v ] : null );
+		if ( hit && ! hit.body && ! hit.tab && ! hit.scrim && ! hit.music && ! hit.vlist ) this._hover( hit.name, hit.u, hit.v, hit.px, !! hit.viewer ); else this._hover( null, 0, 0 );
 
 	}
 
@@ -1097,6 +1104,7 @@ export class Cockpit {
 
 		this.viewer.focus = false;
 		if ( this.music ) this.music.hover( null );
+		if ( this.viewerList ) this.viewerList.hover( null );
 		if ( ! this.down ) this._hover( null, 0, 0 );
 
 	}
@@ -1120,6 +1128,7 @@ export class Cockpit {
 
 		if ( hit.tab ) { this.viewer.focus = false; this.viewer.act( hit.name ); return { action: null, viewer: hit.name, consumed: true }; } // pass to ( or clear ) the main viewer
 		if ( hit.music ) { this.viewer.focus = false; this.music.click( hit.u, hit.v ); return { action: null, consumed: true }; } // the music bar's own controls
+		if ( hit.vlist ) { this.viewer.focus = false; this.viewerList.click( hit.u, hit.v ); return { action: null, consumed: true }; } // the main viewer list's
 
 		// the main viewer's picture: its source screen's own click at the same u, v, acting on the content directly ( as on a zoomed
 		// screen: a click that would zoom there first acts at once ), never moving the camera. The picture is then the screen in use
@@ -1173,6 +1182,7 @@ export class Cockpit {
 		const hit = this._pick( x, y, w, h );
 		if ( hit && ( hit.tab || hit.scrim ) ) return true; // the scrim carries its source's name: it stops here, before the NAV zoom
 		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); return this.music.wheel( dy ); } // scrolls the open track list; folded, the page has it
+		if ( hit && hit.vlist ) { this.viewerList.hover( [ hit.u, hit.v ] ); return this.viewerList.wheel( dy ); } // the main viewer list, the same
 		// the picture: the source's own hover at this u, v first ( a screen's wheel may scroll what is under its hover, as the
 		// browser's does, and the pointer may have stopped there before the picture could be hit ), then its wheel, if it has one
 		if ( hit && hit.viewer ) this._hover( hit.name, hit.u, hit.v, hit.px, true );
