@@ -48,8 +48,9 @@ assert( Math.max( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) > Math.PI / 2, '
 assert( Math.min( ...rays.map( d => Math.atan2( d.x, -d.z ) ) ) < -Math.PI / 2, 'port glazing wraps past 90 degrees at the bow' );
 console.log( 'Twenty-five planar windows share the hull; front glassQuad plane and panoramic wrap pass' );
 
-// Mars docks beside the helm, inside the seated view, without covering the window band: every top corner of his
-// rack and cradle sits below the sill edge of the pane behind it, seen from the seated eye.
+// TARS docks at the pilot's starboard shoulder, a little aft, full height ( 1.83 m ): every corner of his bars and dock, seen
+// from the seated eye, lies to the right of the forward window band ( the front panes the helm looks through ) and of the helm
+// screens' sightlines, so he covers neither.
 const sillElevation = yaw => {
 	const dx = Math.sin( yaw ), dz = - Math.cos( yaw );
 	let best = null;
@@ -61,14 +62,22 @@ const sillElevation = yaw => {
 	}
 	return best.e;
 };
+const FORWARD_BAND = 60; // degrees either side of the bow: the forward window band from the seat
+const helmQuads = Object.entries( screenQuads() ).filter( ( [ k ] ) => k !== 'mars' && k !== 'ghz' ).map( ( [ , q ] ) => q );
+const helmEdge = Math.max( ...helmQuads.flatMap( q => [ - 1, 1 ].map( s => {
+	const p = q.center.clone().addScaledVector( q.right, s * q.w / 2 );
+	return Math.atan2( p.x, - p.z ) * 180 / Math.PI;
+} ) ) );
 const marsYaw = Math.atan2( MARS.base.x, - MARS.base.z ) * 180 / Math.PI;
-assert( Math.hypot( MARS.base.x, MARS.base.z ) < 2 && marsYaw > 30 && marsYaw < 52, 'Mars stands beside the helm, inside the seated view' );
-for ( const u of [ - 0.49, 0, 0.49 ] ) for ( const [ v, top ] of [ [ MARS.d / 2, MARS.h ], [ - 0.13, MARS.h + 0.005 ] ] ) {
+assert( Math.hypot( MARS.base.x, MARS.base.z ) < 1.6 && MARS.base.z > 0, 'TARS docks at the pilot\'s starboard shoulder, a little aft of the eye' );
+let nearest = Infinity;
+for ( const u of [ - 0.5, 0, 0.5 ] ) for ( const v of [ MARS.d / 2, - MARS.post.back ] ) {
 	const p = MARS.base.clone().addScaledVector( MARS.right, u ).addScaledVector( MARS.normal, v );
-	const yaw = Math.atan2( p.x, - p.z ), e = Math.atan2( MARS.base.y + top, Math.hypot( p.x, p.z ) );
-	assert( e < sillElevation( yaw ), `Mars top (${ u }, ${ v }) stays below the window sill line` );
+	nearest = Math.min( nearest, Math.atan2( p.x, - p.z ) * 180 / Math.PI );
 }
-console.log( `Mars docks ${ Math.hypot( MARS.base.x, MARS.base.z ).toFixed( 2 ) } m from the seat, ${ marsYaw.toFixed( 0 )} degrees right, below the window sill line` );
+assert( nearest > FORWARD_BAND, `TARS stays out of the forward window band ( nearest corner ${ nearest.toFixed( 0 ) } degrees right )` );
+assert( nearest > helmEdge + 10, `TARS stays out of the helm screens' sightlines ( their edge ${ helmEdge.toFixed( 0 ) } degrees right )` );
+console.log( `TARS docks ${ Math.hypot( MARS.base.x, MARS.base.z ).toFixed( 2 ) } m from the seat, ${ marsYaw.toFixed( 0 ) } degrees right, clear of the forward band and the helm screens` );
 
 const walk = Object.create( Cockpit.prototype );
 Object.assign( walk, { _walk: CABIN_WALK, feet: new Vector3( ...CABIN_WALK.seat ), walking: true, walkYaw: 0, walkPitch: 0 } );
@@ -89,7 +98,7 @@ for ( let i = 0; i < 900 && walk.feet.z + SEAT.z <= 3.6; i ++ ) walk.walkStep( 1
 assert( walk.feet.z + SEAT.z > 3.5 && Math.abs( walk.feet.x ) < 0.1, 'aft cabin connects to the bridge without a step' );
 for ( const b of CABIN_WALK.obstacles ) assert.equal( walk._floorAt( ( b.min[ 0 ] + b.max[ 0 ] ) / 2, ( b.min[ 2 ] + b.max[ 2 ] ) / 2 ), null, 'furniture blocks feet' );
 assert.equal( walk.feet.y, CABIN_WALK.floor );
-// Starboard aisle: a walker gets from the bow to the aft cabin around Mars, who docks beside the helm.
+// Starboard aisle: a walker gets from the bow to the aft cabin around TARS, who docks at the pilot's shoulder.
 {
 	const step = 0.1, start = [ 1.5, - 3.0 ], goal = z => z + SEAT.z > 3.5, seen = new Set(), queue = [ start ];
 	let found = false;
@@ -100,7 +109,7 @@ assert.equal( walk.feet.y, CABIN_WALK.floor );
 		if ( goal( z ) ) found = true;
 		for ( const [ dx, dz ] of [ [ step, 0 ], [ - step, 0 ], [ 0, step ], [ 0, - step ] ] ) queue.push( [ x + dx, z + dz ] );
 	}
-	assert( walk._floorAt( ...start ) && found, 'starboard route from the bow to the aft cabin passes Mars' );
+	assert( walk._floorAt( ...start ) && found, 'starboard route from the bow to the aft cabin passes TARS' );
 }
 // The cartography table stands on the centre line aft of the chair, pool-table sized and rectangular, its long side across the
 // ship in the spot the floor plan keeps for it: it blocks feet at its rails, the chair-to-table gap stays clear, there is floor

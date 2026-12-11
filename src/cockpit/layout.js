@@ -62,7 +62,7 @@ export const HELM_KEYS = [ 'clocks', 'nav', 'worlds', 'flight', 'galaxy' ];
 
 // the console screens' canvas sizes ( layout px ): the screens contract. Each quad takes its canvas' aspect.
 export const CANVAS = {
-	worlds: [ 1032, 480 ], nav: [ 1016, 296 ], flight: [ 616, 352 ], galaxy: [ 600, 344 ], clocks: [ 1192, 248 ], mars: [ 752, 552 ],
+	worlds: [ 1032, 480 ], nav: [ 1016, 296 ], flight: [ 616, 352 ], galaxy: [ 600, 344 ], clocks: [ 1192, 248 ], mars: [ 960, 320 ],
 };
 
 // a helm screen's quad in final eye space: centre, right, up, normal ( unit ), size
@@ -78,19 +78,20 @@ export function helmQuad( k ) {
 
 }
 
-// Mars: the robot docked at the starboard wing of the helm, turned to face the pilot. He stands 1.7 m from the eye,
-// 43 degrees right of the bow, inside the seated view and next to the console. His height is set so the top of the
-// rack stays just under the window sill line as seen from the seat ( test/ship-bridge.mjs checks this ), leaving the
-// whole panoramic band clear. The screen keeps its physical size ( 0.369 m tall ) on the shorter rack.
+// TARS ( the MARS name stays for the code that imports it ): the robot docked at the starboard wing of the helm, turned to face the
+// pilot. He stands 1.7 m from the eye, 43 degrees right of the bow, inside the seated view and next to the console. His size is his
+// model's ( public/tars/tars.glb, tools/tars/build_tars.py ): four bars 0.218 m wide with 12.5 mm seams, 1.83 m tall, 0.23 m deep,
+// each split at the hinge, 45 % of the height up. His display is the model's dark window high on the two inner bars, 0.3 x 0.1 m.
 export const MARS = {
-	h: 1.33, d: 0.16, slab: 0.21, gap: 0.004, // a low docked stance, below the sill line
-	base: new Vector3( 1.15, - 1.66, - 1.25 ), // beside the console's starboard wing, forward of the seat
+	h: 1.83, d: 0.23, slab: 0.218, gap: 0.0125,
+	hinge: 1.83 * 0.45, // the hinge between each bar's halves: the hip axle he walks on ( src/mars/MarsGait.js )
+	base: new Vector3( 1.2, - 1.66, 0.15 ), // at the pilot's starboard shoulder, a little aft: out of the forward view ( 1.83 m tall )
 	normal: new Vector3(),
 	right: new Vector3(),
-	screenTop: 0.08, screenBottom: 0.08 + 0.369 / 1.33, // fraction of the height, from the top
+	screen: { y: 1.72, w: 0.3, h: 0.1 }, // the display's centre over the floor and its size ( metres )
 	// the dock's two guide posts ( ShipGeometry ): x either side of his centre line, back behind it, r their half thickness. Nothing
-	// spans between them, so he can back out of the dock and walk in again ( src/mars/MarsBody.js ); his slabs span +-0.426 m
-	post: { x: 0.5, back: 0.13, r: 0.035 },
+	// spans between them, so he can back out of the dock and walk in again ( src/mars/MarsBody.js ); his bars span +-0.455 m
+	post: { x: 0.52, back: 0.15, r: 0.035 },
 };
 MARS.normal.set( - MARS.base.x, 0, - MARS.base.z ).normalize();
 MARS.right.set( MARS.normal.z, 0, - MARS.normal.x );
@@ -121,13 +122,10 @@ export function screenQuads() {
 
 	}
 
-	// Mars screen: spans the two middle slabs, 17% .. 35% of the height from the top, aspect of its canvas
-	const sh = ( MARS.screenBottom - MARS.screenTop ) * MARS.h;
-	const sw = sh * CANVAS.mars[ 0 ] / CANVAS.mars[ 1 ];
-	const cy = MARS.base.y + MARS.h * ( 1 - ( MARS.screenTop + MARS.screenBottom ) / 2 );
+	// TARS' display: the window across the seam of his two inner bars, just proud of their faces ( its canvas has the window's 3 : 1 )
 	const c = MARS.base.clone().addScaledVector( MARS.normal, MARS.d / 2 + 0.003 );
-	c.y = cy;
-	q.mars = { center: c, right: MARS.right.clone(), up: new Vector3( 0, 1, 0 ), normal: MARS.normal.clone(), w: sw, h: sh };
+	c.y = MARS.base.y + MARS.screen.y;
+	q.mars = { center: c, right: MARS.right.clone(), up: new Vector3( 0, 1, 0 ), normal: MARS.normal.clone(), w: MARS.screen.w, h: MARS.screen.h };
 	return q;
 
 }

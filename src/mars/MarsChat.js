@@ -152,7 +152,7 @@ export class MarsChat {
 		L.state = 'failed';
 		try { if ( L.worker ) L.worker.terminate(); } catch { /* gone */ }
 		L.worker = null;
-		console.info( 'Mars conversation unavailable, canned replies only: ' + message );
+		console.info( 'TARS conversation unavailable, canned replies only: ' + message );
 		this._status();
 		const q = this._pendingQ;
 		this._pendingQ = null;
@@ -359,7 +359,7 @@ export class MarsChat {
 		try { if ( S.worker ) S.worker.terminate(); } catch { /* gone */ }
 		S.worker = null;
 		this.hearing = 0;
-		console.info( 'Mars hearing unavailable, typing only: ' + message );
+		console.info( 'TARS hearing unavailable, typing only: ' + message );
 		this.box.setMic( 'none' );
 		this._status();
 

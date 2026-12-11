@@ -61,7 +61,7 @@ function contextTests() {
 
 	const msgs = buildMessages( s, [ { q: 'a1', a: 'b1' }, { q: 'a2', a: 'b2' }, { q: 'a3', a: 'b3' } ], 'Where are we?', 'Selected the planet x.' );
 	check( 'persona: system first, last exchanges kept, question last', msgs[ 0 ].role === 'system' && msgs.length === 2 + 4 + MAX_TURNS * 2 && msgs[ 5 ].content === 'a2' && msgs.at( - 1 ).content === 'Where are we?', msgs.length + ' messages' );
-	check( 'persona: Mars, short answers, say he does not know, facts and the action note', /You are Mars/.test( msgs[ 0 ].content ) && /one or two short sentences/.test( msgs[ 0 ].content ) && /you do not know/.test( msgs[ 0 ].content ) && /FACTS:\n/.test( msgs[ 0 ].content ) && /Just done: Selected the planet x\./.test( msgs[ 0 ].content ), systemPrompt( s ).length + ' chars' );
+	check( 'persona: TARS of the ship being flown, short answers, say he does not know, facts and the action note', /You are TARS, the co-pilot robot of the starship Asterline 07/.test( msgs[ 0 ].content ) && /starship Ranger,/.test( buildMessages( { ...s, craft: 'Ranger' }, [], 'Hi' )[ 0 ].content ) && /one or two short sentences/.test( msgs[ 0 ].content ) && /you do not know/.test( msgs[ 0 ].content ) && /FACTS:\n/.test( msgs[ 0 ].content ) && /Just done: Selected the planet x\./.test( msgs[ 0 ].content ), systemPrompt( s ).length + ' chars' );
 
 	check( 'tidy: role prefix, markup and extra sentences go', tidyReply( 'Mars: **Yes.** One. Two. Three. Four.' ) === 'Yes. One. Two.', tidyReply( 'Mars: **Yes.** One. Two. Three. Four.' ) );
 	check( 'tidy: decimals stay whole', tidyReply( 'We are at 0.31 c. Fast enough.' ) === 'We are at 0.31 c. Fast enough.', tidyReply( 'We are at 0.31 c. Fast enough.' ) );
@@ -308,7 +308,7 @@ function boxTests() {
 	window.dispatchEvent( new KeyboardEvent( 'keydown', { code: 'KeyW', key: 'w' } ) );
 	check( 'box: closed, flight keys work again', input.keys.has( 'KeyW' ), [ ...input.keys ].join() );
 	box.caption( 'you', 'hi' ); box.caption( 'mars', 'Hello.' );
-	check( 'box: captions for both sides', box.$you.textContent === 'You: hi' && box.$mars.textContent === 'Mars: Hello.' && box.el.classList.contains( 'caps' ), '' );
+	check( 'box: captions for both sides', box.$you.textContent === 'You: hi' && box.$mars.textContent === 'TARS: Hello.' && box.el.classList.contains( 'caps' ), '' );
 	box.dispose();
 
 }

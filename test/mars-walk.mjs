@@ -8,7 +8,8 @@ import { CABIN_WALK, SEAT } from '../src/ship/ShipGeometry.js';
 import '../src/ship/BridgeProps.js';
 import '../src/cockpit/Stations.js';
 import '../src/cockpit/HoloBrowser.js';
-import { MARS } from '../src/cockpit/layout.js';
+import { MARS, DEG } from '../src/cockpit/layout.js';
+import { TarsRig } from '../src/cockpit/TarsRig.js';
 import { ShipDoors } from '../src/ship/ShipDoors.js';
 import { MarsGait, PAIR_OF } from '../src/mars/MarsGait.js';
 import { MarsBody, SPOTS, HIP } from '../src/mars/MarsBody.js';
@@ -101,6 +102,45 @@ const mesh = () => ( { position: new Vector3( 9, 9, 9 ), quaternion: new Quatern
 	}
 
 	console.log( 'PASS: docked pose is the layout pose ( identity transforms )' );
+
+}
+
+// ---- 2b. TARS' speech motion ( src/cockpit/TarsRig.js ): the half bars hold still while he is silent, turn a few degrees and
+// slide a couple of centimetres while a line plays, and settle again after it; the turns are about vertical axes only
+{
+
+	const rig = new TarsRig();
+	const m = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS } );
+	m.update( DT, null );
+	const parts = [];
+	for ( let i = 0; i < 4; i ++ ) for ( const sign of [ 1, - 1 ] ) parts.push( { mesh: mesh(), i, sign, phase: i * 1.3, pivot: MARS.base.clone().addScaledVector( MARS.right, ( i - 1.5 ) * MARS.pitch ), rq: new Quaternion(), off: new Vector3() } );
+	rig.parts = parts;
+	const worst = () => {
+
+		m.applyParts( parts );
+		let d = 0, a = 0, tilt = 0;
+		for ( const p of parts ) {
+
+			d = Math.max( d, p.mesh.position.length() );
+			a = Math.max( a, 2 * Math.acos( Math.min( 1, Math.abs( p.mesh.quaternion.w ) ) ) );
+			tilt = Math.max( tilt, Math.abs( p.mesh.quaternion.x ), Math.abs( p.mesh.quaternion.z ) );
+
+		}
+
+		return { d, a, tilt };
+
+	};
+
+	for ( let k = 0; k < 120; k ++ ) rig.update( DT, false, 0 );
+	const still = worst();
+	assert( still.d < 1e-9 && still.a < 1e-9, 'silent: the parts stay in the docked pose' );
+	let peak = { d: 0, a: 0, tilt: 0 };
+	for ( let k = 0; k < 240; k ++ ) { rig.update( DT, true, 0.8 ); const w = worst(); peak = { d: Math.max( peak.d, w.d ), a: Math.max( peak.a, w.a ), tilt: Math.max( peak.tilt, w.tilt ) }; }
+	assert( peak.a > 1 * DEG && peak.a < 4 * DEG && peak.d > 0.005 && peak.d < 0.06 && peak.tilt < 1e-9, `speaking: a small turn and slide about the vertical ( ${ ( peak.a / DEG ).toFixed( 2 ) } degrees, ${ ( peak.d * 1000 ).toFixed( 0 ) } mm )` );
+	for ( let k = 0; k < 300; k ++ ) rig.update( DT, false, 0 );
+	const after = worst();
+	assert( after.d < 1e-9 && after.a < 1e-9, 'after the line: back in the docked pose' );
+	console.log( `PASS: speech motion: still while silent, up to ${ ( peak.a / DEG ).toFixed( 2 ) } degrees and ${ ( peak.d * 1000 ).toFixed( 0 ) } mm while speaking, settles after` );
 
 }
 

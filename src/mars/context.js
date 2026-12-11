@@ -9,12 +9,16 @@ const num = ( v ) => ( typeof v === 'number' && Number.isFinite( v ) ? v : null 
 const str = ( v, max = MAX_DESC ) => ( typeof v === 'string' ? v.replace( /\s+/g, ' ' ).trim().slice( 0, max ) : '' );
 
 // the app's live state as plain data ( no references kept ). home: the home account's login
+export const DEFAULT_CRAFT = 'Asterline 07';
+
 export function snapshot( app, { home = '' } = {} ) {
 
-	const s = { system: '', home: false, repos: [], repoInfo: {}, repoCount: 0, selected: null, ship: null, orbit: null, target: '', autopilot: '', course: '', galaxy: null, hud: null, mode: '', walking: false };
+	const s = { craft: DEFAULT_CRAFT, system: '', home: false, repos: [], repoInfo: {}, repoCount: 0, selected: null, ship: null, orbit: null, target: '', autopilot: '', course: '', galaxy: null, hud: null, mode: '', walking: false };
 	if ( ! app ) return s;
 	try {
 
+		// the ship being flown: App.shipName when a craft other than the default is chosen ( the Ranger )
+		s.craft = str( app.shipName, 40 ) || DEFAULT_CRAFT;
 		const w = app.world || {};
 		s.system = str( w.login, 40 );
 		s.home = !! home && s.system === home && ! w.isPrologue;

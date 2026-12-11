@@ -3,7 +3,7 @@
 import { SpaceAudio, TRACKS } from '../src/audio/SpaceAudio.js';
 import { MarsVoice, DUCK_LEVEL } from '../src/audio/MarsVoice.js';
 import { sanitizeForSpeech, MARS_LINES, MARS_GREETING, numberToWords } from '../src/audio/marsSpeech.js';
-import { buildMarsChain, MARS_FX } from '../src/audio/marsChain.js';
+import { buildTarsChain, TARS_FX } from '../src/audio/tarsChain.js';
 
 const checks = window.__live = [];
 const check = ( name, pass, detail = '' ) => checks.push( { name, pass: !! pass, detail: String( detail ) } );
@@ -42,11 +42,11 @@ function sanitizerTests() {
 		[ 'two words padded', S( 'Course set' ), ( o ) => o.split( /\s+/ ).length >= 3 ],
 		[ 'empty and symbol only give empty', S( ' 🚀 *** ' ), ( o ) => o === '' ],
 		[ 'always ends with punctuation', S( 'The disk is hot today' ), ( o ) => /[.!?]$/.test( o ) ],
-		[ 'every Mars line survives unchanged in words', MARS_LINES.map( S ), ( o ) => o.every( ( l ) => l.split( /\s+/ ).length >= 3 && ! /\d/.test( l ) && ! /\n/.test( l ) ) ],
+		[ 'every TARS line survives unchanged in words', MARS_LINES.map( S ), ( o ) => o.every( ( l ) => l.split( /\s+/ ).length >= 3 && ! /\d/.test( l ) && ! /\n/.test( l ) ) ],
 		[ 'numberToWords', [ numberToWords( 0 ), numberToWords( 75 ), numberToWords( 100 ), numberToWords( 2025 ) ].join( '|' ), ( o ) => o === 'zero|seventy five|one hundred|two thousand twenty five' ]
 	];
 	for ( const [ name, out, ok ] of cases ) check( 'sanitizer: ' + name, ok( out ), JSON.stringify( out ).slice( 0, 160 ) );
-	check( 'about 20 original lines and a greeting, none longer than 160 chars', MARS_LINES.length >= 20 && MARS_LINES.every( ( l ) => l.length < 160 ) && MARS_GREETING.length < 100, MARS_LINES.length + ' lines' );
+	check( 'TARS lines and a greeting, none longer than 160 chars', MARS_LINES.length >= 20 && MARS_LINES.every( ( l ) => l.length < 160 ) && MARS_GREETING.length < 100, MARS_LINES.length + ' lines' );
 
 }
 
@@ -76,34 +76,36 @@ async function run() {
 
 	const t0 = performance.now();
 	voice.enter();
-	check( 'first cockpit entry starts the load and queues the greeting', voice.state === 'loading' && !! voice.worker && voice.queue.length === 1, voice.state );
-	check( 'loading line shown once while the model loads', mars.lines.filter( ( l ) => /Voice module loading/.test( l ) ).length === 1, JSON.stringify( mars.lines ) );
+	check( 'first cockpit entry starts the load and queues the greeting', voice.state === 'loading' && !! voice.worker && voice.queue.length + ( voice.pending ? 1 : 0 ) === 1, voice.state );
 	voice.enter();
 	check( 'the greeting plays once only', voice.queue.length + ( voice.pending ? 1 : 0 ) <= 1 && voice.greeted, 'queue ' + voice.queue.length );
 
-	// the greeting plays when the model is ready ( the first run downloads about 90 MB: allow minutes )
+	// the greeting is one of TARS' recorded lines: it plays from its clip without waiting for the model
 	let sawDuck = 1, duckEl = 1, talk = 0, playing = false, swapped = false;
 	let since = 0;
 	const sampler = setInterval( () => { if ( voice._playing ) { if ( ! since ) since = Date.now(); if ( Date.now() - since < 1500 ) return; playing = true; sawDuck = Math.min( sawDuck, audio.musicDuck ); const live = audio._el; if ( live !== el ) swapped = true; duckEl = Math.min( duckEl, live ? live.volume : 0 ); talk = Math.max( talk, mars.talk ); } }, 40 );
-	const spoke = await until( () => voice.spoken >= 1 || voice.state === 'failed', 1500000, 200 );
-	await wait( 2500 );
-	const firstMs = Math.round( performance.now() - t0 );
-	check( 'model loaded and the greeting spoken', spoke && voice.state === 'ready' && voice.spoken >= 1, 'first load to first word ' + firstMs + ' ms, model load ' + voice.loadMs + ' ms, onnx bytes ' + voice.modelBytes );
-	const p0 = pcm[ 0 ] || { n: 0, rms: 0, peak: 0, sr: 0 };
-	check( 'the worker returns non-silent PCM at 24 kHz', p0.sr === 24000 && p0.n > 24000 * 1.5 && p0.rms > 0.02 && p0.peak > 0.5 && pcm.every( ( x ) => Number.isFinite( x.rms ) ), 'samples ' + p0.n + ' ( ' + ( p0.n / 24000 ).toFixed( 2 ) + ' s ), rms ' + p0.rms.toFixed( 3 ) + ', peak ' + p0.peak.toFixed( 3 ) );
+	const greeted = await until( () => voice.spoken >= 1, 30000, 100 );
+	check( 'the greeting plays from its recorded clip, before the model', greeted && voice.recorded === 1 && ! mars.lines.some( ( l ) => /Voice module loading/.test( l ) ), 'first word after ' + Math.round( performance.now() - t0 ) + ' ms, voice ' + voice.state );
+	const missing = [ MARS_GREETING, ...MARS_LINES ].filter( ( l ) => ! voice._clipFor( l ) );
+	check( 'the greeting and every TARS line have a recorded clip', voice.clipState === 'ready' && ! missing.length, missing.slice( 0, 3 ).join( ' | ' ) );
+	await until( () => ! voice._playing && voice.queue.length === 0 && ! voice.pending, 30000 );
 	check( 'music ducked to about 35 % while speaking', playing && Math.abs( sawDuck - DUCK_LEVEL ) < 0.05 && Math.abs( duckEl - base * DUCK_LEVEL ) < 0.06, 'duck ' + sawDuck.toFixed( 2 ) + ', element volume ' + duckEl.toFixed( 3 ) + ' of ' + base + ( swapped ? ' ( music element was replaced since the first sample )' : '' ) );
 	check( 'cue light talk time set from the audio', talk > 1.5, 'talk ' + talk.toFixed( 2 ) + ' s' );
-	await until( () => ! voice._playing && voice.queue.length === 0 && ! voice.pending, 30000 );
 	await wait( 900 );
 	check( 'music restored after speaking', Math.abs( audio.musicDuck - 1 ) < 0.01 && Math.abs( ( el ? el.volume : base ) - base ) < 0.01, 'duck ' + audio.musicDuck.toFixed( 2 ) + ', volume ' + ( el ? el.volume.toFixed( 3 ) : 'n/a' ) );
 	clearInterval( sampler );
 
-	// routing: the speech reaches the master analyser, and Sound mute silences it
+	// a line with no clip goes to the live voice ( Kokoro, am_onyx ): the first run downloads the model ( allow minutes )
 	audio.pauseMusic();
 	let level = 0, mutedLevel = 1;
 	voice.say( 'Routing check one. The disk is warm and the horizon is quiet.' );
-	const t1 = Date.now();
-	while ( Date.now() - t1 < 20000 && ! voice._playing ) await wait( 40 );
+	if ( voice.state !== 'ready' ) check( 'loading line shown once while the model loads', mars.lines.filter( ( l ) => /Voice module loading/.test( l ) ).length === 1, JSON.stringify( mars.lines ) );
+	const spoke = await until( () => ( voice.spoken >= 2 && !! voice._playing ) || voice.state === 'failed', 1500000, 40 );
+	check( 'model loaded and a live line spoken', spoke && voice.state === 'ready' && voice.spoken >= 2, 'first load to first live word ' + Math.round( performance.now() - t0 ) + ' ms, model load ' + voice.loadMs + ' ms, onnx bytes ' + voice.modelBytes );
+	const p0 = pcm[ 0 ] || { n: 0, rms: 0, peak: 0, sr: 0 };
+	check( 'the worker returns non-silent PCM at 24 kHz', p0.sr === 24000 && p0.n > 24000 * 1.5 && p0.rms > 0.02 && p0.peak > 0.5 && pcm.every( ( x ) => Number.isFinite( x.rms ) ), 'samples ' + p0.n + ' ( ' + ( p0.n / 24000 ).toFixed( 2 ) + ' s ), rms ' + p0.rms.toFixed( 3 ) + ', peak ' + p0.peak.toFixed( 3 ) );
+
+	// routing: the speech reaches the master analyser, and Sound mute silences it
 	level = await peak( audio, 12 );
 	check( 'speech plays through the master gain', level > 0.01, 'analyser peak ' + level.toFixed( 3 ) );
 	await until( () => ! voice._playing && ! voice.pending && ! voice.next && voice.queue.length === 0, 30000 );
@@ -138,8 +140,8 @@ async function run() {
 		let mine = false;
 		s.start = ( ...a ) => {
 
-			// only the voice's own lines ( 24 kHz buffers ); other page sounds are not part of the queue
-			mine = !! s.buffer && s.buffer.sampleRate === 24000;
+			// only the voice's own lines ( live or recorded ); other page sounds are not part of the queue
+			mine = s === voice._playing;
 			starts.push( ( s.buffer ? s.buffer.sampleRate + ' Hz ' + s.buffer.duration.toFixed( 1 ) + ' s' : 'no buffer' ) + ( mine ? ' voice' : ' other' ) );
 			if ( mine ) { active ++; maxActive = Math.max( maxActive, active ); }
 			return st( ...a );
@@ -153,7 +155,7 @@ async function run() {
 
 	const line = voice.click();
 	voice.say( 'Second queued line for the overlap check. Nothing should talk over anything.' );
-	check( 'a Mars click queues one of his lines and shows it in the feed', MARS_LINES.includes( line ) && mars.lines.includes( line ) && voice.queue.length + ( voice.pending ? 1 : 0 ) + ( voice._playing ? 1 : 0 ) >= 1, line.slice( 0, 60 ) );
+	check( 'a TARS click queues one of his lines and shows it in the feed', MARS_LINES.includes( line ) && mars.lines.includes( line ) && voice.queue.length + ( voice.pending ? 1 : 0 ) + ( voice._playing ? 1 : 0 ) >= 1, line.slice( 0, 60 ) );
 	const dropBefore = voice.dropped;
 	const done2 = await until( () => voice.spoken + ( voice.dropped - dropBefore ) >= spokenBefore + 2 && ! voice._playing && ! voice.next && ! voice.pending, 90000 );
 	check( 'queued lines play one after the other, no overlap', done2 && maxActive === 1, 'played ' + ( voice.spoken - spokenBefore ) + ' lines ( a line that waited over 8 s is dropped by design ), dropped ' + voice.dropped + ', sources started: ' + starts.join( '; ' ) + ', at most ' + maxActive + ' at once' );
@@ -167,8 +169,8 @@ async function run() {
 
 	// the filter chain: a fitted EQ, a comb and a compressor, ending in one output node
 	const oc = new OfflineAudioContext( 1, 4800, 48000 );
-	const ch = buildMarsChain( oc );
-	check( 'the Mars chain builds with no comb: bands, shelf, two room taps under 10 ms at 0.08 or less, a gentle compressor', ch.nodes.length >= 10 && MARS_FX.bands.length === 3 && MARS_FX.room.length === 2 && MARS_FX.room.every( ( t ) => t.ms < 10 && t.mix <= 0.08 ) && MARS_FX.comp.ratio <= 3 && ! ( 'comb' in MARS_FX ), ch.nodes.length + ' nodes' );
+	const ch = buildTarsChain( oc );
+	check( 'the TARS chain builds with no comb: bands, shelf, two room taps under 10 ms at 0.08 or less, a gentle compressor', ch.nodes.length >= 10 && TARS_FX.bands.length === 3 && TARS_FX.room.length === 2 && TARS_FX.room.every( ( t ) => t.ms < 10 && t.mix <= 0.08 ) && TARS_FX.comp.ratio <= 3 && ! ( 'comb' in TARS_FX ), ch.nodes.length + ' nodes' );
 
 	voice.dispose();
 

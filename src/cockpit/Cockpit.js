@@ -7,12 +7,13 @@ import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, sci
 import { CrewStations } from './Stations.js';
 import { MainViewer } from './MainViewer.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
-import { screenMaterial, letterMaterial } from './CockpitMaterials.js';
+import { screenMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
 import * as SHIP_GEO from '../ship/ShipGeometry.js';
-import { buildMarsSlab, buildMarsCue, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
+import { buildMarsSlab, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
 import { MarsBody } from '../mars/MarsBody.js';
+import { TarsRig, TARS_GLB } from './TarsRig.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
@@ -160,9 +161,6 @@ export class Cockpit {
 		this.viewer = new MainViewer( this ); // the helm's overhead projector: any screen on the bridge passed to the windshield ( each gets its tab in _addScreen )
 		for ( const k of SCREEN_KEYS ) this._addScreen( k );
 
-		// MARS lettering: baked once into a small canvas ( Michroma ), amber paint on the second slab
-		this._buildLettering();
-
 		this._buildMarsSlabs();
 		this._buildDish();
 		this.crew = new CrewStations( this ); // the crew positions round the aft perimeter: their desk now, their screens on the first approach
@@ -181,7 +179,7 @@ export class Cockpit {
 		t.getGPU();
 		this.last[ k ] = - 1;
 		const q = this.quads[ k ];
-		const mat = matFn ? matFn( k, t ) : k === 'mars' ? screenMaterial( k, t, { seam: MARS.gap, width: q.w } ) : screenMaterial( k, t );
+		const mat = matFn ? matFn( k, t ) : screenMaterial( k, t );
 		this.meshes[ k ] = this.ship.addInterior( 'cockpit_screen_' + k, new Mesh( quadGeometry( q, false ), mat ) );
 		if ( ! this.keys.includes( k ) ) this.keys.push( k );
 		if ( this.viewer ) this.viewer.attach( k ); // its PASS TO MAIN VIEWER tab
@@ -329,7 +327,8 @@ export class Cockpit {
 
 	}
 
-	// Mars as four meshes instead of the ship's merged one, so two slabs can slide a few millimetres at idle
+	// TARS: four plain bars ( the ship's merged slabs, split so each can move ) until his model loads, then tars.glb's parts
+	// ( src/cockpit/TarsRig.js ) in their place
 	_buildMarsSlabs() {
 
 		const ship = this.ship;
@@ -338,20 +337,30 @@ export class Cockpit {
 		ship.group.remove( merged );
 		delete ship.parts.cockpit_mars;
 		this.slabs = [ 0, 1, 2, 3 ].map( ( i ) => ship.addInterior( 'cockpit_mars_' + i, new Mesh( buildMarsSlab( i ), merged.material ) ) );
-		const lamps = ship.cockpitMaterials.lamps;
-		this.cueRest = ship.addInterior( 'cockpit_mars_cue_rest', new Mesh( buildMarsCue( 0.2 ), lamps ) );
-		this.cueLit = ship.addInterior( 'cockpit_mars_cue_lit', new Mesh( buildMarsCue( 1 ), lamps ) );
 		this.idle = { next: 6 + Math.random() * 4, t: - 1, sign: 1, a: 0, b: 3 }; // seconds to the next shift, progress of the current one
 		// on his feet ( src/mars/MarsBody.js ): every part above was built in the docked pose and is carried from there each frame.
 		// The screen's quad ( shared with the ship's cockpitQuads ) follows him ( picking, zoom, its light ); a copy keeps the docked pose.
 		this.mars = new MarsBody( { walk: walkSpec(), seat: SHIP_GEO.SEAT, layout: MARS, doors: ship.doors } );
 		const q = this.quads.mars;
 		this.marsQuad0 = { ...q, center: q.center.clone(), right: q.right.clone(), up: q.up.clone(), normal: q.normal.clone() };
-		this._marsInner = [ this.meshes.mars, this.letterMesh, this.cueRest, this.cueLit ];
+		this._marsInner = [ this.meshes.mars ];
+		this.rig = new TarsRig( { reduced: typeof matchMedia === 'function' && matchMedia( '(prefers-reduced-motion: reduce)' ).matches } );
+		this.tarsParts = [];
+		this.tarsReady = this.rig.load( new URL( TARS_GLB, document.baseURI ).href ).then( ( parts ) => {
+
+			if ( ! parts ) return false;
+			for ( const p of parts ) ship.addInterior( 'tars_' + p.node, p.mesh );
+			for ( const s of this.slabs ) s.visible = false;
+			this.tarsParts = parts;
+			this._marsBodyU = null; // the new materials take the current pose on the next frame
+			return true;
+
+		} );
 
 	}
 
-	// Mars' walk: he holds still while his screen is read; the doors see him like the walker ( Cockpit.update )
+	// TARS' walk: he holds still while his screen is read; the doors see him like the walker ( Cockpit.update ). While his voice plays
+	// the bars shift ( TarsRig )
 	_marsFrame( dt ) {
 
 		const m = this.mars;
@@ -359,12 +368,21 @@ export class Cockpit {
 		m.hold = this.zoomName === 'mars';
 		m.update( dt, this.walking ? this.feet : null );
 		m.applyTo( this.slabs, this._marsInner, this.quads.mars, this.marsQuad0 );
-		// the metal's window lookups follow him ( marsMaterial )
-		const mat = this.slabs[ 0 ]?.material, b = this._marsBodyU ??= new Vector4();
-		if ( mat?.uniformBlock && mat.uniforms.marsBody ) {
+		if ( this.tarsParts.length ) {
 
-			const g = m.gait.hip, x = m.docked ? MARS.base.x : g.x, z = m.docked ? MARS.base.z : g.z, y = m.docked ? 0 : m.yaw - m.dockYaw;
-			if ( b.x !== x || b.y !== z || b.z !== y ) { b.set( x, z, y, 0 ); mat.set( 'marsBody', b ); }
+			const sc = this.screens.mars;
+			this.rig.update( dt, sc.speaking, sc.level );
+			m.applyParts( this.tarsParts );
+
+		}
+
+		// the metal's window lookups follow him ( marsMaterial, tarsGlbMaterial )
+		const g = m.gait.hip, x = m.docked ? MARS.base.x : g.x, z = m.docked ? MARS.base.z : g.z, y = m.docked ? 0 : m.yaw - m.dockYaw;
+		const b = this._marsBodyU;
+		if ( ! b || b.x !== x || b.y !== z || b.z !== y ) {
+
+			const u = this._marsBodyU = new Vector4( x, z, y, 0 );
+			for ( const mat of [ this.slabs[ 0 ]?.material, ...this.rig.materials ] ) if ( mat?.uniformBlock && mat.uniforms.marsBody ) mat.set( 'marsBody', u );
 
 		}
 
@@ -395,52 +413,6 @@ export class Cockpit {
 
 	}
 
-	_buildLettering() {
-
-		const w = 64, h = 512;
-		const canvas = document.createElement( 'canvas' );
-		canvas.width = w;
-		canvas.height = h;
-		const draw = () => {
-
-			const c = canvas.getContext( '2d' );
-			c.clearRect( 0, 0, w, h );
-			c.save();
-			c.translate( w / 2, h / 2 );
-			c.rotate( - Math.PI / 2 );
-			c.fillStyle = '#fff';
-			c.textAlign = 'center';
-			c.textBaseline = 'middle';
-			c.font = "400 38px 'Michroma', 'Barlow', sans-serif";
-			c.letterSpacing = '18px';
-			c.fillText( 'MARS', 9, 2 );
-			c.restore();
-
-		};
-
-		draw();
-		const t = this.letterTex = new Texture( { label: 'mars lettering', width: w, height: h, format: 'rgba8unorm', usage: [ 'sample', 'copyDst', 'render' ], mips: true, sampler: 'anisoClamp' } );
-		const up = () => {
-
-			GPU.queue.copyExternalImageToTexture( { source: canvas }, { texture: t.getGPU() }, [ w, h ] );
-			generateMipmaps( t );
-
-		};
-
-		t.getGPU();
-		this._letterUpload = () => { draw(); up(); };
-		this._letterPending = true;
-		document.fonts?.load( "400 38px 'Michroma'" ).then( () => { this._letterPending = true; } ).catch( () => {} );
-
-		// a strip on slab 2, lower half, reading upward
-		const slabX = ( 1 - 1.5 ) * MARS.pitch;
-		const c = MARS.base.clone().addScaledVector( MARS.right, slabX ).addScaledVector( MARS.normal, MARS.d / 2 + 0.0008 );
-		c.y = MARS.base.y + MARS.h * ( 1 - 0.78 );
-		const q = { center: c, right: MARS.right, up: new Vector3( 0, 1, 0 ), normal: MARS.normal, w: 0.056, h: 0.448 };
-		this.letterMesh = this.ship.addInterior( 'cockpit_lettering', new Mesh( quadGeometry( q, true ), letterMaterial( t ) ) );
-
-	}
-
 	// ---- activation ---------------------------------------------------------------------------------
 
 	setActive( on ) {
@@ -458,7 +430,6 @@ export class Cockpit {
 		} else {
 
 			for ( const k of this.keys ) { this.screens[ k ].dirty = true; this.last[ k ] = - 1; }
-			this._letterPending = true;
 
 		}
 
@@ -702,13 +673,6 @@ export class Cockpit {
 		this._marsFrame( dt );
 		this._dishFrame( dt );
 		this._ghzFrame();
-		if ( this.cueLit ) {
-
-			const m = this.screens.mars, lit = m.talk > 0 && m.blink;
-			this.cueLit.visible = lit;
-			this.cueRest.visible = ! lit;
-
-		}
 
 		const t0 = performance.now();
 		const sciOn = this.scienceNear;
@@ -766,7 +730,6 @@ export class Cockpit {
 		}
 
 		this.viewer.frame( dt );
-		if ( this._letterPending ) { this._letterPending = false; this._letterUpload(); }
 		this.ms += ( performance.now() - t0 - this.ms ) * 0.05; // smoothed ms per frame: the screens' paints and uploads
 
 	}

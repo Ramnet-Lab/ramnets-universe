@@ -1,26 +1,33 @@
 import { C, Screen, text, fit, font } from './theme.js';
 
+// TARS' display: the 3 : 1 window high on his two inner bars ( layout MARS.screen ), 240 x 80 units at 4 px a unit. The feed or the
+// conversation on the left, his settings, cue light, TALK button and, while he speaks, the level meter on the right ( after ghzgod's
+// TarsScreen ).
 const S = 4;
-const PANE_L = [ 6, 8, 84, 122 ], PANE_R = [ 98, 8, 84, 122 ];
-const SEAM = [ 91, 0, 6, 138 ];
-const ROW = 6.6, VISIBLE = 16, FEED_X = 10, FEED_W = 78, SET_X = 102;
+const PANE_L = [ 3, 3, 147, 74 ], PANE_R = [ 157, 3, 80, 74 ];
+const SEAM = [ 152, 3, 3, 74 ];
+const ROW = 7.6, VISIBLE = 8, FEED_X = 7, FEED_W = 139, SET_X = 162;
 const TONE = { info: C.marsFeed, new: C.marsNew, warn: C.amber };
 const DRIP = 2;
-const TALK = 3.2; // s the cue light blinks after Mars says something
+const TALK = 3.2; // s the cue light blinks after TARS says something
+const METER_BARS = 14;
 
-const TALK_BTN = [ 102, 83, 70, 12 ]; // the TALK button in the settings pane ( screen units before the x4 scale )
+const TALK_BTN = [ 162, 50, 70, 10 ]; // the TALK button in the settings pane ( screen units before the x4 scale )
 const CHAT_IDLE = 90; // s after the last word that the feed pane keeps showing the conversation
-const CHAT_ROWS = 15;
-const WHO = { you: 'YOU ', mars: 'MARS ' };
+const CHAT_ROWS = 8;
+const WHO = { you: 'YOU ', mars: 'TARS ' };
 const CHAT_TONE = { you: C.marsNew, mars: C.marsGreenHead };
 
-const SETTINGS = [ [ 'HONESTY', 0.9, '90%', 160 ], [ 'HUMOR', 0.75, '75%', 174 ], [ 'DISCRETION', 1, '100%', 188 ] ];
+const SETTINGS = [ [ 'HONESTY', 0.9, '90%', 20 ], [ 'HUMOR', 0.75, '75%', 29 ], [ 'DISCRETION', 1, '100%', 38 ] ];
 
 export class MarsScreen extends Screen {
 
 	constructor() {
 
-		super( 752, 552 );
+		super( 960, 320 );
+		this.speaking = false; // a line's audio is playing ( set by the voice at its start and end )
+		this.level = 0; // 0..1, the voice's level, smoothed ( the meter and the segments' speech motion )
+		this.levelRaw = 0;
 		this.lines = [];
 		this.queue = [];
 		this.drip = 0;
@@ -55,6 +62,26 @@ export class MarsScreen extends Screen {
 
 		if ( on ) this.chatT = this.t;
 		if ( this.talking !== on ) { this.talking = on; this.dirty = true; }
+
+	}
+
+	// the voice: a line's audio started, its level, its end
+	beginSpeech() {
+
+		if ( ! this.speaking ) { this.speaking = true; this.dirty = true; }
+
+	}
+
+	setLevel( v ) {
+
+		this.levelRaw = Math.max( 0, Math.min( 1, v || 0 ) );
+
+	}
+
+	endSpeech() {
+
+		if ( this.speaking ) { this.speaking = false; this.dirty = true; }
+		this.levelRaw = 0;
 
 	}
 
@@ -160,6 +187,8 @@ export class MarsScreen extends Screen {
 
 		}
 
+		const lv = this.speaking ? this.level + ( this.levelRaw - this.level ) * Math.min( 1, dt * 14 ) : 0;
+		if ( Math.abs( lv - this.level ) > 0.004 || ( ! this.speaking && this.level > 0 ) ) { this.level = lv; this._minor(); }
 		const shown = this.chatShown;
 		if ( shown !== this._chatWas ) { this._chatWas = shown; this.dirty = true; }
 		this.pollT += dt;
@@ -176,7 +205,7 @@ export class MarsScreen extends Screen {
 	// the conversation, newest at the bottom, each line wrapped to the pane
 	_paintChat( ctx ) {
 
-		text( ctx, 'MARS TALK', FEED_X, 16, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
+		text( ctx, 'TARS TALK', FEED_X, 11, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
 		ctx.font = font( 3.6 );
 		const rows = [];
 		for ( let i = this.chat.length - 1; i >= 0 && rows.length < CHAT_ROWS; i -- ) {
@@ -189,7 +218,7 @@ export class MarsScreen extends Screen {
 
 		rows.forEach( ( r, i ) => {
 
-			const y = 16 + ROW * ( i + 1 );
+			const y = 11 + ROW * ( i + 1 );
 			if ( r.head ) {
 
 				const tag = WHO[ r.who ];
@@ -205,7 +234,7 @@ export class MarsScreen extends Screen {
 	paint( ctx ) {
 
 		// only the cue light or the poll counter changed: the upload covers just them ( the rest repaints the same )
-		if ( ! this._major ) this.dirtyRect = [ ( SET_X - 2 ) * S, 70 * S, 78 * S, 48 * S ];
+		if ( ! this._major ) this.dirtyRect = [ ( SET_X - 2 ) * S, 40 * S, 78 * S, 38 * S ];
 		this._major = false;
 		ctx.fillStyle = C.marsBezel;
 		ctx.fillRect( 0, 0, this.width, this.height );
@@ -222,14 +251,14 @@ export class MarsScreen extends Screen {
 		if ( this.chatShown ) this._paintChat( ctx );
 		else {
 
-			text( ctx, 'MARS FEED', FEED_X, 16, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
+			text( ctx, 'TARS FEED', FEED_X, 11, { size: 3.6, color: C.marsFeedHead, ls: 0.4 } );
 			const vis = this.lines.slice( - VISIBLE );
 			ctx.font = font( 3.6 );
 			vis.forEach( ( l, i ) => {
 
 				if ( ! l.text ) return;
 				const str = '> ' + l.text;
-				text( ctx, this.truncate ? fit( ctx, str, FEED_W ) : str, FEED_X, 16 + ROW * ( i + 1 ), { size: 3.6, color: TONE[ l.tone ] || C.marsFeed } );
+				text( ctx, this.truncate ? fit( ctx, str, FEED_W ) : str, FEED_X, 11 + ROW * ( i + 1 ), { size: 3.6, color: TONE[ l.tone ] || C.marsFeed } );
 
 			} );
 
@@ -240,23 +269,22 @@ export class MarsScreen extends Screen {
 		// settings pane
 		ctx.save();
 		ctx.beginPath(); ctx.rect( ...PANE_R ); ctx.clip();
-		text( ctx, 'SETTINGS', SET_X, 16, { size: 3.6, color: C.marsGreenHead, ls: 0.4 } );
-		for ( const [ label, v, pct, y ] of SETTINGS ) {
+		text( ctx, 'SETTINGS', SET_X, 11, { size: 3.6, color: C.marsGreenHead, ls: 0.4 } );
+		for ( const [ label, v, pct, by ] of SETTINGS ) {
 
-			const by = y - 132;
 			text( ctx, label, SET_X, by, { size: 3.6, color: C.marsGreen } );
 			text( ctx, pct, SET_X + 70, by, { size: 3.6, color: C.marsGreen, align: 'right' } );
 			ctx.fillStyle = C.marsTrack;
-			ctx.fillRect( SET_X, by + 3, 68, 2.4 );
+			ctx.fillRect( SET_X, by + 2.2, 68, 2.2 );
 			ctx.fillStyle = C.marsGreen;
-			ctx.fillRect( SET_X, by + 3, 68 * v, 2.4 );
+			ctx.fillRect( SET_X, by + 2.2, 68 * v, 2.2 );
 
 		}
 
-		text( ctx, 'CUE LIGHT', SET_X, 78, { size: 3.6, color: C.marsGreenDim } );
+		text( ctx, 'CUE LIGHT', SET_X, 47, { size: 3.6, color: C.marsGreenDim } );
 		ctx.fillStyle = C.marsGreen;
 		ctx.globalAlpha = this.blink ? 1 : 0.2;
-		ctx.beginPath(); ctx.arc( SET_X + 72, 76.6, 2, 0, Math.PI * 2 ); ctx.fill();
+		ctx.beginPath(); ctx.arc( SET_X + 72, 45.6, 2, 0, Math.PI * 2 ); ctx.fill();
 		ctx.globalAlpha = 1;
 		const [ bx, by, bw, bh ] = TALK_BTN;
 		ctx.fillStyle = this.talking || this.talkHover ? C.marsTrack : C.marsPane;
@@ -264,18 +292,34 @@ export class MarsScreen extends Screen {
 		ctx.strokeStyle = this.talking ? C.marsGreenHead : C.marsGreen;
 		ctx.lineWidth = 0.6;
 		ctx.strokeRect( bx + 0.3, by + 0.3, bw - 0.6, bh - 0.6 );
-		text( ctx, this.talking ? 'TALKING' : 'TALK', bx + 4, by + 8.2, { size: 3.8, color: C.marsGreenHead, ls: 0.4 } );
-		text( ctx, 'HOLD M', bx + bw - 3, by + 8.2, { size: 3, color: C.marsGreenDim, align: 'right' } );
-		ctx.font = font( 3.2 );
-		text( ctx, fit( ctx, this.status ? this.status.toUpperCase() : 'SOURCE GITHUB', 70 ), SET_X, 104, { size: 3.2, color: this.status ? C.marsGreen : C.marsGreenDim } );
-		text( ctx, `LAST POLL ${ this.pollShown }s`, SET_X, 114, { size: 3.6, color: C.marsGreenDim } );
+		text( ctx, this.talking ? 'TALKING' : 'TALK', bx + 4, by + 7.1, { size: 3.8, color: C.marsGreenHead, ls: 0.4 } );
+		text( ctx, 'HOLD M', bx + bw - 3, by + 7.1, { size: 3, color: C.marsGreenDim, align: 'right' } );
+		if ( this.speaking ) {
+
+			// the level meter, driven by the voice's analyser
+			const bw2 = 68 / METER_BARS;
+			for ( let i = 0; i < METER_BARS; i ++ ) {
+
+				ctx.fillStyle = ( i + 0.5 ) / METER_BARS <= this.level ? C.marsGreen : C.marsTrack;
+				ctx.fillRect( SET_X + i * bw2, 63, bw2 - 1, 5 );
+
+			}
+
+		} else {
+
+			ctx.font = font( 3.2 );
+			text( ctx, fit( ctx, this.status ? this.status.toUpperCase() : 'SOURCE GITHUB', 70 ), SET_X, 67, { size: 3.2, color: this.status ? C.marsGreen : C.marsGreenDim } );
+
+		}
+
+		text( ctx, `LAST POLL ${ this.pollShown }s`, SET_X, 75, { size: 3.6, color: C.marsGreenDim } );
 		ctx.restore();
 
 		// glass glare
 		ctx.fillStyle = 'rgba(255,255,255,0.035)';
 		ctx.beginPath();
-		ctx.moveTo( 6, 130 ); ctx.lineTo( 90, 8 ); ctx.lineTo( 90, 22 ); ctx.lineTo( 18, 130 ); ctx.closePath();
-		ctx.moveTo( 98, 130 ); ctx.lineTo( 182, 8 ); ctx.lineTo( 182, 18 ); ctx.lineTo( 108, 130 ); ctx.closePath();
+		ctx.moveTo( 3, 77 ); ctx.lineTo( 60, 3 ); ctx.lineTo( 90, 3 ); ctx.lineTo( 33, 77 ); ctx.closePath();
+		ctx.moveTo( 157, 77 ); ctx.lineTo( 205, 3 ); ctx.lineTo( 225, 3 ); ctx.lineTo( 177, 77 ); ctx.closePath();
 		ctx.fill();
 
 	}

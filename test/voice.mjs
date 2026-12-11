@@ -74,12 +74,13 @@ try {
 	await p2.waitForFunction( () => __app.marsVoice && __app.marsVoice.state !== 'idle', null, { timeout: 30000 } );
 	await wait( 1500 );
 	check( 'first cockpit entry starts the voice worker and the model fetch', log2.workers.some( ( u ) => /marsVoice/.test( u ) ) && log2.hf.length > 0, log2.workers.filter( ( u ) => /marsVoice/.test( u ) ).length + ' worker, ' + log2.hf.length + ' huggingface requests' );
-	check( 'the loading line shows on the Mars screen', await p2.evaluate( () => __app.cockpit.screens.mars.lines.some( ( l ) => /Voice module loading/.test( l.text ) ) ), 'ok' );
+	// the greeting is a recorded clip: it plays while the model is still loading, with no loading line
+	await p2.waitForFunction( () => __app.marsVoice.spoken >= 1, null, { timeout: 120000 } );
+	const g = await p2.evaluate( () => ( { recorded: __app.marsVoice.recorded, state: __app.marsVoice.state, loading: __app.cockpit.screens.mars.lines.some( ( l ) => /Voice module loading/.test( l.text ) ) } ) );
+	check( 'the greeting plays from its recorded clip, no loading line', g.recorded === 1 && ! g.loading, JSON.stringify( g ) );
 	await p2.waitForFunction( () => __app.marsVoice.state === 'ready' || __app.marsVoice.state === 'failed', null, { timeout: 1500000 } );
 	const loaded = await p2.evaluate( () => ( { s: __app.marsVoice.state, ms: __app.marsVoice.loadMs, bytes: __app.marsVoice.modelBytes } ) );
 	check( 'model ready in the app', loaded.s === 'ready', `${ loaded.ms } ms, ${ loaded.bytes } onnx bytes` );
-	await p2.waitForFunction( () => __app.marsVoice.spoken >= 1, null, { timeout: 120000 } );
-	check( 'the greeting is spoken once the model is ready', true, 'spoken' );
 
 	// click on Mars: a real pointer click with the pick forced onto Mars' body ( the pick maths is the cockpit's own )
 	const before = await p2.evaluate( () => ( { lines: __app.cockpit.screens.mars.lines.length, spoken: __app.marsVoice.spoken } ) );
@@ -89,7 +90,7 @@ try {
 	await p2.mouse.up();
 	await wait( 400 );
 	const after = await p2.evaluate( () => ( { text: __app.cockpit.screens.mars.lines.slice( - 1 )[ 0 ].text, count: __app.cockpit.screens.mars.lines.length, busy: __app.marsVoice.queue.length + ( __app.marsVoice.pending ? 1 : 0 ) + ( __app.marsVoice._playing ? 1 : 0 ), last: __app.marsVoice.lastLine } ) );
-	check( 'a click on Mars in the cockpit queues a line', after.busy >= 1 && after.text === after.last && after.count === before.lines + 1, after.last.slice( 0, 70 ) );
+	check( 'a click on TARS in the cockpit queues a line', after.busy >= 1 && after.text === after.last && after.count === before.lines + 1, after.last.slice( 0, 70 ) );
 	await p2.waitForFunction( ( n ) => __app.marsVoice.spoken > n, before.spoken, { timeout: 120000 } );
 	check( 'the clicked line is spoken', true, 'spoken' );
 	await p2.evaluate( () => { __app.cockpit.screens.mars.say( 'Course laid in for a test world.' ); } );
@@ -133,14 +134,14 @@ try {
 	const p3 = await c3.newPage();
 	const log3 = { hf: [], workers: [], errors: [] };
 	const infos = [];
-	p3.on( 'console', ( m ) => { if ( /Mars voice/.test( m.text() ) ) infos.push( m.type() + ': ' + m.text() ); } );
+	p3.on( 'console', ( m ) => { if ( /TARS live voice/.test( m.text() ) ) infos.push( m.type() + ': ' + m.text() ); } );
 	watch( p3, log3 );
 	await p3.goto( `http://127.0.0.1:${ PORT }/?mode=cockpit` );
 	await p3.waitForFunction( () => window.__app && window.__app.revealed && window.__app.marsVoice, null, { timeout: 120000 } );
 	await p3.waitForFunction( () => __app.marsVoice.state === 'failed', null, { timeout: 120000 } );
 	await p3.evaluate( () => { __app.cockpit.screens.mars.say( 'Course laid in for another test world.' ); __app.cockpit.screens.mars.say( 'A second line, still text only.' ); } );
 	const off = await p3.evaluate( () => ( { loading: __app.cockpit.screens.mars.lines.filter( ( l ) => /Voice module loading/.test( l.text ) ).length, said: __app.cockpit.screens.mars.lines.filter( ( l ) => /test world|still text only/.test( l.text ) ).length, q: __app.marsVoice.queue.length, st: __app.marsVoice.state } ) );
-	check( 'offline: lines stay text, one loading line, queue empty', off.st === 'failed' && off.said === 2 && off.loading === 1 && off.q === 0, JSON.stringify( off ) );
+	check( 'offline: lines stay text, at most one loading line, queue empty', off.st === 'failed' && off.said === 2 && off.loading <= 1 && off.q === 0, JSON.stringify( off ) );
 	check( 'offline: one quiet info log and no exceptions', log3.errors.length === 0 && infos.length === 1 && infos[ 0 ].startsWith( 'info' ), infos.join( ' | ' ) + ' / errors ' + log3.errors.length );
 	await c3.close();
 	await browser.close();
