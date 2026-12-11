@@ -21,6 +21,7 @@ import { ShipFlight } from './flight/ShipFlight.js';
 import { OrbitGame } from './flight/orbit/OrbitGame.js';
 import { AutoSteer } from './flight/orbit/steer.js';
 import { setTideUniforms } from './ship/ShipMaterials.js';
+import { ShipChoice } from './ranger/shipChoice.js';
 import { SpaceAudio, TRACKS } from './audio/SpaceAudio.js';
 import { MarsVoice } from './audio/MarsVoice.js';
 import { MarsChat } from './mars/MarsChat.js';
@@ -323,6 +324,9 @@ export class App {
 		this.orbit = new OrbitGame( { flight: this.flight, timeRate: TIME_RATE } );
 		this._autoSteer = new AutoSteer();
 		this.shipCamera = new ShipCamera( camera, this.ship );
+		// the ship flown: the Asterline, or ghzgod's Ranger by ?ship=ranger or the host's ramnet:ship ( src/ranger/shipChoice.js )
+		this.shipChoice = new ShipChoice( this, { query: qs.get( 'ship' ), embed: EMBED } );
+		await this.shipChoice.begin();
 		// the first-person cockpit: its screens are drawn by src/cockpit/screens and uploaded when they repaint
 		this.galaxy = galaxy;
 		// built only on entering cockpit mode ( _ensureCockpit ): nothing of the cockpit is made or uploaded before it is needed
@@ -690,7 +694,37 @@ export class App {
 	_ensureCockpit() {
 
 		if ( this.cockpit ) return this.cockpit;
-		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera } );
+		// each ship has its own cockpit; both show the same screen painters ( _screens ), so what is set up on them below is set up once
+		const first = ! this._screens;
+		if ( this.shipChoice.current === 'ranger' ) {
+
+			this.cockpit = this.shipChoice.makeCockpit( this._screens );
+			this.shipCamera.cockpit = this.cockpit;
+			this.post.addCockpitScreens( this.cockpit );
+			this.cockpit.setActive( this.mode === 'cockpit' );
+
+		} else this._asterlineCockpit();
+		if ( ! first ) return this.cockpit;
+		this._screens = this.cockpit.screens;
+		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
+		this.marsVoice = new MarsVoice( this.audio );
+		this.marsVoice.attach( this.cockpit.screens.mars );
+		// embedded, the site opens in the cockpit on every visit: the model ( about 90 MB ) loads only on a click on Mars, and until then
+		// his lines stay text
+		this.cockpit.screens.mars.onSay = ( text ) => { if ( this.mode === 'cockpit' && ( ! EMBED || this.marsVoice.state !== 'idle' ) ) this.marsVoice.say( text ); };
+		this._installMarsChat();
+		this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login );
+		this._galaxyScreen();
+		this.galaxy.onChange( () => this._galaxyScreen() );
+		return this.cockpit;
+
+	}
+
+	// the Asterline's cockpit and what only it has: the crew stations, Mars on his feet, the cabin's lights, the holo table, the
+	// holo browser and the main viewer
+	_asterlineCockpit() {
+
+		this.cockpit = new Cockpit( { ship: this.ship, camera: this.camera, screens: this._screens } );
 		this.shipCamera.cockpit = this.cockpit;
 		this.cockpit.crew.setApp( this ); // the crew stations' screens read the app ( src/cockpit/Stations.js )
 		this._marsWalkSetup();
@@ -703,18 +737,7 @@ export class App {
 		this._holoTableInit();
 		this.holoBrowser = new HoloBrowser( this ); // the port desk's browser hologram ( its canvases drawn by the hologram overlay )
 		this.cockpit.viewer.setApp( this ); // the main viewer's picture, beams and tabs, drawn by the hologram overlay
-		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
-		this.marsVoice = new MarsVoice( this.audio );
-		this.marsVoice.attach( this.cockpit.screens.mars );
-		// embedded, the site opens in the cockpit on every visit: the model ( about 90 MB ) loads only on a click on Mars, and until then
-		// his lines stay text
-		this.cockpit.screens.mars.onSay = ( text ) => { if ( this.mode === 'cockpit' && ( ! EMBED || this.marsVoice.state !== 'idle' ) ) this.marsVoice.say( text ); };
 		this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
-		this._installMarsChat();
-		this.cockpit.screens.worlds.setWorlds( this._cockpitWorlds(), this.world.login );
-		this._galaxyScreen();
-		this.galaxy.onChange( () => this._galaxyScreen() );
-		return this.cockpit;
 
 	}
 
@@ -2279,6 +2302,9 @@ export class App {
 		const load = SCIENCE_DECK[ './science/ScienceDeck.js' ];
 		const mount = ( deck ) => {
 
+			// the ship was changed while the deck loaded: it is the Asterline's, and is mounted when that cockpit is back ( shipChoice )
+			if ( this.cockpit !== c ) { this._sciPending = () => mount( deck ); return; }
+			this._sciPending = null;
 			this.science = deck;
 			// ScienceDeck projects its own holograms ( drawn by the hologram overlay ); the standby's screens are opaque ( drawn crisp after the upscale )
 			if ( deck.mountOn ) deck.mountOn( this );
@@ -2396,6 +2422,7 @@ export class App {
 		this._audioFrame( dt, shipMode );
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		this._zoomPost();
+		this.shipChoice.frame( dt );
 		if ( this.mode !== 'cockpit' ) this.holoBrowser?.away( dt ); // the holo browser's link is let go a while after the visitor leaves
 		if ( shipMode ) {
 

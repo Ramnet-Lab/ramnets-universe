@@ -97,7 +97,8 @@ export class ShipCamera {
 	// ship at camera * offset^-1, so the view does not turn.
 	viewOffset( mode, out = new Quaternion() ) {
 
-		if ( mode === 'cockpit' ) return out.setFromAxisAngle( _ax, cockpitView( this.camera.aspect ).pitch );
+		// another ship's seat rests at its own pitch ( ship.seatPitch, the Ranger's )
+		if ( mode === 'cockpit' ) return out.setFromAxisAngle( _ax, this.ship.seatPitch ? this.ship.seatPitch( this.camera.aspect ) : cockpitView( this.camera.aspect ).pitch );
 		const k = this.scale() * SHIP_SCALE, c = this._chase( _cm );
 		const dx = LOOK_SIDE_M * k * this._side() - c.x, dy = LOOK_UP_M * k - c.y, dz = - LOOK_AHEAD_M * k - c.z;
 		_eu.set( Math.atan2( dy, Math.hypot( dx, dz ) ), Math.atan2( - dx, - dz ), 0, 'YXZ' );

@@ -496,7 +496,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 			const cw = phone ? Math.min( 300, W - 24 ) : this.pane === false ? Math.min( 344, W / 2 - 60 ) : 390; // wide on the pane: a shorter card fits the pane's height larger
 			if ( this.card.style.width !== cw + 'px' ) this.card.style.width = cw + 'px';
 			const ch = this.card.offsetHeight || 300;
-			const rect = paneRect( ch / cw, W, H );
+			const rect = f.glass.noPane ? null : paneRect( ch / cw, W, H ); // noPane: a cockpit without the Asterline's panes ( the Ranger's )
 			const seen = rect && projectCabin( rect, null, W, H, fov, this._seat || ( this._seat = [] ) );
 			const fits = seen && Math.min( seen[ 0 ], seen[ 6 ] ) > 4 && Math.max( seen[ 2 ], seen[ 4 ] ) < W - 4 && Math.min( seen[ 1 ], seen[ 3 ] ) > 4 && Math.max( seen[ 5 ], seen[ 7 ] ) < H - 4;
 			this.pane = !! fits;
