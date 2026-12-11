@@ -570,7 +570,8 @@ ${ reduce }
 	// the cockpit's canvas screens, redrawn crisp at output resolution after the upscale ( ScreenOverlay )
 	addCockpitScreens( cockpit ) {
 
-		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: cockpit.quads[ k ], texture: cockpit.tex[ k ] } ); // no seam: TARS' display is one pane
+		// no seam: TARS' display is one pane. His mesh carries him off the dock, so his quad is the docked copy, in the mesh's own space
+		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: ( k === 'mars' && cockpit.marsQuad0 ) || cockpit.quads[ k ], texture: cockpit.tex[ k ] } );
 
 	}
 
