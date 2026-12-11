@@ -8,9 +8,9 @@
 // stops when the engine has delivered its delta-v along that direction ( the flight's own count, ShipFlight.dvVec ). The last frame of
 // a burn throttles down to deliver exactly what is left.
 
-import { captureRadius, aimPositionAt, aimVelocityAt } from './bodies.js';
+import { captureRadius, aimPositionAt, aimVelocityAt, targetPlanet, AIM_LAG } from './bodies.js';
 import { relativeTo } from './predict.js';
-import { thrustAt, norm, len, dot, sub, relativeSpeed } from './sim.js';
+import { thrustAt, norm, len, dot, sub, relativeSpeed, insertionBurn } from './sim.js';
 import { LEAD } from './transfer.js';
 
 const ALIGN = Math.cos( 2.5 * Math.PI / 180 );
@@ -112,13 +112,14 @@ export class Autopilot {
 		const cmd = { aim: null, throttle: 0, afterburner: true };
 		const secs = ( tau ) => Math.max( 0, ( tau - f.s.tau ) / this.timeRate );
 		const name = this.target ? this.target.name : '';
+		const planet = this.target && targetPlanet( f.field, this.target );
 
 		switch ( this.phase ) {
 
 			case 'plan': {
 
 				// already close ( well inside where the approach gives up and plans again ): no transfer, match its motion and close in
-				if ( ! this._asked && relativeTo( f.s, this.target, ctx.timeM, ctx.spin ).dist < NEAR * captureRadius( this.target ) ) { this.phase = 'capture'; break; }
+				if ( ! this._asked && relativeTo( f.s, this.target, ctx.timeM, ctx.spin, planet ).dist < NEAR * captureRadius( this.target ) ) { this.phase = 'capture'; break; }
 				this.text = `Autopilot: plotting a transfer to ${ name }`;
 				if ( ! this._asked ) this._ask( 'transfer', { state: snap( f.s ), target: this.target, timeM0: ctx.timeM, spin: ctx.spin }, ( p ) => {
 
@@ -177,8 +178,10 @@ export class Autopilot {
 				}
 
 				// the capture burn is centred on the arrival
-				const rel = relativeTo( f.s, this.target, ctx.timeM, ctx.spin );
-				const dur = this._capDur = relativeSpeed( rel.ob, aimVelocityAt( this.target, ctx.timeM, ctx.spin ) ) / thrustAt( f.s.P, true );
+				const rel = relativeTo( f.s, this.target, ctx.timeM, ctx.spin, planet );
+				const dur = this._capDur = ( planet ? rel.speed : relativeSpeed( rel.ob, aimVelocityAt( this.target, ctx.timeM, ctx.spin ) ) ) / thrustAt( f.s.P, true );
+				// Turn before arrival so the ship can brake as soon as it reaches the rendezvous.
+				if ( planet && f.s.tau >= tArr - dur / 2 - LEAD ) cmd.aim = norm( rel.relVel );
 				if ( f.s.tau >= tArr - dur / 2 ) this.phase = 'capture';
 				// a coast that has gone well past the arrival without getting close: plan again
 				if ( f.s.tau > tArr + 200 ) this.phase = 'plan', this._asked = false;
@@ -189,13 +192,13 @@ export class Autopilot {
 			case 'capture':
 			case 'approach': {
 
-				const rel = relativeTo( f.s, this.target, ctx.timeM, ctx.spin );
+				const rel = relativeTo( f.s, this.target, ctx.timeM, ctx.spin, planet );
 				const capR = captureRadius( this.target );
 				const A = thrustAt( f.s.P, true );
 				const step = A * Math.max( 1e-3, ctx.dt * this.timeRate );
-				// match the aim point's motion: on the body's orbit, trailing it ( bodies.js aimPositionAt )
-				const aimV = aimVelocityAt( this.target, ctx.timeM, ctx.spin );
-				const to = sub( aimPositionAt( this.target, ctx.timeM, ctx.spin ), rel.ob.pos );
+				// Finish a planet rendezvous at the planned stand-off distance on the ship's current side of the surface.
+				const aimV = planet ? rel.targetVel : aimVelocityAt( this.target, ctx.timeM, ctx.spin );
+				const to = planet ? rel.toTarget.map( ( x ) => x * ( 1 - AIM_LAG * capR / rel.dist ) ) : sub( aimPositionAt( this.target, ctx.timeM, ctx.spin ), rel.ob.pos );
 				const d = len( to );
 				const relAim = relativeSpeed( rel.ob, aimV );
 				let need = sub( aimV, rel.ob.vel ); // world
@@ -205,7 +208,18 @@ export class Autopilot {
 					const close = this.target.to ? Math.min( THROAT_SPEED, d / 30 ) : Math.min( APPROACH_SPEED, d / 150 );
 					const n = norm( to );
 					need = [ 0, 1, 2 ].map( ( i ) => need[ i ] + close * n[ i ] );
-					if ( d < HOLD * capR && relAim < CAPTURE_DONE ) { this.phase = 'done'; this.text = `Autopilot: in ${ name }'s orbit, trailing it by ${ rel.dist.toFixed( 1 ) } M`; this.arrived = true; break; }
+					if ( d < HOLD * capR && relAim < CAPTURE_DONE ) {
+
+						if ( planet ) {
+
+							const dv = insertionBurn( planet, rel ), magnitude = len( dv );
+							this._burn = { label: 'orbit insertion', startTau: f.s.tau, dir: norm( dv ), dv: magnitude, left: magnitude, next: 'arrived' };
+							this.phase = 'burn';
+
+						} else { this.phase = 'done'; this.arrived = true; this.text = `Autopilot: in ${ name }'s orbit, trailing it by ${ rel.dist.toFixed( 1 ) } M`; }
+						break;
+
+					}
 					if ( rel.dist > 8 * capR ) { this.phase = 'plan'; this._asked = false; this._corrected = 0; break; }
 
 				}
@@ -268,7 +282,8 @@ export class Autopilot {
 		} else {
 
 			this.phase = 'done';
-			this.text = 'Autopilot: node burn complete';
+			this.arrived = b.next === 'arrived';
+			this.text = this.arrived ? `Autopilot: orbit insertion at ${ this.target.name } complete` : 'Autopilot: node burn complete';
 
 		}
 

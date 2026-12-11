@@ -6,17 +6,16 @@
 //    ship to where the body will be gives a first guess of the burn and a cost estimate ( departure + arrival delta-v, plus a little for
 //    the time it all takes ).
 // 3. The best few are shot with the flight's own burn and geodesic: Newton's method on the burn's world delta-v vector, finite
-//    differences for the Jacobian, until the ship arrives within MISS M of the aim point ( on the body's orbit, just behind it: bodies.js aimPositionAt ) at the
-//    arrival time. The arrival burn is the
-//    relative speed there. The cheapest converged one is the plan.
+//    differences for the Jacobian, until the ship arrives within MISS M of the rendezvous point ( bodies.js aimPositionAt ) at the
+//    arrival time. The arrival burn is the relative speed there. The cheapest converged one is the plan.
 //
 // correction() re-shoots from a later state for the same arrival time ( a mid-course correction ), starting from no burn.
 // Times: proper time tau ( the ship's ), world time ( App.timeM, the planets' clock ) = timeM0 + tOut( s ) - tOut( s0 ).
 
 import * as K from '../../physics/kerrCPU.js';
-import { clone, finite, coastStep, coastH, coastTo, tOut, observe, burn, sp, op, CROSS_R, failRadius, norm, len, sub, dot, cross } from './sim.js';
+import { clone, finite, coastStep, coastH, coastTo, gravityFor, tOut, observe, burn, sp, op, CROSS_R, failRadius, norm, len, sub, dot, cross } from './sim.js';
 import { trajectory } from './predict.js';
-import { bodyPositionAt, aimPositionAt, aimVelocityAt } from './bodies.js';
+import { bodyPositionAt, aimPositionAt, aimVelocityAt, targetPlanet } from './bodies.js';
 import { relativeSpeed } from './sim.js';
 
 export const LEAD = 40; // M of proper time before the departure burn ( 4 s ): time to turn the craft
@@ -70,7 +69,7 @@ export function lambert( r1v, r2v, T, h ) {
 // ---------------------------------------------------------------------------------- shooting
 
 // coast s ( mutated ) until its outgoing time reaches tGoal ( absolute ); false on a plunge
-function coastToOut( s, tGoal ) {
+function coastToOut( s, tGoal, gravity ) {
 
 	let t = tOut( s ), rate = K.shipTimeRate( s.P, s.p, s.pt, sp ), n = 0;
 	const rFail = failRadius();
@@ -78,14 +77,14 @@ function coastToOut( s, tGoal ) {
 
 		const h = Math.min( coastH( s.P ), Math.max( 1e-3, ( tGoal - t ) / Math.max( rate, 1e-3 ) ) );
 		const t1 = t;
-		coastStep( s, h );
-		if ( ! finite( s ) || K.radius( s.P, sp ) < rFail ) return false;
+		const taken = coastStep( s, h, gravity );
+		if ( gravity?.field.hit >= 0 || ! finite( s ) || K.radius( s.P, sp ) < rFail ) return false;
 		t = tOut( s );
-		rate = ( t - t1 ) / h;
+		rate = ( t - t1 ) / taken;
 
 	}
 
-	return true;
+	return t >= tGoal - 1e-4;
 
 }
 
@@ -94,13 +93,13 @@ function shoot( sd, x, ctx, arrW ) {
 
 	const s = clone( sd );
 	const m = len( x );
-	if ( m > 1e-9 ) burn( s, norm( x ), m, { afterburner: true } );
+	if ( m > 1e-9 && burn( s, norm( x ), m, { afterburner: true, gravity: ctx.gravity } ).hit >= 0 ) return null;
 	if ( ! finite( s ) ) return null;
 	const goal = ctx.t0 + ( arrW - ctx.timeM0 );
-	if ( ! coastToOut( s, goal ) ) return null;
+	if ( ! coastToOut( s, goal, ctx.gravity ) ) return null;
 	const ob = observe( s );
 	const tw = ctx.timeM0 + ob.tOut - ctx.t0; // the world time the state actually reached
-	const q = aimPositionAt( ctx.target, tw, ctx.spin );
+	const q = aimPositionAt( ctx.target, tw, ctx.spin, ctx.planet );
 	return { miss: sub( ob.pos, q ), state: s, ob, tw };
 
 }
@@ -154,7 +153,7 @@ function newton( sd, x0, ctx, arrW, iters = ITERS ) {
 	}
 
 	if ( len( r.miss ) >= MISS ) return null;
-	const V = aimVelocityAt( ctx.target, r.tw, ctx.spin );
+	const V = aimVelocityAt( ctx.target, r.tw, ctx.spin, ctx.planet );
 	return { x, dv1: len( x ), miss: len( r.miss ), dv2: relativeSpeed( r.ob, V ), arrTau: r.state.tau, arrW: r.tw };
 
 }
@@ -165,8 +164,10 @@ export function solveTransfer( args ) {
 	const { state, target, timeM0 } = args;
 	const spin = args.spin ?? op.spin;
 	const t0 = tOut( state );
-	const ctx = { target, timeM0, t0, spin };
-	const path = trajectory( state, { revs: 1.5, keep: true, maxSteps: 900 } );
+	const gravity = gravityFor( args );
+	const planet = targetPlanet( gravity?.field, target );
+	const ctx = { target, timeM0, t0, spin, gravity, planet };
+	const path = trajectory( state, { revs: 1.5, keep: true, maxSteps: 900, gravity } );
 	const rT = target.moon ? len( bodyPositionAt( target, timeM0, spin ) ) : target.orbitRadius;
 	const tCost = TIME_COST / ( Math.PI * Math.pow( 0.5 * ( len( observe( state ).pos ) + rT ), 1.5 ) ); // per M
 	const cands = [];
@@ -183,11 +184,11 @@ export function solveTransfer( args ) {
 		for ( const m of TOF_MUL ) {
 
 			const T = Th * m;
-			const q = aimPositionAt( target, depW + T, spin );
+			const q = aimPositionAt( target, depW + T, spin, planet );
 			const L = lambert( ob.pos, q, T, h );
 			if ( ! L ) continue;
 			const dv1 = len( sub( L.v1, ob.vel ) );
-			const dv2 = len( sub( aimVelocityAt( target, depW + T, spin ), L.v2 ) );
+			const dv2 = len( sub( aimVelocityAt( target, depW + T, spin, planet ), L.v2 ) );
 			if ( dv1 > 0.45 ) continue;
 			cands.push( { sd, depW, T, guess: sub( L.v1, ob.vel ), est: dv1 + dv2 + tCost * ( depW - timeM0 + T ) } );
 
@@ -217,9 +218,10 @@ export function correction( args ) {
 	const { target, arrW, lead = 0 } = args;
 	const spin = args.spin ?? op.spin;
 	const s = clone( args.state ), ta = tOut( s );
-	if ( lead > 0 && ! coastTo( s, s.tau + lead ) ) return null;
+	const gravity = gravityFor( args );
+	if ( lead > 0 && ! coastTo( s, s.tau + lead, gravity ) ) return null;
 	const t0 = tOut( s ), timeM0 = args.timeM0 + t0 - ta;
-	const ctx = { target, timeM0, t0, spin };
+	const ctx = { target, timeM0, t0, spin, gravity, planet: targetPlanet( gravity?.field, target ) };
 	if ( arrW - timeM0 < 20 ) return null;
 	const n = newton( s, observeGuess( s ), ctx, arrW, 8 );
 	return n ? { depTau: s.tau, dv: n.x, dv1: n.dv1, dv2: n.dv2, miss: n.miss, arrTau: n.arrTau, arrW: n.arrW } : null;

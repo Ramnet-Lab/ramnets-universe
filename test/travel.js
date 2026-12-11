@@ -59,6 +59,7 @@ async function run() {
 		app.setMode( 'cockpit' );
 		const ck = app.cockpit, sc = ck.screens;
 		await wait( 300 );
+		check( 'planet gravity is on by default aboard ship', !! app.flight.field && app.flight.field === app.nav.field && app.nav._request().gravity, app.mode );
 
 		// the cockpit HUD: only the reticle ( and a course cue ), no shade
 		ui.setHidden( false );
@@ -105,6 +106,7 @@ async function run() {
 		key( 'Digit3', '3' );
 		await wait( 300 );
 		check( 'views: key 3 is Explore', app.mode === 'explore' && pressed() === 'explore', `mode ${ app.mode }` );
+		check( 'Explore releases the planet field', app.flight.field === null, app.mode );
 		key( 'Digit2', '2' );
 		await wait( 200 );
 		key( 'Digit1', '1' );
@@ -153,6 +155,11 @@ async function run() {
 		// the chart: pick, then Jump now ( the direct jump )
 		ui.openChart();
 		await wait( 300 );
+		const field = app.flight.field, body = field.bodies[ 0 ];
+		const drawn = app.world.bodies[ body.index ].position.toArray();
+		const predicted = field.position( 0, app.timeM + 100, [] );
+		check( 'the galaxy chart holds the gravity source at its drawn position for flight and prediction',
+			app.clockPaused && app.nav._request().model === field.model && Math.hypot( ...drawn.map( ( x, i ) => x - predicted[ i ] ) ) < 1e-9, body.name );
 		ui.chart.select( dest );
 		const tb = ui.el.querySelector( '[data-travel]' );
 		check( 'chart: the Jump now button is there', !! tb && tb.textContent.includes( 'Jump now' ), tb && tb.textContent );
@@ -189,6 +196,29 @@ async function run() {
 		check( 'uncharted: an account missing from the snapshot loads and the jump completes', j7.ok && j7.phases.join() === 'dive,throat,emerge,done' && app.world.login === 'zz-new-account' && names( app ) === 'alpha,beta,gamma' && ui.$.verr.hidden, `${ app.world.login }, ${ names( app ) }` );
 		app.goHome();
 		await until( () => ! app._travel, 90000 );
+
+		// The field survives a system change and works with the navigation display switched off.
+		app.nav.setEnabled( false );
+		const planet = app.nav.model.bodies[ 0 ];
+		app.flight.setPose( { world: app.nav.field.position( 0, app.timeM, [] ) } );
+		await until( () => ui.mode === 'lost' );
+		const title = ui.el.querySelector( '[data-losttitle]' ).textContent;
+		check( 'a planet crash names the surface on the lost screen', app.flight.lostCause === 'planet' && title === 'Crashed into ' + planet.name, title );
+		const returned = await until( () => ui.mode === 'ship' && app.flight.state === 'flying', 12000 );
+		check( 'the return countdown clears the impact and respawns the ship', returned && app.flight.lostBody === null && app.flight.crash === - 1, ui.mode );
+		app.nav.setEnabled( true );
+
+		// Load the real opt-out URL and fly the same state through a planet with the original field-free integrator.
+		const fr = document.createElement( 'iframe' );
+		fr.src = '/?mode=chase&prologue=0&gravity=0&scale=0.5&dpr=1';
+		document.body.appendChild( fr );
+		await until( () => fr.contentWindow.__app?.engine.frame > 5, 90000 );
+		const off = fr.contentWindow.__app, f = off.flight, ref = new f.constructor();
+		const pose = { world: off.nav.field.position( 0, off.timeM, [] ), beta: 0.1, dir: [ 1, 0, 0 ] };
+		f.setPose( pose ); ref.setPose( pose );
+		f.advanceProper( 1 ); ref.advanceProper( 1 );
+		check( '?gravity=0 flies the original state through a planet and tells the predictor to coast', f.field === null && off.nav._request().gravity === false && f.state === 'flying' && JSON.stringify( f.s ) === JSON.stringify( ref.s ), f.state );
+		fr.remove();
 
 		check( 'end: no validation errors, no page errors', G.errors.length === 0 && G.page.length === 0, ( G.errors.concat( G.page ) ).slice( 0, 3 ).join( ' | ' ) || 'none' );
 		window.fetch = realFetch;

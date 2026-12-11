@@ -6,6 +6,7 @@ import { ShipFlight, kickState, TIME_RATE } from '../src/flight/ShipFlight.js';
 import { pointToOut } from '../src/flight/charts.js';
 import { predict, STRIDE } from '../src/nav/predict.js';
 import { Predictor } from '../src/nav/Predictor.js';
+import { OrbitGame } from '../src/flight/orbit/OrbitGame.js';
 import { soiRadius, frameRadius, bodyMass, orbitOmega, buildNavModel, SOI_FLOOR_RADII, MASS_LO, MASS_HI } from '../src/nav/bodies.js';
 import { PlanetField } from '../src/nav/field.js';
 import { shipMotion, makeMotion } from '../src/nav/frame.js';
@@ -134,7 +135,7 @@ try {
 		const f = simAt( 15 );
 		f.advanceProper( 50 );
 		const node = { tau: 30, dv: [ 0.01, 0, 0 ], total0: 0.02 };
-		const fake = { flight: { s: f.s, timeRate: f.timeRate }, timeOffset: 0, node, model: EMPTY, _rev: 0 };
+		const fake = { flight: f, node, model: EMPTY, _rev: 0 };
 		const req = Nav.prototype._request.call( fake );
 		const res = predict( { id: 1, ...req, revs: 1 } );
 		const idle = Nav.prototype._request.call( { ...fake, node: { tau: 30, dv: [ 0.01, 0, 0 ] } } ); // never begun, its window long over
@@ -212,7 +213,7 @@ try {
 	{
 
 		const f = simAt( 30 );
-		const fake = { flight: { s: f.s, timeRate: f.timeRate }, timeOffset: 0, model: EMPTY, _rev: 0, node: { tau: 50, dv: [ 0.01, 0, 0 ] } };
+		const fake = { flight: f, model: EMPTY, _rev: 0, node: { tau: 50, dv: [ 0.01, 0, 0 ] } };
 		const a = Nav.prototype._request.call( fake );
 		fake.result = { node: { rev: a.node.rev } }; // the old node's prediction, still cached
 		const oldOk = !! Nav.prototype._nodeInfo.call( fake );
@@ -329,6 +330,28 @@ try {
 		const dRel = Math.hypot( m.rel[ 0 ] - pos[ 0 ], m.rel[ 1 ] - pos[ 1 ], m.rel[ 2 ] - pos[ 2 ] );
 		const g = simAt( r ), mg = shipMotion( g.s, field, 0, makeMotion() );
 		check( 'the motion is about the hole outside every sphere and about the planet inside', m.frame === - 1 && dRel < 1e-9 && mg.frame === 0 && Math.hypot( ...mg.rel ) < fr, `outside: frame ${ m.frame }, |rel - position| ${ dRel.toExponential( 1 ) }; on the planet's orbit: frame ${ mg.frame }, ${ fmt( Math.hypot( ...mg.rel ), 3 ) } M from it` );
+
+	}
+
+	// Both real module workers must see the moving body at the clock time of the live ship.
+	{
+
+		const r = 800, timeM0 = 317;
+		const model = { spin: A, bodies: [ { index: 0, name: 'Iris', r, phase: 0.2, tilt: 0.1, omega: orbitOmega( r, A ), mass: 2e-4, radius: 0.4, frame: 3 } ] };
+		const field = new PlanetField( model ), f = new ShipFlight( { field } );
+		const p = field.position( 0, timeM0, [] ), v = field.velocity( 0, timeM0, [] );
+		f.setPose( { world: [ p[ 0 ], p[ 1 ] + 1, p[ 2 ] ], dir: v, beta: Math.hypot( ...v ) } );
+		f.syncWorldTime( timeM0 );
+		const orbit = new OrbitGame( { flight: f } ), nav = new Predictor();
+		const navResult = new Promise( ( done ) => { nav.onResult = done; } );
+		nav.tick( performance.now(), () => ( { state: f.s, model, spin: A, timeOffset: f.timeOffset } ) );
+		const [ n, o ] = await Promise.all( [ navResult, orbit._run( 'predict', { state: f.s, timeM0, spin: A } ) ] );
+		const workers = !! nav.worker && !! orbit.client.worker;
+		nav.dispose(); orbit.client.dispose();
+		for ( let i = 0; i < 1300 && f.state === 'flying'; i ++ ) f.update( 0.01 );
+		const impact = n.events.find( ( e ) => e.kind === 'impact' ), tau = f.s.tau;
+		check( 'both workers and the live ship reach the moving surface at the same time', workers && f.lostBody === 'Iris' && impact?.name === f.lostBody && o.base.fate === 'impact' && Math.abs( impact.tau - tau ) < 0.1 && Math.abs( o.base.tau.at( - 1 ) - tau ) < 0.1,
+			`impact proper time in M: live ${ fmt( tau ) }, nav ${ fmt( impact?.tau ) }, orbit ${ fmt( o.base.tau.at( - 1 ) ) }` );
 
 	}
 

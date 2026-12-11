@@ -8,6 +8,7 @@
 import * as K from '../../physics/kerrCPU.js';
 import { pointToOut, jacobianToOut, mulMV, uFromState, dot4 } from '../charts.js';
 import { kickState, afterburnerGain, flightSubstep, failRadius, coastH, THRUST, GAMMA_CRUISE, GAMMA_AFTERBURNER } from '../ShipFlight.js';
+import { PlanetField } from '../../nav/field.js';
 export { failRadius, coastH };
 
 export const sp = K.shipParams, op = K.cpuParams;
@@ -23,34 +24,56 @@ export const len = ( v ) => Math.hypot( v[ 0 ], v[ 1 ], v[ 2 ] );
 
 export const radius = ( s ) => K.radius( s.P, sp );
 
+// At rendezvous, matching the planet's velocity leaves the ship in radial free fall. Give it
+// circular speed about the planet, retrograde to the planet's orbit for stability against tides.
+export function insertionBurn( planet, rel ) {
+
+	const pole = [ 0, Math.cos( planet.tilt ), Math.sin( planet.tilt ) ];
+	let tangent = cross( pole, rel.toTarget );
+	if ( len( tangent ) < 1e-9 ) tangent = cross( rel.targetPos, rel.toTarget );
+	const dir = norm( tangent ), speed = Math.sqrt( planet.mass / rel.dist );
+	return rel.targetVel.map( ( v, k ) => v + speed * dir[ k ] - rel.ob.vel[ k ] );
+
+}
+
 // coastH: the coasting step ( ShipFlight.js, which rides the same rails under time warp )
 
 // one coasting step ( at most hMax ); returns the step taken
-export function coastStep( s, hMax = Infinity ) {
+export function coastStep( s, hMax = Infinity, gravity = null ) {
 
-	const h = Math.min( hMax, coastH( s.P ) );
+	let h = Math.min( hMax, coastH( s.P ) );
+	if ( gravity ) h = gravity.field.limitStep( s, h, gravity.timeOffset );
 	K.shipStep( s, null, h, sp );
+	if ( gravity ) gravity.field.applyStep( s, h, gravity.timeOffset );
 	return h;
 
 }
 
 // coast to proper time tau ( exactly )
-export function coastTo( s, tau ) {
+export function coastTo( s, tau, gravity = null ) {
 
 	let n = 0;
 	while ( s.tau < tau - 1e-9 && n ++ < 100000 ) {
 
-		coastStep( s, tau - s.tau );
-		if ( ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) return false;
+		coastStep( s, tau - s.tau, gravity );
+		if ( gravity?.field.hit >= 0 || ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) return false;
 
 	}
 
-	return true;
+	return s.tau >= tau - 1e-9;
 
 }
 
 // outgoing-chart time of a state ( the distant observer's clock: the planets' clock, up to a constant )
 export const tOut = ( s ) => pointToOut( s.t, s.P, sp ).t;
+
+// Each worker job gets its own field and the world clock at its starting snapshot. Branches of a
+// prediction and later departure candidates keep that same clock offset.
+export function gravityFor( { model, state, timeM0 = 0 } ) {
+
+	return model ? { field: new PlanetField( model ), timeOffset: timeM0 - tOut( state ) } : null;
+
+}
 
 // world position ( outgoing chart )
 export function worldPos( s ) {
@@ -94,24 +117,26 @@ export function nodeVector( s, dv ) {
 export const thrustAt = ( P, afterburner ) => THRUST * ( afterburner ? afterburnerGain( P ) : 1 );
 
 // A finite burn as the flight flies it: flight substeps, the engine kicking along the fixed world direction dir with the flight's speed
-// cap, until dv ( c ) is delivered or maxTau passes ( a capped engine delivers nothing ). Returns { applied, tau }.
-export function burn( s, dir, dv, { afterburner = true, maxTau = 400 } = {} ) {
+// cap, until dv ( c ) is delivered, maxTau passes or the ship hits a surface.
+export function burn( s, dir, dv, { afterburner = true, maxTau = 400, gravity = null } = {} ) {
 
 	const cap = afterburner ? GAMMA_AFTERBURNER : GAMMA_CRUISE;
-	let applied = 0, spent = 0;
+	let applied = 0, spent = 0, hit = - 1;
 	while ( applied < dv - 1e-12 && spent < maxTau ) {
 
 		const A = thrustAt( s.P, afterburner );
-		const h = flightSubstep( s.P );
+		let h = flightSubstep( s.P );
+		if ( gravity ) h = gravity.field.limitStep( s, h, gravity.timeOffset );
 		K.shipStep( s, null, h, sp );
 		spent += h;
 		const k = Math.min( A * h, dv - applied );
 		if ( kickState( s, k, dir, cap ) ) applied += k;
-		if ( ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) break;
+		if ( gravity ) hit = gravity.field.applyStep( s, h, gravity.timeOffset );
+		if ( hit >= 0 || ! finite( s ) || K.radius( s.P, sp ) < failRadius() ) break;
 
 	}
 
-	return { applied, tau: spent };
+	return { applied, tau: spent, hit };
 
 }
 

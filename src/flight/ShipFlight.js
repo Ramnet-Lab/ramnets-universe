@@ -188,13 +188,14 @@ function appliedKick( s, dv, fwd, cap, drive = false ) {
 
 export class ShipFlight {
 
-	constructor( { startWorld = START_WORLD, timeRate = TIME_RATE } = {} ) {
+	constructor( { startWorld = START_WORLD, timeRate = TIME_RATE, field = null } = {} ) {
 
 		this.timeRate = timeRate;
 		this.warp = 1; // time warp asked for ( WARP_LEVELS ); warpNow: the one the last update ran at
 		this.warpNow = 1;
 		this.thrust = THRUST;
 		this.afterburner = AFTERBURNER;
+		this.field = field;
 		this.startWorld = startWorld;
 		this.reset();
 
@@ -227,7 +228,10 @@ export class ShipFlight {
 		this.dvVec = [ 0, 0, 0 ]; // the same as a world vector
 		this.crossT = 0; // seconds into the crossing
 		this.lostT = 0; // seconds since lost
-		this.lostCause = null; // 'star': flew into the star; otherwise the horizon
+		this.crash = - 1;
+		this.lostCause = null;
+		this.lostBody = null;
+		this.timeOffset = 0;
 		this.stretchT = 0; // ship proper seconds since the horizon crossing ( the 'stretching' phase clock )
 		this.fade = 1;
 		this.dtdtau = 1;
@@ -271,7 +275,7 @@ export class ShipFlight {
 	// advance by proper time dtau ( M ). controls: { forward, throttle -1..1, afterburner }, world axes. A negative throttle
 	// pushes along -forward ( reverse thrust ). Thrust is applied only when the state is 'flying' unless opts.force.
 	// A step that leaves a non-finite state is undone: the last finite state stays. Returns this.
-	advanceProper( dtau, controls = null, { force = false } = {} ) {
+	advanceProper( dtau, controls = null, { force = false, rails = false } = {} ) {
 
 		const s = this.s;
 		let A = 0, fwd = null, cap = GAMMA_MAX, drive = 1;
@@ -285,18 +289,29 @@ export class ShipFlight {
 
 		}
 
-		this.maneuver = false;
+		if ( ! rails ) this.maneuver = false;
 
 		const good = this._good || ( this._good = { P: [ 0, 0, 0 ], p: [ 0, 0, 0 ], pt: 0, t: 0, tau: 0 } );
 		save( good, s );
 		let left = dtau, n = 0;
-		while ( left > 1e-12 && n ++ < MAX_SUBSTEPS ) {
+		while ( left > 1e-12 && this.crash < 0 && n ++ < MAX_SUBSTEPS ) {
 
 			const r = K.radius( s.P, sp );
-			if ( r < Math.max( R_STOP, surfaceRadius() ) || ! Number.isFinite( r ) ) break;
-			const h = Math.min( left, flightSubstep( s.P ) );
-			this._substep( s, h, A, fwd, cap, drive > 1 );
+			if ( r < Math.max( R_STOP, rails ? failRadius() : surfaceRadius() ) || ! Number.isFinite( r ) ) break;
+			let h = Math.min( left, rails ? coastH( s.P ) : flightSubstep( s.P ) );
+			if ( this.field ) h = this.field.limitStep( s, h, this.timeOffset );
+			const hit = this._substep( s, h, A, fwd, cap, drive > 1 );
 			if ( ! finiteState( s ) ) { save( s, good ); break; }
+			if ( hit >= 0 && this.state === 'flying' ) {
+
+				// Only the live flight commits a loss. Forecasts use the same substep on their own state.
+				this.crash = hit;
+				this.lostBody = this.field.bodies[ hit ].name;
+				this.lostCause = 'planet';
+				this.lostT = 0;
+				this.state = 'lost';
+
+			}
 			save( good, s );
 			left -= h;
 
@@ -309,23 +324,13 @@ export class ShipFlight {
 	// coast ( no thrust ) by dtau on the rails: the prediction's step ( coastH ). A step that leaves a non-finite state is undone
 	coastProper( dtau ) {
 
-		const s = this.s;
-		const good = this._good || ( this._good = { P: [ 0, 0, 0 ], p: [ 0, 0, 0 ], pt: 0, t: 0, tau: 0 } );
-		save( good, s );
-		let left = dtau, n = 0;
-		while ( left > 1e-12 && n ++ < MAX_SUBSTEPS ) {
+		return this.advanceProper( dtau, null, { rails: true } );
 
-			const r = K.radius( s.P, sp );
-			if ( r < Math.max( R_STOP, failRadius() ) || ! Number.isFinite( r ) ) break;
-			const h = Math.min( left, coastH( s.P ) );
-			K.shipStep( s, null, h, sp );
-			if ( ! finiteState( s ) ) { save( s, good ); break; }
-			save( good, s );
-			left -= h;
+	}
 
-		}
+	syncWorldTime( timeM ) {
 
-		return this;
+		this.timeOffset = timeM - pointToOut( this.s.t, this.s.P, sp ).t;
 
 	}
 
@@ -336,8 +341,8 @@ export class ShipFlight {
 
 	}
 
-	// one RK4 step of the geodesic, then the engine kick
-	_substep( s, h, A, fwd, cap = GAMMA_MAX, drive = false ) {
+	// The engine log counts only thrust. The planets kick the ship at the same endpoint, after the engine.
+	_substep( s, h, A, fwd, cap = GAMMA_MAX, drive = false, timeOffset = this.timeOffset ) {
 
 		K.shipStep( s, null, h, sp );
 		const dv = A > 0 ? this._kick( s, A * h, fwd, cap, drive ) : 0;
@@ -348,6 +353,7 @@ export class ShipFlight {
 			for ( let i = 0; i < 3; i ++ ) this.dvVec[ i ] += dv * fwd[ i ];
 
 		}
+		return this.field ? this.field.applyStep( s, h, timeOffset ) : - 1;
 
 	}
 
@@ -376,7 +382,7 @@ export class ShipFlight {
 
 			const start = { P: [ ...this.s.P ], p: [ ...this.s.p ], pt: this.s.pt, t: this.s.t, tau: 0 };
 			this._fcJob = { start, c: null, ab: false, tau: 0, r: r0, r0, rGoal: Math.max( 1.5 * r0, r0 + 10 ), rFail: failRadius(),
-				out: this.positionOut ? norm3( this.positionOut ) : [ 0, 0, 1 ] };
+				timeOffset: this.timeOffset, out: this.positionOut ? norm3( this.positionOut ) : [ 0, 0, 1 ] };
 
 		}
 
@@ -391,11 +397,12 @@ export class ShipFlight {
 			if ( j.tau >= FORECAST_TAU ) verdict = j.r > j.r0;
 			else {
 
-				const h = Math.min( 0.25, Math.max( 0.01, 0.12 * K.stepSize( j.c.P, 1, sp ) ) );
-				this._substep( j.c, h, this.thrust * ( j.ab ? this._afterburnerGain( j.c.P ) : 1 ), j.out, j.ab ? GAMMA_AFTERBURNER : GAMMA_CRUISE );
+				let h = Math.min( 0.25, Math.max( 0.01, 0.12 * K.stepSize( j.c.P, 1, sp ) ) );
+				if ( this.field ) h = this.field.limitStep( j.c, h, j.timeOffset );
+				const hit = this._substep( j.c, h, this.thrust * ( j.ab ? this._afterburnerGain( j.c.P ) : 1 ), j.out, j.ab ? GAMMA_AFTERBURNER : GAMMA_CRUISE, false, j.timeOffset );
 				j.tau += h;
 				const rn = finiteState( j.c ) ? K.radius( j.c.P, sp ) : NaN;
-				if ( ! ( rn >= j.rFail ) ) verdict = false;
+				if ( hit >= 0 || ! ( rn >= j.rFail ) ) verdict = false;
 				else if ( rn > j.rGoal && rn > j.r ) verdict = true;
 				j.r = rn;
 
@@ -434,6 +441,7 @@ export class ShipFlight {
 
 		}
 
+		const wasLost = this.state === 'lost';
 		const thrusting = !! ( ctl.forward && ctl.throttle );
 		let w = this.state === 'flying' ? Math.max( 1, this.warp || 1 ) : 1;
 		if ( thrusting ) w = Math.min( w, PHYSICS_WARP );
@@ -472,7 +480,7 @@ export class ShipFlight {
 			this.stretchT += dtWall;
 			if ( this.stretchT >= TAU_LOST ) this.state = 'lost';
 
-		} else if ( this.state === 'lost' ) this.lostT += dtWall;
+		} else if ( wasLost ) this.lostT += dtWall;
 
 		this._outputs();
 		return this;
@@ -532,7 +540,7 @@ export class ShipFlight {
 		this.speedC = Number.isFinite( gam ) && gam > 1 ? Math.sqrt( 1 - 1 / ( gam * gam ) ) : 0;
 		const rate = K.shipTimeRate( s.P, s.p, s.pt, sp );
 
-		if ( r > CROSS_R * rH && this.state === 'flying' ) {
+		if ( r > CROSS_R * rH && ( this.state === 'flying' || this.crash >= 0 ) ) {
 
 			const o = pointToOut( s.t, s.P, sp );
 			const u = uFromState( s.P, s.p, s.pt, sp );
@@ -550,7 +558,7 @@ export class ShipFlight {
 			const Delta = r * r - 2 * r + a * a;
 			const v = rate - 4 * r / Delta * drdtau;
 			this.dtdtau = Number.isFinite( v ) ? Math.min( DTDTAU_MAX, Math.max( 0, v ) ) : DTDTAU_MAX;
-			this.fade = 1;
+			this.fade = this.crash >= 0 ? 0 : 1;
 
 		} else {
 

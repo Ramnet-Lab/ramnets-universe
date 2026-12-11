@@ -1,14 +1,14 @@
 // Orbital navigation ( ghzgod's, beside our orbit game in src/flight/orbit ): the planets' frames, a predicted path with its frame
 // events, maneuver nodes placed on the map and flown by the maneuver hold, attitude holds, the attitude ball and the map view. One
-// instance; with the switch off ( localStorage ru.orbitnav = 0, the dock's Orbit nav button ) it touches nothing.
+// instance. The dock's Orbit nav switch controls the instruments independently of the planet field.
 //
-// The planets do not pull the ship ( field.js ): the frames give the speed against a planet inside its sphere, the SOI and impact events
+// The field also pulls the flying ship. Its frames give the speed against a planet inside its sphere, the SOI and impact events
 // and the warp stops. Our own time warp, the orbit game's node and autopilot and the helm screens are untouched; navigation only adds a
 // warp cap ( warpCap ), a throttle when no one else fires the engine ( throttle ) and a nose turn when no one else steers ( steer ).
 //
 // The app calls, once a frame:
 //   nav.keys( seat )               after the input is enabled; seat: the pilot's keys reach the craft ( the holds, Delete )
-//   nav.beforeFlight( shipMode )   before the ship steers and flies: the frames and the hold's target
+//   nav.beforeFlight( shipMode, gravity )   attach the current field, sync the world clock and update the hold's target
 //   shipControl.assist             set here: ShipControl's attitude-hold hook, the hold's pitch and yaw rates while the pilot is not steering
 //   nav.steer( dt )                after ShipControl: the hold on a frame ShipControl's controls are off ( on foot, at a station, free look, the
 //                                  map ) and so its hook did not run; the hold flies on as the autopilot does
@@ -32,7 +32,6 @@ import { BODY_SLOTS } from './LinePass.js';
 import { THRUST, PHYSICS_WARP } from '../flight/ShipFlight.js';
 import { AutoSteer } from '../flight/orbit/steer.js';
 import * as SC from '../ship/ShipControl.js';
-import { pointToOut } from '../flight/charts.js';
 import { Vector3 } from '../engine/math/index.js';
 import * as K from '../physics/kerrCPU.js';
 
@@ -70,7 +69,6 @@ export class Nav {
 		this.node = null;
 		this.motion = makeMotion();
 		this.basis = { pro: [ 0, 0, 1 ], nrm: [ 0, 1, 0 ], rad: [ 1, 0, 0 ] };
-		this.timeOffset = 0;
 		this._key = '';
 		this._idle = false;
 		this._epoch = - 1;
@@ -164,23 +162,27 @@ export class Nav {
 	}
 
 	// a model of the world's bodies, rebuilt when the system or the spin changed
-	_syncModel() {
+	_syncModel( pausedAt = null ) {
 
 		const w = this.app.world, spin = K.cpuParams.spin;
-		const key = `${ w.login }|${ w._moonStart }|${ w.bodies.length }|${ spin.toFixed( 4 ) }`;
+		const key = `${ w.login }|${ w._moonStart }|${ w.bodies.length }|${ spin.toFixed( 4 ) }|${ pausedAt }`;
 		if ( key === this._key ) return; // the cheap check: nothing in the world changed
 		this._key = key;
 		const m = buildNavModel( w, spin );
 		m.bodies = m.bodies.slice( 0, BODY_SLOTS );
 		// the navigation bodies decide: a focus adding or removing moons changes the world's count, not the planets, and keeps the node
 		const sig = spin.toFixed( 4 ) + JSON.stringify( m.bodies );
-		if ( sig === this._sig ) return;
-		this._sig = sig;
+		if ( sig === this._sig && pausedAt === this._pausedAt ) return;
+		this._pausedAt = pausedAt;
+		// The galaxy chart holds the planets still while the ship coasts. Give both workers the same ephemeris.
+		if ( pausedAt !== null ) for ( const b of m.bodies ) { b.phase += b.omega * pausedAt; b.omega = 0; }
 		this.model = m;
-		this.motion.frame = - 1; // an index into the old bodies ( Explore does not run beforeFlight to refresh it )
 		this.field = new PlanetField( m );
-		this.node = null;
 		this.predictor.clear();
+		if ( sig === this._sig ) return; // pausing the clock keeps the node and its frame
+		this._sig = sig;
+		this.motion.frame = - 1; // an index into the old bodies ( Explore does not run beforeFlight to refresh it )
+		this.node = null;
 		if ( this.map.focus >= 2 ) this.map.focus = 0;
 
 	}
@@ -203,17 +205,18 @@ export class Nav {
 
 	}
 
-	beforeFlight( shipMode ) {
+	beforeFlight( shipMode, gravity = false ) {
 
-		if ( ! this.enabled ) return;
-		this._syncModel();
 		const f = this.flight;
+		if ( this.enabled || gravity ) this._syncModel( gravity && this.app.clockPaused ? this.app.timeM : null );
+		f.field = gravity ? this.field : null;
+		if ( shipMode && ( this.enabled || gravity ) ) f.syncWorldTime( this.app.timeM );
+		if ( ! this.enabled ) return;
 		if ( f.epoch !== this._epoch ) { this._epoch = f.epoch; this.node = null; this.hold.mode = 'off'; this.predictor.clear(); } // a respawn or reset
 		this._settle();
 		if ( ! shipMode ) return;
-		this.timeOffset = this.app.timeM - pointToOut( f.s.t, f.s.P, K.shipParams ).t; // world time minus the state's outgoing-chart time
 		const info = this._nodeInfo();
-		shipMotion( f.s, this.field, this.timeOffset, this.motion );
+		shipMotion( f.s, this.field, f.timeOffset, this.motion );
 		orbitBasis( this.motion.dir, this.motion.rel, this.basis );
 		const nodeDir = info && info.dv > 0 ? unit3( info.dvVec ) : null;
 		this.hold.setWant( this.hold.desired( this.basis, nodeDir ) );
@@ -375,7 +378,7 @@ export class Nav {
 		if ( node && node.rev == null ) node.rev = ++ this._rev; // a node's first request stamps it
 		// a burn under way keeps its remaining delta-v in the prediction, applied as an impulse now, once its node time has passed
 		const live = node && ( node.total0 || s.tau <= burnWindow( node, f.timeRate ).end ) && node.tau <= s.tau;
-		return { state: { P: s.P.slice(), p: s.p.slice(), pt: s.pt, t: s.t, tau: s.tau }, timeOffset: this.timeOffset, model: this.model, spin: K.cpuParams.spin, rSurface: K.shipParams.rSurface || 0,
+		return { state: { P: s.P.slice(), p: s.p.slice(), pt: s.pt, t: s.t, tau: s.tau }, timeOffset: f.timeOffset, model: this.model, gravity: !! f.field, spin: K.cpuParams.spin, rSurface: K.shipParams.rSurface || 0,
 			node: live ? { tau: s.tau + 1e-6, dv: node.dv.slice(), rev: node.rev } : node ? { tau: node.tau, dv: node.dv.slice(), rev: node.rev } : null };
 
 	}
