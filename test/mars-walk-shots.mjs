@@ -1,6 +1,8 @@
-// Mars on his feet, frame by frame: node test/mars-walk-shots.mjs [outDir] [ONLY=step,turn,door,dock]
+// TARS on his feet, frame by frame: node test/mars-walk-shots.mjs [outDir] [ONLY=step,turn,door,dock,docked,talk,seatFwd,seatRight]
 //   step: two steps from the side, every 80 ms of his clock   turn: a quarter turn in place, from in front
 //   door: through the bridge's aft door into the corridor     dock: backing out of the dock, seen from the pilot seat
+//   docked: standing in his dock, from the aisle              talk: the same while a line plays ( speech motion, level meter )
+//   seatFwd, seatRight: from the pilot seat, looking ahead and looking right at his dock
 // The app's own clock keeps running ( lights, doors ); Mars' clock is stepped here, so the frames are evenly spaced in his time.
 // Each sequence is also saved as one contact sheet ( <name>_sheet.png ) when Python with Pillow is present.
 import { createServer } from 'vite';
@@ -25,6 +27,12 @@ const SEQ = {
 	turn: { cam: [ [ - 3.2, - 1.66, 3.3 ], [ - 3.2, - 1.0, 5.6 ] ], mars: [ - 3.2, 5.6, Math.PI ], act: ( m ) => m.gait.turn( Math.PI / 2 + Math.PI ), frames: 12, dt: 0.1, skip: 0 },
 	door: { cam: [ [ 0.2, - 1.66, 11.6 ], [ 0, - 0.9, 5.5 ] ], mars: [ 0, 5.2, 0 ], act: ( m ) => m.command( 'goto', 'systems' ), frames: 16, dt: 0.5, skip: 0 },
 	dock: { cam: null, mars: null, act: ( m ) => m.command( 'goto', 'chart' ), frames: 12, dt: 0.5, skip: 0 },
+	// docked beside the helm, from the aisle in front of him, and the same while a line plays ( the bars' speech motion, the meter )
+	docked: { cam: [ [ - 0.1, - 1.66, - 1.3 ], [ 1.2, - 0.8, 0.15 ] ], mars: null, act: () => {}, frames: 2, dt: 0.5, skip: 0 },
+	// from the pilot seat: looking forward ( he is out of the window band ) and looking right at him in his dock
+	seatFwd: { cam: null, look: 0, mars: null, act: () => {}, frames: 1, dt: 0.5, skip: 0 },
+	seatRight: { cam: null, look: - 95, mars: null, act: () => {}, frames: 1, dt: 0.5, skip: 0 },
+	talk: { cam: [ [ 0.2, - 1.66, - 0.9 ], [ 1.2, - 0.2, 0.15 ] ], mars: null, act: ( m ) => { const s = __app.cockpit.screens.mars; s.chatLine( 'mars', 'Humor is at seventy five percent. That was not a joke.' ); s.beginSpeech(); s.setLevel( 0.7 ); }, frames: 8, dt: 0.4, skip: 0, end: () => __app.cockpit.screens.mars.endSpeech() },
 };
 
 try {
@@ -36,6 +44,8 @@ try {
 	page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.log( `[error] ${ m.text() }` ); } );
 	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&noAudio&mars=roam` );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 60, null, { timeout: 120000 } );
+	const model = await page.evaluate( () => __app.cockpit.tarsReady );
+	console.log( model ? 'TARS model loaded' : 'TARS model NOT loaded: the plain bars are shown' );
 	await page.evaluate( () => {
 
 		const a = __app, c = a.cockpit, m = c.mars;
@@ -67,8 +77,9 @@ try {
 				c.walkYaw = Math.atan2( - dd[ 0 ], - dd[ 2 ] ); c.walkPitch = Math.asin( dd[ 1 ] / Math.hypot( ...dd ) );
 
 			} else if ( c.walking ) { c.setWalking( false ); a.ui.setWalking?.( false ); }
+			if ( s.look !== undefined ) { c.yaw = c.yawT = s.look * Math.PI / 180; c.pitch = c.pitchT = - 0.08; }
 
-		}, { mars: s.mars, cam: s.cam } );
+		}, { mars: s.mars, cam: s.cam, look: s.look } );
 		await page.evaluate( `( ${ s.act } )( __app.cockpit.mars )` );
 		const step = async ( t ) => page.evaluate( ( t ) => {
 
@@ -89,6 +100,7 @@ try {
 
 		}
 
+		if ( s.end ) await page.evaluate( `( ${ s.end } )()` );
 		console.log( 'saved', name, files.length, 'frames' );
 		try {
 

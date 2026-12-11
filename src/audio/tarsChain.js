@@ -1,7 +1,7 @@
-// Mars' voice colour: a nearly dry voice with a light speaker and cabin colour. The settings come from a numerical fit
+// Tars' voice colour: a nearly dry voice with a light speaker and cabin colour. The settings come from a numerical fit
 // against the long-term spectrum and speaker timbre of a reference robot voice ( see the fit report in the design folder ).
 // There is no comb: only a high pass, three peaking bands, a high shelf, two very short room taps, a gentle compressor and makeup.
-export const MARS_FX = {
+export const TARS_FX = {
 	hp: 144.2,
 	bands: [ { f: 313.0, q: 1.13, g: 5.9 }, { f: 1361.0, q: 0.96, g: - 5.2 }, { f: 3400.0, q: 1.7, g: - 1.2 } ],
 	shelf: { f: 3010.0, g: - 8.9 },
@@ -11,7 +11,7 @@ export const MARS_FX = {
 };
 
 // input -> filters -> ( dry + room taps ) -> compressor -> out. Returns { input, output, nodes }.
-export function buildMarsChain( ctx, fx = MARS_FX ) {
+export function buildTarsChain( ctx, fx = TARS_FX ) {
 
 	const nodes = [];
 	const hp = ctx.createBiquadFilter();

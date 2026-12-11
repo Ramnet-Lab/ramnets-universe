@@ -342,6 +342,68 @@ export function marsMaterial() {
 
 }
 
+// TARS from public/tars/tars.glb ( ghzgod's material ): the baked base colour, normal and ORM maps ( or the glTF factors when a map is
+// missing ), lit like the rest of the cabin, tars_metal as polished dark steel under a small stand-in studio. in.uv is the glTF uv. The
+// parts are baked in the docked pose and carried by their meshes ( src/cockpit/TarsRig.js ), so, as on marsMaterial, the window's sun
+// is looked up where he stands: mat.marsBody = ( x, z of his centre on the floor, yaw from the docked pose, 0 ), dock: his docked base.
+export function tarsGlbMaterial( { base, nrm, orm, color, rough, metal, name, dock = MARS.base } ) {
+
+	const textures = {};
+	if ( base ) textures.tgBase = base;
+	if ( nrm ) textures.tgNrm = nrm;
+	if ( orm ) textures.tgOrm = orm;
+	const col = ( color || [ 0.8, 0.8, 0.8 ] ).slice( 0, 3 ).map( ( x ) => Math.pow( x, 2.2 ) );
+	const steel = name === 'tars_metal';
+	return new Material( {
+		name: 'tars ' + ( name || 'model' ), modules: [ cabinModule, marsModule ], varyings: VARY, vertex: VERT, receiveShadows: false,
+		textures, defines: { MATERIAL_SUN_MODULATION: 1 },
+		uniforms: { marsBody: [ 'vec4f', new Vector4( dock.x, dock.z, 0, 0 ) ] },
+		surface: PRE + /* wgsl */`
+	let bc = cos( mat.marsBody.z );
+	let bs = sin( mat.marsBody.z );
+	let qd = p - vec3f( ${ f( dock.x ) }, ${ f( dock.y ) }, ${ f( dock.z ) } );
+	cpSun = cpSunVis( vec3f( mat.marsBody.x + bc * qd.x + bs * qd.z, p.y, mat.marsBody.y - bs * qd.x + bc * qd.z ), vec3f( bc * Ls.x + bs * Ls.z, Ls.y, - bs * Ls.x + bc * Ls.z ) );
+	var alb = vec3f( ${ col.map( f ).join( ', ' ) } );
+	var rough = ${ f( rough ?? 0.5 ) };
+	var metal = ${ f( metal ?? 0 ) };
+	var ao = 1.0;
+	${ base ? 'alb = textureSample( tgBase, smpAnisoRepeat, in.uv ).rgb;' : '' }
+	${ orm ? 'let o = textureSample( tgOrm, smpAnisoRepeat, in.uv ).rgb; ao = o.r; rough = o.g; metal = o.b;' : '' }
+	${ steel ? 'alb = alb * 0.22; rough = min( rough, 0.2 );' : '' }
+	var nl = ln;
+	${ nrm ? `{
+		let dp1 = dpdx( p ); let dp2 = dpdy( p ); let du1 = dpdx( in.uv ); let du2 = dpdy( in.uv );
+		let dp2p = cross( dp2, ln ); let dp1p = cross( ln, dp1 );
+		let T = dp2p * du1.x + dp1p * du2.x; let B = dp2p * du1.y + dp1p * du2.y;
+		let inv = inverseSqrt( max( max( dot( T, T ), dot( B, B ) ), 1e-12 ) );
+		let tn = textureSample( tgNrm, smpAnisoRepeat, in.uv ).xyz * 2.0 - 1.0;
+		nl = normalize( T * inv * tn.x + B * inv * tn.y + ln * tn.z );
+	}` : '' }
+	s.normal = normalize( rot * nl );
+	s.albedo = alb;
+	s.roughness = clamp( rough, 0.2, 1.0 );
+	// the cabin has no environment to mirror, so a full metal would render black: brushed metal reads as part diffuse
+	let mt = metal * ${ steel ? '0.0' : '0.45' };
+	s.metalness = mt;
+	s.ao = ao;
+	s.emissive = vec3f( 0.0 );
+` + post( 0.9, 0.3, 0.8, 'mt', 0.35, 0.3 ) + ( steel ? /* wgsl */`
+	// polished steel: there is no environment map in the cabin, so a small studio stands in for one ( a soft overhead panel, a warm
+	// side card and a dark floor ), smeared along the brushing in horizontal streaks
+	{
+		let Rw = normalize( transpose( rot ) * reflect( -in.V, s.normal ) );
+		let streak = mx_noise_float3( vec3f( p.x * 3.0, p.y * 520.0, p.z * 3.0 ) );
+		let top = smoothstep( -0.1, 0.85, Rw.y );
+		let card = exp( - pow( ( Rw.x - 0.5 ) / 0.5, 2.0 ) ) * exp( - pow( ( Rw.y - 0.2 ) / 0.45, 2.0 ) ) * 0.7;
+		let env = mix( vec3f( 0.07, 0.072, 0.078 ), vec3f( 0.95, 0.96, 0.98 ), top ) + vec3f( 1.0, 0.88, 0.7 ) * card;
+		s.emissive += env * vec3f( 0.05, 0.052, 0.055 ) * ( 0.55 + 0.35 * streak ) * ( 0.9 + 0.1 * rough );
+		s.emissive += alb * 0.04;
+	}
+` : '' ),
+	} );
+
+}
+
 const marsModule = new ShaderModule( {
 	name: 'cockpitMars',
 	deps: [ commonModule ],

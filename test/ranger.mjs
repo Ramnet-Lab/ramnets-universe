@@ -159,7 +159,7 @@ try {
 
 		} );
 		assert( use.t && use.t.text === 'Use Nav', 'the E prompt names the dash screen: ' + JSON.stringify( use.t ) );
-		assert( ! /Call Mars|chart table/i.test( use.legend ), 'on foot the legend leaves out the Asterline-only rows' );
+		assert( ! /Call (Mars|TARS)|chart table/i.test( use.legend ), 'on foot the legend leaves out the Asterline-only rows' );
 		// stand amidships, looking forward at the cockpit, then aft
 		await page.evaluate( () => { const k = __app.cockpit, a = k._walk.areas; k.feet.set( 0, a[ 0 ].min[ 1 ], 1.6 ); const fl = k._floorAt( 0, 1.6 ); if ( fl ) k.feet.y = fl.min[ 1 ]; k.walkYaw = 0; k.walkPitch = - 0.05; } );
 		await frames( page, 40 );

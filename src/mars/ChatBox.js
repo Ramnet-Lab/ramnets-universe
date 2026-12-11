@@ -12,8 +12,8 @@ export class ChatBox {
 		el.innerHTML = `
 <div class="mc-cap" aria-live="polite"><p class="mc-you" hidden></p><p class="mc-mars" hidden></p></div>
 <form class="mc-bar" hidden autocomplete="off">
-  <span class="mc-who" aria-hidden="true">MARS</span>
-  <input class="mc-in" type="text" maxlength="200" enterkeyhint="send" spellcheck="false" placeholder="Ask Mars something" aria-label="Message to Mars">
+  <span class="mc-who" aria-hidden="true">TARS</span>
+  <input class="mc-in" type="text" maxlength="200" enterkeyhint="send" spellcheck="false" placeholder="Ask TARS something" aria-label="Message to TARS">
   <button type="button" class="mc-mic" aria-label="Hold to talk" title="Hold to talk (or hold M)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
   <button type="submit" class="mc-send">Send</button>
   <button type="button" class="mc-x" aria-label="Close">Esc</button>
@@ -114,7 +114,7 @@ export class ChatBox {
 	caption( who, text ) {
 
 		const p = who === 'you' ? this.$you : this.$mars;
-		p.textContent = text ? ( who === 'you' ? 'You: ' : 'Mars: ' ) + text : '';
+		p.textContent = text ? ( who === 'you' ? 'You: ' : 'TARS: ' ) + text : '';
 		p.hidden = ! text;
 		if ( who === 'you' ) { this.$mars.textContent = ''; this.$mars.hidden = true; }
 		this._showCaps();

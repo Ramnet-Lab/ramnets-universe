@@ -283,11 +283,11 @@ export class UI {
 			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Ctrl', 'M' ], 'Page sound on / off' ], [ [ 'Enter' ], 'Re-enable: try the Quantum Link now' ], [ [ 'Esc' ], 'Stand up' ],
 		] : this._science && v === 'cockpit' ? [
 			[ [ 'Drag' ], 'Look around the station' ], [ [ 'Click' ], 'Use a science screen ( click again: zoom in )' ], [ [ 'Wheel' ], 'Zoom the spectrum, image or sky' ], [ [ 'Esc' ], 'Back out of a zoomed screen' ],
-			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
+			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to TARS (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
 			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a crew, science or browser desk when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
-			[ [ 'M' ], 'Talk to Mars (hold: speak)' ], own ? [ [ 'P' ], 'Call Mars ( again: follow, Shift: dock )' ] : null,
+			[ [ 'M' ], 'Talk to TARS (hold: speak)' ], own ? [ [ 'P' ], 'Call TARS ( again: follow, Shift: dock )' ] : null,
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],

@@ -2,7 +2,7 @@
 // with doors and the player in the way ), and where his slabs are ( the meshes' transforms ). Eye-frame metres.
 //
 // Behaviours ( `mode` ):
-//   docked   standing in his cradle beside the helm ( the layout's MARS pose: every slab exactly where the ship builds it )
+//   docked   standing in his dock at the pilot's shoulder ( the layout's MARS pose: every slab exactly where the ship builds it )
 //   roam     touring purposeful spots ( a window, the science desk, the chart table, the lounge, systems, engineering ... ),
 //            idling at each, then back to the dock to rest; the default while the cockpit is open
 //   come     to the player, stopping a little short and turning to face them
@@ -22,8 +22,8 @@ import { Vector3, Quaternion } from '../engine/index.js';
 import { MarsGait, PAIR_OF } from './MarsGait.js';
 import { MarsNav } from './MarsNav.js';
 
-export const HIP = 0.74; // m: the hip axle's height ( docs/mars-locomotion.md )
-const CLEAR = 0.5; // m: nav clearance from his centre ( half his width, 0.43, and a margin )
+export const HIP = 0.8235; // m: the hip axle's height, at the hinge of his bars ( layout MARS.hinge, docs/mars-locomotion.md )
+const CLEAR = 0.5; // m: nav clearance from his centre ( half his width, 0.455, and a margin )
 const PLAYER_R = 0.23; // the walker's body radius ( CABIN_WALK.radius )
 const KEEP = 0.75; // m he keeps between his footprint and the player's body
 const COME_DIST = 1.3, FOLLOW_DIST = 1.9;
@@ -61,7 +61,9 @@ export class MarsBody {
 		this.doors = doors; // ShipDoors ( open[], blocks() ), read only: Mars opens doors by walking up to them like anyone
 		this.dockX = layout.base.x; this.dockZ = layout.base.z;
 		this.dockYaw = Math.atan2( layout.normal.x, layout.normal.z );
-		this.gait = new MarsGait( { hip: HIP, depth: layout.d, floor: layout.base.y, pitch: layout.pitch } );
+		this.hipH = layout.hinge ?? HIP;
+		this.halfW = 2 * layout.pitch; // half his width, to the outer bars' edges ( and half a seam )
+		this.gait = new MarsGait( { hip: this.hipH, depth: layout.d, floor: layout.base.y, pitch: layout.pitch } );
 		this.gait.stand( this.dockX, this.dockZ, this.dockYaw );
 		this.gait.onEvent = ( type, pair, k ) => this.onStep?.( type, pair, k, this.gait.hip );
 		this.nav = null; // built on the first departure ( about 10 ms )
@@ -81,7 +83,7 @@ export class MarsBody {
 		this.player = null; // the player's feet ( eye frame ) or null while seated
 		this.idleY = new Float64Array( 4 ); // the cockpit's idle slide of the outer slabs ( m, along the slab ), while standing
 		this.presence = { x: 0, z: 0 }; // where the doors see him ( ShipDoors ), null while docked
-		this.dockHip = new Vector3( this.dockX, layout.base.y + HIP, this.dockZ );
+		this.dockHip = new Vector3( this.dockX, layout.base.y + this.hipH, this.dockZ );
 		_qd.setFromAxisAngle( _Y, this.dockYaw ); this.dockQ = _qd.clone().invert();
 
 	}
@@ -371,7 +373,7 @@ export class MarsBody {
 
 			const rx = p.x - h.x, rz = p.z - h.z, a = rx * fx + rz * fz, l = Math.abs( rx * fz - rz * fx );
 			// the player's body within his width plus the keep-out, ahead of his front edge
-			if ( a > - 0.2 && a < ahead + 0.08 + PLAYER_R + KEEP && l < 0.43 + PLAYER_R + 0.25 ) return true;
+			if ( a > - 0.2 && a < ahead + 0.08 + PLAYER_R + KEEP && l < this.halfW + PLAYER_R + 0.25 ) return true;
 
 		}
 
@@ -418,7 +420,7 @@ export class MarsBody {
 
 		const g = this.gait;
 		q.setFromAxisAngle( _Y, g.yaw ).multiply( _q2.setFromAxisAngle( _X, g.pitch[ PAIR_OF[ i ] ] ) );
-		const along = HIP - g.len[ i ] + ( g.busy ? 0 : this.idleY[ i ] ); // the slab slides down its rail when its leg lengthens
+		const along = this.hipH - g.len[ i ] + ( g.busy ? 0 : this.idleY[ i ] ); // the bar slides down its rail when its leg lengthens
 		o.set( 0, along, 0 ).applyQuaternion( q ).add( g.hip );
 
 	}
@@ -432,7 +434,22 @@ export class MarsBody {
 
 	}
 
-	// slabs[ 4 ], inner: the meshes riding the inner pair ( screen, lettering, cue lamps: slab 1 ), quad: the screen's quad, kept current
+	// TARS' model ( src/cockpit/TarsRig.js ): each part rides its bar, with its speech motion ( a turn rq and an offset off in the
+	// docked frame ) applied first
+	applyParts( parts ) {
+
+		for ( const p of parts ) {
+
+			const m = p.mesh;
+			this._place( m, p.i );
+			m.position.add( _v.copy( p.off ).applyQuaternion( m.quaternion ) );
+			m.quaternion.multiply( p.rq );
+
+		}
+
+	}
+
+	// slabs[ 4 ], inner: the meshes riding the inner pair ( the screen: slab 1 ), quad: the screen's quad, kept current
 	applyTo( slabs, inner, quad, quad0 ) {
 
 		for ( let i = 0; i < slabs.length; i ++ ) this._place( slabs[ i ], i );

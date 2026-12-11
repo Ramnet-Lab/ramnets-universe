@@ -1,9 +1,10 @@
-# Mars on foot: locomotion design note
+# TARS on foot: locomotion design note
 
-Mars is a column of four brushed-aluminium slabs (1.33 m tall, 0.21 m wide, 0.16 m deep, 4 mm gaps). This note sets
-out how a robot of that type can move, and what the code in `src/mars/MarsGait.js` does. It borrows the mechanics of
-articulated-monolith robots (the type made popular by film), not any particular character: Mars keeps his own look,
-screen, voice and persona.
+TARS ( ghzgod's model, `public/tars/tars.glb` ) is a column of four steel bars, 1.83 m tall, 0.218 m wide, 0.23 m deep,
+12.5 mm seams, each bar split into a top and a bottom half at a hinge 0.8235 m above the floor (45% of the height). The
+code still calls him Mars (`src/mars/*`, layout `MARS`); the figures below were first worked out for the smaller Mars
+slabs (1.33 m, hip 0.74 m) and carry over with the hip at the hinge. This note sets out how a robot of that type can move,
+and what the code in `src/mars/MarsGait.js` does.
 
 ## What the research says about this robot type
 
@@ -21,11 +22,11 @@ screen, voice and persona.
 
 ## Mars' mechanics
 
-**Joints.** One hip axle runs across all four slabs at 0.74 m above the floor (56% of the height). Each slab pitches
+**Joints.** One hip axle runs across all four bars at the hinge, 0.8235 m above the floor. Each slab pitches
 about that axle and slides along its own length on a short telescoping rail (-80 mm to +20 mm). The two outer slabs are
 yoked as one leg pair and the two inner slabs as the other. Each pair pitches as one; each slab still has its own rail.
 
-**Why pairs.** The outer pair stands 0.43 m apart and the inner pair 0.21 m apart, both centred on the body. Whichever pair
+**Why pairs.** The outer pair stands 0.69 m apart and the inner pair 0.23 m apart, both centred on the body. Whichever pair
 is planted, its two feet straddle the centre of mass, so the body never needs to sway sideways. Walking is purely
 sagittal: a compass gait on two interleaved legs.
 
@@ -33,13 +34,13 @@ sagittal: a compass gait on two interleaved legs.
 retracting it up its rails (up to 45 mm of toe clearance) and swung through. The stance pair carries the whole body
 from one double-support pose to the next.
 
-**Foot contact.** A slab sole is flat (0.21 x 0.16 m). In stance it rocks over its edges rather than sliding: it lands
+**Foot contact.** A bar's sole is flat (0.218 x 0.23 m). In stance it rocks over its edges rather than sliding: it lands
 on its rear (heel) edge with the slab leaning back, rolls flat as the hip passes over it, and rotates on its front
 (toe) edge as the hip moves ahead. The edge it rests on stays fixed on the floor, so the contact never slips. The swing
 foot lifts straight up before it travels and sets straight down after it, so it never scuffs.
 
 **Centre of mass.** The hip rides an inverted-pendulum arc over the stance edge: highest when the stance pair is upright,
-lowest at double support. With a 0.74 m leg and a 14° stance angle the hip bobs about 25 mm per step. The stance pair also
+lowest at double support. With a 0.82 m leg and a 14° stance angle the hip bobs about 25 mm per step. The stance pair also
 extends up to 8 mm along its rails through mid-stance (the push-off of the replica), which keeps the bob mechanical
 rather than bouncy.
 
@@ -97,15 +98,17 @@ foot strike when the player is on his leg ahead and replans around the player if
   the player; stay; go to a named spot; return to the dock. He holds still while his screen is zoomed.
 - **Asking him** (`src/mars/actions.js`): in the chat, "come here", "follow me", "stay", "go back to your dock",
   "wander around", "go to the lounge" (any spot by its usual name). Ship places are read before planet names. Seated,
-  "come here" brings him back beside the helm.
+  "come here" brings him back to his dock at the pilot's shoulder.
 - **Key**: P calls him while walking; P again once he is beside you makes him follow; P while he follows makes him
   stay; Shift+P sends him to his dock.
 - **Automation**: under `navigator.webdriver` he stays docked (the screenshot suites stay deterministic) unless the page
   has `?mars=roam`; `?mars=dock` keeps him docked anywhere.
 - **Sound** (`src/mars/MarsSound.js`): a soft low thud with a short metallic tick on each strike, a brief servo whine
   on each lift, a hiss as the rails settle, quieter with distance. A handful of WebAudio nodes per event.
-- **Rendering**: the slab meshes keep their docked-pose vertices and are carried by their transforms, so the brushed
-  pattern stays on the metal. The material's window sun and mirror image are looked up where he stands
+- **Rendering**: tars.glb's eight half-bar meshes ( `src/cockpit/TarsRig.js` ) are baked into the docked pose in the eye
+  frame and carried by their bar's transform ( `MarsBody.applyParts` ), so the brushed pattern stays on the metal; plain
+  slabs stand in until the model loads. While a line's audio plays each half also turns a few degrees about its bar's
+  vertical centre line and slides a couple of centimetres sideways ( ghzgod's speech motion, from the voice's level ). The material's window sun and mirror image are looked up where he stands
   (`mat.marsBody`, set by the cockpit when it changes). The screen light the cabin lights cast from his screen stays at
   the dock.
 - **Cost**: about 2 µs of CPU a frame walking or standing (gait kinematics, two look-ahead checks, eight transforms), no

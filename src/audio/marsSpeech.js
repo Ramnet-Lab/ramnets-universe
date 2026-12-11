@@ -1,6 +1,7 @@
-// Text for Mars' voice: the sanitizer that makes a screen line safe and speakable, and Mars' own lines.
+// Text for TARS' voice: the sanitizer that makes a screen line safe and speakable, and his own lines.
 // The sanitizer follows the rules a Kokoro voice needs: no markup or symbols, no newlines, numbers and units as words,
 // and never a one or two word utterance.
+import { TARS_GREETING, TARS_LINES, TARS_SETTINGS_LINES } from './tarsLines.js';
 
 const ONES = [ 'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen' ];
 const TENS = [ '', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety' ];
@@ -37,7 +38,7 @@ const UNITS = [
 	[ 'mins', 'minutes' ], [ 'min', 'minutes' ], [ 'hrs', 'hours' ], [ 'hr', 'hours' ], [ 'h', 'hours' ], [ 's', 'seconds' ], [ 'x', 'times' ]
 ];
 
-const ALLOW_CAPS = new Set( [ 'NASA', 'MARS', 'I', 'A' ] );
+const ALLOW_CAPS = new Set( [ 'NASA', 'MARS', 'TARS', 'I', 'A' ] );
 // speakable all-caps words that must not be spelled letter by letter
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{2460}-\u{27BF}\u{2900}-\u{2BFF}\u{FE00}-\u{FE0F}\u{200B}-\u{200F}\u{20D0}-\u{20FF}\u{E0020}-\u{E007F}\u{1F1E6}-\u{1F1FF}\u{3030}\u{303D}\u{00A9}\u{00AE}\u{2122}]/gu;
 
@@ -83,38 +84,16 @@ export function sanitizeForSpeech( input ) {
 	s = s.replace( /^[.,;:!?\s]+/, '' );
 	if ( ! s ) return '';
 	// never a one or two word utterance: pad into a sentence
-	if ( s.split( /\s+/ ).length < 3 ) s = 'Mars reports. ' + s.replace( /[.,;:!?]+$/, '' ) + ' is noted';
+	if ( s.split( /\s+/ ).length < 3 ) s = 'Tars reports. ' + s.replace( /[.,;:!?]+$/, '' ) + ' is noted';
 	if ( ! /[.!?]$/.test( s ) ) s += '.';
 	return s;
 
 }
 
-export const MARS_GREETING = 'Cockpit online. I am Mars. Please try not to touch anything important.';
-
-// Mars' own dry lines for a click or tap on his body; none is quoted from anywhere
-export const MARS_LINES = [
-	'Honesty is set to ninety percent. I am telling you this because you did not ask.',
-	'Humor is at seventy five percent. That was not a joke. The other twenty five percent is the dull part.',
-	'The black hole is still there. I checked. It is difficult to miss.',
-	'Time runs slower near the horizon. For you, a few minutes. Outside, the feed has gone through a great many updates.',
-	'The disk is hot enough to glow, and I keep the screens clean. It is a thankless job.',
-	'I read the Ramnet Lab repositories every few minutes. Most are fine. A few are very optimistic.',
-	'Discretion is at one hundred percent. I have seen the commit history and I will say nothing.',
-	'You are poking a slab of metal. I admire the confidence.',
-	'The ship will survive the tide. Probably. I have set that to a comfortable ninety percent.',
-	'The last poll was a few seconds ago. The repositories remain exactly as dull as before.',
-	'If we cross the horizon, I will keep talking. Nobody outside will hear it, but I will keep talking.',
-	'The photon sphere is where light goes around in circles. I relate to that on a professional level.',
-	'I am a slab. I have no face, so you cannot tell when I am being sarcastic. This is by design.',
-	'Gravity is the only force out here that has never taken a day off.',
-	'Spaghettification is a real term. I did not make it up. I would not have picked it either.',
-	'Every world in the feed is somebody\'s repository. Try not to land on any of them.',
-	'The cue light blinks when I speak. It is the closest thing I have to enthusiasm.',
-	'I was asked to keep the mood light. We are next to a black hole. I am doing my best.',
-	'The stars look bent because the sky is bent. Please do not file an issue.',
-	'Sound does not travel through space. Fortunately, I came with a speaker.',
-	'Course corrections are free. Regret is billed separately.'
-];
+// TARS' greeting and his lines for a click or tap on his body: the strings public/voice/tars/ was rendered from ( tarsLines.js ),
+// so each plays as its pre-recorded clip
+export const MARS_GREETING = TARS_GREETING;
+export const MARS_LINES = [ ...TARS_LINES, ...TARS_SETTINGS_LINES ];
 
 // a line that differs from the last one spoken
 export function pickLine( last, rnd = Math.random ) {
