@@ -1,5 +1,6 @@
 // Home account: bundled snapshot, refreshed by one live call through the GitHub relay ( gh.js ).
 
+import { MILLER_REPO } from './special.js';
 import { ghFetch } from './gh.js';
 
 const LIVE_PATH = 'users/Ramnet-Lab/repos?per_page=100&type=owner&sort=pushed';
@@ -86,6 +87,6 @@ export async function loadHome() {
 	repos.sort( ( a, b ) => new Date( b.pushed ) - new Date( a.pushed ) );
 	for ( const r of repos ) r.kind = r.fork ? 'fork' : 'planet';
 
-	return { account: snap.account, repos, built: snap.built, live };
+	return { account: snap.account, repos, specials: [ MILLER_REPO ], built: snap.built, live };
 
 }

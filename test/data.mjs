@@ -5,6 +5,13 @@ import { dirname, join } from 'node:path';
 import { bodyParams, moonParams, planSystem, scoreArchetypes, ARCHETYPES } from '../src/data/seed.js';
 import { indexGraph } from '../src/data/galaxy.js';
 
+import { MILLER_REPO } from '../src/data/special.js';
+import { World } from '../src/world/World.js';
+import { EarthClock, formatTod } from '../src/flight/earthClock.js';
+import { ShipFlight } from '../src/flight/ShipFlight.js';
+import { circularClockRate } from '../src/physics/orbits.js';
+import { circularOrbitState, cpuParams } from '../src/physics/kerrCPU.js';
+
 const root = join( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const home = JSON.parse( await readFile( join( root, 'public/data/home.json' ), 'utf8' ) );
 const graph = JSON.parse( await readFile( join( root, 'public/data/graph.json' ), 'utf8' ) );
@@ -62,6 +69,49 @@ const m = moonParams( 'main', 1, 1 );
 check( 'moonParams shape', Number.isFinite( m.seed ) && m.radius >= 0.12 && m.radius <= 0.22 && Math.abs( m.orbitRadius - 2.9 ) < 1e-9 );
 
 const g = indexGraph( graph );
+const worldData = {
+	trace: { params: new Map(), bodyBuffer: { write() {} } },
+	starfield: { seed: 0, setSeed() {} }, galaxy: g,
+	home: { ...home, repos: repos.map( ( r ) => ( { ...r, kind: r.fork ? 'fork' : 'planet' } ) ), specials: [ MILLER_REPO ] }
+};
+const world = new World( worldData );
+const water = world.bodies.find( ( b ) => b.repo?.special );
+check( 'Drowned-Hour has its fixed water surface and close orbit', water?.repo.name === 'Drowned-Hour' && water.params.surface === 'water' && water.params.orbitRadius === 2.05 && water.radius === 0.21 );
+check( 'the extra world keeps repo counts, indices and default sizes intact', world.repoTotal === repos.length && world.bodies[ repos.length ] === water && pp.every( ( p, i ) => world.bodies[ i ].radius === p.radius && world.bodies[ i ].params.orbitRadius === p.orbitRadius ) );
+
+const spin = cpuParams.spin, r = water.params.orbitRadius;
+const initial = water.position.clone();
+world.update( 0, Math.PI * ( r ** 1.5 + spin ) );
+check( 'Drowned-Hour crosses half its orbit in half a Kerr period', water.position.clone().add( initial ).length() < 1e-10 );
+const rate = circularClockRate( r, spin );
+const start = new Date( 2026, 0, 1, 23, 59, 59 );
+const clock = new EarthClock( start );
+const flight = new ShipFlight( {} );
+Object.assign( flight.s, circularOrbitState( r, spin ) ); // Start on the exact prograde orbit in the ship integrator's chart.
+for ( let i = 0; i < 240; i ++ ) {
+
+	flight.update( 1 / 240, {} );
+	clock.advance( 1 / 240, flight.dtdtau );
+
+}
+const now = start.getTime() + 1000;
+const earthElapsed = clock.earth( now ) - clock.ship( start );
+check( 'one ship second near Drowned-Hour advances Earth by 3.13727 seconds', spin === 0.94 && Math.abs( rate - 0.31874807 ) < 1e-8 && Math.abs( rate * earthElapsed - 1 ) < 1e-5 && formatTod( clock.ship( now ) ) === '1d 00:00:00', earthElapsed.toFixed( 6 ) );
+const lead = clock.lead;
+flight.respawn();
+clock.advance( 1, 1 );
+check( 'leaving the orbit keeps the accumulated lead', Math.abs( clock.earth( now + 1000 ) - clock.ship( now + 1000 ) - lead ) < 1e-9 );
+clock.advance( 1, 2, 5 );
+check( 'time warp scales both clocks and keeps the dilation ratio', clock.warpLead === 4 && Math.abs( clock.lead - lead - 5 ) < 1e-9 && clock.ratio === 2 );
+
+const real = new World( { ...worldData, realScale: true } );
+const sized = real.bodies.filter( ( b ) => b.repo && ! b.repo.special );
+const rocky = sized.filter( ( b ) => b.kind === 'planet' && b.params.cls === 'rocky' ).map( ( b ) => b.params.earthRadii );
+check( 'real scale covers rocky worlds, ice giants and gas giants', Math.abs( Math.min( ...rocky ) - 0.4 ) < 1e-9 && Math.abs( Math.max( ...rocky ) - 1.6 ) < 1e-9 && sized.some( ( b ) => b.params.cls === 'gas' && b.params.earthRadii >= 9 && b.params.earthRadii <= 10 ) && sized.some( ( b ) => b.params.cls === 'ice' && b.params.earthRadii >= 3.5 && b.params.earthRadii <= 4 ) );
+check( 'adjacent real-scale orbits clear both surfaces and rings', sized.every( ( b, i ) => sized.slice( i + 1 ).every( ( q ) => Math.abs( b.params.orbitRadius - q.params.orbitRadius ) > b.reach + q.reach ) ) );
+real.setSystem( 'torvalds' );
+check( 'the water world belongs only to the home system', ! real.bodies.some( ( b ) => b.repo?.special ) && real.setSystem( 'Ramnet-Lab' ) && real.bodies.filter( ( b ) => b.repo?.special ).length === 1 );
+
 check( 'graph accounts > 1000', g.accounts.size > 1000, String( g.accounts.size ) );
 check( 'communities indexed', g.communities.size > 0, String( g.communities.size ) );
 

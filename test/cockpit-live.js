@@ -243,7 +243,7 @@ async function live() {
 	const navA = JSON.stringify( s.nav.ship );
 	await wait( 1500 );
 	const b = printed( app ), tb = secs( s.clocks.ship );
-	check( 'live: the clocks tick ( tenths ) and the dilation shows', tb > ta && tb - ta < 4 && /^dt|x\d/.test( s.clocks.dilation ) && s.clocks.outside.startsWith( '+' ), `${ a.clocks } -> ${ b.clocks }` );
+	check( 'live: the clocks tick ( tenths ) and the dilation shows', tb > ta && tb - ta < 4 && /^dt|x\d/.test( s.clocks.dilation ) && secs( s.clocks.outside ) >= tb, `${ a.clocks } -> ${ b.clocks }` );
 	check( 'live: the flight screen changes as the craft moves', a.flight !== b.flight && ! BAD.test( b.flight ) && /\d\.\d{3} c/.test( b.flight ), `${ a.flight } -> ${ b.flight }` );
 	check( 'live: the craft moves on the nav plot', JSON.stringify( s.nav.ship ) !== navA && Number.isFinite( s.nav.ship.heading ), `${ navA } -> ${ JSON.stringify( s.nav.ship ) }` );
 	const g = s.galaxy.g, gx = app.galaxy;

@@ -3,7 +3,7 @@ import { kerrParams, setSpin } from '../physics/kerr.js';
 import * as K from '../physics/kerrCPU.js';
 import { blackbodyRGB } from '../render/Blackbody.js';
 import { BODY_KIND, MAX_BODIES, LIGHT_COUNT, BODY_BINS } from '../render/bodies.wgsl.js';
-import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOGIN, centerOf, orbitLayout } from '../data/seed.js';
+import { bodyParams, moonParams, planSystem, fnv1a, prologueParams, PROLOGUE_LOGIN, centerOf, orbitLayout, realOrbitLayout } from '../data/seed.js';
 import { setCenterLight } from '../ship/ShipRenderer.js';
 
 // The world of orbiting bodies: the home system's planets and forks, the focused planet's moons, and
@@ -63,11 +63,12 @@ const fract = ( x ) => x - Math.floor( x );
 
 export class World {
 
-	constructor( { trace, starfield, home, galaxy } ) {
+	constructor( { trace, starfield, home, galaxy, realScale = false } ) {
 
 		this.trace = trace;
 		this.starfield = starfield;
 		this.home = home;
+		this.realScale = realScale;
 		this.galaxy = galaxy;
 		this.bodies = [];
 		this.focused = - 1;
@@ -154,9 +155,11 @@ export class World {
 		// one archetype and palette position per body for the whole system ( no two bodies share a look )
 		const [ planPlanets, planForks ] = planSystem( planets, forks );
 		const center = centerOf( login, isHome ? this.galaxy.accounts.get( login ) || this.home.account : sys.account, isHome ? null : sys.planets );
-		const L = this.layout = orbitLayout( login, planets.length, forks.length, center );
+		const L = this.layout = this.realScale ? realOrbitLayout( [ planets, forks ], [ planPlanets, planForks ], center ) : orbitLayout( login, planets.length, forks.length, center );
 		planets.forEach( ( repo, i ) => this._addBody( 'planet', repo, bodyParams( repo, i, 'planet', planets.length, planPlanets[ i ], L.planets[ i ] ) ) );
 		forks.forEach( ( repo, i ) => this._addBody( 'fork', repo, bodyParams( repo, i, 'fork', forks.length, planForks[ i ], L.forks[ i ] ) ) );
+
+		if ( isHome ) for ( const repo of this.home.specials || [] ) this._addBody( 'planet', repo, bodyParams( repo, 0, 'planet' ) );
 
 		const logins = sys ? [ ...new Set( sys.wormholes ) ].filter( ( l ) => l !== login ).slice( 0, MAX_WORMHOLES ) : [];
 		logins.forEach( ( name, i ) => this._addWormhole( name, i, logins.length, sys.communities ) );
@@ -297,7 +300,7 @@ export class World {
 			const branches = ( planet.repo.branches || planet.repo.moons || [] ).filter( ( b ) => b != null ).slice( 0, MAX_MOONS );
 			branches.forEach( ( name, i ) => {
 
-				const m = moonParams( name, i, planet.radius );
+				const m = moonParams( name, i, planet.radius, this.realScale ? planet.params.ringOuter : 0 );
 				this.bodies.push( {
 					index: this.bodies.length,
 					kind: 'moon',

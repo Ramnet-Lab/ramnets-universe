@@ -285,25 +285,146 @@ export function orbitLayout( login, nPlanets, nForks = 0, center = null ) {
 
 }
 
+// ---- sizes and orbits: a class per planet ( rocky, ice giant, gas giant ), real-planet proportions
+//
+// Radii are in Earth radii times EARTH_R ( world units ). EARTH_R is set so the median planet of the home system keeps the
+// on-screen size it had when every planet was 0.45 .. 0.67 units. Rocky worlds span 0.4 .. 1.6 Earth radii ( by rank of the
+// repo's size / stars score within the system ), ice giants 3.5 .. 4, gas giants 9 .. 10: the biggest repos ( the ones whose
+// look is a gas or ice giant first ) become the giants. Forks stay small ( 0.25 .. 0.45 ).
+// A circle about the hole at radius r and another at r' ( any tilts ) come within | r - r' | of each other, at their nodes, never
+// closer: so a body whose reach ( radius, or ring edge ) is under half of every orbit gap never touches another body's orbit.
+export const EARTH_R = 0.42;
+export const CLASS_RANGE = { rocky: [ 0.4, 1.6 ], ice: [ 3.5, 4 ], gas: [ 9, 10 ] }; // Earth radii
+const ORBIT_CLEAR = 0.35; // spare room between one body's reach and the next orbit
+const ORBIT_GAP = 1.2; // the gap is this times the two reaches ( plus ORBIT_CLEAR )
+const FORK_FLOOR = 54;
+
+function rawScore( repo ) {
+
+	const stars = repo.stars || 0, sizeKB = repo.size || 0;
+	return 0.45 + 0.25 * Math.log10( 1 + stars ) + 0.15 * Math.min( 1, Math.log10( 1 + sizeKB ) / 5 );
+
+}
+
+// plan.cls, plan.radius, plan.orbitRadius for every planet ( group 0 ) and fork ( group 1 ); mutates the plans
+export function realOrbitLayout( groups, plans, center ) {
+
+	const start = center.kind === 'star' ? Math.max( R_INNER, 2 * center.radius + 2 ) : R_INNER;
+
+	let prevR = - Infinity, prevReach = 0;
+
+	groups.forEach( ( repos, g ) => {
+
+		const n = repos.length, plan = plans[ g ], isFork = g === 1;
+		if ( ! n ) return;
+		const raw = repos.map( rawScore );
+		const cls = repos.map( () => 'rocky' );
+
+		if ( g === 0 ) {
+
+			const nGas = n >= 4 ? Math.max( 1, Math.floor( n / 10 ) ) : 0, nIce = n >= 5 ? Math.floor( n / 6 ) : 0;
+			// the giants: the biggest repos, those that already look like a giant first
+			const pick = ( count, c, own, other ) => {
+
+				const key = ( i ) => raw[ i ] + ( plan[ i ].surface === own ? 2 : other[ plan[ i ].surface ] || 0 ) + 1e-6 * rand( repoSeed( repos[ i ] ), 12 );
+				repos.map( ( r, i ) => i ).filter( ( i ) => cls[ i ] === 'rocky' ).sort( ( x, y ) => key( y ) - key( x ) ).slice( 0, count ).forEach( ( i ) => { cls[ i ] = c; } );
+
+			};
+
+			pick( nGas, 'gas', 'gas', { iceGiant: 1.5, haze: 0.5 } );
+			pick( nIce, 'ice', 'iceGiant', { haze: 1, ice: 1, gas: 0.5 } );
+
+		}
+
+		// radius by rank within the class
+		const radius = Array.from( { length: n } );
+
+		for ( const c of [ 'rocky', 'ice', 'gas' ] ) {
+
+			const idx = repos.map( ( r, i ) => i ).filter( ( i ) => cls[ i ] === c );
+			const score = ( i ) => raw[ i ] + 1e-6 * rand( repoSeed( repos[ i ] ), 11 );
+			idx.sort( ( x, y ) => score( x ) - score( y ) );
+			const [ lo, hi ] = CLASS_RANGE[ c ];
+			idx.forEach( ( i, k ) => {
+
+				const q = idx.length > 1 ? k / ( idx.length - 1 ) : 0.5;
+				radius[ i ] = isFork ? 0.25 + 0.2 * clamp( ( raw[ i ] - 0.45 ) / 1.15, 0, 1 ) : EARTH_R * ( lo + ( hi - lo ) * ( c === 'rocky' ? Math.pow( q, 0.7 ) : q ) );
+
+			} );
+
+		}
+
+		// orbit order: rocky ( by system order ), then gas, then ice giants; each orbit a gap clear of the last one's reach
+		const rank = { rocky: 0, gas: 1, ice: 2 };
+		const order = repos.map( ( r, i ) => i ).sort( ( x, y ) => rank[ cls[ x ] ] - rank[ cls[ y ] ] || x - y );
+		order.forEach( ( i ) => {
+
+			const ring = ringFor( repos[ i ], plan[ i ].surface, repoSeed( repos[ i ] ) );
+			const reach = radius[ i ] * ( ring ? ring.outer : 1 );
+			const need = ORBIT_GAP * ( prevReach + reach ) + ORBIT_CLEAR;
+			const jitter = rand( repoSeed( repos[ i ] ), 1 ) * 0.15 * need;
+			const floor = isFork ? Math.max( start, FORK_FLOOR ) : start;
+			const r = Math.max( floor, prevR + need + jitter );
+			plan[ i ].cls = cls[ i ];
+			plan[ i ].radius = radius[ i ];
+			plan[ i ].orbitRadius = r;
+			prevR = r; prevReach = reach;
+
+		} );
+
+	} );
+
+	const [ planets, forks ] = plans.map( ( group ) => group.map( ( p ) => p.orbitRadius ) );
+	const outer = Math.max( start, ...planets, ...forks );
+	const ring = Math.max( 90, outer + prevReach + 4.5 );
+	return { planets, forks, inner: Math.min( ...planets, ...forks, outer ), outer, ratio: null, wormholes: [ ring, ring + 20 ] };
+
+}
+
+// a special body: look, size and orbit come from repo.fixed, not from the name and the system around it
+function fixedParams( repo, seed ) {
+
+	const f = repo.fixed, radius = f.earthRadii * EARTH_R;
+	return {
+		seed,
+		surface: f.surface,
+		archetype: f.surface,
+		radius,
+		cls: 'rocky',
+		earthRadii: f.earthRadii,
+		ring: false,
+		ringInner: 0,
+		ringOuter: 0,
+		flags: f.variant << 9,
+		reach: radius,
+		orbitRadius: f.orbitRadius,
+		orbitPhase: f.orbitPhase,
+		orbitTilt: f.orbitTilt,
+		hue: f.hue,
+		variant: f.variant,
+		frameCap: f.frameRadii * radius
+	};
+
+}
+
 // count is the number of bodies of this kind (spreads the orbits); defaults match the live account.
 // plan: { surface, hue } from planSystem(); without one the repo stands alone ( best archetype, hashed palette position ).
 // orbit: the orbit's radius ( orbitLayout ); without one, the home ladder's
 export function bodyParams( repo, index, kind, count, plan, orbit ) {
 
 	const seed = repoSeed( repo );
+	if ( repo.fixed ) return fixedParams( repo, seed );
 	const isFork = kind === 'fork';
 	const n = count || 15;
 
-	const stars = repo.stars || 0;
-	const sizeKB = repo.size || 0;
-	const raw = 0.45 + 0.25 * Math.log10( 1 + stars ) + 0.15 * Math.min( 1, Math.log10( 1 + sizeKB ) / 5 );
-	let radius;
+	const raw = rawScore( repo );
+	const radius = plan?.radius ?? ( isFork ? 0.25 + 0.2 * clamp( ( raw - 0.45 ) / 1.15, 0, 1 ) : clamp( raw, 0.45, 1.6 ) );
 
-	if ( isFork ) radius = 0.25 + 0.2 * clamp( ( raw - 0.45 ) / 1.15, 0, 1 );
-	else radius = clamp( raw, 0.45, 1.6 );
+	const orbitRadius = orbit ?? plan?.orbitRadius ?? ( isFork ? orbitLayout( HOME_LOGIN, 15, n ).forks[ index ] : orbitLayout( HOME_LOGIN, n ).planets[ index ] );
 
-	const orbitRadius = orbit ?? ( isFork ? orbitLayout( HOME_LOGIN, 15, n ).forks[ index ] : orbitLayout( HOME_LOGIN, n ).planets[ index ] );
-
+	const surface = plan ? plan.surface : surfaceFor( repo );
+	const ring = ringFor( repo, surface, seed );
+	const reach = radius * ( ring ? ring.outer : 1 );
 	let orbitTilt;
 
 	if ( isFork ) {
@@ -314,18 +435,16 @@ export function bodyParams( repo, index, kind, count, plan, orbit ) {
 
 		orbitTilt = ( rand( seed, 2 ) * 2 - 1 ) * 0.35;
 
-		if ( orbitRadius < 26 ) {
+		if ( orbitRadius < 26 || orbitRadius - reach < 24 ) {
 
-			// Inside the disk edge (r = 22) the body must clear the plane by 3+ units.
-			const minTilt = Math.max( 0.18, orbitRadius < 22 ? Math.asin( Math.min( 1, 3.2 / orbitRadius ) ) : 0 );
+			// Allow room above the disk for the entire body, including a giant's rings.
+			const clear = Math.max( 3.2, reach + 1.6 );
+			const minTilt = Math.max( 0.18, orbitRadius - reach < 22 ? Math.asin( Math.min( 1, clear / orbitRadius ) ) : 0 );
 			if ( Math.abs( orbitTilt ) < minTilt ) orbitTilt = ( orbitTilt < 0 ? - 1 : 1 ) * minTilt;
 
 		}
 
 	}
-
-	const surface = plan ? plan.surface : surfaceFor( repo );
-	const ring = ringFor( repo, surface, seed );
 
 	return {
 		seed,
@@ -336,7 +455,9 @@ export function bodyParams( repo, index, kind, count, plan, orbit ) {
 		ringInner: ring ? ring.inner : 0,
 		ringOuter: ring ? ring.outer : 0,
 		flags: ( ring ? ring.flags : 0 ) | ( ( plan ? plan.variant : 0 ) << 9 ),
-		reach: radius * ( ring ? ring.outer : 1 ), // the bound for the broad phase and the camera
+		reach,
+		cls: plan?.cls ?? ( isFork ? 'fork' : 'rocky' ),
+		earthRadii: radius / EARTH_R,
 		orbitRadius,
 		orbitPhase: rand( seed, 3 ) * TAU,
 		orbitTilt,
@@ -346,14 +467,18 @@ export function bodyParams( repo, index, kind, count, plan, orbit ) {
 
 }
 
-export function moonParams( branchName, i, planetRadius ) {
+// A moon is under a tenth of a giant's radius ( Titan is 0.04 of Saturn's ) and its orbits keep inside the planet's frame:
+// the spacing stops growing with the planet past 1.5 units, and a ringed planet's moons start outside the ring.
+export function moonParams( branchName, i, planetRadius, ringOuter = 0 ) {
 
 	const seed = fnv1a( String( branchName ) );
+	const u = rand( seed, 5 );
+	const big = Math.min( planetRadius, 1.5 );
 
 	return {
 		seed,
-		radius: planetRadius * ( 0.12 + 0.1 * rand( seed, 5 ) ),
-		orbitRadius: planetRadius * ( 2.2 + 0.7 * i ),
+		radius: Math.min( planetRadius * ( 0.12 + 0.1 * u ), 0.26 + 0.16 * u ),
+		orbitRadius: Math.max( planetRadius * 2.2, planetRadius * ringOuter * 1.1 ) + 0.7 * big * i,
 		phase: rand( seed, 6 ) * TAU
 	};
 

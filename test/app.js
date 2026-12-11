@@ -175,9 +175,20 @@ async function run() {
 		q( '[data-seg=orig]' ).click();
 		const nHome = app.home.repos.length; // the snapshot plus any repo the live GitHub list adds
 		check( `list: all ${ nHome } repos listed`, nHome >= 30 && nOrig + nFork === nHome && q( '[data-count]' ).textContent.trim() === String( nHome ), `${ nOrig } originals + ${ nFork } forks, count ${ q( '[data-count]' ).textContent }` );
-		check( `list: ${ nHome } bodies in the world`, app.world.bodies.filter( ( b ) => b.repo ).length === nHome, `${ app.world.bodies.length } bodies` );
+		check( `list: ${ nHome } bodies in the world`, app.world.bodies.filter( ( b ) => b.repo && ! b.repo.special ).length === nHome, `${ app.world.bodies.length } bodies` );
 
 		await tagPassUnit();
+
+		// Pick a visible repository straight from the home camera, before any fly-to or test camera placement.
+		const ring = app._rings.find( ( t ) => app.world.bodies[ t.index ].repo?.full && document.elementFromPoint( t.x, t.y ) === app.engine.canvas && app.holo.ringAt( t.x, t.y ) === t.index );
+		if ( ring ) {
+
+			pointer( app, 'pointerdown', ring.x, ring.y );
+			pointer( app, 'pointerup', ring.x, ring.y );
+
+		}
+		check( 'pick: the default home view opens a repository card', ring && await until( () => app.selected === ring.index && app._cardName === ring.name ), ring?.name || 'no repository hit target' );
+		app.selectByName( null );
 
 		// picking
 		const qi = app.world.bodies.findIndex( ( b ) => b.repo && b.repo.name === 'quest-hud' );
@@ -230,7 +241,7 @@ async function run() {
 		// tags on the real images ( labels are off on a first visit: key L turns them on )
 		check( 'labels: off on a first visit', app.labels === false, `labels ${ app.labels }` );
 		app.setLabels( true );
-		app.selectByName( 'quest-hud' );
+		app.selectByName( 'quest-hud', false, { centre: false } ); // Keep the camera still while sampling each tag's hit pixels.
 		placeCamera( app, new Vector3( 0, 6, 38 ), new Vector3( 0, 0, 0 ) );
 		await frames( 40 );
 		const tags = app.tags.slice();

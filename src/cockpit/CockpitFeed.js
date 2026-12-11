@@ -32,10 +32,6 @@ export class CockpitFeed {
 		this.app = app;
 		this.fastT = FAST;
 		this.slowT = SLOW;
-		this.shipT = 0; // s, the ship's clock as shown
-		this.outT = 0;
-		this.prevShip = NaN;
-		this.prevOut = NaN;
 		this.dist = NaN;
 		this.closing = NaN;
 		this.targetKey = '';
@@ -59,7 +55,6 @@ export class CockpitFeed {
 		const app = this.app, sc = app.cockpit.screens;
 		sc.clocks.tenths = true;
 		const d = Math.max( 0, Math.min( fin( dt, 0 ), 0.25 ) );
-		this._clocks( d );
 		this._target( d );
 
 		if ( app.world.login !== this.login ) { this.login = app.world.login; this.navList.length = 0; this.navPos.length = 0; this.worldsN = - 1; this.slowT = SLOW; this.targetKey = ''; }
@@ -69,7 +64,12 @@ export class CockpitFeed {
 
 			this.fastT = 0;
 			this._flight( sc.flight );
-			sc.clocks.setClocks( this.shipT, this.outT, this.transit ? 1 : app.flight.dtdtau, app.warp || 1, !! app.autoWarp );
+			if ( ! app.clockPaused ) {
+
+				const now = Date.now();
+				sc.clocks.setClocks( app.clocks.ship( now ), app.clocks.earth( now ), app.clocks.ratio, app.warp || 1, !! app.autoWarp );
+
+			}
 			this._nav( sc.nav );
 
 		}
@@ -90,19 +90,6 @@ export class CockpitFeed {
 	get transit() {
 
 		return !! ( this.app._travel || this.app._prologue );
-
-	}
-
-	// the clocks: the flight model's advance while it flies ( so the outside clock races near the hole ), the wall clock otherwise
-	_clocks( d ) {
-
-		const f = this.app.flight;
-		const ds = f.shipClock - this.prevShip, dout = f.outsideClock - this.prevOut;
-		const flown = ! this.transit && ds >= 0 && ds < 3600 && dout >= 0 && dout < 1e9;
-		this.shipT += flown ? ds : d;
-		this.outT += flown ? dout : d;
-		this.prevShip = f.shipClock;
-		this.prevOut = f.outsideClock;
 
 	}
 
