@@ -709,6 +709,10 @@ export class App {
 			this.shipCamera.cockpit = this.cockpit;
 			this.post.addCockpitScreens( this.cockpit );
 			this.cockpit.setActive( this.mode === 'cockpit' );
+			// TARS is aboard the Ranger too: his walk once his model is in ( without it he is not aboard ) and a click on him, as on the Asterline
+			const c = this.cockpit;
+			c.tarsReady.then( ( ok ) => { if ( ok ) this._marsWalkSetup( c ); } );
+			this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
 
 		} else this._asterlineCockpit();
 		if ( ! this.cockpit.music ) this.cockpit.music = new MusicHolo( this, this.cockpit ); // the music bar over the flight screen
@@ -774,13 +778,13 @@ export class App {
 
 	// Mars on his feet ( src/mars/MarsBody.js ): docked and still under automation ( the suites' screenshots ) unless ?mars=roam;
 	// ?mars=dock keeps him docked anywhere. His footfalls and servos go through the space audio.
-	_marsWalkSetup() {
+	_marsWalkSetup( c = this.cockpit ) {
 
-		const m = this.cockpit.mars;
+		const m = c.mars;
 		if ( ! m ) return;
 		const q = new URLSearchParams( location.search ).get( 'mars' );
 		m.pinned = q === 'dock' || ( navigator.webdriver && q !== 'roam' );
-		const snd = this.marsSound = new MarsSound( null ), c = this.cockpit;
+		const snd = this.marsSound = new MarsSound( null );
 		m.onStep = ( type, pair, k, hip ) => { snd.audio = this.audio; snd.play( type, k, hip, c.walking ? c.feet : _MARS_EAR ); };
 
 	}

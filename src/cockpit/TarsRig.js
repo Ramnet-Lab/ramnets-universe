@@ -26,6 +26,46 @@ const SLIDE = 0.018; // peak slide, metres
 const _up = new Vector3( 0, 1, 0 );
 const _v = new Vector3();
 
+// the model's file and its textures, fetched, decoded and uploaded once however many cockpits build him ( the Asterline's and the
+// Ranger's ). Each image is decoded, uploaded and let go: a Texture drops its pixels once they are on the GPU
+const _files = new Map();
+const texKey = ( src, srgb ) => src + ( srgb ? 's' : 'l' );
+const fetchModel = ( url ) => {
+
+	if ( ! _files.has( url ) ) _files.set( url, ( async () => {
+
+		const gltf = await loadGLB( url );
+		if ( ! gltf.nodes.some( ( n ) => /^tars_s0_top$/.test( n.name || '' ) ) ) throw new Error( 'no tars segments' );
+		// which images the materials read, and as colour ( sRGB ) or as data
+		const uses = new Map();
+		const use = ( info, srgb, label ) => { if ( info ) uses.set( texKey( gltf.textures[ info.index ].source, srgb ), { src: gltf.textures[ info.index ].source, srgb, label } ); };
+		for ( const gm of gltf.materials || [] ) {
+
+			const pbr = gm.pbrMetallicRoughness || {}, name = gm.name || 'tars_metal';
+			use( pbr.baseColorTexture, true, name + ' base' ); use( gm.normalTexture, false, name + ' normal' ); use( pbr.metallicRoughnessTexture, false, name + ' orm' );
+
+		}
+
+		const textures = new Map();
+		for ( const [ key, u ] of uses ) {
+
+			const im = gltf.images[ u.src ];
+			const px = await decodeImage( im.bytes, im.mimeType );
+			const t = new Texture( { label: 'tars ' + u.label, width: px.width, height: px.height, format: u.srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', data: px.data, mips: true, usage: [ 'sample', 'copyDst' ], sampler: 'anisoRepeat' } );
+			t.getGPU();
+			generateMipmaps( t );
+			textures.set( key, t );
+			await new Promise( ( r ) => setTimeout( r, 30 ) );
+
+		}
+
+		return { gltf, textures };
+
+	} )().catch( ( e ) => { _files.delete( url ); throw e; } ) ); // a failed fetch is tried again by the next cockpit
+	return _files.get( url );
+
+};
+
 const toFloat = ( a ) => ( a.array instanceof Float32Array ? a.array : Float32Array.from( a.array ) );
 
 export class TarsRig {
@@ -68,14 +108,10 @@ export class TarsRig {
 	// fetch, decode and build tars.glb; resolves to the parts or null ( missing or unreadable: the slabs stay )
 	async load( url = TARS_GLB ) {
 
-		let gltf;
 		try {
 
-			gltf = await loadGLB( url );
-			if ( ! gltf.nodes.some( ( n ) => /^tars_s0_top$/.test( n.name || '' ) ) ) throw new Error( 'no tars segments' );
-			const pixels = [];
-			for ( const im of gltf.images ) { pixels.push( await decodeImage( im.bytes, im.mimeType ) ); await new Promise( ( r ) => setTimeout( r, 30 ) ); }
-			this.parts = this._build( gltf, pixels );
+			const { gltf, textures } = await fetchModel( url );
+			this.parts = this._build( gltf, textures );
 			this.loaded = true;
 			return this.parts;
 
@@ -88,26 +124,9 @@ export class TarsRig {
 
 	}
 
-	_build( gltf, pixels ) {
+	_build( gltf, textures ) {
 
-		const texCache = new Map();
-		const tex = ( info, srgb, label ) => {
-
-			if ( ! info ) return null;
-			const src = gltf.textures[ info.index ].source, key = src + ( srgb ? 's' : 'l' );
-			if ( ! texCache.has( key ) ) {
-
-				const px = pixels[ src ];
-				const t = new Texture( { label: 'tars ' + label, width: px.width, height: px.height, format: srgb ? 'rgba8unorm-srgb' : 'rgba8unorm', data: px.data, mips: true, usage: [ 'sample', 'copyDst' ], sampler: 'anisoRepeat' } );
-				t.getGPU();
-				generateMipmaps( t );
-				texCache.set( key, t );
-
-			}
-
-			return texCache.get( key );
-
-		};
+		const tex = ( info, srgb ) => ( info ? textures.get( texKey( gltf.textures[ info.index ].source, srgb ) ) || null : null );
 
 		const mats = new Map();
 		const material = ( gm ) => {
@@ -116,7 +135,7 @@ export class TarsRig {
 			if ( mats.has( name ) ) return mats.get( name );
 			const pbr = gm.pbrMetallicRoughness || {};
 			const m = tarsGlbMaterial( {
-				base: tex( pbr.baseColorTexture, true, name + ' base' ), nrm: tex( gm.normalTexture, false, name + ' normal' ), orm: tex( pbr.metallicRoughnessTexture, false, name + ' orm' ),
+				base: tex( pbr.baseColorTexture, true ), nrm: tex( gm.normalTexture, false ), orm: tex( pbr.metallicRoughnessTexture, false ),
 				color: pbr.baseColorFactor || [ 0.8, 0.8, 0.8, 1 ], rough: pbr.roughnessFactor ?? 0.5, metal: pbr.metallicFactor ?? ( name === 'tars_metal' ? 1 : 0 ), name, dock: this.layout.base
 			} );
 			mats.set( name, m );

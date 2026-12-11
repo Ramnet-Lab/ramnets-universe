@@ -257,7 +257,7 @@ export class UI {
 	_renderKeys() {
 
 		const v = this.view;
-		const own = this._ship !== 'ranger'; // the rows for what only the Asterline has ( its desks, chart table, main viewer, the robot's call )
+		const own = this._ship !== 'ranger'; // the rows for what only the Asterline has ( its desks, chart table, main viewer )
 		const hk = this._hidden ? 'Show interface' : 'Hide interface';
 		if ( this._touch ) {
 
@@ -287,7 +287,7 @@ export class UI {
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
 			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a crew, science or browser desk when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
-			[ [ 'M' ], 'Talk to TARS (hold: speak)' ], own ? [ [ 'P' ], 'Call TARS ( again: follow, Shift: dock )' ] : null,
+			[ [ 'M' ], 'Talk to TARS (hold: speak)' ], [ [ 'P' ], 'Call TARS ( again: follow, Shift: dock )' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
 			[ [ 'WASD' ], 'Move' ], [ [ 'Q', 'E' ], 'Down and up' ], [ [ 'Drag' ], 'Look' ], [ [ 'F' ], 'Fly to selected' ],

@@ -53,9 +53,12 @@ const ROAM = [ 'window', 'portWindow', 'bow', 'science', 'chart', 'orrery', 'lou
 
 export class MarsBody {
 
-	constructor( { walk, seat, layout, doors = null } ) {
+	// spots: another cabin's places ( the same form as SPOTS, in that hull's metres ); he tours all of them
+	constructor( { walk, seat, layout, doors = null, spots = SPOTS } ) {
 
 		this.walk = walk;
+		this.spots = spots;
+		this.tourOf = spots === SPOTS ? ROAM : Object.keys( spots );
 		this.seat = seat;
 		this.M = layout;
 		this.doors = doors; // ShipDoors ( open[], blocks() ), read only: Mars opens doors by walking up to them like anyone
@@ -98,6 +101,8 @@ export class MarsBody {
 
 		// obstacles[ 2 ] is his own dock box; obstacles[ 0 ] the helm console's, whose wings reach past it at his side of the binnacle
 		// and the dock's two guide posts stand in for the dock box ( layout MARS.post )
+		// A cabin with no dock posts ( the Ranger's ) gives the floor his centre may stand on as its walk areas: nothing to grow or skip
+		if ( ! this.nav && ! this.M.post ) this.nav = new MarsNav( this.walk, { seat: this.seat, radius: this.walk.radius ?? CLEAR } );
 		if ( ! this.nav ) {
 
 			const M = this.M, r = ( this.walk.radius ?? 0.23 ) + M.post.r;
@@ -116,7 +121,7 @@ export class MarsBody {
 
 	spotPose( name ) {
 
-		const s = SPOTS[ name ];
+		const s = this.spots[ name ];
 		if ( ! s ) return null;
 		const x = s.at[ 0 ] - this.seat.x, z = s.at[ 1 ] - this.seat.z;
 		const p = this._nav().nearestFree( x, z, 2.5 ) || [ x, z ];
@@ -137,7 +142,7 @@ export class MarsBody {
 			case 'dock': if ( this.mode === 'docked' ) return true; this.mode = 'return'; return this._planDock();
 			case 'goto': {
 
-				if ( ! SPOTS[ name ] ) return false;
+				if ( ! this.spots[ name ] ) return false;
 				this.mode = 'goto'; this.spot = name;
 				const p = this.spotPose( name );
 				return this._plan( p.x, p.z, p.yaw );
@@ -158,7 +163,8 @@ export class MarsBody {
 	}
 
 	// the dock's porch: straight behind the dock, between the posts and out. He backs out to it and walks in from it.
-	get porch() { return [ this.dockX - this.M.normal.x * PORCH, this.dockZ - this.M.normal.z * PORCH ]; }
+	// A layout whose dock opens to the front gives a negative porch ( metres behind ): he walks out forwards and backs in
+	get porch() { const d = this.M.porch ?? PORCH; return [ this.dockX - this.M.normal.x * d, this.dockZ - this.M.normal.z * d ]; }
 
 	_atDock() { return Math.hypot( this.gait.hip.x - this.dockX, this.gait.hip.z - this.dockZ ) < 0.02; }
 
@@ -173,6 +179,7 @@ export class MarsBody {
 		if ( out ) legs.unshift( [ g.x, g.z ] ); // backwards out between the posts ( a short leg behind him: see _standing )
 		if ( home ) legs.push( [ this.dockX, this.dockZ ] ); // forwards in
 		this.legs = legs; this.leg = 1; this.face = faceYaw; this.goal = legs[ legs.length - 1 ]; this.wait = 0;
+		this.backIn = home && this.M.porch < 0; // the last leg, from a porch in front of the dock, is walked backwards
 		return true;
 
 	}
@@ -212,7 +219,7 @@ export class MarsBody {
 
 		if ( this.tour <= 0 ) { this.mode = 'return'; if ( ! this._planDock() ) this.mode = 'stay'; return; }
 		this.tour --;
-		const options = ROAM.filter( ( n ) => n !== this.spot );
+		const options = this.tourOf.filter( ( n ) => n !== this.spot );
 		for ( let k = 0; k < 6; k ++ ) {
 
 			const n = options[ Math.floor( Math.random() * options.length ) ];
@@ -282,7 +289,7 @@ export class MarsBody {
 			const [ tx, tz ] = this.legs[ this.leg ];
 			const dx = tx - h.x, dz = tz - h.z, d = Math.hypot( dx, dz ), head = Math.atan2( dx, dz );
 			// a short leg against the way he faces is walked backwards ( into the dock, a step back from the player )
-			const back = d < 1.0 && Math.abs( wrap( head - g.yaw ) ) > 2.2;
+			const back = ( d < 1.0 && Math.abs( wrap( head - g.yaw ) ) > 2.2 ) || ( this.backIn && this.leg === this.legs.length - 1 );
 			const yaw = back ? wrap( head + Math.PI ) : head;
 			if ( Math.abs( wrap( yaw - g.yaw ) ) > 0.035 ) { g.turn( yaw ); return; }
 			let go = d;
