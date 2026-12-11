@@ -373,7 +373,7 @@
 	.ru-ui .layer, .ru-ui .interact, .ru-ui .interact[data-show="on"] { transition: none; }
 }
 
-/* talking with Mars ( src/mars/ChatBox.js ): captions above a slim text bar at the bottom centre */
+/* talking with TARS ( src/mars/ChatBox.js ): captions above a slim text bar at the bottom centre */
 .ru-ui .marschat { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); width: min(620px, calc(100% - 32px)); display: flex; flex-direction: column; align-items: stretch; gap: 8px; z-index: 6; pointer-events: none; }
 .ru-ui .marschat .mc-cap { display: flex; flex-direction: column; gap: 4px; opacity: 0; transition: opacity .6s; text-align: center; }
 .ru-ui .marschat.caps .mc-cap { opacity: 1; }

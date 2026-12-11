@@ -10,6 +10,7 @@ const str = ( v, max = MAX_DESC ) => ( typeof v === 'string' ? v.replace( /\s+/g
 
 // the app's live state as plain data ( no references kept ). home: the home account's login
 export const DEFAULT_CRAFT = 'Asterline 07';
+const CRAFT_NAMES = { asterline: DEFAULT_CRAFT, ranger: 'Ranger' };
 
 export function snapshot( app, { home = '' } = {} ) {
 
@@ -17,8 +18,8 @@ export function snapshot( app, { home = '' } = {} ) {
 	if ( ! app ) return s;
 	try {
 
-		// the ship being flown: App.shipName when a craft other than the default is chosen ( the Ranger )
-		s.craft = str( app.shipName, 40 ) || DEFAULT_CRAFT;
+		// the ship being flown ( src/ranger/shipChoice.js )
+		s.craft = CRAFT_NAMES[ app.shipChoice && app.shipChoice.current ] || DEFAULT_CRAFT;
 		const w = app.world || {};
 		s.system = str( w.login, 40 );
 		s.home = !! home && s.system === home && ! w.isPrologue;

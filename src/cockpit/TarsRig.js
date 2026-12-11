@@ -117,7 +117,7 @@ export class TarsRig {
 			const pbr = gm.pbrMetallicRoughness || {};
 			const m = tarsGlbMaterial( {
 				base: tex( pbr.baseColorTexture, true, name + ' base' ), nrm: tex( gm.normalTexture, false, name + ' normal' ), orm: tex( pbr.metallicRoughnessTexture, false, name + ' orm' ),
-				color: pbr.baseColorFactor || [ 0.8, 0.8, 0.8, 1 ], rough: pbr.roughnessFactor ?? 0.5, metal: pbr.metallicFactor ?? ( name === 'tars_metal' ? 1 : 0 ), name
+				color: pbr.baseColorFactor || [ 0.8, 0.8, 0.8, 1 ], rough: pbr.roughnessFactor ?? 0.5, metal: pbr.metallicFactor ?? ( name === 'tars_metal' ? 1 : 0 ), name, dock: this.layout.base
 			} );
 			mats.set( name, m );
 			this.materials.push( m );
@@ -146,7 +146,7 @@ export class TarsRig {
 			if ( n.mesh === undefined || ! world[ i ] || ! seg ) return;
 			const M = world[ i ];
 			const pivot = new Vector3().setFromMatrixPosition( M );
-			for ( const p of gltf.meshes[ n.mesh ] ) {
+			gltf.meshes[ n.mesh ].forEach( ( p, prim ) => {
 
 				const A = p.attributes;
 				const P = Float32Array.from( toFloat( A.POSITION ) );
@@ -168,9 +168,9 @@ export class TarsRig {
 				if ( p.indices ) geo.setIndex( new BufferAttribute( p.indices instanceof Uint32Array ? p.indices : Uint32Array.from( p.indices ), 1 ) );
 				geo.userData.keepUV = true;
 				geo.computeBoundingSphere();
-				parts.push( { mesh: new Mesh( geo, material( gltf.materials[ p.material ] || {} ) ), node: n.name, i: Number( seg[ 1 ] ), sign: seg[ 2 ] === 'top' ? 1 : - 1, phase: Number( seg[ 1 ] ) * 1.3, pivot, rq: new Quaternion(), off: new Vector3() } );
+				parts.push( { mesh: new Mesh( geo, material( gltf.materials[ p.material ] || {} ) ), node: n.name, prim, i: Number( seg[ 1 ] ), sign: seg[ 2 ] === 'top' ? 1 : - 1, phase: Number( seg[ 1 ] ) * 1.3, pivot, rq: new Quaternion(), off: new Vector3() } );
 
-			}
+			} );
 
 		} );
 		return parts;

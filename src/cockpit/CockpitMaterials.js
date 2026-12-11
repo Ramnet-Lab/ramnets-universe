@@ -345,8 +345,8 @@ export function marsMaterial() {
 // TARS from public/tars/tars.glb ( ghzgod's material ): the baked base colour, normal and ORM maps ( or the glTF factors when a map is
 // missing ), lit like the rest of the cabin, tars_metal as polished dark steel under a small stand-in studio. in.uv is the glTF uv. The
 // parts are baked in the docked pose and carried by their meshes ( src/cockpit/TarsRig.js ), so, as on marsMaterial, the window's sun
-// is looked up where he stands: mat.marsBody = ( x, z of his centre on the floor, yaw from the docked pose, 0 ).
-export function tarsGlbMaterial( { base, nrm, orm, color, rough, metal, name } ) {
+// is looked up where he stands: mat.marsBody = ( x, z of his centre on the floor, yaw from the docked pose, 0 ), dock: his docked base.
+export function tarsGlbMaterial( { base, nrm, orm, color, rough, metal, name, dock = MARS.base } ) {
 
 	const textures = {};
 	if ( base ) textures.tgBase = base;
@@ -357,11 +357,11 @@ export function tarsGlbMaterial( { base, nrm, orm, color, rough, metal, name } )
 	return new Material( {
 		name: 'tars ' + ( name || 'model' ), modules: [ cabinModule, marsModule ], varyings: VARY, vertex: VERT, receiveShadows: false,
 		textures, defines: { MATERIAL_SUN_MODULATION: 1 },
-		uniforms: { marsBody: [ 'vec4f', new Vector4( MARS.base.x, MARS.base.z, 0, 0 ) ] },
+		uniforms: { marsBody: [ 'vec4f', new Vector4( dock.x, dock.z, 0, 0 ) ] },
 		surface: PRE + /* wgsl */`
 	let bc = cos( mat.marsBody.z );
 	let bs = sin( mat.marsBody.z );
-	let qd = p - MARS_O;
+	let qd = p - vec3f( ${ f( dock.x ) }, ${ f( dock.y ) }, ${ f( dock.z ) } );
 	cpSun = cpSunVis( vec3f( mat.marsBody.x + bc * qd.x + bs * qd.z, p.y, mat.marsBody.y - bs * qd.x + bc * qd.z ), vec3f( bc * Ls.x + bs * Ls.z, Ls.y, - bs * Ls.x + bc * Ls.z ) );
 	var alb = vec3f( ${ col.map( f ).join( ', ' ) } );
 	var rough = ${ f( rough ?? 0.5 ) };

@@ -349,8 +349,11 @@ export class Cockpit {
 		this.tarsReady = this.rig.load( new URL( TARS_GLB, document.baseURI ).href ).then( ( parts ) => {
 
 			if ( ! parts ) return false;
-			for ( const p of parts ) ship.addInterior( 'tars_' + p.node, p.mesh );
-			for ( const s of this.slabs ) s.visible = false;
+			// one key per primitive: a segment node can hold several, and Ship.setView shows and hides by ship.parts
+			for ( const p of parts ) ship.addInterior( 'tars_' + p.node + '_' + p.prim, p.mesh );
+			// the stand-in bars leave the ship for good ( setView would show every registered interior mesh again ); MarsBody
+			// still places them, out of the scene
+			this.slabs.forEach( ( s, i ) => { ship.group.remove( s ); delete ship.parts[ 'cockpit_mars_' + i ]; } );
 			this.tarsParts = parts;
 			this._marsBodyU = null; // the new materials take the current pose on the next frame
 			return true;

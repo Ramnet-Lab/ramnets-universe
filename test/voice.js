@@ -172,6 +172,37 @@ async function run() {
 	const ch = buildTarsChain( oc );
 	check( 'the TARS chain builds with no comb: bands, shelf, two room taps under 10 ms at 0.08 or less, a gentle compressor', ch.nodes.length >= 10 && TARS_FX.bands.length === 3 && TARS_FX.room.length === 2 && TARS_FX.room.every( ( t ) => t.ms < 10 && t.mix <= 0.08 ) && TARS_FX.comp.ratio <= 3 && ! ( 'comb' in TARS_FX ), ch.nodes.length + ' nodes' );
 
+	// cold start: the model still loading, a course line ( no recording ) heads the queue and a recorded line waits behind it.
+	// The recorded line plays now; the course line waits for the model. A fake worker stands in for Kokoro, so it is only ever loading
+	{
+
+		const posts = [];
+		const fake = { postMessage( m ) { posts.push( m ); }, terminate() {} };
+		const v = new MarsVoice( audio, { makeWorker: () => fake } );
+		v.attach( { lines: [], talk: 0, push( t ) { this.lines.push( t ); } } );
+		v.warm();
+		await until( () => v.clipState === 'ready', 20000 );
+		v.say( 'Course laid in for a world with no recorded line.' );
+		v.say( MARS_LINES[ 0 ] );
+		const played = await until( () => v.recorded >= 1, 20000 );
+		check( 'cold start: a recorded line plays while a live-only line ahead of it waits for the model', played && v.state === 'loading' && v.queue.length === 1 && /^Course laid in/.test( v.queue[ 0 ].raw ) && ! posts.some( ( m ) => m.type === 'speak' ), 'recorded ' + v.recorded + ', state ' + v.state + ', queue ' + v.queue.length );
+		await until( () => ! v._playing && ! v.pending && ! v.next, 20000 );
+		fake.onmessage( { data: { type: 'ready' } } );
+		const sent = posts.find( ( m ) => m.type === 'speak' );
+		check( 'cold start: once the model is ready the waiting line goes to synthesis', !! sent && /Course laid in/.test( sent.text ), sent ? sent.text : 'nothing sent' );
+		fake.onmessage( { data: { type: 'failed', id: sent ? sent.id : 0 } } );
+
+		// a clip that cannot be fetched in either format: the line is spoken live instead of dropped
+		v.fetch = ( url ) => /\/tars\/[^/]+\.(webm|m4a)$/.test( String( url ) ) ? Promise.reject( new Error( 'blocked' ) ) : fetch( url );
+		v.clips.clear();
+		const n = posts.length;
+		v.say( MARS_LINES[ 1 ] );
+		const live = await until( () => posts.slice( n ).some( ( m ) => m.type === 'speak' ), 10000 );
+		check( 'a recorded line whose clip fails in both formats goes to the live voice', live && v.dropped === 0, posts.slice( n ).map( ( m ) => m.type + ' ' + ( m.text || '' ).slice( 0, 40 ) ).join( '; ' ) );
+		v.dispose();
+
+	}
+
 	voice.dispose();
 
 }

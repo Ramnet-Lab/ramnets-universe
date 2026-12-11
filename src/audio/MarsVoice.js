@@ -244,7 +244,7 @@ export class MarsVoice {
 		if ( this.state === 'failed' ) return;
 		this.state = 'failed';
 		// the lines that needed the model go; recorded ones still play
-		this.queue = this.queue.filter( ( q ) => this._clipFor( q.raw ) !== null );
+		this.queue = this.queue.filter( ( q ) => ! q.live && this._clipFor( q.raw ) !== null );
 		if ( this.pending && ! this.pending.clip ) this.pending = null;
 		try { if ( this.worker ) this.worker.terminate(); } catch { /* gone */ }
 		this.worker = null;
@@ -261,14 +261,13 @@ export class MarsVoice {
 
 			const item = this.queue[ 0 ];
 			if ( now - item.t > MAX_AGE_MS ) { this.queue.shift(); this.dropped ++; continue; }
-			const clip = this._clipFor( item.raw );
+			const clip = item.live ? null : this._clipFor( item.raw );
 			if ( clip === undefined ) return; // the manifest is on its way
 			const id = this.nextId ++;
 			if ( clip ) {
 
 				this.queue.shift();
-				this.pending = { id, item, clip: true };
-				this._clip( clip ).then( ( buffer ) => this._ready( id, { buffer } ), () => this._ready( id, null ) );
+				this._playClip( id, item, clip );
 				return;
 
 			}
@@ -277,6 +276,19 @@ export class MarsVoice {
 			if ( this.state !== 'ready' ) {
 
 				if ( this.mars && ! this.loadingShown ) { this.loadingShown = true; this.mars.push( 'Voice module loading', 'info' ); }
+				// a recorded line further back need not wait for the model: it goes ahead of the lines that do
+				for ( let j = 1; j < this.queue.length; j ++ ) {
+
+					const q = this.queue[ j ];
+					if ( now - q.t > MAX_AGE_MS || q.live ) continue;
+					const c = this._clipFor( q.raw );
+					if ( ! c ) continue;
+					this.queue.splice( j, 1 );
+					this._playClip( id, q, c );
+					return;
+
+				}
+
 				return;
 
 			}
@@ -287,6 +299,23 @@ export class MarsVoice {
 			return;
 
 		}
+
+	}
+
+	// a recorded line: its clip decoded, then played; a clip that cannot be fetched or decoded in either format sends the line to
+	// the live voice instead ( unless that failed too )
+	_playClip( id, item, clip ) {
+
+		this.pending = { id, item, clip: true };
+		this._clip( clip ).then( ( buffer ) => this._ready( id, { buffer } ), () => {
+
+			if ( ! this.pending || this.pending.id !== id ) return;
+			this.pending = null;
+			if ( this.state === 'failed' ) this.dropped ++;
+			else { item.live = true; this.queue.unshift( item ); }
+			this._pump();
+
+		} );
 
 	}
 

@@ -16,7 +16,6 @@ import { ScreenOverlay } from './ScreenOverlay.js';
 import { GTAO } from './GTAO.js';
 import { AntiAlias } from './AntiAlias.js';
 import { HoloOverlay } from './HoloOverlay.js';
-import { MARS } from '../cockpit/layout.js';
 
 // shutter of the camera motion blur, as a time (a 1/48 s exposure: the film look at 24 fps with a 180 degree shutter)
 const SHUTTER_S = 1 / 48;
@@ -571,7 +570,7 @@ ${ reduce }
 	// the cockpit's canvas screens, redrawn crisp at output resolution after the upscale ( ScreenOverlay )
 	addCockpitScreens( cockpit ) {
 
-		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: cockpit.quads[ k ], texture: cockpit.tex[ k ], seam: k === 'mars' ? MARS.gap : 0 } );
+		for ( const k of Object.keys( cockpit.meshes ) ) this.screens.add( { mesh: cockpit.meshes[ k ], quad: cockpit.quads[ k ], texture: cockpit.tex[ k ] } ); // no seam: TARS' display is one pane
 
 	}
 
