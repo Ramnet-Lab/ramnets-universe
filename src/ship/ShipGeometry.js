@@ -402,8 +402,9 @@ function shell( inside ) {
 export const CABIN_LIGHTS = [
  {a:[-5.8,-0.65,-7.2],b:[-5.2,-0.65,-7.5],col:[0.18,0.65,1],k:0.5,wall:true},
  {a:[5.8,-0.65,-7.2],b:[5.2,-0.65,-7.5],col:[0.18,0.65,1],k:0.5,wall:true},
- // the helm's overhead lamp hangs from the skylights' middle ring ( SKYLIGHT.rows[1] )
- {a:[-0.9,1.863,-4.17],b:[0.9,1.863,-4.17],col:[0.45,0.7,1],k:0.6},
+ // the helm's overhead lamp hangs from the skylights' middle ring ( SKYLIGHT.rows[1] ). It is also the main viewer's projector:
+ // its lens ( src/cockpit/MainViewer.js ) takes the place of the light strip under the housing
+ {a:[-0.9,1.863,-4.17],b:[0.9,1.863,-4.17],col:[0.45,0.7,1],k:0.6,projector:true},
  {a:[0,0.2,-4.5],b:[0,0.2,-4.5],col:[0.2,0.5,1],k:0.6,glow:true},
  ...[7.5,13.5,19.5,22.5].map(z=>({a:[-0.8,1.48,z],b:[0.8,1.48,z],col:[1,0.7,0.42],k:1.1})),
  ...[-1,1].map(sx=>({a:[sx*3.0,1.4,8.5],b:[sx*3.0,1.4,12.0],col:sx<0?[1,0.65,0.35]:[0.4,0.7,1],k:1.0})),
@@ -698,7 +699,7 @@ export function buildInteriorGeometry() {
  for(const L of CABIN_LIGHTS) {
   if(L.glow) continue;
   const a=V3(...L.a), b=V3(...L.b);
-  beam(frame,a,b,0.04); beam(lights,a.clone().add(V3(0,-0.045,0)),b.clone().add(V3(0,-0.045,0)),0.009);
+  beam(frame,a,b,0.04); if(!L.projector) beam(lights,a.clone().add(V3(0,-0.045,0)),b.clone().add(V3(0,-0.045,0)),0.009);
  }
  // Floor tracks lead from the helm down the entire spine. Repeating wall ribs provide human scale.
  for(const sx of [-1,1]) {

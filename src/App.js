@@ -25,6 +25,7 @@ import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
 import { MarsSound } from './mars/MarsSound.js';
 import { Cockpit } from './cockpit/Cockpit.js';
+import { CLEAR_KEY } from './cockpit/MainViewer.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
@@ -694,6 +695,7 @@ export class App {
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
 		this.holoBrowser = new HoloBrowser( this ); // the port desk's browser hologram ( its canvases drawn by the hologram overlay )
+		this.cockpit.viewer.setApp( this ); // the main viewer's picture, beams and tabs, drawn by the hologram overlay
 		// Mars' voice: created with the cockpit, its model fetched only on the first cockpit entry or the first click on Mars
 		this.marsVoice = new MarsVoice( this.audio );
 		this.marsVoice.attach( this.cockpit.screens.mars );
@@ -2305,6 +2307,7 @@ export class App {
 
 				if ( this.input.hit( 'KeyF' ) ) this.setWalking( ! this.cockpit.walking );
 				if ( this.input.hit( 'KeyP' ) ) this._marsPage( this.input.down( 'ShiftLeft' ) || this.input.down( 'ShiftRight' ) );
+				if ( this.input.hit( CLEAR_KEY ) && ! this.cockpit.walking && this.cockpit.station === 'helm' ) this.cockpit.viewer.clear(); // the main viewer off
 				if ( this.cockpit.walking ) {
 
 					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );

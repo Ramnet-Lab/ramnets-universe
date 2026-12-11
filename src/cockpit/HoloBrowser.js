@@ -227,14 +227,15 @@ export class HoloBrowser {
 		const near = this.station.near, R = this.relay, P = this.pane;
 		P.setLogin( this.login() ); // arrival, a galaxy jump: the GitHub tab follows
 		this.station.frame( dt );
-		P.away = ! near;
+		const shown = !! this.cockpit.viewer && this.cockpit.viewer.feeds( 'web_pane' ); // on the main viewer: live frames wherever the pilot is
+		P.away = ! near && ! shown;
 		this._outT = 0;
 		if ( this._hidden || this._gone || ! R.available ) R.release();
 		else {
 
 			const [ w, h ] = P.liveSize;
 			R.hold( { w, h, first: () => P.firstUrl() } );
-			R.setMode( near && P.direct ? 'active' : 'standby' );
+			R.setMode( ( near && P.direct ) || shown ? 'active' : 'standby' );
 
 		}
 		R.tick( dt );
