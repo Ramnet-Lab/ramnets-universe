@@ -39,7 +39,7 @@ async function runChecks() {
 	const ui = new UI( { root, home, galaxy, callbacks: {
 		onSelect: ( n ) => events.push( [ 'select', n ] ), onFly: ( n ) => events.push( [ 'fly', n ] ), onSpin: ( a ) => events.push( [ 'spin', a ] ),
 		onHiddenChange: ( h ) => events.push( [ 'hidden', h ] ), onGalaxyOpen: ( o ) => events.push( [ 'galaxy', o ] ), onTravel: ( l ) => events.push( [ 'travel', l ] ), onView: ( m ) => events.push( [ 'view', m ] ), onHome: () => events.push( [ 'home' ] ),
-		onReturn: () => events.push( [ 'return' ] ), onSound: ( o ) => events.push( [ 'sound', o ] ), onMusic: ( o ) => events.push( [ 'music', o ] ), onTrack: ( k ) => events.push( [ 'track', k ] ), onVolume: ( v ) => events.push( [ 'volume', v ] ), onThemeChange: ( t ) => events.push( [ 'theme', t ] ),
+		onReturn: () => events.push( [ 'return' ] ), onSound: ( o ) => events.push( [ 'sound', o ] ), onMusic: ( o ) => events.push( [ 'music', o ] ), onTrack: ( k ) => events.push( [ 'track', k ] ), onInteract: () => events.push( [ 'interact' ] ), onVolume: ( v ) => events.push( [ 'volume', v ] ), onThemeChange: ( t ) => events.push( [ 'theme', t ] ),
 	} } );
 	const $ = ( s ) => ui.el.querySelector( s );
 
@@ -211,6 +211,62 @@ async function runChecks() {
 	ui.setView( 'cockpit' );
 	const rk = rowsOf();
 	check( 'legend: cockpit rows ( the mouse looks around )', rk.length <= 16 && has( rk, 'U', 'Clear the main viewer' ) && has( rk, ', .', 'Time warp ( / auto )' ) && has( rk, 'T N B', 'Orbit: transfer, node, burn ( = - set the node )' ) && has( rk, '[ ]', 'Throttle ( Caps Lock: fine )' ) && has( rk, 'Drag', 'Look around' ) && has( rk, 'F', 'Stand up and walk' ) && ! has( rk, 'Mouse', 'Steer' ) && has( rk, 'L', 'Labels' ), JSON.stringify( rk ) );
+	{
+
+		// the mode name beside the mark: Explore, Chase, Cockpit, Walking, Map ( once the App's map view is open )
+		const mn = $( '[data-modename]' ), names = [];
+		for ( const v of [ 'explore', 'chase', 'cockpit' ] ) { ui.setView( v ); names.push( mn.textContent ); }
+		ui.setWalking( true ); names.push( mn.textContent );
+		ui.setMapView( true ); names.push( mn.textContent );
+		ui.setMapView( false ); names.push( mn.textContent );
+		const h1 = $( '.mark h1' ).getBoundingClientRect(), mr = mn.getBoundingClientRect();
+		check( 'mode name: Explore, Chase, Cockpit, Walking, Map, beside the title', names.join() === 'Explore,Chase,Cockpit,Walking,Map,Walking' && mr.left >= h1.right && Math.abs( mr.top - h1.top ) < 8, names.join() + ` at ${ mr.left.toFixed( 0 ) },${ mr.top.toFixed( 0 ) }` );
+
+		// walking: E joins the legend, and the walk-up pill names what the dot is on
+		const rw = rowsOf();
+		check( 'legend: walking says E or a click uses what the dot is on', has( rw, 'E Click', 'Use what the dot is on' ) && has( rw, 'Q E', 'Turn the chart table' ), JSON.stringify( rw ) );
+		const ix = $( '[data-interact]' ), pill = ix.querySelector( 'button' ), live = $( '.sr[aria-live]' );
+		// the end state of the fade: a page the headless browser does not paint may not run transitions
+		const shownNow = () => { ix.style.transition = 'none'; const c = getComputedStyle( ix ), on = c.visibility !== 'hidden' && Number( c.opacity ) > 0.99; ix.style.transition = ''; return on; };
+		const off0 = getComputedStyle( ix ).visibility === 'hidden';
+		ui.setInteract( { key: 'nav', text: 'Use Nav' } );
+		await wait( 220 );
+		const ir = ix.getBoundingClientRect(), cap = pill.querySelector( 'kbd' ), legendCap = hk.querySelector( 'kbd' );
+		check( 'interact pill: hidden at first, then the E key cap and "Use Nav", centred at the bottom', off0 && shownNow() && cap.textContent === 'E' && getComputedStyle( cap ).display !== 'none' && pill.querySelector( '.t' ).textContent === 'Use Nav' && Math.abs( ir.left + ir.width / 2 - innerWidth / 2 ) < 2 && ir.bottom > innerHeight / 2, `${ pill.textContent }, centre ${ ( ir.left + ir.width / 2 ).toFixed( 1 ) } of ${ innerWidth }` );
+		check( 'interact pill: the legend\'s key cap, 150 ms fade, announced politely', getComputedStyle( cap ).fontSize === getComputedStyle( legendCap ).fontSize && getComputedStyle( cap ).borderRadius === getComputedStyle( legendCap ).borderRadius && /0\.15s/.test( getComputedStyle( ix ).transitionDuration ) && live.getAttribute( 'role' ) === 'status' && live.textContent === 'Use Nav, press E', live.textContent );
+		const n0 = events.length;
+		pill.click();
+		check( 'interact pill: a tap on it asks for the interaction', events.length === n0 + 1 && events.at( - 1 )[ 0 ] === 'interact', JSON.stringify( events.at( - 1 ) ) );
+		ui.setInteract( { key: 'mars-loading', text: 'Loading', loading: true } );
+		const n1 = events.length;
+		pill.click();
+		check( 'interact pill: a loading target has no key cap and cannot be used', getComputedStyle( cap ).display === 'none' && pill.disabled && events.length === n1 && live.textContent === 'Loading', live.textContent );
+		const hr = hk.getBoundingClientRect();
+		check( 'interact pill: clear of the key legend', ir.left >= hr.right - 1 || ir.bottom <= hr.top + 1, `pill ${ ir.left.toFixed( 0 ) }, legend right ${ hr.right.toFixed( 0 ) }` );
+		ui.setWalking( false );
+		await wait( 220 );
+		check( 'interact pill: sitting down puts it away', ! shownNow() && ix.dataset.show === 'off' && live.textContent === '', ix.dataset.show );
+
+		// the legend's glass panel in every desktop view, so it reads over the lit disk
+		const glass = [ 'explore', 'chase', 'cockpit' ].map( ( v ) => { ui.setView( v ); const c = getComputedStyle( hk ); return c.backgroundColor !== 'rgba(0, 0, 0, 0)' && c.borderTopStyle === 'solid'; } );
+		check( 'legend: a glass panel behind it in explore, chase and the cockpit', glass.every( Boolean ), glass.join() );
+
+		// the frame-rate meter beside the mode name
+		ui.setView( 'cockpit' );
+		const fm = $( '[data-fpsm]' ), fr = fm.getBoundingClientRect(), mr2 = mn.getBoundingClientRect();
+		for ( let i = 0; i < 90; i ++ ) ui.frameMeter.push( 1 / 60 );
+		const fps = parseFloat( $( '[data-fps]' ).textContent ), ms = parseFloat( $( '[data-fpsms]' ).textContent );
+		check( 'fps meter: shown beside the mode name, reading 60 fps and 16.7 ms', getComputedStyle( fm ).display !== 'none' && fr.width > 20 && fr.left >= mr2.right - 1 && Math.abs( fps - 60 ) < 1 && Math.abs( ms - 16.7 ) < 0.1, `${ fps } fps ${ ms } ms at ${ fr.left.toFixed( 0 ) }` );
+		ui.frameMeter.push( 5 ); // a resume after a pause is not a frame
+		const cv = $( '[data-fpsspark]' );
+		check( 'fps meter: a long pause is skipped, the sparkline has a backing store', Math.abs( ui.frameMeter.fps - 60 ) < 1 && cv.width > 0 && cv.height > 0, `${ ui.frameMeter.fps.toFixed( 1 ) } fps, ${ cv.width }x${ cv.height }` );
+		ui.el.dataset.embed = '';
+		const embedMeter = getComputedStyle( fm ).display, embedName = getComputedStyle( mn ).display;
+		delete ui.el.dataset.embed;
+		check( 'embedded: the mode name shows, the frame-rate meter does not', embedMeter === 'none' && embedName !== 'none', `meter ${ embedMeter }, name ${ embedName }` );
+
+	}
+
 	ui.setMode( 'ship' );
 	const vis = ( el ) => el.getClientRects().length > 0 && getComputedStyle( el ).visibility !== 'hidden';
 	const shown = vis( hk );

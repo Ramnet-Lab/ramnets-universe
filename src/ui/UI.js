@@ -3,6 +3,8 @@ import { icon, esc } from './icons.js';
 import { GalaxyChart } from './GalaxyChart.js';
 import { formatDate, formatClock } from './format.js';
 import { TRACKS } from '../audio/SpaceAudio.js';
+import { FrameMeter } from './FrameMeter.js';
+import { InteractPrompt } from './InteractPrompt.js';
 
 const THEME_KEY = 'ru-theme';
 
@@ -50,7 +52,7 @@ export class UI {
 		el.innerHTML = `
 <div class="layer">
  <div class="main">
-  <div class="mark"><h1>Ramnets Universe</h1><p data-mark>The public work of Ramnet-Lab, in orbit around a spinning black hole.</p></div>
+  <div class="mark"><div class="mrow"><h1>Ramnets Universe</h1><span class="modename" data-modename></span><span class="fpsm" data-fpsm aria-hidden="true"><b data-fps>60</b><i>fps</i><canvas data-fpsspark></canvas><span class="fpsms"><span data-fpsms>16.7</span><i>ms</i></span></span></div><p data-mark>The public work of Ramnet-Lab, in orbit around a spinning black hole.</p></div>
   <div class="views" data-views>
    <div class="vrow" role="group" aria-label="View">
     <button type="button" class="ctlbtn" data-view="cockpit" aria-pressed="false">Cockpit<kbd>1</kbd></button>
@@ -126,13 +128,18 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ), modename: q( '[data-modename]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
 			callbacks: { onTravel: ( l ) => { this._toggleGalaxy( false ); if ( this.cb.onTravel ) this.cb.onTravel( l ); }, onClose: () => this._toggleGalaxy( false ),
 				onCourse: ( l ) => this.cb.onCourse && this.cb.onCourse( l ), onCourseJump: ( l ) => { if ( ! this.cb.onCourseJump ) return false; this._toggleGalaxy( false ); return this.cb.onCourseJump( l ); }, state: () => this.cb.galaxyState ? this.cb.galaxyState() : null },
 		} );
+
+		this.frameMeter = new FrameMeter( q( '[data-fpsm]' ) );
+		this.frameMeter.start( () => this._hidden || this.el.dataset.embed !== undefined ); // nothing to draw with the interface hidden, or embedded ( ui.css hides it there )
+		// outside the fade layer: E works with the interface hidden
+		this.prompt = new InteractPrompt( el, () => { if ( this.cb.onInteract ) this.cb.onInteract(); } );
 
 		// theme: the stored choice, else dark
 		let theme = null;
@@ -158,6 +165,7 @@ export class UI {
 		let listOpen = true;
 		try { listOpen = localStorage.getItem( 'ru.list' ) !== '0'; } catch { /* default open */ }
 		this.setListOpen( listOpen );
+		this._renderMode();
 		// the project list stops above the hotkey legend, whatever its length in this view ( or none, with K )
 		this._keysRO = new ResizeObserver( () => this.el.style.setProperty( '--keys-h', this.$.hotkeys.offsetHeight + 'px' ) );
 		this._keysRO.observe( this.$.hotkeys );
@@ -268,7 +276,7 @@ export class UI {
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to Mars (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'Click' ], 'Use the screen at the dot' ], [ [ 'F' ], 'Sit down ( at a crew, science or browser desk when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], 'Sit down ( at a crew, science or browser desk when beside it )' ], [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ], [ [ 'Q', 'E' ], 'Turn the chart table' ], [ [ 'Wheel' ], 'Zoom the chart table' ], [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ],
 			[ [ 'M' ], 'Talk to Mars (hold: speak)' ], [ [ 'P' ], 'Call Mars ( again: follow, Shift: dock )' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
@@ -562,21 +570,49 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	setView( mode ) {
 
 		this.view = mode;
-		this.el.dataset.camera = mode; // the cockpit legend gets a backing panel over the lit cabin
+		this.el.dataset.camera = mode;
 		if ( mode === 'explore' ) this._releaseAll();
 		this._renderKeys();
+		this._renderMode();
 		for ( const b of this.el.querySelectorAll( '[data-view]' ) ) b.setAttribute( 'aria-pressed', b.dataset.view === mode ? 'true' : 'false' );
 
 	}
 
-	// on foot in the cabin ( F in the cockpit ): walking keys in the legend and the centre dot that clicks aim with
+	// on foot in the cabin ( F in the cockpit ): walking keys in the legend, the centre dot that clicks and E aim with
 	setWalking( on ) {
 
 		on = !! on;
 		if ( on === !! this._walking ) return;
 		this._walking = on;
 		this.el.dataset.walk = on ? 'on' : 'off';
+		if ( ! on ) this.setInteract( null );
 		this._renderKeys();
+		this._renderMode();
+
+	}
+
+	// the map view open ( the orbital navigation's map, when the App has one ): the mode beside the mark says Map
+	setMapView( on ) {
+
+		on = !! on;
+		if ( on === !! this._map ) return;
+		this._map = on;
+		this._renderMode();
+
+	}
+
+	// the current mode beside the mark: the map, the free camera, on foot in the cabin, or the ship's camera
+	_renderMode() {
+
+		const v = this.view;
+		this.$.modename.textContent = this._map ? 'Map' : v === 'explore' ? 'Explore' : this._walking && v === 'cockpit' ? 'Walking' : v === 'cockpit' ? 'Cockpit' : 'Chase';
+
+	}
+
+	// the walk-up prompt ( InteractPrompt ): t = { key, text } for what the dot is on, or null. Cheap to call every frame
+	setInteract( t ) {
+
+		this.prompt.set( t, this._touch );
 
 	}
 
@@ -682,6 +718,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this.el.dataset.theme = t;
 		this.$.theme.innerHTML = icon( t === 'light' ? 'moon' : 'sun' );
 		this.$.theme.setAttribute( 'aria-label', t === 'light' ? 'Switch to dark theme' : 'Switch to light theme' );
+		if ( this.frameMeter ) this.frameMeter.refreshTheme();
 
 	}
 

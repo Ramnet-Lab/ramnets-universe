@@ -16,6 +16,10 @@ import { MarsBody } from '../mars/MarsBody.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
+const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
+// the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
+const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack' };
+const screenName = ( k ) => SCREEN_NAMES[ k ] || ( ( n ) => n.charAt( 0 ).toUpperCase() + n.slice( 1 ) )( k.replace( /^(sci|crew|holo)_/, '' ).replace( /_/g, ' ' ) );
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
@@ -995,6 +999,30 @@ export class Cockpit {
 
 		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it
 		return this.viewer.pick( _o, _dir, best ? best.t : 1e9 ) || best;
+
+	}
+
+	// ---- walking: the walk-up prompt ( E ) ------------------------------------------------------------
+
+	// what a click at the centre dot would use now, on foot and within INTERACT_REACH: { key, text } for the prompt, or null.
+	// Mars' body says Talk to Mars; any screen or a main-viewer tab says Use and the screen's name
+	interactTarget( w, h ) {
+
+		if ( ! this.active || ! this.walking || this.zoomName ) return null;
+		const hit = this._pick( w / 2, h / 2, w, h );
+		if ( ! hit || hit.t > INTERACT_REACH ) return null;
+		if ( hit.body ) return { key: hit.name, text: hit.name === 'mars' ? 'Talk to Mars' : 'Use' };
+		const k = hit.tab ? 'tab:' + hit.name : hit.name;
+		return { key: k, text: hit.tab ? 'Main viewer' : 'Use ' + screenName( hit.name ) };
+
+	}
+
+	// E: a click at the centre dot, through the same path as the mouse ( pointerUp's result goes to the App's click handling )
+	interact( w, h ) {
+
+		if ( ! this.interactTarget( w, h ) ) return null;
+		this.pointerDown( w / 2, h / 2, w, h, 0 );
+		return this.pointerUp( w / 2, h / 2, w, h, 0 );
 
 	}
 

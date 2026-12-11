@@ -1071,6 +1071,7 @@ export class App {
 			onTrack: ( key ) => this._onTrack( key ),
 			onVolume: ( v ) => this._onVolume( v ),
 			onThemeChange: () => {}, // the scene does not change with the theme
+			onInteract: () => { if ( this.mode === 'cockpit' && this.cockpit ) this._cockpitResult( this.cockpit.interact( window.innerWidth, window.innerHeight ), 0, 0, true ); },
 		} } );
 		if ( ui.chart && ui.chart.setAnomalies ) ui.chart.setAnomalies( this.anomalies );
 
@@ -1901,10 +1902,7 @@ export class App {
 			if ( ! c || ( e.pointerType === 'touch' && ! e.isPrimary ) ) return;
 			if ( this._navDot ) { this._navDot = false; return; } // its press worked the card
 			const [ x, y ] = this._pointerAt( c, e );
-			const r = c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button );
-			if ( r.action ) this._cockpitAction( r.action );
-			else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
-			else if ( r.empty ) this._sceneTap( x, y, e.pointerType === 'touch' );
+			this._cockpitResult( c.pointerUp( x, y, window.innerWidth, window.innerHeight, e.button ), x, y, e.pointerType === 'touch' );
 
 		} );
 		canvas.addEventListener( 'wheel', ( e ) => {
@@ -1937,6 +1935,27 @@ export class App {
 		} );
 		canvas.addEventListener( 'pointermove', ( e ) => { this._hoverXY = e.buttons || e.pointerType === 'touch' ? null : [ e.clientX, e.clientY ]; } );
 		canvas.addEventListener( 'pointerleave', () => { if ( this.cockpit ) this.cockpit.pointerLeave(); this._hoverXY = null; this.hoverId = - 1; this._pickHover = - 1; canvas.style.cursor = ''; } );
+
+	}
+
+	// what a cockpit click ( or E on foot ) gave: the App's action, a crew station's, or a pass through the windshield
+	_cockpitResult( r, x, y, touch ) {
+
+		if ( ! r ) return;
+		if ( r.action ) this._cockpitAction( r.action );
+		else if ( r.crew ) this.cockpit.crew.act( r.crew ); // a crew station's ( Stations.act: its own, or a real tab inside the click )
+		else if ( r.empty ) this._sceneTap( x, y, touch );
+
+	}
+
+	// on foot: the walk-up prompt names what the centre dot is on, and E ( or a tap on the prompt ) uses it as a click there would.
+	// Beside the chart table Q / E turn it, so the prompt stays off there
+	_interactFrame() {
+
+		const c = this.cockpit, W = window.innerWidth, H = window.innerHeight;
+		const t = this.holoTable && this.holoTable.distance( c ) < 2 ? null : c.interactTarget( W, H );
+		this.ui.setInteract( t );
+		if ( t && ! t.loading && this.input.hit( 'KeyE' ) ) this._cockpitResult( c.interact( W, H ), W / 2, H / 2, false );
 
 	}
 
@@ -2313,6 +2332,7 @@ export class App {
 					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
 					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
 						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
+					this._interactFrame();
 
 				}
 
