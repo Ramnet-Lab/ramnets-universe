@@ -284,19 +284,108 @@ export function edgeMaterial() {
 // albedo x ( fill + the sum of the lamps ), in the eye frame.
 const fl = ( x ) => x.toFixed( 4 );
 
+// The sliding leaves: colour r is the door's index in DOORS, g the leaf's side ( -1 | 1 ), b its axis ( 0 'z', 1 'x' ).
+// The open fractions of up to eight doors arrive in doorOpenA and doorOpenB ( Ship.updateDoors ); each leaf slides into its
+// pocket by its door's fraction of a half width plus the 6 cm overlap the collision allows for.
+export const DOOR_MAX = 8;
+if ( DOORS.length > DOOR_MAX ) throw new Error( `ShipMaterials: ${ DOORS.length } doors, the door shader carries ${ DOOR_MAX }` );
+const DOOR_OPEN = /* wgsl */`array<f32,${ DOOR_MAX }>( mat.doorOpenA.x, mat.doorOpenA.y, mat.doorOpenA.z, mat.doorOpenA.w, mat.doorOpenB.x, mat.doorOpenB.y, mat.doorOpenB.z, mat.doorOpenB.w )`;
 const DOOR_VERT = `
- let index=u32(v.color.r+0.5);
- let widths=array<f32,5>(${DOORS.map(d=>(d.width/2+0.06).toFixed(4)).join(',')});
- let amount=select(mat.doorOpenA[min(index,3u)],mat.doorOpenB.x,index==4u);
- let offset=v.color.g*amount*widths[index];
+ let index=min(u32(v.color.r+0.5),${ DOORS.length - 1 }u);
+ let widths=array<f32,${ DOORS.length }>(${DOORS.map(d=>(d.width/2+0.06).toFixed(4)).join(',')});
+ let opens=${ DOOR_OPEN };
+ let offset=v.color.g*opens[index]*widths[index];
  v.position.x+=select(offset,0.0,v.color.b>0.5);
  v.position.z+=select(0.0,offset,v.color.b>0.5);
 `;
+// The leaves' face, drawn in each leaf's own frame ( e metres in from its meeting edge, hf metres above the deck ) so it
+// rides with the leaf: a brushed steel skin ( metal_panel 3 ) with a painted field between a raised kick panel and a top
+// band, panel grooves, a black rubber seal on the meeting edge with yellow and black chevrons beside it ( the two leaves
+// make them meet as arrowheads ), a smoked vision strip and a status lamp that is red shut, amber moving and green open.
+const DOOR_PICK = /* wgsl */`
+	let di = min( u32( in.color.r + 0.5 ), ${ DOORS.length - 1 }u );
+	let dC = array<vec4f,${ DOORS.length }>( ${ DOORS.map( ( d ) => `vec4f( ${ fl( d.x ) }, ${ fl( d.z ) }, ${ fl( d.width / 2 ) }, ${ d.axis === 'x' ? '1.0' : '0.0' } )` ).join( ', ' ) } )[ di ];
+	let dOpen = ${ DOOR_OPEN }[ di ];
+	let dSide = select( -1.0, 1.0, in.color.g > 0.0 );
+	let dAlong = select( c.hull.x - dC.x, c.hull.z - dC.y, dC.w > 0.5 );
+	let de = dSide * dAlong - dOpen * ( dC.z + 0.06 ); // from the meeting edge, into the leaf
+	let dhf = c.hull.y + 0.95;
+	let dW = dC.z;
+	// a front or back face of the leaf ( the edges keep the plain skin )
+	let dDepth = select( vec3f( 0.0, 0.0, 1.0 ), vec3f( 1.0, 0.0, 0.0 ), dC.w > 0.5 );
+	let dFace = smoothstep( 0.6, 0.8, abs( dot( baseNormal, dDepth ) ) );
+	var dc = c;
+	dc.uv = vec2f( de, dhf );
+	var sf = surf_metal_panel( dc );
+	let kindId = 0;
+	let softGain = 0.0;
+	let fpd = max( c.footprint, 0.0003 );
+	// leaf zones: the seal ( 0 .. 0.035 ), the chevron stile ( to 0.14 ), the field, the kick panel ( below 0.62 ) and top band ( above 1.98 )
+	let seal = 1.0 - smoothstep( 0.035 - fpd, 0.035 + fpd, de );
+	let stile = smoothstep( 0.035 - fpd, 0.035 + fpd, de ) * ( 1.0 - smoothstep( 0.14 - fpd, 0.14 + fpd, de ) );
+	let bandK = 1.0 - smoothstep( 0.62 - fpd, 0.62 + fpd, dhf );
+	let bandT = smoothstep( 1.98 - fpd, 1.98 + fpd, dhf );
+	let field = ( 1.0 - seal ) * ( 1.0 - stile ) * ( 1.0 - bandK ) * ( 1.0 - bandT );
+	// grooves: 4 mm wide, along the stile line, the band lines, a mid rail at 1.30 m and 6 cm in from the pocket edge
+	let gw = 0.002;
+	let gd = vec4f( de - 0.14, dhf - 0.62, dhf - 1.98, min( abs( dhf - 1.30 ), abs( de - ( dW - 0.06 ) ) ) );
+	let gAA = fpd * 0.75;
+	let groove = max( max( 1.0 - smoothstep( gw - gAA, gw + gAA, abs( gd.x ) ), 1.0 - smoothstep( gw - gAA, gw + gAA, abs( gd.y ) ) ), max( 1.0 - smoothstep( gw - gAA, gw + gAA, abs( gd.z ) ), ( 1.0 - smoothstep( gw - gAA, gw + gAA, gd.w ) ) * step( 0.14, de ) * step( 0.62, dhf ) * step( dhf, 1.98 ) ) ) * dFace;
+	// the groove's walls tilt the normal toward its centre line ( in leaf e, hf; e runs along the face's +u times the side )
+	let gx = select( 0.0, sign( gd.x ), abs( gd.x ) < gw * 2.5 ) + select( 0.0, sign( de - ( dW - 0.06 ) ), abs( de - ( dW - 0.06 ) ) < gw * 2.5 );
+	let gy = select( 0.0, sign( gd.y ), abs( gd.y ) < gw * 2.5 ) + select( 0.0, sign( gd.z ), abs( gd.z ) < gw * 2.5 ) + select( 0.0, sign( dhf - 1.30 ), abs( dhf - 1.30 ) < gw * 2.5 );
+	let gK = ( 1.0 - smoothstep( 0.001, 0.004, fpd ) ) * dFace;
+	var nT = sf.nT / max( sf.nT.z, 1e-3 );
+	nT += vec3f( - gx * dSide * 0.5, - gy * 0.5, 0.0 ) * gK * select( 0.0, 1.0, max( abs( gd.x ), min( abs( gd.y ), abs( gd.z ) ) ) < gw * 2.5 || abs( dhf - 1.30 ) < gw * 2.5 || abs( de - ( dW - 0.06 ) ) < gw * 2.5 );
+	// the painted field: the ship's blue-grey, satin, a little worn round the mid rail where hands push
+	let paint = vec3f( 0.24, 0.27, 0.30 ) * ( 0.95 + 0.1 * mx_noise_float3( c.hull * vec3f( 3.0, 0.7, 3.0 ) ) );
+	let pushWear = smoothstep( 0.5, 0.9, mx_noise_float3( vec3f( de * 30.0, dhf * 12.0, f32( di ) ) ) * 0.5 + 0.5 ) * exp( - pow( ( dhf - 1.2 ) / 0.25, 2.0 ) ) * exp( - de / 0.35 );
+	let fieldP = field * dFace * ( 1.0 - pushWear * 0.7 );
+	sf.albedo = mix( sf.albedo, paint, fieldP );
+	sf.metal = mix( sf.metal, 0.0, fieldP );
+	sf.rough = mix( sf.rough, 0.42, fieldP );
+	// chevrons: 45 degree stripes 60 mm apart, mirrored by the side so they point up the seam; scuffed at the toe
+	let sw = ( dhf - ( de - 0.035 ) ) / 0.085;
+	let st = abs( fract( sw ) - 0.5 ) * 2.0;
+	let stW = fpd / 0.04;
+	let yel = mix( smoothstep( 0.5 - stW, 0.5 + stW, st ), 0.5, sat( stW * 2.0 - 0.5 ) );
+	let chWorn = smoothstep( 0.62, 0.8, mx_noise_float3( vec3f( de * 80.0, dhf * 40.0, f32( di ) * 3.0 ) ) * 0.5 + 0.5 + 0.35 * exp( - dhf / 0.12 ) );
+	let chev = stile * dFace * ( 1.0 - chWorn );
+	sf.albedo = mix( sf.albedo, mix( vec3f( 0.03, 0.03, 0.032 ), vec3f( 0.62, 0.43, 0.06 ), yel ), chev );
+	sf.metal = mix( sf.metal, 0.0, chev );
+	sf.rough = mix( sf.rough, 0.48, chev );
+	// the seal: black rubber with a fine rib
+	let rib = 0.5 + 0.5 * sin( dhf * 900.0 ) * ( 1.0 - smoothstep( 0.0004, 0.002, fpd ) );
+	sf.albedo = mix( sf.albedo, vec3f( 0.022 ) * ( 0.85 + 0.3 * rib ), seal );
+	sf.metal = mix( sf.metal, 0.0, seal );
+	sf.rough = mix( sf.rough, 0.75, seal );
+	// the vision strip: smoked glass 60 mm wide from 1.05 to 1.85 m, 0.2 m in, in a bright steel bezel
+	let vq = vec2f( de - 0.235, dhf - 1.45 );
+	let vd = length( max( abs( vq ) - vec2f( 0.03, 0.40 ) + 0.012, vec2f( 0.0 ) ) ) - 0.012;
+	let glassM = ( 1.0 - smoothstep( - fpd, fpd, vd ) ) * dFace;
+	let bezel = ( 1.0 - smoothstep( 0.006 - fpd, 0.006 + fpd, abs( vd - 0.006 ) ) ) * dFace;
+	sf.albedo = mix( sf.albedo, vec3f( 0.62, 0.63, 0.64 ), bezel );
+	sf.metal = mix( sf.metal, 1.0, bezel );
+	sf.rough = mix( sf.rough, 0.25, bezel );
+	nT += vec3f( select( 0.0, sign( vq.x ), abs( vq.x ) > abs( vq.y ) - 0.37 ) * dSide, select( 0.0, sign( vq.y ), abs( vq.x ) <= abs( vq.y ) - 0.37 ), 0.0 ) * bezel * 0.6 * gK;
+	sf.albedo = mix( sf.albedo, vec3f( 0.008, 0.01, 0.012 ), glassM );
+	sf.metal = mix( sf.metal, 0.0, glassM );
+	sf.rough = mix( sf.rough, 0.06, glassM );
+	sf.ao = mix( sf.ao, 1.0, glassM ) * ( 1.0 - 0.6 * groove );
+	sf.albedo *= 1.0 - 0.6 * groove;
+	// the status lamp: a 140 mm bar in the top band above the strip
+	let lq = vec2f( de - 0.27, dhf - 2.08 );
+	let lampD = length( max( abs( lq ) - vec2f( 0.07, 0.012 ) + 0.006, vec2f( 0.0 ) ) ) - 0.006;
+	let lamp = ( 1.0 - smoothstep( - fpd, fpd, lampD ) ) * dFace;
+	let lampCol = select( select( vec3f( 1.0, 0.55, 0.08 ), vec3f( 0.2, 1.0, 0.35 ), dOpen > 0.98 ), vec3f( 1.0, 0.12, 0.06 ), dOpen < 0.02 );
+	sf.albedo = mix( sf.albedo, vec3f( 0.02 ), lamp );
+	sf.nT = normalize( nT );
+	let doorGlow = lampCol * lamp * 2.2 + vec3f( 0.05, 0.09, 0.11 ) * glassM * ( 0.6 + 0.4 * smoothstep( 1.1, 1.8, dhf ) );`;
 export const doorMaterial = () => cabinMaterial('door');
 
 // Interior surfaces come from the surface modules ( src/ship/interior/surface.js: the contract and the routing table ).
 // kind 'panel' is the frame mesh: floor ( deck ), walls and bulkheads ( metal_panel 0 ), ceiling ( metal_panel 1 );
-// 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the wall mesh ( soft 8 in the crew lounge and behind the aft benches,
+// 'door' the sliding leaves ( metal_panel 3 ); 'quilt' the wall mesh ( soft 8 in the crew lounge,
 // metal_panel 0 elsewhere ); 'seat' the upholstery ( soft, colour r ).
 // Bridge dressing ( src/ship/BridgeProps.js ): a part turns about a vertical axis through eye-frame ( aSpin.x, aSpin.y ) at
 // aSpin.z rad/s from phase aSpin.w, in the vertex shader, so the orrery, gyro and probe turntable cost no extra draws.
@@ -335,7 +424,12 @@ export function cabinMaterial( kind ) {
 	const kinds = panel ? [ 'metal_panel', 'deck' ] : door ? [ 'metal_panel' ] : quilt ? [ 'soft', 'metal_panel' ] : [ 'soft' ];
 	const textures = Object.assign( {}, ...kinds.map( surfTextures ) );
 	const variant = seat ? 'in.color.r' : quilt ? '0.0' : door ? '3.0' : 'select( select( 0.0, 1.0, baseNormal.y < -0.7 ), 2.0, in.color.r > 1.5 )';
-	const pick = panel ? /* wgsl */`
+	// the frame mesh's furniture in the quarters, galley and mess reads as cabinetry ( metal_panel 4 ), clear of the door portals
+	const portals = DOORS.map( ( d ) => `( abs( c.hull.${ d.axis === 'z' ? 'x' : 'z' } - ${ fl( d.axis === 'z' ? d.x : d.z ) } ) < ${ fl( d.width / 2 + 0.45 ) } && abs( c.hull.${ d.axis === 'z' ? 'z' : 'x' } - ${ fl( d.axis === 'z' ? d.z : d.x ) } ) < 0.35 )` ).join( ' || ' );
+	const cabinetry = panel && ! props ? /* wgsl */`
+	let habitat = c.zone == 4.0 || c.zone == 6.0 || c.zone == 7.0;
+	if ( habitat && c.variant < 0.5 && c.hull.y < 1.2 && ! ( ${ portals } ) ) { c.variant = 4.0; }` : '';
+	const pick = door ? DOOR_PICK : panel ? /* wgsl */`${ cabinetry }
 	let isFloor = baseNormal.y > 0.7 && p.y < -1.55;
 	var sf: Surf;
 	var kindId = 0;
@@ -352,10 +446,9 @@ export function cabinMaterial( kind ) {
 		if ( fn2.y < 0.5 ) { sf.nT = vec3f( 0.0, 0.0, 1.0 ); sf.ao = 1.0; }
 	}` : '' }
 	let softGain = 0.0;` : quilt ? /* wgsl */`
-	// the wall mesh: quilted insulation only in the crew lounge and as a padded band behind the aft benches, plated bulkhead
-	// ( metal_panel 0 ) everywhere else
-	let bench = abs( c.hull.x ) > 4.3 && c.hull.z > 21.55 && c.hull.z < 23.05 && c.hull.y > -0.5 && c.hull.y < 0.42;
-	let padded = c.room == 2.0 || bench;
+	// the wall mesh: quilted insulation only in the crew lounge, plated bulkhead ( metal_panel 0 ) or the lived-in rooms'
+	// finishes everywhere else ( the aft benches and their padded band went when the aft common room joined engineering )
+	let padded = c.zone == 2.0;
 	var sf: Surf;
 	var kindId = 0;
 	if ( padded ) { var cs = c; cs.variant = 8.0; sf = surf_soft( cs ); kindId = 2; } else { sf = surf_metal_panel( c ); }
@@ -370,7 +463,7 @@ export function cabinMaterial( kind ) {
 		surface: /* wgsl */`
 	let p = in.vs.vL;
 	let baseNormal = normalize( in.vs.vLN );
-	${ seat ? 'var' : 'let' } c = sxCtx( p, baseNormal, ${ variant } );
+	${ seat || ( panel && ! props ) ? 'var' : 'let' } c = sxCtx( p, baseNormal, ${ variant } );
 	${ seat ? 'c.tilt = in.color.gb; // the seat part\'s recline ( interior/seating.js ), undone by the soft surface' : '' }
 	${ pick }
 	let n = sxNormal( c, sf );
@@ -392,7 +485,7 @@ export function cabinMaterial( kind ) {
 	// Analytic contact occlusion grounds furniture on the continuous floor without new shadow passes.
 	let ground = step( p.y, -1.62 ) * max( n.y, 0.0 );
 	var contact = 1.0;
-	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ - 3.4, 22.3, 0.5, 0.7 ], [ 3.4, 22.3, 0.5, 0.7 ], [ 0, - 3.4, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
+	${ [ [ - 3.85, 10, 0.42, 2.4 ], [ 3.8, 9.6, 0.42, 2.5 ], [ - 3.1, 19.2, 0.55, 0.9 ], [ 3.1, 19.2, 0.55, 0.9 ], [ 0, - 3.4, 0.5, 0.5 ] ].map( ( [ x, z, w, d ] ) => `{
 		let distance = length( max( abs( p.xz - vec2f( ${ fl( x ) }, ${ fl( z - SEAT.z ) } ) ) - vec2f( ${ fl( w ) }, ${ fl( d ) } ), vec2f( 0.0 ) ) );
 		contact *= 1.0 - ground * 0.42 * exp( - distance / 0.18 );
 	}` ).join( '\n\t' ) }
@@ -411,6 +504,7 @@ export function cabinMaterial( kind ) {
 	s.albedo = vec3f( 0.0 );
 	// The opening lifts manual exposure for the galaxy. Keep practical cabin lighting dark-adapted.
 	s.emissive = ( alb * ( fill + acc + direct ) + ambientSpec + spec * ${ seat ? '0.2' : quilt ? 'mix( 1.0, 0.15, softGain )' : '1.0' } + reflection ) * 0.35 / max( 1.0, frame.exposure * frame.exposure );
+	${ door ? 's.emissive += doorGlow * 0.35 / max( 1.0, frame.exposure * frame.exposure );' : '' }
 	${ SURF_DEBUG ? `{ let dbg = sxDebug( ${ SURF_DEBUG }, c, sf, n, kindId ); if ( dbg.x >= 0.0 ) { s.emissive = dbg * 0.35 / max( 1.0, frame.exposure * frame.exposure ); } }` : '' }
 `,
 	} );
