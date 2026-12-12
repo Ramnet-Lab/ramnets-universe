@@ -279,7 +279,7 @@ ${ routes.map( ( [ x, z, u, v, width ] ) => `	paths = max( paths, deck_route( p,
 	// Cleaning misses the kick plates and the two faces of a corner, but passes through the door openings.
 	var box = ${ rect( 'corridor' ) };
 	if ( h.x < -1.5 ) { box = select( ${ rect( 'crew' ) }, ${ rect( 'portStore' ) }, h.y >= ${ wg( CABIN_ROOMS.crew[ 3 ] ) } ); }
-	if ( h.x > 1.5 ) { box = ${ rect( 'stbdStore' ) }; }
+	if ( h.x > 1.5 ) { box = select( ${ rect( 'systems' ) }, ${ rect( 'stbdStore' ) }, h.y >= ${ wg( CABIN_ROOMS.systems[ 3 ] ) } ); }
 	var edge = min( h - box.xy, box.zw - h ) - 0.06;
 	if ( abs( h.x ) > 4.6 ) {
 		// The outboard rooms have two straight bulkheads and the faceted hull. Keep the nearest two for corner dirt.

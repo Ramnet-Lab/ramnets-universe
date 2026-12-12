@@ -5,7 +5,7 @@
 //   ?set=close|graze|controls                   0.3 m swatches, low angles, or protected finishes
 //   ?half=1                                    use the phone bake dimensions at the same camera and pixel footprint
 // Run as a test ( node test/run.mjs surface-harness-deck ): bake determinism, no NaN / Inf from surf_deck over every room
-// and a sweep of footprints, the far view filtered ( sub-pixel camera jitter changes little ), memory within budget.
+// and a sweep of footprints, sub-pixel jitter on the bridge, corridor and living floors, and close-up and grazing cost.
 // SurfCtx, Surf, sxTex and sxRoom come from src/ship/interior/surface.js, so the module runs here unchanged.
 import { GPU } from '/src/engine/gpu/GPU.js';
 import { Texture } from '/src/engine/gpu/Texture.js';
@@ -86,21 +86,25 @@ const controls = [
 const swatches = ( list, graze ) => list.map( ( [ name, zone, x, z, variant = 0 ] ) => ( {
 	name, zone, variant, eye: [ x - 0.07, -0.65, z - 0.13 ], at: [ x, -0.95, z + ( graze ? 4.0 : 0.0 ) ], fov: 53,
 } ) );
-const set = Q.get( 'set' );
-const VIEWS = set === 'controls' ? swatches( controls, false ) : set === 'close' || set === 'graze' ? swatches( finishes, set === 'graze' ) : standard;
-document.getElementById( 'lab' ).textContent = VIEWS.map( ( v, i ) => `${ i }: ${ v.name }` ).join( '   ' );
+const viewSets = { standard, graze: swatches( finishes, true ), close: swatches( finishes, false ), controls: swatches( controls, false ) };
+const requested = Q.get( 'set' );
+const testSets = requested && Object.hasOwn( viewSets, requested ) ? [ requested ] : [ 'standard', 'graze', 'close' ];
+const VIEWS = testSets.flatMap( name => viewSets[ name ] );
+document.getElementById( 'lab' ).textContent = viewSets[ testSets[ 0 ] ].map( ( v, i ) => `${ i }: ${ v.name }` ).join( '   ' );
 
-const params = new UniformBlock( 'DeckHarness', { time: [ 'f32', 0 ], mode: [ 'f32', MODES[ Q.get( 'mode' ) ] || 0 ], jitter: [ 'f32', 0 ], nanTest: [ 'f32', 0 ] }, { label: 'deck harness' } );
+const params = new UniformBlock( 'DeckHarness', {
+	time: [ 'f32', 0 ], mode: [ 'f32', MODES[ Q.get( 'mode' ) ] || 0 ], jitter: [ 'f32', 0 ], nanTest: [ 'f32', 0 ], firstView: [ 'i32', 0 ],
+}, { label: 'deck harness' } );
 const P = params.values;
 
 const v3 = ( a ) => `vec3f( ${ f( a[ 0 ] ) }, ${ f( a[ 1 ] ) }, ${ f( a[ 2 ] ) } )`;
 const harness = ( surf ) => /* wgsl */`
 ${ surf }
-const VIEW_EYE = array<vec3f, 6>( ${ VIEWS.map( ( v ) => v3( v.eye ) ).join( ', ' ) } );
-const VIEW_AT = array<vec3f, 6>( ${ VIEWS.map( ( v ) => v3( v.at ) ).join( ', ' ) } );
-const VIEW_ZONE = array<f32, 6>( ${ VIEWS.map( v => f( v.zone ?? -1 ) ).join( ', ' ) } );
-const VIEW_VARIANT = array<f32, 6>( ${ VIEWS.map( v => f( v.variant ?? 0 ) ).join( ', ' ) } );
-const VIEW_FOV = array<f32, 6>( ${ VIEWS.map( ( v ) => f( Math.tan( v.fov * Math.PI / 360 ) ) ).join( ', ' ) } );
+const VIEW_EYE = array<vec3f, ${ VIEWS.length }>( ${ VIEWS.map( ( v ) => v3( v.eye ) ).join( ', ' ) } );
+const VIEW_AT = array<vec3f, ${ VIEWS.length }>( ${ VIEWS.map( ( v ) => v3( v.at ) ).join( ', ' ) } );
+const VIEW_ZONE = array<f32, ${ VIEWS.length }>( ${ VIEWS.map( v => f( v.zone ?? -1 ) ).join( ', ' ) } );
+const VIEW_VARIANT = array<f32, ${ VIEWS.length }>( ${ VIEWS.map( v => f( v.variant ?? 0 ) ).join( ', ' ) } );
+const VIEW_FOV = array<f32, ${ VIEWS.length }>( ${ VIEWS.map( ( v ) => f( Math.tan( v.fov * Math.PI / 360 ) ) ).join( ', ' ) } );
 fn bad( x: f32 ) -> bool { return ( bitcast<u32>( x ) & 0x7f800000u ) == 0x7f800000u; }
 fn ggx( N: vec3f, V: vec3f, L: vec3f, r: f32, F0: vec3f ) -> vec3f {
 	let Hh = normalize( V + L );
@@ -122,8 +126,8 @@ fn env( R: vec3f, r: f32 ) -> vec3f {
 fn shade( px: vec2f ) -> vec4f {
 	let tiles = vec2f( 3.0, 2.0 );
 	let tsz = vec2f( ${ W }.0, ${ H }.0 ) / tiles;
-	let ti = floor( px / tsz );
-	let vi = i32( ti.y * 3.0 + ti.x );
+	let ti = min( floor( px / tsz ), tiles - 1.0 );
+	let vi = h.firstView + i32( ti.y * 3.0 + ti.x );
 	let lp = ( px - ti * tsz ) / tsz; // 0..1 in the tile, y down
 	let eye = VIEW_EYE[ vi ] - SX_SEAT;
 	let at = VIEW_AT[ vi ] - SX_SEAT;
@@ -217,6 +221,54 @@ function frame( now ) {
 
 }
 
+async function checkJitter( group ) {
+
+	const shots = [];
+	for ( const jitter of [ 0, 0.5 ] ) {
+
+		P.jitter = jitter;
+		offPass.render( { colorViews: [ off ], clear: [ 0, 0, 0, 1 ] } );
+		shots.push( await readback( off, W, H ) );
+
+	}
+	P.jitter = 0;
+	const region = ( name, x0, y0, x1, y1, maxMean, maxJumps ) => {
+
+		let sum = 0, jumps = 0;
+		for ( let y = y0; y < y1; y ++ ) for ( let x = x0; x < x1; x ++ ) {
+
+			const i = ( y * W + x ) * 4;
+			const l0 = shots[ 0 ][ i ] + shots[ 0 ][ i + 1 ] + shots[ 0 ][ i + 2 ];
+			const l1 = shots[ 1 ][ i ] + shots[ 1 ][ i + 1 ] + shots[ 1 ][ i + 2 ];
+			const delta = Math.abs( l0 - l1 ) / 3;
+			sum += delta;
+			if ( delta > 40 ) jumps ++;
+
+		}
+		const pixels = ( x1 - x0 ) * ( y1 - y0 ), mean = sum / pixels, fraction = jumps / pixels;
+		check( name, mean < maxMean && fraction < maxJumps, `mean ${ mean.toFixed( 2 ) }/255, ${ ( fraction * 100 ).toFixed( 2 ) }% jumps` );
+
+	};
+	if ( group === 'standard' ) {
+
+		region( 'bridge close-up is filtered', 10, 10, 470, 440, 5, 0.006 );
+		region( 'standing corridor is filtered', 970, 130, 1430, 277, 5, 0.006 );
+		region( 'far bridge aisle is filtered', 980, 625, 1430, 679, 4, 0.004 );
+
+	} else {
+
+		// This band below the horizon spans the 3 to 6 m stretch of each swatch.
+		for ( const [ i, view ] of viewSets.graze.entries() ) {
+
+			const x = i % 3 * W / 3, y = Math.floor( i / 3 ) * H / 2;
+			region( view.name + ' resolves at grazing angles', x + 8, y + 212, x + 472, y + 239, 4, 0.004 );
+
+		}
+
+	}
+
+}
+
 // ---- checks
 try {
 
@@ -244,6 +296,15 @@ try {
 		};
 		const x = neighbours( 4, m.width, 4 * m.width, m.height ), y = neighbours( 4 * m.width, m.height, 4, m.width );
 		check( `deck ${ m.label } tiles seamlessly`, x.pass && y.pass, `wrap x/y ${ x.mean }/${ y.mean } levels per channel` );
+		if ( m.label === 'traffic' ) {
+
+			// Inspect the baked dust in one row through the systems room, clear of its corridor door.
+			const row = Math.floor( ( ( 8.4 - 12 ) / m.metres + 0.5 ) * m.height );
+			const dustAt = hullX => a[ ( row * m.width + Math.floor( ( hullX / m.metres + 0.5 ) * m.width ) ) * 4 + 3 ];
+			const skirting = dustAt( 1.55 ), middle = dustAt( 3.0 );
+			check( 'systems dust stays at the skirting', skirting > 64 && middle <= 4, `skirting ${ skirting }/255, room centre ${ middle }/255` );
+
+		}
 
 	}
 	check( 'deck bake is deterministic', same, specs.map( ( m ) => m.label ).join( ', ' ) );
@@ -256,52 +317,18 @@ try {
 	for ( let i = 0; i < px.length; i += 4 ) { if ( px[ i ] > 200 && px[ i + 2 ] > 200 ) badN ++; else if ( px[ i + 1 ] > 200 ) okN ++; }
 	check( 'surf_deck is finite over rooms and footprints', badN === 0 && okN > W * H * 0.9, `${ badN } bad of ${ okN + badN }` );
 	P.nanTest = 0;
-	// filtering: half-pixel camera jitter on the lit views; the far aisle must stay calm ( no sparkle or moire )
 	P.time = 1.3;
 	P.mode = MODES.lit;
-	const shots = [];
-	for ( const j of [ 0, 0.5 ] ) {
+	for ( const [ i, group ] of testSets.entries() ) {
 
-		P.jitter = j;
-		offPass.render( { colorViews: [ off ], clear: [ 0, 0, 0, 1 ] } );
-		shots.push( await readback( off, W, H ) );
-
-	}
-	P.jitter = 0;
-	const region = ( x0, y0, x1, y1 ) => {
-
-		let d = 0, n = 0, bad = 0;
-		for ( let y = y0; y < y1; y ++ ) for ( let x = x0; x < x1; x ++ ) {
-
-			const i = ( y * W + x ) * 4;
-			const l0 = shots[ 0 ][ i ] + shots[ 0 ][ i + 1 ] + shots[ 0 ][ i + 2 ];
-			const l1 = shots[ 1 ][ i ] + shots[ 1 ][ i + 1 ] + shots[ 1 ][ i + 2 ];
-			d += Math.abs( l0 - l1 ) / 3; n ++;
-			if ( Math.abs( l0 - l1 ) / 3 > 40 ) bad ++;
-
-		}
-		return { mean: d / n, bad: bad / n };
-
-	};
-	// far half of the aisle tile ( above its middle, below the horizon band ) and the standing corridor
-	if ( !set ) {
-		const far = region( 980, 625, 1430, 679 );
-		const cor = region( 970, 130, 1430, 277 );
-		check( 'far deck is filtered ( jitter changes little )', far.mean < 4 && far.bad < 0.004, `mean ${ far.mean.toFixed( 2 ) }/255, ${ ( far.bad * 100 ).toFixed( 2 ) }% jumps` );
-		check( 'standing corridor is filtered', cor.mean < 5 && cor.bad < 0.006, `mean ${ cor.mean.toFixed( 2 ) }/255, ${ ( cor.bad * 100 ).toFixed( 2 ) }% jumps` );
-	}
-	if ( set === 'graze' ) for ( let i = 0; i < VIEWS.length; i ++ ) {
-
-		const x = i % 3 * W / 3, y = Math.floor( i / 3 ) * H / 2;
-		const r = region( x + 8, y + 212, x + 472, y + 239 );
-		check( VIEWS[ i ].name + ' resolves at grazing angles', r.mean < 4 && r.bad < 0.004, `mean ${ r.mean.toFixed( 2 ) }/255, ${ ( r.bad * 100 ).toFixed( 2 ) }% jumps` );
+		P.firstView = i * standard.length;
+		if ( group === 'standard' || group === 'graze' ) await checkJitter( group );
+		// Time the same six views with the production finish and with a flat surface. Close views fill every pixel.
+		const a = await timeIt( offPass ), b = await timeIt( flatPass ), a2 = await timeIt( offPass ), b2 = await timeIt( flatPass );
+		const cost = Math.min( a, a2 ) - Math.min( b, b2 );
+		check( `surf_deck cost for ${ group } views`, cost < 1.5, `${ cost.toFixed( 3 ) } ms at 1440x900 ( deck ${ Math.min( a, a2 ).toFixed( 3 ) } ms, flat ${ Math.min( b, b2 ).toFixed( 3 ) } ms )` );
 
 	}
-
-	// cost: surf_deck against a flat surface, per full-screen floor ( the app shades only the floor's share of a frame )
-	const a = await timeIt( offPass ), b = await timeIt( flatPass ), a2 = await timeIt( offPass ), b2 = await timeIt( flatPass );
-	const cost = Math.min( a, a2 ) - Math.min( b, b2 );
-	check( 'surf_deck cost per full-screen floor', cost < 1.5, `${ cost.toFixed( 3 ) } ms at 1440x900 ( deck ${ Math.min( a, a2 ).toFixed( 3 ) } ms, flat ${ Math.min( b, b2 ).toFixed( 3 ) } ms )` );
 
 } catch ( e ) {
 
@@ -309,6 +336,7 @@ try {
 
 }
 
+P.firstView = 0;
 P.mode = MODES[ Q.get( 'mode' ) ] || MODES.lit;
 window.__result = { checks };
 requestAnimationFrame( frame );
