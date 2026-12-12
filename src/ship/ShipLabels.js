@@ -56,8 +56,8 @@ export function shipLabelGeometry( interior ) {
 			if ( d.width >= 1.8 ) add( 9, [ d.x + N[ 0 ] * 0.65, - 0.944, d.z + N[ 2 ] * 0.65 ], [ - toward[ 2 ], 0, toward[ 0 ] ], toward, Math.min( 1.7, d.width ) );
 		}
 		// the mess ( over the archway, either side )
-		add( 11, [ 4.52, 1.45, 14.4 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 1.05 );
-		add( 11, [ 4.68, 1.52, 14.4 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 1.3 );
+		add( 11, [ 4.52, 1.45, 13.18 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 1.05 );
+		add( 11, [ 4.68, 1.5, 13.18 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 1.2 );
 		add(8,[3.31,1.40,8.0],[0,0,1],[0,1,0],1.1);
 		add(12,[-4.68,1.62,13.0],[0,0,1],[0,1,0],1.5); // over the quarters door, on the quarters' side
 		add(13,[4.6,1.25,17.68],[1,0,0],[0,1,0],1.4); // on engineering's forward bulkhead, starboard of the door
