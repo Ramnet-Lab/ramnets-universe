@@ -6,6 +6,10 @@ import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
 import { MARS, HOLO_TABLE, GHZ_RACK, SCIENCE_STATION, scienceFrame, scienceArc } from '../cockpit/layout.js';
 import { DOORS } from './ShipDoors.js';
 import { SEATING_CUSHIONS, SEATING_SHELLS } from './interior/seating.js';
+import { buildDoors } from './interior/doors.js';
+import { QUARTERS, buildQuarters } from './interior/quarters.js';
+import { MESS, buildMess } from './interior/mess.js';
+import { ENGINEERING, buildEngineering } from './interior/engineering.js';
 
 // Asterline 07: a circular observation saucer with tangent engine bodies and an inhabited aft spine.
 // Hull coordinates are metres, forward -Z. Only the group transform enters world space, through
@@ -687,15 +691,7 @@ export function buildInteriorGeometry() {
   partition('z',13.8,sx<0?-4.5:1.5,sx<0?-1.5:4.5);
  }
  for(const z of [17.6,21.1]){partition('z',z,-4.5,-1.1);partition('z',z,1.1,4.5);}
- // Rounded jambs and recessed sliding pockets, with no sill across the walking route.
- for(const door of DOORS){
-  const at=(u,y,v=0)=>door.axis==='z'?V3(door.x+u,y,door.z+v):V3(door.x+v,y,door.z+u);
-  for(const sx of [-1,1]){
-   beam(frame,at(sx*(door.width/2+0.07),CAB.floor),at(sx*(door.width/2+0.07),1.4),0.07);
-   beam(lights,at(sx*(door.width/2+0.02),-0.6,-0.085),at(sx*(door.width/2+0.02),1.1,-0.085),0.008);
-  }
-  beam(frame,at(-door.width/2-0.1,1.42),at(door.width/2+0.1,1.42),0.08);
- }
+ const leaves=buildDoors({frame,lights,newLeaf:()=>new Mesher(),beam,V3,CAB}).map(l=>colored(l.mesher,l.color));
  for(const L of CABIN_LIGHTS) {
   if(L.glow) continue;
   const a=V3(...L.a), b=V3(...L.b);
@@ -753,14 +749,8 @@ export function buildInteriorGeometry() {
  for(const sx of [-1,1]){
   frame.bevelBox(V3(sx*3.4,-0.68,22.3),0.5,0.25,0.7,0.07);
  }
- const leaves=[];
- DOORS.forEach((door,i)=>{
-  for(const side of [-1,1]){
-   const leaf=new Mesher(),c=door.axis==='z'?V3(door.x+side*door.width/4,0.20,door.z):V3(door.x,0.20,door.z+side*door.width/4);
-   leaf.bevelBox(c,door.axis==='z'?door.width/4-0.008:0.065,1.14,door.axis==='z'?0.065:door.width/4-0.008,0.025);
-   leaves.push(colored(leaf,[i,side,door.axis==='z'?0:1]));
-  }
- });
+ const ctx={frame,wall,lamps,lights,uph,beam,V3,CAB};
+ buildQuarters(ctx); buildMess(ctx); buildEngineering(ctx);
  holoTable(frame,wall,lights);
  // the skylight ribs are structural frame ( surface kind 2 ), not ceiling plate
  const shellGeo={frame:merge([toEye(colored(s.frame)),toEye(colored(s.ribs,[2,0,0]))]),wall:toEye(colored(s.wall)),glass:toEye(colored(s.glass))};
