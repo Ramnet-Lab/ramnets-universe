@@ -164,9 +164,9 @@ export const CABIN_ROOMS = {
 	bridge: [ - 12.5, - 8.7, 12.5, 5.8 ],
 	corridor: [ - 1.5, 5.8, 1.5, 17.6 ],
 	crew: [ - 4.6, 5.8, - 1.5, 13.8 ],
-	systems: [ 1.5, 5.8, 4.6, 13.8 ],
+	systems: [ 1.5, 5.8, 4.6, 12.45 ],
 	portStore: [ - 4.6, 13.8, - 1.5, 17.6 ], // the head
-	stbdStore: [ 1.5, 13.8, 4.6, 17.6 ], // the galley vestibule
+	stbdStore: [ 1.5, 12.45, 4.6, 17.6 ], // the galley vestibule, which reaches forward to the mess archway
 	engineering: [ - 7.5, 17.6, 7.5, 23.4 ], // the whole aft spine, the old aft common room included
 	aft: [ 0, 23.4, 0, 23.4 ], // merged into engineering: kept, empty, so the surface rooms keep their numbering
 	quarters: [ - 12.5, 5.8, - 4.6, 15.4 ], // under the dome, out to the rim

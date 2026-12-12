@@ -253,10 +253,12 @@ const domeY = r => CAB.ceil+0.78*(1-(r/DOME_R)**2);
 const polar = (r,t,y) => V3(r*Math.sin(t),y,DISC.z-r*Math.cos(t));
 // The underside of the saucer's roof over a deck point ( hull metres ): the dome, or toward the rim the slanted rim wall
 // ( the glass above its sill, or a solid panel from the deck ), whichever is lower. Bulkheads under the dome stand up to it.
-function roofAt(x,z) {
+export function roofAt(x,z) {
  const r=Math.hypot(x,z-DISC.z), D=Math.PI*2/DISC.segments;
  let y=r<DOME_R?domeY(r):CAB.ceil;
  const i=((Math.floor(Math.atan2(x,DISC.z-z)/D+0.5))%DISC.segments+DISC.segments)%DISC.segments, j=(i+1)%DISC.segments;
+ // The interior skips the rim panels over the spine's rooms ( segments 14..18 inside x = +-4.6, and engineering aft of z 17.6 ): there the flat ceiling is the roof.
+ if(i>=14&&i<=18&&(Math.abs(x)<4.6||z>=17.6))return CAB.ceil;
  const y0=WINDOW_EDGES.includes(i)?SILL:CAB.floor, a=basePoint(i,y0), b=basePoint(j,y0), c=roofPoint(i);
  const n=b.clone().sub(a).cross(c.clone().sub(a));
  if(Math.abs(n.y)>1e-9)y=Math.min(y,a.y-(n.x*(x-a.x)+n.z*(z-a.z))/n.y);
@@ -479,11 +481,11 @@ export const CABIN_WALK = {
  eye:1.65, floor:CAB.floor-SEAT.y, ceiling:1.95-SEAT.y,
  seat:[-1.3,CAB.floor-SEAT.y,0.2],
  areas:[box(-12.45,-8.65,12.45,16.25),box(-7.5,5.5,7.5,23.4)],
- // The saucer's head-clearance ring ( 0.945 of the rim ) with the aft spine spliced in: aft of the rim the spine's walls at
- // x = +-4.6, then engineering's at x = +-7.5. The splice meets the ring at z 15.0, where a head still clears the slanted rim at
- // x = 4.6, so the archway from the galley vestibule into the mess stays walkable.
- boundary:[...RING_P.slice(0,15),[4.6,15.0],[4.6,17.6],[7.5,17.6],[7.5,23.4],[-7.5,23.4],[-7.5,17.6],[-4.6,17.6],[-4.6,15.0],...RING_P.slice(19)]
-  .map(([x,z],i)=>i<15||i>22?[x*0.945-SEAT.x,DISC.z+(z-DISC.z)*0.945-SEAT.z]:[x-SEAT.x,z-SEAT.z]), radius:0.23,
+ // The saucer's head-clearance ring with the aft spine spliced in: aft of the rim the spine's walls at x = +-4.6, then
+ // engineering's at x = +-7.5. Under the glass the ring is 0.945 of the rim; the solid rim panels behind the quarters and the mess
+ // ( segments 13 and 19, which slant from the deck ) come in to 0.92, so the roof stays 0.1 m or more over a standing eye ( hull y 0.71 ) there, as under the glass.
+ boundary:[...RING_P.slice(0,15),[4.6,14.0],[4.6,17.6],[7.5,17.6],[7.5,23.4],[-7.5,23.4],[-7.5,17.6],[-4.6,17.6],[-4.6,14.0],...RING_P.slice(19)]
+  .map(([x,z],i)=>{const k=i===13||i===14||i===23||i===24?0.92:0.945;return i<15||i>22?[x*k-SEAT.x,DISC.z+(z-DISC.z)*k-SEAT.z]:[x-SEAT.x,z-SEAT.z];}), radius:0.23,
  extension:box(-4.3,6.1,4.3,23.1),
  obstacles:[
   box(-1.04,-5.22,1.03,-3.86), box(-0.65,-3.92,0.65,-2.37),
@@ -491,15 +493,17 @@ export const CABIN_WALK = {
   box(-13,5.48,-0.87,6.12),box(0.87,5.48,13,6.12),
   // Corridor partitions, with openings into the two side rooms ( z 10.1 ) and the head and galley ( z 15.7 ).
   ...[-1,1].flatMap(sx=>[box(sx*1.5-0.3,6.12,sx*1.5+0.3,9.43),box(sx*1.5-0.3,10.77,sx*1.5+0.3,15.23),box(sx*1.5-0.3,16.17,sx*1.5+0.3,17.3)]),
-  // The spine's side walls at x = +-4.6: the quarters door to port ( z 13.0 ), the open archway into the mess to starboard ( z 13.86..14.95 ).
-  box(-4.9,6.1,-4.3,12.63),box(-4.9,13.37,-4.3,17.9),
-  box(4.3,6.1,4.9,14.09),box(4.3,14.72,4.9,17.9),
-  box(-4.9,13.5,-1.2,14.1),box(1.2,13.5,4.9,14.1),
+  // The spine's side walls at x = +-4.6: the quarters door to port ( z 13.0 ), the open archway into the mess to starboard
+  // ( z 12.55..13.82, forward of where the rim slants down over the mess ). Their inner faces meet the furniture boxes at 4.25.
+  box(-4.9,6.1,-4.25,12.63),box(-4.9,13.37,-4.25,17.9),
+  box(4.25,6.1,4.9,12.78),box(4.25,13.59,4.9,17.9),
+  // the head's forward bulkhead ( z 13.8 ) and the galley vestibule's ( z 12.45, so the archway opens from the vestibule )
+  box(-4.9,13.5,-1.2,14.1),box(1.2,12.15,4.9,12.75),
   // Engineering: its forward bulkhead with the door, the outboard walls at x = +-7.5 and the aft bulkhead.
   box(-7.8,17.3,-0.87,17.9),box(0.87,17.3,7.8,17.9),
   box(-7.8,17.3,-7.2,23.6),box(7.2,17.3,7.8,23.6),box(-7.8,23.1,7.8,23.6),
-  box(-4.25,7.2,-3.25,12.6),box(3.2,7.2,4.25,12.6),
-  box(-3.53,11.32,-2.17,12.68),
+  box(-4.25,7.2,-3.25,12.6),box(3.2,7.2,4.25,11.9),
+  box(-3.53,7.07,-2.17,8.43),
   // the head's fixtures: the shower screen, the vanity, the WC and its screen
   box(-4.6,14.6,-3.3,15.11),box(-4.6,14.8,-3.69,16.7),box(-4.6,16.36,-3.3,17.6),
   // the furniture of the quarters, the mess and engineering ( already grown by the body radius )
@@ -627,7 +631,10 @@ export function buildExteriorGeometry() {
  const cross=([z,w,y,ys,ch])=>[V3(-w,-1.15,z),V3(-w,ys,z),V3(-w+ch,y,z),V3(w-ch,y,z),V3(w,ys,z),V3(w,-1.15,z)];
  for(let k=0;k<spine.length-1;k++){
   const a=cross(spine[k]),b=cross(spine[k+1]);
-  for(let i=0;i<6;i++)hull.quad(a[i],a[(i+1)%6],b[(i+1)%6],b[i],V3(0,0,15),3.5);
+  // Each section faces away from a point on the spine's axis just aft of it: inside every face, the shoulders included, which
+  // face forward as the spine widens round engineering ( a fixed point forward of them turned their starboard side inward ).
+  const ref=V3(0,0.4,spine[k+1][0]+1.5);
+  for(let i=0;i<6;i++)hull.quad(a[i],a[(i+1)%6],b[(i+1)%6],b[i],ref,3.5);
  }
  hull.poly(cross(spine.at(-1)),{n:V3(0,0,1)});
  // Recessed docking collar and service latches finish the aft pressure bulkhead.
@@ -761,20 +768,31 @@ export function buildInteriorGeometry() {
  };
  // the bridge's aft bulkhead rises into the dome, so nothing of the rooms behind it shows over its top
  roofWall('z',5.8,-12.15,12.15,[[-1.1,1.1,1.42]],[-4.67,4.67]);
+ // The solid rim panels behind the quarters and the mess ( segments 19 and 13 ) slant from the deck to the roof with no glass in them:
+ // ribs carry the window mullions' rhythm across them ( the one at the glass is the mullion itself ), and two rails, one on the
+ // window sill's line, the other at head height, run along them.
+ for(const [i,glass] of [[13,0],[19,1]]){
+  const a=basePoint(i,CAB.floor),b=basePoint(i+1,CAB.floor),c=roofPoint(i+1),d=roofPoint(i);
+  const n=b.clone().sub(a).cross(d.clone().sub(a)).normalize();
+  if(n.dot(V3(DISC.x,0,DISC.z).sub(a))<0)n.negate();
+  const off=n.multiplyScalar(0.03), at=(u,t)=>a.clone().lerp(b,u).lerp(d.clone().lerp(c,u),t).add(off);
+  for(const u of [0,1/3,2/3,1])if(u!==glass)beam(frame,at(u,0),at(u,1),0.03);
+  for(const y of [SILL,1.0]){const t=(y-CAB.floor)/(CAB.ceil-CAB.floor);beam(frame,at(0,t),at(1,t),0.018);}
+ }
  // the spine's walls: the quarters door to port, the open archway into the mess to starboard
  roofWall('x',-4.6,5.8,17.6,[[12.4,13.6,1.42]]);
- roofWall('x',4.6,5.8,17.6,[[13.86,14.95,1.38]]);
+ roofWall('x',4.6,5.8,17.6,[[12.55,13.82,1.36]]);
  for(const sx of [-1,1]){
   partition('x',sx*1.5,5.8,9.2);partition('x',sx*1.5,11,15.0);partition('x',sx*1.5,16.4,17.6);
-  partition('z',13.8,sx<0?-4.6:1.5,sx<0?-1.5:4.6);
+  partition('z',sx<0?13.8:12.45,sx<0?-4.6:1.5,sx<0?-1.5:4.6);
   // engineering's outboard walls, clear of the engine bodies
   wall.box(V3(sx*7.5,0.3,20.5),0.07,1.25,2.97);
  }
  wall.box(V3(0,0.3,23.4),7.57,1.25,0.07);
  partition('z',17.6,-7.5,-1.1);partition('z',17.6,1.1,7.5);
  // The archway has no door: a plain frame trims its jambs and head, as the doors' frames do.
- for(const z of [13.86,14.95])beam(frame,V3(4.6,CAB.floor,z),V3(4.6,1.32,z),0.07);
- beam(frame,V3(4.6,1.36,13.8),V3(4.6,1.36,15.01),0.07);
+ for(const z of [12.55,13.82])beam(frame,V3(4.6,CAB.floor,z),V3(4.6,1.3,z),0.07);
+ beam(frame,V3(4.6,1.34,12.49),V3(4.6,1.34,13.88),0.07);
  const leaves=buildDoors({frame,lights,newLeaf:()=>new Mesher(),beam,V3,CAB}).map(l=>colored(l.mesher,l.color));
  for(const L of CABIN_LIGHTS) {
   if(L.glow) continue;
@@ -807,11 +825,11 @@ export function buildInteriorGeometry() {
  // Seats and the aft benches: raked pans and reclined backs ( interior/seating.js ), cognac leather ( 0 ) on composite shells ( 5 ).
  for(const b of SEATING_CUSHIONS) uph(0,b);
  for(const b of SEATING_SHELLS) uph(5,b);
- // the low table stands in front of the last two seats, leaving a lane aft of it to the quarters door
- frame.bevelBox(V3(-2.85,-0.25,12.0),0.45,0.045,0.45,0.08);
- frame.box(V3(-2.85,-0.6,12.0),0.07,0.35,0.07);
+ // the low table stands in front of the forward seats, leaving the lane from the door aft to the quarters door clear
+ frame.bevelBox(V3(-2.85,-0.25,7.75),0.45,0.045,0.45,0.08);
+ frame.box(V3(-2.85,-0.6,7.75),0.07,0.35,0.07);
  // Starboard systems workbench: layered service drawers and vertical equipment bays.
- for(let i=0;i<4;i++){
+ for(let i=0;i<3;i++){ // three bays, leaving the room's aft end to the instrument racks
   const z=8.0+i*1.05;
   if(i===0) {
    const R=GHZ_RACK, yc=R.y0+R.h/2;

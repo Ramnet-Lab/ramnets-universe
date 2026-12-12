@@ -33,7 +33,7 @@ const hullOf = ( x, y, z ) => [ x + SEAT.x, y + SEAT.y, z + SEAT.z ];
 // z > 3.4 ) and the side runs along the glass aft of z -0.6 ( r > 9.5 about the disc centre ), decals on the bulkhead above its
 // screens ( y > 1.0 ) and the patches beside the door excepted. Aft of the bulkhead: inside the lounge, the systems room or
 // engineering ( the whole aft spine ), under the ceiling, never in the corridor, the head, the galley, the quarters or the mess.
-const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 13.74 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
+const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 12.39 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
 const used = new Set();
 const decals = g.decals.attributes.position.array;
 eachVertex( ( x, y, z, m ) => {
@@ -78,7 +78,7 @@ const keepOut = [
 	[ 'engineering doorway', H( - 1.1, 17.5, 1.1, 18.3 ) ],
 	// engineering's own machinery: the reactor at its centre and the conduits running out to the engines across its middle
 	[ 'reactor', H( - 1.9, 18.6, 1.9, 22.4 ) ], [ 'port conduits', H( - 7.43, 19.4, - 1.9, 21.6 ) ], [ 'starboard conduits', H( 1.9, 19.4, 7.43, 21.6 ) ],
-	[ 'quarters doorway', H( - 4.6, 12.3, - 3.9, 13.7 ) ],
+	[ 'quarters doorway', H( - 4.6, 12.3, - 3.9, 13.7 ) ], [ 'mess archway', H( 3.9, 12.45, 4.6, 13.9 ) ],
 	[ 'lounge sofa', H( - 4.27, 7.6, - 3.43, 12.4 ) ],
 	[ 'ghzgod rack face', H( 2.6, 7.3, 3.35, 8.7 ) ],
 	[ 'chart table aisles', [ B.x - 2.2, B.z - 1.7, B.x + 2.2, B.z + 1.7 ] ],
@@ -181,7 +181,7 @@ await import( './ship-corridors.mjs' ); // the tour of every room and the doors,
 		assert( walk.feet.distanceTo( target ) < 0.05, `reachable hull waypoint ${ x }, ${ z } past the dressing` );
 
 	};
-	const tour = [ [ 0, 7.5 ], [ 0, 10.1 ], [ - 2.6, 10.1 ], [ - 2.4, 7.3 ], [ - 2.6, 10.1 ], [ - 2.0, 12.7 ], [ - 2.6, 10.1 ], [ 0, 10.1 ], [ 2.6, 10.1 ], [ 2.5, 8.0 ], [ 2.6, 10.1 ], [ 2.6, 12.3 ], [ 2.6, 10.1 ], [ 0, 10.1 ],
+	const tour = [ [ 0, 7.5 ], [ 0, 10.1 ], [ - 2.6, 10.1 ], [ - 2.0, 6.9 ], [ - 2.6, 10.1 ], [ - 2.0, 12.7 ], [ - 2.6, 10.1 ], [ 0, 10.1 ], [ 2.6, 10.1 ], [ 2.5, 8.0 ], [ 2.6, 10.1 ], [ 2.6, 11.2 ], [ 2.6, 10.1 ], [ 0, 10.1 ],
 		[ 0, 16 ], [ 0, 18.4 ], [ - 5.4, 18.4 ], [ - 5.4, 19.4 ], [ - 6.8, 20.5 ], [ - 5.4, 21.9 ], [ - 4.5, 22.0 ], [ 0, 22.8 ], [ 4.5, 22.0 ], [ 6.8, 20.5 ], [ 5.4, 19.4 ], [ 5.4, 18.4 ], [ 0, 18.4 ], [ 0, 7.5 ], [ 0, 2.5 ] ];
 	for ( const p of tour ) move( ...p );
 	console.log( 'Room tour past the dressing: lounge ( garden, chart, table ), systems room ( store, rack, instruments ), engineering ( probe, sensor, crates, lockers ), back to the bridge' );

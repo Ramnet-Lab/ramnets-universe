@@ -429,7 +429,7 @@ export function buildBridgeProps() {
 
 	// instrument racks, on the systems room's aft wall facing forward: three cabinets of rack modules with blinking status rows, a
 	// scope trace and a patch field
-	relocate( V( - 8.45, F, BW ), V( 3.0, F, 13.74 ), 0, () => {
+	relocate( V( - 8.45, F, BW ), V( 3.0, F, 12.39 ), 0, () => {
 
 		const names = [ 5, 6, 7 ];
 		for ( let r = 0; r < 3; r ++ ) {
@@ -488,7 +488,7 @@ export function buildBridgeProps() {
 	// a gyro on the lounge's low table: a stand and three gimbal rings turning at different rates
 	{
 
-		const gx = - 2.85, gz = 12.0, base = F + 0.745, gy = base + 0.21;
+		const gx = - 2.85, gz = 7.75, base = F + 0.745, gy = base + 0.21;
 		paint( GRAPHITE ); m.cyl( V( gx, base + 0.02, gz ), 0.1, 0.08, 0.04, 14 ); paint( STEEL ); m.cyl( V( gx, base + 0.07, gz ), 0.012, 0.012, 0.06, 6 );
 		paint( BRASS ); spin( gx, gz, 0.6 ); m.torus( V( gx, gy, gz ), 0.13, 0.008, 28, 5, 'z' );
 		spin( gx, gz, - 1.1, 1 ); m.torus( V( gx, gy, gz ), 0.105, 0.007, 24, 5, 'x' );

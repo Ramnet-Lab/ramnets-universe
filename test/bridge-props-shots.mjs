@@ -36,7 +36,9 @@ const VIEWS = {
 	quarters: { walk: true, feet: [ - 5.6, - 1.66, 16.5 ], target: [ - 9.0, - 0.6, 10.4 ] },
 	quarters_aft: { walk: true, feet: [ - 8.5, - 1.66, 10.2 ], target: [ - 5.0, - 0.8, 17.0 ] },
 	head: { walk: true, feet: [ - 1.9, - 1.66, 20.4 ], target: [ - 4.2, - 0.8, 17.4 ] },
-	galley: { walk: true, feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 17.6 ] },
+	galley: { walk: true, feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 16.6 ] },
+	// standing in the mess archway, looking in: the rim panels' ribs and rails over the quarters' twin
+	arch: { walk: true, feet: [ 4.6, - 1.66, 16.6 ], target: [ 9.0, - 0.3, 17.0 ] },
 	mess: { walk: true, feet: [ 5.4, - 1.66, 17.3 ], target: [ 9.0, - 0.6, 11.0 ] },
 	mess_aft: { walk: true, feet: [ 8.5, - 1.66, 10.2 ], target: [ 5.0, - 0.8, 17.0 ] },
 	mess_corner: { walk: true, feet: [ 5.6, - 1.66, 13.6 ], target: [ 7.2, - 0.3, 17.6 ] },

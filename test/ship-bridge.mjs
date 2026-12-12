@@ -30,7 +30,9 @@ console.log('Circular bridge footprint, tangent engines and aft envelope pass');
 
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
-assert( extN < 20000 && intN < 24500, // interior: 23000 before the science station ( ~2.4k triangles )
+// interior: 23000 before the science station ( ~2.4k triangles ), raised to 45000 for the furniture of the quarters, the mess and
+// engineering ( src/ship/interior ), which the merged branches bring to about 27k before those modules fill in
+assert( extN < 20000 && intN < 45000,
 	`geometry stays inside the review budget ( exterior ${ extN }, interior ${ intN } )` );
 console.log( `Static geometry: exterior ${ extN } triangles / ${ exterior.length } draws; interior ${ intN } triangles / ${ interior.length } draws` );
 

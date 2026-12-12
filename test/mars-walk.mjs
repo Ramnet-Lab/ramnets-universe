@@ -254,6 +254,23 @@ function gap( g, x, z ) {
 
 }
 
+// ---- the aft rooms on his own nav grid ( 0.5 m clearance ): from the corridor into the crew quarters, past the lounge's low table
+// and through the quarters door, and into the mess through the galley vestibule and its archway; and engineering's wings
+{
+
+	const m = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ) } ), nav = m._nav();
+	const E = ( x, z ) => [ x - SEAT.x, z - SEAT.z ];
+	for ( const [ name, to ] of [ [ 'crew quarters', [ - 7.5, 10 ] ], [ 'mess', [ 7.5, 10 ] ], [ 'engineering, port wing', [ - 5.5, 22.5 ] ], [ 'engineering, starboard wing', [ 5.5, 22.5 ] ] ] ) {
+
+		const legs = nav.path( ...E( 0, 10.1 ), ...E( ...to ) );
+		assert( legs, `his nav grid finds a way from the corridor to the ${ name }` );
+
+	}
+
+	console.log( 'PASS: his nav grid reaches the crew quarters, the mess and both wings of engineering from the corridor' );
+
+}
+
 // ---- 3. the tour: every room and back, through the real doors
 {
 
@@ -278,7 +295,7 @@ function gap( g, x, z ) {
 
 	};
 
-	const order = [ 'science', 'window', 'bow', 'chart', 'orrery', 'lounge', 'systems', 'engineering', 'aft', 'portWindow', 'browser' ];
+	const order = [ 'science', 'window', 'bow', 'chart', 'orrery', 'lounge', 'quarters', 'systems', 'mess', 'engineering', 'portWindow', 'browser' ];
 	for ( const name of order ) {
 
 		assert( m.command( 'goto', name ), `plans a way to ${ name }` );
