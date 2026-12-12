@@ -4,7 +4,11 @@ export const DOORS = [
  { name: 'CREW', x: -1.5, z: 10.1, axis: 'x', width: 1.8 },
  { name: 'SYSTEMS', x: 1.5, z: 10.1, axis: 'x', width: 1.8 },
  { name: 'ENGINEERING', x: 0, z: 17.6, axis: 'z', width: 2.2 },
- { name: 'AFT COMMON', x: 0, z: 21.1, axis: 'z', width: 2.2 },
+ // The aft rooms. New doors are appended so the first four keep their indices ( the door shader and the engineering screen read them in order ).
+ // The quarters door stands aft of the lounge's seats, between the last seat and the head's bulkhead.
+ { name: 'QUARTERS', x: -4.6, z: 13.0, axis: 'x', width: 1.2 },
+ { name: 'HEAD', x: -1.5, z: 15.7, axis: 'x', width: 1.4 },
+ { name: 'GALLEY', x: 1.5, z: 15.7, axis: 'x', width: 1.4 },
 ];
 
 export class ShipDoors {

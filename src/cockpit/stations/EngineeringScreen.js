@@ -332,12 +332,14 @@ export class EngMainPane extends HoloSurface {
 
 		} );
 		txt( ctx, 'DOORS', 1056, Y + 270, SANS( 18, 600 ), K.dim );
+		// two columns of four rows, so all seven doors ( and one more ) stay inside the card
 		r.doors.forEach( ( d, i ) => {
 
-			const y = Y + 290 + i * 25;
-			txt( ctx, d.name, 1056, y + 13, SANS( 17, 500 ), K.text );
-			bar( ctx, 1240, y, 200, 14, Math.max( 0.04, d.open ), d.open > 0.02 ? K.amber : K.green );
-			txt( ctx, d.open > 0.02 ? 'open' : 'shut', 1488, y + 13, SANS( 16 ), d.open > 0.02 ? K.amber : K.dim, 'right' );
+			const x = 1056 + ( i >> 2 ) * 224, y = Y + 290 + ( i & 3 ) * 30;
+			ctx.font = SANS( 16, 500 );
+			txt( ctx, fit( ctx, d.name, 128 ), x, y + 12, SANS( 16, 500 ), K.text );
+			bar( ctx, x + 130, y, 40, 13, Math.max( 0.04, d.open ), d.open > 0.02 ? K.amber : K.green );
+			txt( ctx, d.open > 0.02 ? 'open' : 'shut', x + 208, y + 12, SANS( 15 ), d.open > 0.02 ? K.amber : K.dim, 'right' );
 
 		} );
 

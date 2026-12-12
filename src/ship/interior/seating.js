@@ -1,4 +1,4 @@
-// The upholstered boxes of the crew lounge and the aft common-room benches, hull metres, shared by the geometry
+// The upholstered boxes of the crew lounge, hull metres, shared by the geometry
 // ( ShipGeometry buildInteriorGeometry ) and the soft surface ( soft.js finds the box a shaded point lies on ).
 //
 // Each box: c centre, h half extents ( in its own frame ), r bevel, and a recline: tilt a ( radians ) about the horizontal
@@ -56,15 +56,6 @@ for ( let i = 0; i < 5; i ++ ) add( seat( {
 	x0: - 4.2, fwd: 1, z: 8.05 + i * 0.94, hz: 0.43,
 	pan: { f: 0, y: - 0.42, hd: 0.45, hh: 0.10, rake: 4 * DEG, r: 0.06 },
 	back: { f: 0.18, y: - 0.24, ht: 0.09, hh: 0.38, tilt: 18 * DEG, r: 0.07 },
-} ) );
-
-// Aft common room: a bench on each side facing the centre line over its plinth ( x0 = |3.9| ), with a reclined back on a
-// moulded shell. Pan raked 4 degrees, back 104 degrees from the pan.
-for ( const sx of [ - 1, 1 ] ) add( seat( {
-	x0: sx * 3.9, fwd: - sx, z: 22.3, hz: 0.68,
-	pan: { f: 0.08, y: - 0.485, hd: 0.40, hh: 0.08, rake: 4 * DEG, r: 0.06 },
-	back: { f: 0.24, y: - 0.34, ht: 0.08, hh: 0.32, tilt: 18 * DEG, r: 0.06 },
-	shell: { t: 0.016, dy: - 0.05, grow: 0.06 },
 } ) );
 
 // the bevel the Mesher actually cuts ( bevelBox clamps it to 0.4 x the smallest half extent )

@@ -22,7 +22,7 @@ function mockApp() {
 
 	const app = {
 		fps: 58, gpuMs: 9.2, renderScale: 0.85, autoWarp: false, holoOn: true, labels: false, warp: 1, warpLevel: 1,
-		flight: { dtdtau: 1.004 }, cabinLights: { active: 6, max: 12 }, ship: { doors: { open: [ 0, 1, 0, 0.4, 0 ] } }, orbit: { view: { autopilot: { kind: 'orbit' } } },
+		flight: { dtdtau: 1.004 }, cabinLights: { active: 6, max: 12 }, ship: { doors: { open: [ 0, 1, 0, 0.4, 0, 0, 0.7 ] } }, orbit: { view: { autopilot: { kind: 'orbit' } } },
 		cockpit: { keys: [ 'nav', 'sci_spectrum', 'crew_eng' ], scienceNear: false, crew: { isNear: ( k ) => k === 'eng' } },
 		_ckFeed: { flightQ: { speedC: 0.12, radiusM: 30, rHorizon: 3, tideGPerM: 0.02, hull: 'OK', spin: 0.6, proximity: 0.3, status: 'FLYING', target: 'Vega', targetDist: 12, throttle: 0.5, firing: true } },
 		setHolo( on ) { this.holoOn = on; }, setLabels( on ) { this.labels = on; },
@@ -147,7 +147,7 @@ function mockApp() {
 	check( 'panes: the model kept history while active', st.model.hist.frame.length === 4 && Math.abs( st.model.hist.frame[ 0 ] - 1000 / 58 ) < 1e-9 );
 	const r = st.model.read();
 	check( 'model: the bus reads the drive, warp, screens, lights and HUD', r.bus.map( ( b ) => b.id ).join() === 'drive,warp,screens,lights,hud' && r.bus[ 2 ].value === '2 / 3 live' && r.bus[ 3 ].k === 0.5 && r.bus[ 0 ].value === 'FIRING 50%', JSON.stringify( r.bus ) );
-	check( 'model: hull, dilation, proximity ( in horizon radii ) and the doors', r.hull === 'OK' && r.dil === 1.004 && r.rH === 10 && r.doors.length === 5 && r.doors[ 1 ].open === 1 );
+	check( 'model: hull, dilation, proximity ( in horizon radii ) and the doors', r.hull === 'OK' && r.dil === 1.004 && r.rH === 10 && r.doors.length === 7 && r.doors[ 1 ].open === 1 && r.doors[ 6 ].name === 'GALLEY' && r.doors[ 6 ].open === 0.7 );
 	const center = ( s, id ) => { const h = s.hits.find( ( q ) => q.id === id ); return h ? [ ( h.x + h.w / 2 ) / s.width, ( h.y + h.h / 2 ) / s.height ] : null; };
 	const at = center( main, 'tg:warp' );
 	check( 'main: the AUTO WARP chip toggles', at && main.hit( ...at ).op === 'autowarp' && app.autoWarp );
