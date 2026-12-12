@@ -6,6 +6,7 @@
 //     view     wall ( 0.5 m from the wall ), close ( 0.2 m ), corner, grazing, far ( across a 6 m room ), ceiling
 //     variant  0 painted wall, 2 frame ( bare ), 3 door      ceiling is always variant 1
 //     room     0 bridge ... 6 engineering, 7 aft
+//     zone     SurfCtx.zone ( 0 bridge .. 8 engineering ): 4 quarters, 5 head, 6 galley, 7 mess give the lived-in finishes
 //     mode     lit, albedo, rough, metal, normal, ao
 //     t        lamp phase ( seconds ); without it the lamp moves
 //     ss       supersampling per axis ( 1..4 ), for the aliasing check
@@ -104,7 +105,7 @@ fn aces( x: vec3f ) -> vec3f { return sat3( ( x * ( 2.51 * x + 0.03 ) ) / ( x * 
 	var c: SurfCtx;
 	c.p = p; c.n = n; c.uv = plane2( p, n ); c.duvdx = plane2( dpx, n ); c.duvdy = plane2( dpy, n );
 	c.footprint = max( length( dpx ), length( dpy ) );
-	c.variant = select( u.params.x, 1.0, h.id == 3 ); c.room = u.params.y;
+	c.variant = select( u.params.x, 1.0, h.id == 3 ); c.room = u.params.y; c.zone = u.res.w;
 	let a = abs( n );
 	if ( a.y >= a.x && a.y >= a.z ) { c.t = vec3f( 1.0, 0.0, 0.0 ); c.b = vec3f( 0.0, 0.0, 1.0 ); }
 	else if ( a.x >= a.z ) { c.t = vec3f( 0.0, 0.0, 1.0 ); c.b = vec3f( 0.0, 1.0, 0.0 ); }
@@ -156,6 +157,10 @@ const VIEWS = {
 	far: [ [ 2.0, 0.0, 6.0 ], [ - 0.3, - 0.7, 0.0 ], 60 ],
 	ceiling: [ [ 0.0, - 0.2, 1.4 ], [ 0.0, 0.74, 0.8 ], 70 ],
 	kick: [ [ 0.0, - 1.25, 0.45 ], [ 0.0, - 1.45, 0.0 ], 60 ],
+	// standing: 1.5 m back at eye height, and 0.3 m from the wall at the wainscot top
+	room: [ [ 0.3, 0.0, 1.5 ], [ - 0.2, - 0.8, 0.0 ], 60 ],
+	near: [ [ 0.0, - 0.7, 0.3 ], [ - 0.05, - 0.75, 0.0 ], 60 ],
+	gap: [ [ 0.02, - 0.3, 0.22 ], [ 0.0, - 0.3, 0.0 ], 30 ], // a panel joint at x = 0, raked by the lamp ( t 0 from the right, t 3.93 from the left )
 };
 
 export function makeScene( textures, { width = 1280, height = 720, format = 'rgba8unorm', toCanvas = false } = {} ) {
@@ -172,11 +177,12 @@ export function makeScene( textures, { width = 1280, height = 720, format = 'rgb
 			t_metal_panel_micro_n: { texture: textures.micro_n },
 			t_metal_panel_micro_m: { texture: textures.micro_m },
 			t_metal_panel_macro: { texture: textures.macro },
+			t_metal_panel_hab: { texture: textures.hab },
 		},
 		code: SCENE( metal.wgsl ),
 	} );
 
-	function render( { view = 'wall', variant = 0, room = 0, mode = 'lit', t = 0, ss = 1, exposure = 1 } = {} ) {
+	function render( { view = 'wall', variant = 0, room = 0, zone = 0, mode = 'lit', t = 0, ss = 1, exposure = 1 } = {} ) {
 
 		const [ cam, at, fov ] = VIEWS[ view ] || VIEWS.wall;
 		const f = norm( sub( at, cam ) ), r = norm( cross( f, [ 0, 1, 0 ] ) ), up = cross( r, f );
@@ -190,7 +196,7 @@ export function makeScene( textures, { width = 1280, height = 720, format = 'rgb
 		if ( view === 'ceiling' ) lp[ 1 ] = 0.3;
 		u.set( 'light', [ ...lp, view === 'far' || view === 'corner' || view === 'grazing' ? 1.0 : 0.35 ] );
 		u.set( 'params', [ variant, room, { lit: 0, albedo: 1, rough: 2, metal: 3, normal: 4, ao: 5 }[ mode ] || 0, exposure ] );
-		u.set( 'res', [ width, height, ss, 0 ] );
+		u.set( 'res', [ width, height, ss, zone ] );
 		pass.render( { colorViews: [ toCanvas ? GPU.context.getCurrentTexture().createView() : target ], clear: [ 0, 0, 0, 1 ] } );
 		GPU.submit();
 
@@ -215,7 +221,7 @@ if ( typeof document !== 'undefined' && document.getElementById( 'harness' ) ) {
 	const baked = bakeMetal();
 	const scene = makeScene( baked.textures, { width: W, height: H, toCanvas: true } );
 	const opts = {
-		view: q.get( 'view' ) || 'wall', variant: Number( q.get( 'variant' ) || 0 ), room: Number( q.get( 'room' ) || 0 ),
+		view: q.get( 'view' ) || 'wall', variant: Number( q.get( 'variant' ) || 0 ), room: Number( q.get( 'room' ) || 0 ), zone: Number( q.get( 'zone' ) || 0 ),
 		mode: q.get( 'mode' ) || 'lit', ss: Number( q.get( 'ss' ) || 1 ), exposure: Number( q.get( 'exp' ) || 1 ),
 	};
 	const fixed = q.has( 't' ) ? Number( q.get( 't' ) ) : null;
