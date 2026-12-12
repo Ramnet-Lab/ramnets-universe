@@ -172,7 +172,7 @@ function masterConsole( { frame, lamps, lights, uph, V3, CAB } ) {
   for ( let i = 0; i < 3; i++ ) {
    const z = s * ( 0.28 + i * 0.22 );
    bar( frame, 0.11, z - 0.058, 0.16, 0.116 );
-   uph( 5, { ...slab, c: at( 0.19, z, 0.15 ).toArray(), h: [ 0.06, 0.022, 0.039 ], r: 0, a: a + ( i === 1 ? -0.36 : 0.36 ) } );
+   uph( 5, { ...slab, c: at( 0.19, z, 0.15 ).toArray(), h: [ 0.06, 0.022, 0.039 ], r: 0, a: i === 1 ? 0 : a + 0.36 } );
    bar( i === 1 ? frame : lamps, 0.079, z - 0.032, 0.014, 0.064 );
   }
  }
