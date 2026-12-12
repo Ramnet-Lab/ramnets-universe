@@ -597,6 +597,16 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 	}
 
+	// whether a press of the Free look button would be taken ( App._freeLookFrame, every frame ): not at a desk or with the map open
+	setFreeLookAvailable( can ) {
+
+		can = !! can;
+		if ( can === this._freeCan ) return;
+		this._freeCan = can;
+		for ( const b of this.$.orbitcam ) b.disabled = ! can;
+
+	}
+
 	// the orbit camera ( free look, App.setFreeLook ): the Free look button pressed, its own legend and mode name. from: the view it
 	// was entered from ( 'chase' or 'cockpit' ), the view it goes back to
 	setFreeLook( on, from ) {

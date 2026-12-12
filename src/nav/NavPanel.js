@@ -41,10 +41,10 @@ const CSS = `
 .ru-ui .navmap b { font-weight: 400; color: var(--ink); }
 .ru-ui[data-map="on"] .thrust { display: none !important; }
 .ru-ui .navtog .short { display: none; }
-/* lit only while the instruments show: on, with the interface up ( hidden, the switch reads as off and pressing it brings them up ) */
-.ru-ui:not(.is-hidden)[data-nav="on"] .dock .navtog { color: rgb(150, 236, 255); border-color: rgba(120, 232, 255, .45); background: rgba(40, 120, 150, .28); }
+/* pressed, and lit, only while the instruments show: on, with the interface up ( NavPanel._sync ). Hidden, the switch reads as off and pressing it brings them up */
+.ru-ui .dock .navtog[aria-pressed="true"] { color: rgb(150, 236, 255); border-color: rgba(120, 232, 255, .45); background: rgba(40, 120, 150, .28); }
 .ru-ui .dock .navtog::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); opacity: .6; }
-.ru-ui:not(.is-hidden)[data-nav="on"] .dock .navtog::before { background: rgb(120, 232, 255); opacity: 1; box-shadow: 0 0 6px rgba(120, 232, 255, .9); }
+.ru-ui .dock .navtog[aria-pressed="true"]::before { background: rgb(120, 232, 255); opacity: 1; box-shadow: 0 0 6px rgba(120, 232, 255, .9); }
 @media (max-width: 767px) {
 	.ru-ui .navtog .long { display: none; }
 	.ru-ui .navtog .short { display: inline; }
@@ -94,6 +94,8 @@ export class NavPanel {
 			if ( ui.hidden ) { ui.setHidden( false ); if ( ! nav.enabled ) nav.setEnabled( true ); } else nav.setEnabled( ! nav.enabled );
 
 		} );
+		// the interface hidden or shown changes what the switch shows ( _sync ): the root's class says which
+		new MutationObserver( () => this._sync() ).observe( root, { attributes: true, attributeFilter: [ 'class' ] } );
 		const dock = root.querySelector( '.dock' );
 		if ( dock ) dock.insertBefore( this.toggle, dock.querySelector( '[data-sndhost]' ) );
 
@@ -168,9 +170,18 @@ export class NavPanel {
 
 	setEnabled( on ) {
 
-		this.toggle.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
 		this.root.dataset.nav = on ? 'on' : 'off';
+		this._sync();
 		if ( ! on ) this.hide();
+
+	}
+
+	// the switch's pressed state and its lit dot: the instruments are on and the interface that holds them shows
+	_sync() {
+
+		const shown = this.root.dataset.nav === 'on' && ! this.root.classList.contains( 'is-hidden' );
+		this.toggle.setAttribute( 'aria-pressed', shown ? 'true' : 'false' );
+		this.toggle.setAttribute( 'aria-label', shown ? 'Orbital navigation: on' : this.root.dataset.nav === 'on' ? 'Orbital navigation: show it' : 'Orbital navigation: off' );
 
 	}
 

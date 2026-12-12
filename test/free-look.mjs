@@ -24,9 +24,11 @@ const browser = await chromium.launch( { channel: 'chrome', headless: true, args
 const checks = [];
 const check = ( name, pass, detail ) => { checks.push( { name, pass: !! pass, detail } ); console.log( `${ pass ? 'PASS' : 'FAIL' } ${ name }${ detail ? `: ${ detail }` : '' }` ); };
 
-async function open( mode ) {
+async function open( mode, { width = 1440, height = 900, touch = false } = {} ) {
 
-	const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+	const ctx = await browser.newContext( { viewport: { width, height }, hasTouch: touch } );
+	const page = await ctx.newPage();
+	if ( touch ) await page.addInitScript( () => { const m = window.matchMedia.bind( window ); window.matchMedia = ( q ) => q === '(pointer: coarse)' ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : m( q ); } ); // a tablet: Input.touch from the first frame
 	page.on( 'pageerror', ( e ) => console.log( `[page exception] ${ e.message }` ) );
 	await page.goto( `http://127.0.0.1:${ PORT }/?scale=1&dpr=1&prologue=0&mode=${ mode }` );
 	await page.waitForFunction( () => window.__app && window.__app.engine.frame > 60 && window.__app.engine.canvas.style.opacity === '1', null, { timeout: 180000 } );
@@ -62,6 +64,26 @@ const deg = ( a, b ) => Math.acos( Math.min( 1, Math.max( - 1, a[ 0 ] * b[ 0 ] +
 const inside = ( p ) => Math.min( ...[ 0, 1, 2 ].map( ( i ) => Math.min( p[ i ] - BOX.min[ i ], BOX.max[ i ] - p[ i ] ) ) );
 const centre = [ 0, 1, 2 ].map( ( i ) => ( BOX.min[ i ] + BOX.max[ i ] ) / 2 );
 
+// the hull box's eight corners projected through the camera: the largest | NDC x | and | NDC y |, and whether all are in front
+const extent = ( page ) => page.evaluate( ( B ) => {
+
+	const a = __app, cam = a.camera, s = a.ship, V = cam.position.constructor, o = s.centerOffset || __C;
+	cam.updateMatrixWorld(); cam.matrixWorldInverse.copy( cam.matrixWorld ).invert();
+	let x = 0, y = 0, front = true;
+	for ( let i = 0; i < 8; i ++ ) {
+
+		const v = new V( i & 1 ? B.max[ 0 ] : B.min[ 0 ], i & 2 ? B.max[ 1 ] : B.min[ 1 ], i & 4 ? B.max[ 2 ] : B.min[ 2 ] ).add( o ).multiplyScalar( __S ).applyQuaternion( s.quaternion ).add( s.position );
+		const d = v.clone().applyMatrix4( cam.matrixWorldInverse );
+		if ( d.z >= 0 ) front = false;
+		v.project( cam );
+		x = Math.max( x, Math.abs( v.x ) ); y = Math.max( y, Math.abs( v.y ) );
+
+	}
+
+	return { x, y, front };
+
+}, BOX );
+
 // a real mouse drag over the canvas in steps, sampling the camera as it goes
 async function drag( page, dx, dy, samples ) {
 
@@ -90,9 +112,8 @@ try {
 		await frames( page, 30 );
 		for ( const [ name, yaw, pitch ] of [ [ 'top', 0.5, 1.35 ], [ 'underside', 2.4, - 1.3 ], [ 'rear', 0.35, 0.18 ], [ 'bow', Math.PI - 0.5, 0.25 ] ] ) {
 
-			await page.evaluate( ( [ yaw, pitch ] ) => { const f = __app.shipCamera.free; f.yaw = yaw; f.pitch = pitch; f.r = 0; }, [ yaw, pitch ] ); // r 0: as close as free look allows
+			await page.evaluate( ( [ yaw, pitch ] ) => { const f = __app.shipCamera.free; f.yaw = yaw; f.pitch = pitch; f.r = 0; }, [ yaw, pitch ] ); // r 0: as close as free look allows, the whole hull in frame
 			await page.mouse.move( 720, 450 );
-			for ( let i = 0; i < 3; i ++ ) { await page.mouse.wheel( 0, 100 ); await frames( page, 2 ); } // and three notches back out
 			await page.waitForTimeout( 2500 );
 			const path = `${ OUT }/ramnets_orbit_${ name }.png`;
 			await page.screenshot( { path, timeout: 180000 } );
@@ -100,7 +121,7 @@ try {
 
 		}
 
-		await page.close();
+		await page.context().close();
 
 	} else {
 
@@ -149,6 +170,24 @@ try {
 		const d2 = await dist();
 		check( 'the wheel zooms out and in, never into the hull', d1 > d0 * 1.3 && d2 < d1 * 0.6 && inside( ( await state( page ) ).p ) < 0, `${ d0.toFixed( 1 ) } -> ${ d1.toFixed( 1 ) } -> ${ d2.toFixed( 1 ) } m` );
 
+		// 4b. at the nearest zoom, from the top, the underside, the stern, the bow and the beam, the whole hull box stays on screen
+		const fits = [];
+		for ( const [ yaw, pitch ] of [ [ 0, 1.5 ], [ 0, - 1.5 ], [ 0, 0.2 ], [ Math.PI, 0.2 ], [ Math.PI / 2, 0 ], [ 2.3, 0.9 ] ] ) {
+
+			await page.evaluate( ( [ yaw, pitch ] ) => { const f = __app.shipCamera.free; f.yaw = yaw; f.pitch = pitch; f.r = 0; f.cyaw = yaw; f.cpitch = pitch; f.cr = 0; }, [ yaw, pitch ] );
+			await frames( page, 20 );
+			const e = await extent( page );
+			fits.push( `${ yaw.toFixed( 1 ) }/${ pitch.toFixed( 1 ) }: ${ e.x.toFixed( 2 ) }, ${ e.y.toFixed( 2 ) }${ e.front ? '' : ' behind' }` );
+			e.ok = e.front && e.x <= 1 && e.y <= 1;
+			fits.ok = ( fits.ok ?? true ) && e.ok;
+
+		}
+
+		check( 'at the nearest zoom the whole hull stays on screen from every side', fits.ok, fits.join( '; ' ) );
+		// 5a. the wheel belongs to free look: an embedding page does not scroll with it
+		const prevented = await page.evaluate( () => { const e = new WheelEvent( 'wheel', { deltaY: 100, bubbles: true, cancelable: true } ); __app.engine.canvas.dispatchEvent( e ); return e.defaultPrevented; } );
+		check( 'the wheel in free look does not scroll the page', prevented );
+
 		// 5. I leaves it, back to the chase seat
 		await page.keyboard.press( 'i' );
 		await page.waitForFunction( () => __app.shipCamera.free.blend === 0, null, { timeout: 20000 } ).catch( () => {} ); // eased back to the chase seat
@@ -160,7 +199,7 @@ try {
 		await page.keyboard.press( 'Escape' );
 		await frames( page, 5 );
 		check( 'Esc leaves it', ! ( await state( page ) ).free );
-		await page.close();
+		await page.context().close();
 
 		// 6. the cockpit: I goes outside with the ship's heading kept, Esc comes back to the seat; the button does the same
 		page = await open( 'cockpit' );
@@ -188,6 +227,22 @@ try {
 		await frames( page, 20 );
 		const c4 = await state( page );
 		check( 'the Free look button goes out of the cockpit and back', c3.free && c3.mode === 'chase' && ! c4.free && c4.mode === 'cockpit', `${ c3.mode } ${ c3.free } -> ${ c4.mode } ${ c4.free }` );
+		// F leaves it for the cockpit and is spent there: the pilot stays seated
+		await page.keyboard.press( 'i' );
+		await frames( page, 10 );
+		await page.keyboard.press( 'f' );
+		await frames( page, 20 );
+		const c6 = await page.evaluate( () => ( { mode: __app.mode, free: __app.shipCamera.free.on, walking: !! __app.cockpit.walking } ) );
+		check( 'F from the cockpit\'s free look goes back to the seat without standing up', c6.mode === 'cockpit' && ! c6.free && ! c6.walking, JSON.stringify( c6 ) );
+		// 2 from there leaves for the chase seat ( the mode is already chase underneath )
+		await page.keyboard.press( 'i' );
+		await frames( page, 10 );
+		await page.keyboard.press( '2' );
+		await frames( page, 10 );
+		const c7 = await state( page );
+		check( '2 from the cockpit\'s free look leaves it for the chase view', ! c7.free && c7.mode === 'chase' && c7.name === 'Chase', `free ${ c7.free }, ${ c7.mode }, ${ c7.name }` );
+		await page.keyboard.press( '1' );
+		await frames( page, 10 );
 		// a view picked by hand from the orbit camera stays picked
 		await page.keyboard.press( 'i' );
 		await frames( page, 10 );
@@ -195,7 +250,7 @@ try {
 		await frames( page, 10 );
 		const c5 = await state( page );
 		check( 'a view key leaves free look for that view', ! c5.free && c5.mode === 'explore' && ! c5.shown, `${ c5.mode }, button shown ${ c5.shown }` );
-		await page.close();
+		await page.context().close();
 
 		// 7. the dock's Orbit nav switch with the interface hidden ( the ship views' default ): pressing it brings the navball up, lit;
 		// pressed again, with the instruments showing, it switches them off
@@ -204,32 +259,62 @@ try {
 		const nav = () => page.evaluate( () => {
 
 			const h = document.querySelector( '.navhud' ), b = document.querySelector( '[data-a=orbitnav]' ), r = h.getBoundingClientRect(), cs = getComputedStyle( h );
-			return { on: __app.nav.enabled, hidden: __app.ui.hidden, ball: ! h.hidden && cs.visibility === 'visible' && r.width > 20 && getComputedStyle( h.closest( '.layer' ) ).opacity === '1', bg: getComputedStyle( b ).backgroundColor };
+			return { on: __app.nav.enabled, hidden: __app.ui.hidden, pressed: b.getAttribute( 'aria-pressed' ), ball: ! h.hidden && cs.visibility === 'visible' && r.width > 20 && getComputedStyle( h.closest( '.layer' ) ).opacity === '1', bg: getComputedStyle( b ).backgroundColor };
 
 		} );
 		await page.evaluate( () => __app.ui.setHidden( true ) );
 		await frames( page, 30 );
 		const n0 = await nav();
-		check( 'with the interface hidden the navball is out of sight and Orbit nav reads as off', n0.hidden && ! n0.ball, JSON.stringify( n0 ) );
+		check( 'with the interface hidden the navball is out of sight and Orbit nav reads as off', n0.hidden && ! n0.ball && n0.pressed === 'false', JSON.stringify( n0 ) );
 		await page.click( '[data-a=orbitnav]' );
 		await frames( page, 30 );
 		await page.waitForTimeout( 400 ); // the layer's fade
 		const n1 = await nav();
-		check( 'pressing Orbit nav shows the navball', n1.on && ! n1.hidden && n1.ball, JSON.stringify( n1 ) );
+		check( 'pressing Orbit nav shows the navball', n1.on && ! n1.hidden && n1.ball && n1.pressed === 'true', JSON.stringify( n1 ) );
 		check( 'Orbit nav lights up while it shows', n1.bg !== n0.bg, `${ n0.bg } -> ${ n1.bg }` );
 		await page.click( '[data-a=orbitnav]' );
 		await frames( page, 30 );
 		const n2 = await nav();
-		check( 'pressing it again switches the instruments off', ! n2.on && ! n2.ball && n2.bg === n0.bg, JSON.stringify( n2 ) );
+		check( 'pressing it again switches the instruments off', ! n2.on && ! n2.ball && n2.bg === n0.bg && n2.pressed === 'false', JSON.stringify( n2 ) );
 		await page.click( '[data-a=orbitnav]' );
 		await frames( page, 30 );
 		check( 'and on again', ( await nav() ).ball );
+		await page.evaluate( () => __app.ui.setHidden( true ) );
+		await frames( page, 5 );
+		const n3 = await nav();
+		await page.evaluate( () => __app.ui.setHidden( false ) );
+		await frames( page, 5 );
+		check( 'Orbit nav reads as off while H hides the interface, and on again when it shows', n3.pressed === 'false' && ( await nav() ).pressed === 'true', JSON.stringify( n3 ) );
+		// the map open: a Free look press would be dropped, so the button is off
+		await page.keyboard.press( 'y' );
+		await frames( page, 10 );
+		const dis = await page.evaluate( () => ( { map: __app.nav.map.active, dis: [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].every( ( b ) => b.disabled ) } ) );
+		await page.keyboard.press( 'y' );
+		await frames( page, 10 );
+		check( 'the Free look button is disabled while the map is open, and back after', dis.map && dis.dis && await page.evaluate( () => [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].every( ( b ) => ! b.disabled ) ), JSON.stringify( dis ) );
 		// with the interface up the Free look button sits above the views, clear of the hold buttons, and works there too
-		const fb = await page.evaluate( () => { const b = [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].find( ( e ) => e.offsetParent && getComputedStyle( e ).display !== 'none' ); const r = b.getBoundingClientRect(); const hs = [ ...document.querySelectorAll( '.nb-hold, .ru-ui .dock .ctlbtn' ) ].filter( ( e ) => e.offsetParent && e !== b ).map( ( e ) => e.getBoundingClientRect() ); return { row: !! b.closest( '.freerow' ), clash: hs.some( ( h ) => h.left < r.right && h.right > r.left && h.top < r.bottom && h.bottom > r.top ) }; } );
+		const fb = await page.evaluate( () => { const b = [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].find( ( e ) => e.offsetParent && getComputedStyle( e ).display !== 'none' ); const r = b.getBoundingClientRect(); const hs = [ ...document.querySelectorAll( '.nb-hold, .ru-ui .dock .ctlbtn, .thrust .tbtn' ) ].filter( ( e ) => e.offsetParent && e !== b ).map( ( e ) => e.getBoundingClientRect() ); return { row: !! b.closest( '.freerow' ), clash: hs.some( ( h ) => h.left < r.right && h.right > r.left && h.top < r.bottom && h.bottom > r.top ) }; } );
 		await page.click( '[data-a=orbitcam]:visible' );
 		await frames( page, 10 );
 		check( 'with the interface up the Free look button sits above the views, clear of the rest, and works', fb.row && ! fb.clash && ( await state( page ) ).free, JSON.stringify( fb ) );
-		await page.close();
+		await page.context().close();
+
+		// 9. a touch tablet with the interface up: the Free look button clears the thrust column, and a tap on it is free look, not Reverse
+		page = await open( 'chase', { width: 1024, height: 768, touch: true } );
+		await page.evaluate( () => __app.ui.setHidden( false ) );
+		await frames( page, 20 );
+		const tb = await page.evaluate( () => {
+
+			const b = [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].find( ( e ) => e.offsetParent && getComputedStyle( e ).display !== 'none' ), r = b.getBoundingClientRect();
+			const hs = [ ...document.querySelectorAll( '.thrust .tbtn, .nb-hold, .ru-ui .dock .ctlbtn, .vrow [data-view]' ) ].filter( ( e ) => e.offsetParent && e !== b ).map( ( e ) => e.getBoundingClientRect() );
+			return { touch: document.querySelector( '.ru-ui' ).dataset.touch, thrust: getComputedStyle( document.querySelector( '.thrust' ) ).display, clash: hs.some( ( h ) => h.left < r.right && h.right > r.left && h.top < r.bottom && h.bottom > r.top ) };
+
+		} );
+		await page.tap( '[data-a=orbitcam]:visible' );
+		await frames( page, 10 );
+		const tv = await page.evaluate( () => ( { free: __app.shipCamera.free.on, reverse: __app.input.down( 'KeyS' ) } ) );
+		check( 'on a tablet the Free look button clears the thrust buttons and a tap on it is free look', tb.touch === 'on' && tb.thrust === 'flex' && ! tb.clash && tv.free && ! tv.reverse, JSON.stringify( { ...tb, ...tv } ) );
+		await page.context().close();
 
 	}
 

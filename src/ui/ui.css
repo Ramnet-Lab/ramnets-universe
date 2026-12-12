@@ -234,6 +234,8 @@
 .ru-ui .ctlbtn[data-a="orbitcam"][aria-pressed="true"] kbd { color: var(--on-amber); border-left-color: rgba(0, 0, 0, .25); }
 .ru-ui[data-free="on"] .thrust { display: none !important; } /* free look flies nothing: the thrust buttons would only mislead */
 .ru-ui:not(.is-hidden) .dock [data-a="orbitcam"] { display: none; } /* the interface up: the Free look button above the views stands in for it */
+.ru-ui .ctlbtn[data-a="orbitcam"]:disabled { opacity: .4; cursor: default; }
+@media (min-width: 768px) { .ru-ui[data-touch="on"][data-mode="ship"]:not([data-free="on"]) .freerow { margin-right: 104px; } /* a touch screen's thrust column stands over the views' right end: the row steps left of it */ }
 .ru-ui[data-mode="lost"] .ctlbtn, .ru-ui[data-mode="galaxy"] .ctlbtn { display: none; } /* the music host in the dock stays rendered */
 
 /* the opening scene's Skip: top centre, clear of the wordmark, the readouts and the phone's dock; outside the fade layer */

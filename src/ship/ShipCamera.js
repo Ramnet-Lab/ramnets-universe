@@ -30,9 +30,10 @@ const LOOK_SIDE_M = - 5;
 const HULL_BOX = { min: new Vector3( - 13.9, - 1.5, - 9 ), max: new Vector3( 13.9, 2.6, 24.6 ) };
 const FREE_MARGIN = 0.1; // the camera stays this share of the ship's length clear of the hull box
 const FREE_MAX = 4; // the farthest orbit radius, in ship lengths
-const FREE_MIN = 0.55; // the nearest, in ship lengths: over the dome or under the keel the hull box alone would allow a few metres, a view of one panel
+const FREE_FIT = 0.92; // the nearest orbit keeps the whole hull box within this share of the screen's half width and half height
 const FREE_PITCH = 1.5; // rad: stops short of the pole, so the view never flips
 const _hc = new Vector3(), _hh = new Vector3(), _dir = new Vector3(), _fq = new Quaternion(), _cm = new Vector3();
+const _bz = new Vector3(), _bx = new Vector3(), _by = new Vector3(), _bc = new Vector3(), _yup = new Vector3( 0, 1, 0 );
 
 // Chase and cockpit cameras for the Ship. The chase camera keeps a world-space offset from the craft and
 // springs it toward the desired one (the craft's own motion adds no lag), the heading is smoothed by a
@@ -130,13 +131,31 @@ export class ShipCamera {
 
 	}
 
-	// the nearest orbit radius ( world ) along a unit direction in the ship frame that keeps the camera outside the grown hull box,
-	// and never nearer the hull's centre than FREE_MIN ship lengths, so the whole ship stays in frame
+	// the nearest orbit radius ( world ) along a unit direction in the ship frame: outside the grown hull box, and far enough that
+	// every corner of the hull box projects inside the screen. Over the dome or under the keel the box alone would allow a few metres,
+	// a view of one panel. The camera looks at the box centre with the ship's up, as _freeLook's lookAt does; a corner c ( from the
+	// centre ) sits at depth r - c.z and needs | c.x | <= tan( fov / 2 ) * aspect * depth, and the same for c.y with tan( fov / 2 )
 	freeMinRadius( dx, dy, dz ) {
 
 		this._hullBox();
-		const t = Math.min( _hh.x / Math.max( Math.abs( dx ), 1e-6 ), _hh.y / Math.max( Math.abs( dy ), 1e-6 ), _hh.z / Math.max( Math.abs( dz ), 1e-6 ) );
-		return Math.max( t, FREE_MIN * ( this.ship.lengthM || REF_LENGTH ) ) * SHIP_SCALE;
+		let r = Math.min( _hh.x / Math.max( Math.abs( dx ), 1e-6 ), _hh.y / Math.max( Math.abs( dy ), 1e-6 ), _hh.z / Math.max( Math.abs( dz ), 1e-6 ) );
+		const cam = this.camera, tv = Math.tan( cam.fov * Math.PI / 360 ) * FREE_FIT, th = tv * cam.aspect;
+		_bz.set( dx, dy, dz ).normalize();
+		_bx.crossVectors( _yup, _bz );
+		if ( _bx.lengthSq() < 1e-8 ) _bx.set( 1, 0, 0 ); // straight over the pole: any level right axis
+		_bx.normalize();
+		_by.crossVectors( _bz, _bx );
+		const b = this.ship.hullBox || HULL_BOX;
+		const hx = ( b.max.x - b.min.x ) / 2, hy = ( b.max.y - b.min.y ) / 2, hz = ( b.max.z - b.min.z ) / 2;
+		for ( let i = 0; i < 8; i ++ ) {
+
+			_bc.set( i & 1 ? hx : - hx, i & 2 ? hy : - hy, i & 4 ? hz : - hz );
+			const cz = _bc.dot( _bz );
+			r = Math.max( r, cz + Math.abs( _bc.dot( _bx ) ) / th, cz + Math.abs( _bc.dot( _by ) ) / tv );
+
+		}
+
+		return r * SHIP_SCALE;
 
 	}
 
