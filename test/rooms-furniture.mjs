@@ -100,7 +100,23 @@ for ( const { name, spec, build, rect, opening, approach, route } of rooms ) {
 		furnishings.push( { variant, ...b } );
 
 	};
-	build( { ...meshers, uph, beam, V3, CAB } );
+	// Smooth upholstery a room builds itself ( vertices and normals straight into the variant's mesh ).
+	const smooth = new Map(), uphMesh = variant => smooth.get( variant ) ?? smooth.set( variant, { p: [], n: [] } ).get( variant );
+	build( { ...meshers, uph, uphMesh, beam, V3, CAB } );
+	for ( const [ variant, { p, n } ] of smooth ) {
+
+		assert( p.length % 9 === 0 && p.length === n.length, `${ name } smooth mesh ${ variant } holds whole triangles with a normal per vertex` );
+		meshers.soft.triangles += p.length / 9;
+		for ( let i = 0; i < p.length; i += 3 ) {
+
+			assert( Math.abs( Math.hypot( n[ i ], n[ i + 1 ], n[ i + 2 ] ) - 1 ) < 1e-6, `${ name } smooth normals are unit length` );
+			// a soft sack may settle a centimetre into the deck
+			meshers.soft.points.push( V3( p[ i ], Math.max( p[ i + 1 ], CAB.floor ), p[ i + 2 ] ) );
+			assert( p[ i + 1 ] >= CAB.floor - 0.012, `${ name } smooth upholstery sinks no more than 1 cm into the deck` );
+
+		}
+
+	}
 	const triangles = Object.values( meshers ).reduce( ( n, m ) => n + m.triangles, 0 );
 	assert( triangles > 0 && triangles < 8000, `${ name } uses ${ triangles } triangles` );
 	const inRoom = ( x, z ) => inside( rect, x, z ) && Math.hypot( x, z - 3.8 ) <= radius + eps;
@@ -171,7 +187,10 @@ for ( const { name, spec, build, rect, opening, approach, route } of rooms ) {
 		assert( Math.abs( c[ 0 ] - RUG.x ) < eps && Math.abs( c[ 2 ] - RUG.z ) < eps && Math.abs( h[ 0 ] - RUG.hx ) < eps && Math.abs( h[ 2 ] - RUG.hz ) < eps,
 			'the rug lies on the exported RUG rectangle' );
 		assert( 2 * h[ 1 ] >= 0.008 && 2 * h[ 1 ] <= 0.010 && Math.abs( c[ 1 ] - h[ 1 ] - CAB.floor ) < eps, 'the rug is 8 to 10 mm thick, on the deck' );
-		assert( furnishings.some( b => b.variant === 11 ), 'a bean bag' );
+		const bean = smooth.get( 11 );
+		assert( bean && bean.p.length / 9 >= 300, 'a bean bag, one smooth sack' );
+		const top = Math.max( ...bean.p.filter( ( v, i ) => i % 3 === 1 ) );
+		assert( top - CAB.floor > 0.6 && top - CAB.floor < 0.8, `the bean bag's back stands about 0.7 m tall ( ${ ( top - CAB.floor ).toFixed( 2 ) } )` );
 		assert( furnishings.filter( b => b.variant === 12 ).length >= 3 && furnishings.some( b => b.variant === 13 ), 'the games console, its controller and the screen' );
 		assert( TV_PICTURE.length > 20 && TV_PICTURE.every( t => t.p.flat().every( Number.isFinite ) && t.c.flat().every( v => v >= 0 && v <= 2 ) ),
 			'the TV picture is a set of coloured triangles' );

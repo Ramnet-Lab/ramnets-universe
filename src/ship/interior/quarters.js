@@ -207,29 +207,85 @@ export function buildQuarters( ctx ) {
 
 	// The throw rug lies flat on the deck.
 	uph( 10, { c: [ RUG.x, CAB.floor + 0.0045, RUG.z ], h: [ RUG.hx, 0.0045, RUG.hz ], r: 0.003, a: 0, psi: 0 } );
-	// The bean bag slumps on the rug's outboard edge, facing the screen: a sack of overlapping lumps, each a near-cube with its
-	// edges cut right back ( the deepest bevel uph allows ), tipped every which way so they merge into one soft, uneven blob. A ring
-	// of lumps makes the low, wide body round a sunken seat; the back rises behind it to about 0.7 m and sags to one side.
-	const { x: bx, z: bz } = BEAN;
-	const lump = ( dx, dz, top, h, a, psi ) => {
+	buildBeanBag( ctx.uphMesh( 11 ), CAB );
+}
 
-		// rest each lump on the deck or on the lumps below it: c is set from the wanted top ( hull y ) and the tipped half height
-		const reach = h[ 1 ] * Math.cos( a ) + ( h[ 0 ] + h[ 2 ] ) * Math.abs( Math.sin( a ) );
-		const y = Math.max( top - reach, CAB.floor + reach + 0.003 );
-		uph( 11, { c: [ bx + dx, y, bz + dz ], h, r: 0.4 * Math.min( ...h ), a, psi } );
+// The bean bag: one smooth closed sack ( a 20 x 14 latitude-longitude grid, deformed ), facing the screen ( +x ). A wide, low base
+// flattens onto the deck and settles a hair into it ( ship-bridge allows 2 mm below the floor ); the seat sags into a hollow just forward of centre; the back rises soft to
+// about 0.7 m on the side away from the screen, fuller to one side; two gentle creases run down the flanks. Normals come from the
+// deformed surface by finite differences, so there is no hard edge anywhere. Vertices go straight into the upholstery mesh.
+function buildBeanBag( m, CAB ) {
+
+	const { x: bx, z: bz } = BEAN, floor = CAB.floor - 0.0015, mid = CAB.floor + 0.27, U = 20, V = 14;
+	const sq = v => v * v, crease = ( t, at ) => Math.exp( -sq( ( ( t - at + 3 * Math.PI ) % ( 2 * Math.PI ) - Math.PI ) / 0.16 ) );
+	// t: azimuth ( 0 toward the screen, +x ), f: polar angle ( 0 top .. pi bottom )
+	const P = ( t, f ) => {
+
+		const u = Math.cos( f ), s = Math.sin( f );
+		const R = 0.5 * ( 1 + 0.05 * Math.sin( t + 0.7 ) + 0.03 * Math.sin( 2 * t + 0.3 ) );
+		let r, y;
+		if ( u >= 0 ) {
+
+			r = s;
+			const back = Math.max( 0, -Math.cos( t - 0.18 ) ) ** 1.4 * ( 1 + 0.12 * Math.sin( t ) );
+			y = mid + 0.29 * u + 0.21 * back * Math.exp( -sq( ( s - 0.72 ) / 0.28 ) ) - 0.05 * Math.max( 0, Math.cos( t ) ) * s;
+
+		} else {
+
+			r = s ** 0.35;
+			y = mid - ( mid - floor ) * ( -u ) ** 0.45;
+
+		}
+		r *= 1 - 0.03 * ( crease( t, 1.9 ) + crease( t, -2.2 ) ) * Math.max( 0, u + 0.3 );
+		const x = R * r * Math.cos( t ), z = 0.95 * R * r * Math.sin( t );
+		// the seat hollow, sunk just forward of centre, and a slack fold across the seat's front
+		y -= 0.17 * Math.exp( -( ( x - 0.06 ) ** 2 + z * z ) / 0.05 ) * Math.max( 0, u );
+		y += 0.012 * Math.sin( 3 * t + 1 ) * s * s * Math.max( 0, u );
+		return [ bx + x, y, bz + z ];
 
 	};
-	// the body: a ring round the seat, lower at the front ( +x, toward the screen ) than at the sides
-	for ( let i = 0; i < 6; i ++ ) {
+	const grid = [];
+	for ( let j = 0; j <= V; j ++ ) {
 
-		const t = i / 6 * Math.PI * 2, front = Math.cos( t ), w = 1 + 0.08 * Math.sin( 3 * t + 1 );
-		lump( 0.20 * Math.cos( t ) * w, 0.20 * Math.sin( t ) * w, -0.58 - 0.05 * front + 0.02 * Math.sin( 2 * t ),
-			[ 0.28 * w, 0.17, 0.27 ], 0.09 * Math.sin( 5 * t + 0.4 ), t + 0.5 );
+		const row = [];
+		for ( let i = 0; i < U; i ++ ) {
+
+			const t = i / U * 2 * Math.PI, f = j / V * Math.PI, e = 1e-3;
+			const p = P( t, f );
+			let n;
+			if ( j === 0 || j === V ) n = [ 0, j === 0 ? 1 : -1, 0 ];
+			else {
+
+				const pt = P( t + e, f ), pf = P( t, f + e );
+				const a = pt.map( ( v, k ) => v - p[ k ] ), b = pf.map( ( v, k ) => v - p[ k ] );
+				n = [ a[ 1 ] * b[ 2 ] - a[ 2 ] * b[ 1 ], a[ 2 ] * b[ 0 ] - a[ 0 ] * b[ 2 ], a[ 0 ] * b[ 1 ] - a[ 1 ] * b[ 0 ] ];
+				const l = Math.hypot( ...n ), out = ( p[ 0 ] - bx ) * n[ 0 ] + ( p[ 1 ] - mid ) * n[ 1 ] + ( p[ 2 ] - bz ) * n[ 2 ];
+				n = n.map( v => v / l * Math.sign( out || 1 ) );
+
+			}
+			row.push( { p, n } );
+
+		}
+		grid.push( row );
 
 	}
-	lump( 0.05, 0.01, -0.64, [ 0.25, 0.14, 0.26 ], 0.04, 0.8 ); // the seat hollow, sunk below the ring
-	// the back: a broad lump rising behind the seat and a fuller shoulder sagging to one side, leaning back toward the windows
-	lump( -0.27, 0.03, -0.25, [ 0.20, 0.22, 0.30 ], -0.30, Math.PI / 2 + 0.08 );
-	lump( -0.22, -0.20, -0.34, [ 0.19, 0.19, 0.19 ], -0.22, Math.PI / 2 - 0.45 );
+	// wind each triangle so its geometric face agrees with the vertex normals ( outward )
+	const tri = ( a, b, c ) => {
+
+		const ab = b.p.map( ( v, k ) => v - a.p[ k ] ), ac = c.p.map( ( v, k ) => v - a.p[ k ] );
+		const fn = [ ab[ 1 ] * ac[ 2 ] - ab[ 2 ] * ac[ 1 ], ab[ 2 ] * ac[ 0 ] - ab[ 0 ] * ac[ 2 ], ab[ 0 ] * ac[ 1 ] - ab[ 1 ] * ac[ 0 ] ];
+		if ( Math.hypot( ...fn ) < 1e-12 ) return;
+		const sum = [ 0, 1, 2 ].map( k => a.n[ k ] + b.n[ k ] + c.n[ k ] );
+		if ( fn[ 0 ] * sum[ 0 ] + fn[ 1 ] * sum[ 1 ] + fn[ 2 ] * sum[ 2 ] < 0 ) [ b, c ] = [ c, b ];
+		for ( const v of [ a, b, c ] ) { m.p.push( ...v.p ); m.n.push( ...v.n ); }
+
+	};
+	for ( let j = 0; j < V; j ++ ) for ( let i = 0; i < U; i ++ ) {
+
+		const k = ( i + 1 ) % U, a = grid[ j ][ i ], b = grid[ j ][ k ], c = grid[ j + 1 ][ k ], d = grid[ j + 1 ][ i ];
+		if ( j > 0 ) tri( a, b, c );
+		if ( j < V - 1 ) tri( a, c, d );
+
+	}
 
 }
