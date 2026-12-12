@@ -415,6 +415,13 @@ function shell( inside ) {
    if(n.dot(a.clone().sub(ref))>0)n.negate();
    wall.poly(cut,{n});
   }
+  // Where glass meets a solid rim panel ( vertices 13 and 20 ) the two profiles part: the glass side stands up vertical to the sill
+  // and slants from there, the solid panel slants from the deck. A transition panel fills the triangle between them, faced both ways.
+  if(WINDOW_EDGES.includes(i)!==WINDOW_EDGES.includes((i+RING_P.length-1)%RING_P.length)){
+   const t=V3(RING_P[j][0]-RING_P[(i+RING_P.length-1)%RING_P.length][0],0,RING_P[j][1]-RING_P[(i+RING_P.length-1)%RING_P.length][1]);
+   const p0=a,p1=basePoint(i,SILL),p2=d;
+   for(const sg of [-1,1])wall.tri(p0,p1,p2,p0.clone().addScaledVector(t,sg));
+  }
   // A sealed step-free deck; the exterior lower armour continues below it.
   frame.tess(a,b,V3(0,CAB.floor,DISC.z),{n:inside?Y:V3(0,-1,0)},1);
  }

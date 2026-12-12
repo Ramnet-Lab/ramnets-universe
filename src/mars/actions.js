@@ -49,11 +49,13 @@ const SPOT_WORDS = [
 	[ 'systems', /^(?:the\s+)?systems(?:\s+room)?$/i ],
 	[ 'quarters', /^(?:the\s+)?(?:crew(?:'s)?\s+)?(?:quarters|cabins?|bunks?|bunk\s*room|berths?)$/i ],
 	[ 'mess', /^(?:the\s+)?(?:mess(?:\s+hall)?|galley|kitchen|canteen|dining\s+room)$/i ],
-	// engineering took in the old aft common room, so "aft" still finds it
-	[ 'engineering', /^(?:the\s+)?(?:engin(?:eering|e\s+room)|reactor(?:\s+room)?|aft(?:\s+common)?(?:\s+room)?)$/i ],
+	[ 'engineering', /^(?:the\s+)?(?:engin(?:eering|e\s+room)|reactor(?:\s+room)?)$/i ],
+	// "aft" is a key of its own, shared by both ships: the Ranger's aft hatch, and on the Asterline engineering, which took in the old
+	// aft common room ( MarsBody maps it there )
+	[ 'aft', /^(?:the\s+)?aft(?:\s+common)?(?:\s+(?:room|hatch|end))?$/i ],
 ];
 export const spotOf = ( text ) => { const t = String( text || '' ).trim(); const e = SPOT_WORDS.find( ( [ , re ] ) => re.test( t ) ); return e ? e[ 0 ] : null; };
-const SPOT_LABEL = { portWindow: 'the port window', window: 'the starboard window', bow: 'the bow', science: 'the science desk', browser: 'the browser desk', chart: 'the chart table', orrery: 'the orrery', lounge: 'the lounge', quarters: 'the crew quarters', systems: 'the systems room', mess: 'the mess', engineering: 'engineering' };
+const SPOT_LABEL = { portWindow: 'the port window', window: 'the starboard window', bow: 'the bow', science: 'the science desk', browser: 'the browser desk', chart: 'the chart table', orrery: 'the orrery', lounge: 'the lounge', quarters: 'the crew quarters', systems: 'the systems room', mess: 'the mess', engineering: 'engineering', aft: 'the aft end' };
 
 function walkRequest( t ) {
 

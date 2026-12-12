@@ -52,6 +52,8 @@ export const SPOTS = {
 	mess: { at: [ 7.5, 10.0 ], look: [ 11, 9.0 ], say: 'the mess' },
 	engineering: { at: [ 0, 18.3 ], look: [ 0, 20.5 ], say: 'engineering' },
 };
+// spot keys other cabins use that name an Asterline room: the shared "aft" ( the Ranger's aft hatch ) is engineering here
+const ALIAS = { aft: 'engineering' };
 const ROAM = [ 'window', 'portWindow', 'bow', 'science', 'chart', 'orrery', 'lounge', 'quarters', 'systems', 'mess', 'engineering', 'browser' ];
 
 export class MarsBody {
@@ -145,6 +147,7 @@ export class MarsBody {
 			case 'dock': if ( this.mode === 'docked' ) return true; this.mode = 'return'; return this._planDock();
 			case 'goto': {
 
+				if ( ! this.spots[ name ] && this.spots === SPOTS ) name = ALIAS[ name ] ?? name;
 				if ( ! this.spots[ name ] ) return false;
 				this.mode = 'goto'; this.spot = name;
 				const p = this.spotPose( name );
