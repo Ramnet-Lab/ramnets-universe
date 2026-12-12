@@ -31,7 +31,8 @@ import { SEAT } from '../ShipGeometry.js';
 //   uv            metres on the dominant plane ( shPlane: a z-facing face uses p.xy, x-facing p.zy, y-facing p.xz )
 //   footprint     metres per pixel at p
 //   variant       see the routing table below
-//   room          see ROOMS below ( -1 outside every room )
+//   room          see ROOMS below ( -1 outside every room; 'aft' is empty since it joined engineering )
+//   zone          see ZONES below: the floor plan's spaces by hull position, independent of CABIN_ROOMS ( -1 outside )
 //   duvdx, duvdy  screen derivatives of uv ( sxTex uses them )
 //   t, b          cabin-local directions of +uv.x and +uv.y on the face; the shading normal is
 //                 normalize( t * nT.x + b * nT.y + n * nT.z ), so encode nT = normalize( -dh/du, -dh/dv, 1 ) and the
@@ -49,7 +50,7 @@ import { SEAT } from '../ShipGeometry.js';
 //
 // ---- routing ( which mesh and variant reaches which kind )
 //   metal_panel  0 painted wall, bulkhead, frame  cabin/cockpit 'frame' mesh ( cabinMaterial 'panel' ), |n.y| < 0.7; and the
-//                                                 'wall' mesh ( cabinMaterial 'quilt' ) outside the crew lounge and the aft bench band
+//                                                 'wall' mesh ( cabinMaterial 'quilt' ) outside the crew lounge
 //                1 ceiling plate                  'frame' mesh, n.y < -0.7
 //                2 structural frame or rib        'frame' mesh, vertex colour r = 2 ( the corridor's wall ribs )
 //                3 door or hatch                  the sliding door leaves ( cabinMaterial 'door' )
@@ -57,13 +58,36 @@ import { SEAT } from '../ShipGeometry.js';
 //                1 cockpit floor                  dashMaterial vertex colour r = 3
 //   soft         0 lounge cushions, aft bench     cockpit_seat mesh ( cabinMaterial 'seat' ), colour r passed through:
 //                4 chair pad, 5 chair shell, 6 chair metal
-//                8 quilted insulation wall         'wall' mesh in the crew lounge ( room 2 ) and the padded band behind the aft
-//                                                 benches ( hull |x| > 4.3, z 21.55 .. 23.05, y -0.5 .. 0.42 )
+//                the room modules reach these through ctx.uph( variant, box ); for furniture they add:
+//                1 blanket          woven wool throw or duvet, its colour picked per bed from a deep blue / rust / olive set
+//                2 linen            off-white cotton sheets, pillows and mattress ticking, soft creases
+//                3 wood             oak veneer ( walnut in the quarters ): desks, bunk frames, table tops, shelves
+//                7 counter          warm white solid-surface worktop with a fine speckle: galley counters, mess tables
+//                9 vinyl            wipe-clean teal vinyl: mess benches and chair pads
+//                8 quilted insulation wall         'wall' mesh in the crew lounge ( zone 2 )
+//                4 cabinetry                      'frame' mesh, |n.y| < 0.7 or a top face, hull y < 1.2, in the quarters, galley or
+//                                                 mess zones and clear of every door portal: the furniture built into the frame
+//                                                 mesh there reads as wood and laminate ( see the finishes below ), not plate
 //   console      dashMaterial vertex colour r: 0 body, 1 trim, 2 knob, 4 seat, 5 panel, 6 metal ( 3 goes to deck 1 )
 //                10 reserved ( Mars panel; marsMaterial is not routed yet )
 //   Everything else ( screens, lamps, glass, labels, Mars ) keeps its own material.
+//
+// ---- zones ( SurfCtx.zone, hull metres; the floor plan behind the bridge ) and the finishes each gives the shared kinds
+//   0 bridge        z < 5.8                         as before
+//   1 corridor      |x| < 1.5, z 5.8 .. 17.6        painted plate, grit strips
+//   2 lounge        x -4.6 .. -1.5, z 5.8 .. 13.8   quilted walls, graphite deck ( as before )
+//   3 systems       x 1.5 .. 4.6, z 5.8 .. 13.8     painted plate
+//   4 quarters      x < -4.6, z 5.8 .. 17.6         walnut wainscot under warm greige walls, acoustic ceiling tiles, slate blue
+//                                                   carpet tiles, walnut cabinetry
+//   5 head          x -4.6 .. -1.5, z 13.8 .. 17.6  pale sea-green subway tile walls, small slate anti-slip floor tiles
+//   6 galley        x 1.5 .. 4.6, z 13.8 .. 17.6    white subway tile to 1.5 m, slate anti-slip floor, oak and laminate cabinetry
+//   7 mess          x > 4.6, z 5.8 .. 17.6          oak slat wainscot, warm white walls with a terracotta wayfinding band,
+//                                                   acoustic ceiling tiles, warm stone porcelain floor, oak and laminate cabinetry
+//   8 engineering   z > 17.6, |x| < 7.6             machinery green-grey plate with a yellow safety band, steel bar grating
+//                                                   either side of a diamond plate walkway, dark service ceiling
 
-export const ROOMS = [ 'bridge', 'corridor', 'crew', 'systems', 'portStore', 'stbdStore', 'engineering', 'aft' ];
+export const ROOMS = [ 'bridge', 'corridor', 'crew', 'systems', 'portStore', 'stbdStore', 'engineering', 'aft', 'quarters', 'mess' ];
+export const ZONES = [ 'bridge', 'corridor', 'lounge', 'systems', 'quarters', 'head', 'galley', 'mess', 'engineering' ];
 export const KINDS = [ 'metal_panel', 'deck', 'soft', 'console' ];
 // albedo scale per lighting path: the cabin's emissive-only path and the dash's lit path ( which runs darker )
 export const PATH_GAIN = { cabin: 0.38, dash: 0.11 };
@@ -102,18 +126,63 @@ const DEBUG_MODES = { off: 0, uv: 1, normal: 2, albedo: 3, rough: 4, ao: 5, meta
 const dbgParam = params.get( 'surf' ) || 'off';
 export const SURF_DEBUG = DEBUG_MODES[ dbgParam ] ?? ( KINDS.includes( dbgParam ) ? 100 + KINDS.indexOf( dbgParam ) : 0 );
 
+// The contract's structs and the shared helpers the surface modules call ( sxWood, sxSurf ), as WGSL on their own, for harnesses that compile surface modules without the
+// cabin's renderer ( test/surface-harness-*.mjs ). sxWood needs commonModule's mx_noise_float3.
+export const SURF_STRUCTS = /* wgsl */`
+// tilt: a reclined seat part's turn ( angle a, axis yaw psi; interior/seating.js ), zero for everything else
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, zone: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f, tilt: vec2f }
+struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
+`;
+export const SX_HELPERS = /* wgsl */`
+// sliced wood veneer, shared by the cabinetry ( metal_panel 4 ), wainscots and the room modules' wood ( soft 3 ).
+// a: metres along the grain, b: across it, seed: one per board ( shifts the figure ), dark: 0 oak .. 1 walnut.
+// Returns linear albedo in xyz and a grain height ( 0..1, pores and latewood low ) in w; detail under the pixel fades to its mean.
+fn sxWood( a: f32, b: f32, seed: f32, dark: f32, fp: f32 ) -> vec4f {
+	// growth rings: flat-sawn, so the latewood lines wander slowly along the board and cathedral where the cut crosses a ring
+	let warp = mx_noise_float3( vec3f( a * 0.9, b * 3.0, seed * 7.1 ) ) * 0.06 + mx_noise_float3( vec3f( a * 0.15, b * 0.6, seed * 3.3 ) ) * 0.25;
+	let ringW = mix( 0.0045, 0.0032, dark );
+	let rr = ( b + warp + 0.02 * a * mx_noise_float3( vec3f( seed, 1.0, 2.0 ) ) ) / ringW;
+	let ringVis = 1.0 - smoothstep( ringW * 0.3, ringW * 1.2, fp );
+	let late = mix( 0.35, smoothstep( 0.55, 0.95, fract( rr ) ), ringVis );
+	// pores: short dark dashes along the grain, gone to a mean tone at distance
+	let poreVis = 1.0 - smoothstep( 0.0003, 0.0015, fp );
+	let pore = smoothstep( 0.55, 0.85, mx_noise_float3( vec3f( a * 60.0, b * 900.0, seed ) ) ) * poreVis;
+	let board = 0.9 + 0.2 * fract( sin( seed * 91.7 ) * 4375.85 );
+	let streak = 0.94 + 0.12 * mx_noise_float3( vec3f( a * 0.4, b * 18.0, seed * 1.3 ) );
+	let light = mix( vec3f( 0.42, 0.27, 0.14 ), vec3f( 0.16, 0.085, 0.045 ), dark );
+	let deep = mix( vec3f( 0.27, 0.16, 0.075 ), vec3f( 0.075, 0.038, 0.02 ), dark );
+	let col = mix( light, deep, late * 0.65 + pore * 0.3 ) * board * streak;
+	return vec4f( col, 1.0 - 0.6 * late - 0.4 * pore );
+}
+fn sxSurf() -> Surf {
+	var s: Surf;
+	s.albedo = vec3f( 0.3 );
+	s.rough = 0.5;
+	s.metal = 0.0;
+	s.nT = vec3f( 0.0, 0.0, 1.0 );
+	s.ao = 1.0;
+	return s;
+}
+`;
 // ---- the shared WGSL: structs, the context builder ( uniform flow ), sampling helpers
 export const surfaceCoreModule = new ShaderModule( {
 	name: 'surfaceCore',
 	deps: [ commonModule ],
 	code: /* wgsl */`
-// tilt: a reclined seat part's turn ( angle a, axis yaw psi; interior/seating.js ), zero for everything else
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f, tilt: vec2f }
-struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
-const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
+${ SURF_STRUCTS }const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
 fn sxRoom( h: vec3f ) -> f32 {
-${ ROOMS.map( ( r, i ) => { const b = CABIN_ROOMS[ r ]; return `	if ( h.x >= ${ f( b[ 0 ] ) } && h.x <= ${ f( b[ 2 ] ) } && h.z >= ${ f( b[ 1 ] ) } && h.z <= ${ f( b[ 3 ] ) } ) { return ${ i }.0; }`; } ).join( '\n' ) }
+${ ROOMS.map( ( r, i ) => { const b = CABIN_ROOMS[ r ]; return b ? `	if ( h.x >= ${ f( b[ 0 ] ) } && h.x <= ${ f( b[ 2 ] ) } && h.z >= ${ f( b[ 1 ] ) } && h.z <= ${ f( b[ 3 ] ) } ) { return ${ i }.0; }` : ''; } ).join( '\n' ) }
 	return -1.0;
+}
+// the floor plan's zones ( see ZONES ): fixed rectangles, except that the lounge / head and systems / galley splits follow
+// CABIN_ROOMS ( the galley vestibule reaches forward to the mess archway )
+fn sxZone( h: vec3f ) -> f32 {
+	if ( h.z < 5.8 ) { return 0.0; }
+	if ( h.z >= 17.6 ) { return select( -1.0, 8.0, abs( h.x ) <= 7.6 ); }
+	let ax = abs( h.x );
+	if ( ax <= 1.5 ) { return 1.0; }
+	if ( ax <= 4.6 ) { return select( select( 6.0, 3.0, h.z < ${ f( CABIN_ROOMS.systems?.[ 3 ] ?? 13.8 ) } ), select( 5.0, 2.0, h.z < ${ f( CABIN_ROOMS.crew?.[ 3 ] ?? 13.8 ) } ), h.x < 0.0 ); }
+	return select( 7.0, 4.0, h.x < 0.0 );
 }
 // call in uniform control flow ( it takes derivatives ): p, n cabin-local, n normalized
 fn sxCtx( p: vec3f, n: vec3f, variant: f32 ) -> SurfCtx {
@@ -135,6 +204,7 @@ fn sxCtx( p: vec3f, n: vec3f, variant: f32 ) -> SurfCtx {
 	c.variant = variant;
 	c.hull = p + SX_SEAT;
 	c.room = sxRoom( c.hull + n * 0.1 ); // a hand's breadth off the face: a wall belongs to the room it faces
+	c.zone = sxZone( c.hull + n * 0.1 );
 	c.curv = length( fwidth( n ) ) / max( c.footprint, 1e-5 );
 	return c;
 }
@@ -175,16 +245,7 @@ fn sxBand( d: f32, w: f32, c: SurfCtx ) -> f32 {
 }
 // 1 while a feature of size s metres is resolved ( more than about 3 pixels ), fading to 0 below about 1 pixel
 fn sxVisible( s: f32, c: SurfCtx ) -> f32 { return smoothstep( 1.0, 3.0, s / max( c.footprint, 1e-6 ) ); }
-fn sxSurf() -> Surf {
-	var s: Surf;
-	s.albedo = vec3f( 0.3 );
-	s.rough = 0.5;
-	s.metal = 0.0;
-	s.nT = vec3f( 0.0, 0.0, 1.0 );
-	s.ao = 1.0;
-	return s;
-}
-// the debug views ( ?surf=uv|normal|albedo|rough|ao|metal|kind ): colour to show, or a negative red channel for none
+${ SX_HELPERS }// the debug views ( ?surf=uv|normal|albedo|rough|ao|metal|kind ): colour to show, or a negative red channel for none
 fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
 	if ( mode == 1 ) { let g = fract( c.uv ); let l = max( sxBand( g.x - 0.5, 0.49, c ), 0.0 ); return vec3f( g, 0.3 ) * ( 0.4 + 0.6 * l ); }
 	if ( mode == 2 ) { return N * 0.5 + 0.5; }
