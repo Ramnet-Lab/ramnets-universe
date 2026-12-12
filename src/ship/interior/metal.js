@@ -551,7 +551,8 @@ fn metal_roll( s: f32, r: f32, hgt: f32, fp: f32 ) -> f32 {
 // glazed tile in a bond ( bond 0.5 running, 0 stacked ): grout coverage, the face's slope ( pillowed edges ), the tile's id,
 // its roll-off ( 1 at the joint ) and the distance to its nearest joint
 struct MetalTile { grout: f32, slope: vec2f, id: vec2f, roll: f32, edge: f32 }
-fn metal_tile( p: vec2f, sz: vec2f, gw: f32, bond: f32, fp: f32 ) -> MetalTile {
+// fpv: the footprint along each tile axis, so a grazing view keeps the roll across a joint it still resolves
+fn metal_tile( p: vec2f, sz: vec2f, gw: f32, bond: f32, fp: f32, fpv: vec2f ) -> MetalTile {
 	var o: MetalTile;
 	let row = floor( p.y / sz.y );
 	let q = vec2f( p.x + bond * sz.x * ( row - 2.0 * floor( row * 0.5 ) ), p.y );
@@ -563,11 +564,13 @@ fn metal_tile( p: vec2f, sz: vec2f, gw: f32, bond: f32, fp: f32 ) -> MetalTile {
 	o.grout = 1.0 - smoothstep( gw - aa, gw + aa, dm );
 	// the glaze rolls off over its last 4 mm, 0.5 mm down at the joint
 	let s = d - gw;
-	o.slope = - sign( l ) * vec2f( metal_roll( s.x, 0.004, 0.0005, fp ), metal_roll( s.y, 0.004, 0.0005, fp ) ) * ( 1.0 - o.grout );
+	o.slope = - sign( l ) * vec2f( metal_roll( s.x, 0.004, 0.0005, fpv.x ), metal_roll( s.y, 0.004, 0.0005, fpv.y ) ) * ( 1.0 - o.grout );
 	// the 4 mm roll strip, filtered: once it is under about a pixel it goes to its share of the face ( about 8% on a
 	// 150 x 75 tile ) rather than flicking between edge and face
-	let rollP = max( sat( 1.0 - s.x / 0.004 ), sat( 1.0 - s.y / 0.004 ) );
-	o.roll = mix( rollP, 0.08, smoothstep( 0.0012, 0.004, fp ) ) * ( 1.0 - o.grout );
+	// each strip filtered by its own axis' footprint, to its share of the face ( 2 x 4 mm x 0.5 over 150 mm, and over 75 mm )
+	let rx = mix( sat( 1.0 - s.x / 0.004 ), 0.004 / sz.x, smoothstep( 0.0012, 0.004, fpv.x ) );
+	let ry = mix( sat( 1.0 - s.y / 0.004 ), 0.004 / sz.y, smoothstep( 0.0012, 0.004, fpv.y ) );
+	o.roll = max( rx, ry ) * ( 1.0 - o.grout );
 	o.id = k;
 	o.edge = dm;
 	return o;
@@ -659,7 +662,9 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 			// measured from the flitch's middle
 			let fl = floor( b / 0.15 );
 			let board = floor( a / 0.9 );
-			let w = sxWood( a, b - ( fl + 0.5 ) * 0.15, board + fl * 13.0 + floor( c.hull.y * 3.0 ) * 7.0, dark, fp );
+			// a flitch's seed from its own cells: on a top, the height tells stacked tops apart ( constant across the top ); on a side
+			// face the height runs along the strip, so it stays out
+			let w = sxWood( a, b - ( fl + 0.5 ) * 0.15, board + fl * 13.0 + select( 0.0, floor( c.hull.y * 3.0 ) * 7.0, top ), dark, fp );
 			alb = w.xyz;
 			// oiled: satin on the latewood, a little duller in the open earlywood
 			rough = 0.36 + 0.22 * ( 1.0 - w.w ) + 0.05 * ( H.r - 0.5 );
@@ -729,7 +734,9 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 				// in the galley, pale sea green in the head. Every tile its own shade and a slight lippage ( its face tilts a
 				// little ), the glaze wavy and pooled darker in its rolled edges, the grout recessed and greyer toward the deck
 				let capLo = hi - 0.025;
-				let T = metal_tile( vec2f( uv.x, hf - 0.10 ), vec2f( 0.15, 0.075 ), 0.001, 0.5, fp );
+				// the footprint along each tile axis ( u along the wall, v up it ): the uv derivatives' larger component per axis
+				let fpv = max( max( abs( c.duvdx ), abs( c.duvdy ) ), vec2f( 0.00005 ) );
+				let T = metal_tile( vec2f( uv.x, hf - 0.10 ), vec2f( 0.15, 0.075 ), 0.001, 0.5, fp, fpv );
 				let head = zone == 5;
 				let wav = sxTexUV( t_metal_panel_hab, uv, c, 0.45 );
 				let th = vec3f( hash21( T.id + vec2f( 0.37, f32( zone ) ) ), hash21( T.id + vec2f( 5.1, 1.9 ) ), hash21( T.id + vec2f( 2.3, 6.7 ) ) );
@@ -947,7 +954,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 		metal = 0.0;
 		rough = 0.36 + 0.22 * ph.y; // some plates satin, some flat
 		// rivets wear through their paint on the dome
-		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 ) * ( 1.0 - 0.7 * lived * select( 1.0, 0.0, bareBase ) );
+		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 ) * ( 1.0 - 0.7 * H0.rivet * softR );
 		// the broken paint edge: a thin dark lip where the coat lifts, then the dark grey-green primer
 		let lip = ( smoothstep( thr - 0.01, thr, field ) - primer0 ) * ( 1.0 - fpChip );
 		alb = mix( alb, vec3f( 0.13, 0.15, 0.13 ), primer );
@@ -1046,7 +1053,8 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	// grime: blotches, darker toward the floor and in every cavity; drips hang below horizontal seams
 	let below = sat( - L.d.y / 0.05 ) * exp( - max( - L.d.y, 0.0 ) / 0.04 ) * select( 1.0, 0.0, variant == 1 );
 	var grime = ma.g * 0.22 * roomDirt + low * 0.3 * roomDirt + below * 0.25 * ma.b * roomDirt;
-	let cavS = H0.cav * ( 1.0 - 0.5 * H0.near * lived * select( 1.0, 0.0, bareBase ) );
+	// only round the painted-over rivets themselves ( softR, H0.rivet: rivets only, never the kick plate's bolts )
+	let cavS = H0.cav * ( 1.0 - 0.5 * H0.rivet * softR );
 	grime += cavS * 0.7 + mn.b * 0.4;
 	grime += exp( - ds / 0.006 ) * 0.3 * roomDirt;
 	// toward the inside corners: the floor angle and the ceiling angle collect dirt and shadow

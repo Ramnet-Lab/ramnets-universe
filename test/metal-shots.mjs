@@ -54,10 +54,12 @@ function roomViews() {
 		corridor_wall: [ [ 0.9, 9.0 ], [ 1.6, - 0.45, 9.3 ] ],
 		corridor_close: [ [ 1.15, 8.6 ], [ 1.6, - 0.55, 8.75 ] ],
 		corridor_ceil: [ [ 0, 9.0 ], [ 0, 1.6, 10.6 ] ],
+		corridor_bolt: [ [ 1.25, 8.9 ], [ 1.5, - 0.65, 9.05 ] ], // the kick plate's bolt line at 0.30 m
 		corridor_door: [ [ 0.2, 13.9 ], [ - 1.6, 0.05, 15.7 ] ],
 		lounge_ceil: [ [ - 3.0, 9.5 ], [ - 3.0, 2.0, 11.2 ] ],
 		quarters_wall: [ [ - 5.6, 9.0 ], [ - 4.5, - 0.4, 9.0 ] ],
 		quarters_close: [ [ - 4.95, 7.6 ], [ - 4.5, - 0.55, 7.75 ] ],
+		quarters_cab: [ [ - 5.2, 10.5 ], [ - 5.25, - 0.6, 9.92 ] ], // the desk pedestal's veneered side face
 		quarters_ceil: [ [ - 6.5, 10.0 ], [ - 6.5, 2.0, 11.8 ] ],
 		head_wall: [ [ - 3.0, 15.6 ], [ - 3.0, - 0.1, 17.7 ] ],
 		head_close: [ [ - 2.2, 17.1 ], [ - 2.2, - 0.3, 17.7 ] ],
@@ -77,9 +79,9 @@ async function rooms( args ) {
 
 	// the first argument is the output directory unless it names a view; every other argument must name one
 	const views = roomViews();
-	const out = resolve( args[ 0 ] && ! ( args[ 0 ] in views ) ? args.shift() : resolve( root, 'test/shots/metal-rooms' ) );
+	const out = resolve( args[ 0 ] && ! Object.hasOwn( views, args[ 0 ] ) ? args.shift() : resolve( root, 'test/shots/metal-rooms' ) );
 	mkdirSync( out, { recursive: true } );
-	const bad = args.filter( ( n ) => ! ( n in views ) );
+	const bad = args.filter( ( n ) => ! Object.hasOwn( views, n ) );
 	if ( bad.length ) throw new Error( `unknown room view ${ bad.join( ', ' ) }; known: ${ Object.keys( views ).join( ', ' ) }` );
 	const names = args.length ? args : Object.keys( views );
 	const PORT = Number( process.env.TEST_PORT || 5231 );
