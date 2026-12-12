@@ -33,7 +33,9 @@ const hullOf = ( x, y, z ) => [ x + SEAT.x, y + SEAT.y, z + SEAT.z ];
 // z > 3.4 ) and the side runs along the glass aft of z -0.6 ( r > 9.5 about the disc centre ), decals on the bulkhead above its
 // screens ( y > 1.0 ) and the patches beside the door excepted. Aft of the bulkhead: inside the lounge, the systems room or
 // engineering ( the whole aft spine ), under the ceiling, never in the corridor, the head, the galley, the quarters or the mess.
-const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 12.39 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
+// the quarters: the forward bulkhead and the inboard wall's faces, out to the rim ( the saucer's inner radius at z 5.86 ) and aft
+// to where the rim meets the spine; only the TV picture in the leds mesh stands there
+const ROOMS = { quarters: [ - 11.6, 5.86, - 4.67, 15.3 ], lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 12.39 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
 const used = new Set();
 const decals = g.decals.attributes.position.array;
 eachVertex( ( x, y, z, m ) => {
@@ -63,7 +65,7 @@ eachVertex( ( x, y, z, m ) => {
 	used.add( room[ 0 ] );
 
 } );
-assert.deepEqual( [ ...used ].sort(), [ 'bridge', 'engineering', 'lounge', 'systems' ], 'the dressing is spread over the bridge, the lounge, the systems room and engineering' );
+assert.deepEqual( [ ...used ].sort(), [ 'bridge', 'engineering', 'lounge', 'quarters', 'systems' ], 'the dressing is spread over the bridge, the lounge, the systems room, engineering and the quarters ( its TV picture )' );
 
 // keep-out boxes, eye frame [ x0, z0, x1, z1 ]: the helm console ( helm-console's footprint ), the chart table's reserved rectangle,
 // the seat, the aft doorway and its approach, the science station's desk and chair

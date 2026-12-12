@@ -6,6 +6,7 @@ import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { CABIN_PRACTICALS } from '../cockpit/layout.js';
 import { SEAT, CABIN_WALK, CAB } from './ShipGeometry.js';
 import { cabinMaterial, PROP_SPIN_VERT } from './ShipMaterials.js';
+import { TV_PICTURE } from './interior/quarters.js';
 
 // Bridge dressing for the Asterline 07: the survey lab along the port half of the aft bulkhead ( specimen store, hydroponic
 // shelf, instrument racks ), the cartography bay to starboard ( survey chart wall over a map chest, a probe on a turntable,
@@ -681,6 +682,11 @@ export function buildBridgeProps() {
 		block( ox - 0.6, oz - 0.6, ox + 0.6, oz + 0.6 );
 
 	}
+
+	// the crew quarters' TV picture ( interior/quarters.js ): steady emitters facing into the room, never blinking
+	led.phase = 0; led.spin = [ 0, 0, 0, 0 ];
+	const into = V( - 1, 0, 0 );
+	for ( const t of TV_PICTURE ) t.p.forEach( ( q, i ) => { led.col = t.c[ i ]; led.vert( V( ...q ), into ); } );
 
 	return { props: m.geometry(), leds: led.geometry(), decals: dec.geometry(), triangles: m.triangles + led.triangles + dec.triangles, obstacles: OBS, practicals: PRAC };
 

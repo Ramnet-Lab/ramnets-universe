@@ -34,7 +34,9 @@ const VIEWS = {
 	sys_fwd: { walk: true, feet: [ 2.0, - 1.66, 16.2 ], target: [ 3.0, - 0.6, 9.6 ] },
 	sys_aft: { walk: true, feet: [ 2.0, - 1.66, 10.0 ], target: [ 3.0, - 0.6, 16.9 ] },
 	quarters: { walk: true, feet: [ - 5.6, - 1.66, 16.5 ], target: [ - 9.0, - 0.6, 10.4 ] },
-	quarters_aft: { walk: true, feet: [ - 8.5, - 1.66, 10.2 ], target: [ - 5.0, - 0.8, 17.0 ] },
+	// from behind the bean bag in the quarters, across the rug to the TV corner: the screen, the media console and the games console
+	quarters_tv: { walk: true, feet: [ - 8.0, - 1.66, 14.3 ], target: [ - 4.8, - 0.75, 12.6 ] },
+	quarters_aft: { walk: true, feet: [ - 7.0, - 1.66, 12.4 ], target: [ - 5.0, - 0.8, 17.0 ] }, // from the bunks' feet, aft past the wardrobe
 	head: { walk: true, feet: [ - 1.9, - 1.66, 20.4 ], target: [ - 4.2, - 0.8, 17.4 ] },
 	galley: { walk: true, feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 16.6 ] },
 	// standing in the mess archway, looking in: the rim panels' ribs and rails over the quarters' twin
