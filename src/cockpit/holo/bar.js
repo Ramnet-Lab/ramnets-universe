@@ -63,6 +63,7 @@ export class HoloBar {
 		// off the overlay ( the Ranger ) it goes through the craft's own pass and lit cabin: stronger there
 		const post = app.post, overlay = !! ( post && post.holo && post.holo.add && post.holo.camera ), k = overlay ? 1 : SCENE_GAIN;
 		this.mat = holoMaterial( name, this.tex, { gain: 1.35 * k, deep: 0.6 } );
+		this.listH = list;
 		this.listQuad = sub( s.listY, s.listY + list );
 		const barQuad = sub( s.barY, s.barY + bar ); // the beam rises to the bar's foot ( down, not on through the list below it )
 		// in the craft's transparent pass the scrims draw first, then the light over them ( the order is explicit: they share an origin )
@@ -145,7 +146,11 @@ export class HoloBar {
 		_v.copy( c.eye ).addScaledVector( _d, t ).sub( q.center );
 		const u = _v.dot( q.right ) / q.w + 0.5, v = 0.5 - _v.dot( q.up ) / q.h;
 		const s = this.screen, cy = v * s.height;
-		if ( u < 0 || u > 1 || v < 0 || v > 1 || ( s.open <= 0.5 && ( cy < s.barY || cy > s.barY + s.bar ) ) ) return null; // folded: the bar alone
+		if ( u < 0 || u > 1 || v < 0 || v > 1 ) return null;
+		// off the bar, only the part of the list drawn now ( as the screen's list clips it while it opens: down from its top, or up from
+		// its foot ); folded, the bar alone
+		const k = s.open, shown = this.listH * k * k * ( 3 - 2 * k ), y0 = this.down ? s.listY : s.listY + this.listH - shown;
+		if ( ( cy < s.barY || cy > s.barY + s.bar ) && ( cy < y0 || cy > y0 + shown ) ) return null;
 		return { ...this.tag, u, v, t, body: false, px: 1 };
 
 	}
@@ -153,6 +158,7 @@ export class HoloBar {
 	// the pointer at u, v ( null: off it )
 	hover( uv ) {
 
+		this._uv = uv;
 		const s = this.screen, k = uv ? s.at( uv[ 0 ] * s.width, uv[ 1 ] * s.height ) : null;
 		this.hovered = !! uv;
 		if ( uv ) this.offT = 0;
@@ -172,7 +178,7 @@ export class HoloBar {
 	wheel( dy ) {
 
 		if ( this.screen.open <= 0.5 ) return false;
-		this.screen.scrollBy( dy > 0 ? 1 : dy < 0 ? - 1 : 0 );
+		if ( this.screen.scrollBy( dy > 0 ? 1 : dy < 0 ? - 1 : 0 ) && this._uv ) this.hover( this._uv ); // the row now under the pointer lights
 		return true;
 
 	}
@@ -187,6 +193,14 @@ export class HoloBar {
 		this._cut();
 		if ( ! on || c.eye.distanceTo( this.quad.center ) > NEAR ) return;
 		const s = this.screen;
+
+		// on foot the walker moves the view under a still pointer ( or the centre dot E aims with ): is the pane still under either?
+		if ( c.walking && this.hovered && typeof window !== 'undefined' ) {
+
+			const W = window.innerWidth, H = window.innerHeight, xy = this.app.input && this.app.input.locked ? null : this.app._hoverXY; // locked, the dot alone
+			if ( ! this.pick( W / 2, H / 2, W, H, 1e9 ) && ! ( xy && this.pick( xy[ 0 ], xy[ 1 ], W, H, 1e9 ) ) ) this.hover( null );
+
+		}
 
 		// fold the list a while after the pointer leaves it
 		if ( this.want && ! this.hovered ) { this.offT += dt; if ( this.offT > FOLD_AFTER ) this.expand( false ); }
