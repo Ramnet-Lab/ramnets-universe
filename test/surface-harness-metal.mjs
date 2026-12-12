@@ -160,6 +160,7 @@ const VIEWS = {
 	// standing: 1.5 m back at eye height, and 0.3 m from the wall at the wainscot top
 	room: [ [ 0.3, 0.0, 1.5 ], [ - 0.2, - 0.8, 0.0 ], 60 ],
 	near: [ [ 0.0, - 0.7, 0.3 ], [ - 0.05, - 0.75, 0.0 ], 60 ],
+	gap: [ [ 0.02, - 0.3, 0.22 ], [ 0.0, - 0.3, 0.0 ], 30 ], // a panel joint at x = 0, raked by the lamp ( t 0 from the right, t 3.93 from the left )
 };
 
 export function makeScene( textures, { width = 1280, height = 720, format = 'rgba8unorm', toCanvas = false } = {} ) {

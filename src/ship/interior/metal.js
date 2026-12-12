@@ -564,7 +564,10 @@ fn metal_tile( p: vec2f, sz: vec2f, gw: f32, bond: f32, fp: f32 ) -> MetalTile {
 	// the glaze rolls off over its last 4 mm, 0.5 mm down at the joint
 	let s = d - gw;
 	o.slope = - sign( l ) * vec2f( metal_roll( s.x, 0.004, 0.0005, fp ), metal_roll( s.y, 0.004, 0.0005, fp ) ) * ( 1.0 - o.grout );
-	o.roll = max( sat( 1.0 - s.x / 0.004 ), sat( 1.0 - s.y / 0.004 ) ) * ( 1.0 - o.grout );
+	// the 4 mm roll strip, filtered: once it is under about a pixel it goes to its share of the face ( about 8% on a
+	// 150 x 75 tile ) rather than flicking between edge and face
+	let rollP = max( sat( 1.0 - s.x / 0.004 ), sat( 1.0 - s.y / 0.004 ) );
+	o.roll = mix( rollP, 0.08, smoothstep( 0.0012, 0.004, fp ) ) * ( 1.0 - o.grout );
 	o.id = k;
 	o.edge = dm;
 	return o;
@@ -637,21 +640,26 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 		} else if ( zone == 6 && ! top ) {
 			// galley carcasses: matt white laminate doors with a 3 mm reveal every 0.5 m, a 1 mm darker edge band each side of
 			// the reveal; each door a hair off its neighbours and greyed where hands find it near the reveal
-			let gd = abs( fract( uv.x / 0.5 + 0.5 ) - 0.5 ) * 0.5;
-			let gx = metal_groove( gd, 0.0015, fp );
+			// reveals at whole multiples of 0.5 m; gs signed from the nearest reveal ( + to its right ), the door id the cell between
+			let gs = ( fract( uv.x / 0.5 + 0.5 ) - 0.5 ) * 0.5;
+			let gd = abs( gs );
+			let gx = metal_groove( gs, 0.0015, fp );
 			let band = ( 1.0 - smoothstep( 0.0025, 0.0025 + fp, gd ) ) * ( 1.0 - gx.x );
-			let dk = floor( uv.x / 0.5 + 0.5 );
+			let dk = floor( uv.x / 0.5 );
 			let touch = exp( - gd / 0.06 ) * smoothstep( 0.4, 0.75, hf ) * ( 1.0 - smoothstep( 0.85, 1.0, hf ) );
 			alb = vec3f( 0.56, 0.555, 0.53 ) * ( 0.985 + 0.03 * hash21( vec2f( dk, 3.0 ) ) ) * ( 1.0 - 0.8 * gx.x ) * ( 1.0 - 0.12 * band );
 			alb *= 1.0 - 0.06 * touch * smoothstep( 0.3, 0.7, mm.b );
 			rough = 0.55 - 0.12 * touch * mm.b + 0.04 * ( H.r - 0.5 );
-			slope = vec2f( gx.y * 0.6 - sign( fract( uv.x / 0.5 + 0.5 ) - 0.5 ) * metal_roll( gd - 0.0015, 0.0015, 0.0003, fp ), 0.0 ) + ( H.rg - 0.5 ) * 0.004;
+			slope = vec2f( gx.y * 0.6 + sign( gs ) * metal_roll( gd - 0.0015, 0.0015, 0.0003, fp ), 0.0 ) + ( H.rg - 0.5 ) * 0.004;
 			cav = gx.x;
 		} else {
 			let a = select( uv.x, select( c.p.x, c.p.z, abs( c.n.x ) > abs( c.n.z ) ), top );
 			let b = select( uv.y, select( c.p.z, c.p.x, abs( c.n.x ) > abs( c.n.z ) ), top );
+			// veneer in 150 mm flitches across the grain, 0.9 m long along it: sxWood's rings centre on b = 0, so b is
+			// measured from the flitch's middle
+			let fl = floor( b / 0.15 );
 			let board = floor( a / 0.9 );
-			let w = sxWood( a, b, board + floor( c.hull.y * 3.0 ) * 7.0, dark, fp );
+			let w = sxWood( a, b - ( fl + 0.5 ) * 0.15, board + fl * 13.0 + floor( c.hull.y * 3.0 ) * 7.0, dark, fp );
 			alb = w.xyz;
 			// oiled: satin on the latewood, a little duller in the open earlywood
 			rough = 0.36 + 0.22 * ( 1.0 - w.w ) + 0.05 * ( H.r - 0.5 );
@@ -671,8 +679,10 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 		// the upper wall: 1.2 m panels behind a 4 mm shadow gap, each a shade off its neighbours
 		let pk = floor( uv.x / 1.2 );
 		let ph = vec2f( hash21( vec2f( pk, 7.0 + f32( zone ) ) ), hash21( vec2f( pk, 31.0 + f32( zone ) ) ) );
-		let pd = abs( fract( uv.x / 1.2 + 0.5 ) - 0.5 ) * 1.2;
-		let ps = sign( fract( uv.x / 1.2 + 0.5 ) - 0.5 );
+		// gaps at whole multiples of 1.2 m ( the panel id is the cell between ); pS is signed from the nearest gap, + to its right
+		let pS = ( fract( uv.x / 1.2 + 0.5 ) - 0.5 ) * 1.2;
+		let pd = abs( pS );
+		let ps = sign( pS );
 		if ( quarters ) {
 			// fabric-wrapped acoustic panels: a blue-grey wool hopsack ( 2 x 2 threads of 0.8 mm ), heathered, the cloth wrapped
 			// round a 10 mm radius on each panel edge into a 6 mm gap
@@ -690,11 +700,11 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 			rough = 0.93;
 			slope = vec2f( cos( 3.14159 * tf.x ) * ( 0.6 + 0.4 * up ), cos( 3.14159 * tf.y ) * ( 0.6 - 0.4 * up ) ) * 0.25 * wv * select( vec2f( 0.0, 1.0 ), vec2f( 1.0, 0.0 ), warp > weft );
 			slope += ( heather.gr - 0.5 ) * 0.01;
-			let gx = metal_groove( pd, 0.003, fp );
-			slope.x += - ps * metal_roll( pd - 0.003, 0.01, 0.004, fp ) * ( 1.0 - gx.x );
+			// slope is dh/du ( nT = ( - slope, 1 ) ): the cloth rises away from the gap on both flanks
+			let gx = metal_groove( pS, 0.003, fp );
+			slope.x += ps * metal_roll( pd - 0.003, 0.01, 0.004, fp ) * ( 1.0 - gx.x ) + gx.y * 0.6;
 			alb *= ( 1.0 - 0.75 * gx.x ) * ( 1.0 - 0.25 * sat( 1.0 - ( pd - 0.003 ) / 0.01 ) );
 			cav = gx.x;
-			slope *= 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) ); // flat on the window splays, as the painted walls
 		} else {
 			// satin emulsion over composite: warm white, an orange-peel roll texture, a breath of tone drift from panel to panel
 			let peel = sxTexUV( t_metal_panel_hab, uv + ph * 5.0, c, 0.15 );
@@ -702,13 +712,10 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 			alb = vec3f( 0.48, 0.45, 0.405 ) * ( 0.975 + 0.05 * ph.x ) * ( 0.97 + 0.06 * drift.b );
 			rough = 0.52 + 0.08 * ( peel.r - 0.5 ) + 0.06 * ( ph.y - 0.5 );
 			slope = ( peel.rg - 0.5 ) * 0.008 * ( 1.0 - smoothstep( 0.0008, 0.003, fp ) );
-			let gx = metal_groove( pd, 0.002, fp );
+			let gx = metal_groove( pS, 0.002, fp );
 			alb *= 1.0 - 0.6 * gx.x;
-			slope.x += gx.y * 0.6 - ps * metal_roll( pd - 0.002, 0.0015, 0.0004, fp ) * ( 1.0 - gx.x );
+			slope.x += gx.y * 0.6 + ps * metal_roll( pd - 0.002, 0.0015, 0.0004, fp ) * ( 1.0 - gx.x );
 			cav = gx.x;
-			// window splays and other sloped faces take the sun at a graze, where any bent normal flickers lit / shadowed:
-			// keep them flat
-			slope *= 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) );
 			if ( zone == 7 ) {
 				// the mess's terracotta wayfinding band, a slightly heavier coat with a crisp taped edge
 				let band = smoothstep( 1.55 - fp, 1.55 + fp, hf ) * ( 1.0 - smoothstep( 1.70 - fp, 1.70 + fp, hf ) ) * ( 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) ) );
@@ -716,11 +723,6 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 				rough = mix( rough, rough - 0.06, band );
 			}
 		}
-		// hands at the door jambs: a greyed, glossier patch at hand height
-		let hand = smoothstep( 0.8, 1.0, hf ) * ( 1.0 - smoothstep( 1.35, 1.6, hf ) );
-		let smudge = door * hand * smoothstep( 0.25, 0.75, mm.b );
-		alb *= 1.0 - select( 0.06, 0.1, quarters ) * smudge;
-		rough = mix( rough, rough - select( 0.1, 0.03, quarters ), smudge );
 		if ( hf < hi ) {
 			if ( wet ) {
 				// glazed subway tile in running bond, 150 x 75 mm on 2 mm grout from the cove row up, a pencil cap on top: white
@@ -733,21 +735,23 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 				let th = vec3f( hash21( T.id + vec2f( 0.37, f32( zone ) ) ), hash21( T.id + vec2f( 5.1, 1.9 ) ), hash21( T.id + vec2f( 2.3, 6.7 ) ) );
 				let base = select( vec3f( 0.6, 0.6, 0.58 ), vec3f( 0.30, 0.45, 0.41 ), head );
 				var tc = base * ( 0.92 + 0.14 * th.x ) * select( vec3f( 1.0 + 0.03 * ( th.y - 0.5 ), 1.0, 1.0 - 0.03 * ( th.y - 0.5 ) ), vec3f( 1.0 - 0.1 * ( th.y - 0.5 ), 1.0, 1.0 + 0.08 * ( th.z - 0.5 ) ), head );
-				tc *= 1.0 - select( 0.04, 0.14, head ) * T.roll;
+				// the cove row to 0.10 m and the 25 mm pencil cap replace the field tile, its roll with it
+				let cove = 1.0 - smoothstep( 0.10 - fp, 0.10 + fp, hf );
+				let cap = smoothstep( capLo - fp, capLo + fp, hf );
+				let rollF = T.roll * ( 1.0 - cove ) * ( 1.0 - cap );
+				tc *= 1.0 - select( 0.04, 0.14, head ) * rollF;
 				let lipp = ( th.yz - 0.5 ) * 0.03 * ( 1.0 - smoothstep( 0.008, 0.025, fp ) );
 				var ts = T.slope + lipp + ( wav.rg - 0.5 ) * 0.05;
 				var tr = 0.07 + 0.05 * th.z + 0.05 * wav.b;
 				// hard water dulls the head's glaze low down, in clouds
 				tr += select( 0.0, 0.14, head ) * ( 1.0 - smoothstep( 0.3, 1.1, hf ) ) * smoothstep( 0.4, 0.7, ma.g );
-				// the cove row to 0.10 m: one 150 mm tile course curving into the floor
-				let cove = 1.0 - smoothstep( 0.10 - fp, 0.10 + fp, hf );
+				// the cove row: one 150 mm tile course curving into the floor
 				let coveJ = metal_groove( abs( fract( uv.x / 0.15 ) - 0.5 ) * 0.15 - 0.075, 0.001, fp ).x * cove;
 				let coveG = max( coveJ, metal_groove( hf - 0.10, 0.001, fp ).x );
 				ts = mix( ts, vec2f( 0.0, - 0.8 * ( 1.0 - smoothstep( 0.0, 0.03, hf ) ) ), cove );
 				tc = mix( tc, base * 0.9, cove );
 				// the cap: a 25 mm pencil round
 				let capD = hf - ( capLo + 0.0125 );
-				let cap = smoothstep( capLo - fp, capLo + fp, hf );
 				let capG = metal_groove( hf - capLo, 0.001, fp ).x;
 				ts = mix( ts, vec2f( 0.0, - clamp( capD / 0.0125, -1.0, 1.0 ) * 1.2 ), cap );
 				var grout = max( select( T.grout, coveG, cove > 0.5 ), capG );
@@ -758,28 +762,31 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 				alb = mix( tc, gc, grout );
 				rough = mix( tr, 0.9, grout );
 				slope = ts * ( 1.0 - grout );
-				cav = grout * 0.5 + T.roll * 0.15;
+				cav = grout * 0.5 + rollF * 0.15;
 			} else if ( quarters ) {
 				// walnut veneer panels 0.6 m wide behind a 4 mm reveal, vertical grain, each panel its own flitch; oiled
 				let k = floor( uv.x / 0.6 );
-				let d = abs( fract( uv.x / 0.6 + 0.5 ) - 0.5 ) * 0.6;
-				let g = metal_groove( d, 0.002, fp );
-				let w = sxWood( hf, uv.x, k * 3.0 + 11.0, 1.0, fp );
+				let dS = ( fract( uv.x / 0.6 + 0.5 ) - 0.5 ) * 0.6;
+				let d = abs( dS );
+				let g = metal_groove( dS, 0.002, fp );
+				// grain up the panel; across it, b from the panel's middle so the flat-sawn rings arch
+				let w = sxWood( hf, uv.x - ( k + 0.5 ) * 0.6, k * 3.0 + 11.0, 1.0, fp );
 				let H = sxTexUV( t_metal_panel_hab, uv, c, 0.5 );
 				alb = w.xyz * ( 1.0 - 0.85 * g.x );
 				rough = 0.34 + 0.24 * ( 1.0 - w.w ) + 0.06 * ( H.r - 0.5 );
-				slope = vec2f( g.y * 0.6 - sign( fract( uv.x / 0.6 + 0.5 ) - 0.5 ) * metal_roll( d - 0.002, 0.0015, 0.0004, fp ) * ( 1.0 - g.x ), 0.0 ) + ( H.rg - 0.5 ) * 0.01;
+				slope = vec2f( g.y * 0.6 + sign( dS ) * metal_roll( d - 0.002, 0.0015, 0.0004, fp ) * ( 1.0 - g.x ), 0.0 ) + ( H.rg - 0.5 ) * 0.01;
 				cav = g.x;
 			} else {
 				// the mess: vertical oak slats 45 mm on a 55 mm pitch over black acoustic felt; each slat its own board, its arrises
 				// rounded 2 mm, a few standing a millimetre proud of their neighbours
+				// gaps at half-integer sp, so slat si runs si - 0.5 .. si + 0.5
 				let sp = uv.x / 0.055;
-				let si = floor( sp );
+				let si = floor( sp + 0.5 );
 				let d = abs( fract( sp ) - 0.5 ) * 0.055;
 				let gapW = 0.005;
 				let open = 1.0 - smoothstep( gapW - fp * 0.75, gapW + fp * 0.75, d );
 				let openM = mix( open, gapW * 2.0 / 0.055, smoothstep( 0.002, 0.006, fp ) );
-				let w = sxWood( hf, uv.x, si * 1.7 + 3.0, 0.0, fp );
+				let w = sxWood( hf, ( sp - si ) * 0.055, si * 1.7 + 3.0, 0.0, fp );
 				let sh = hash21( vec2f( si, 41.0 ) );
 				let felt = sxTexUV( t_metal_panel_hab, uv, c, 0.1 );
 				alb = mix( w.xyz * ( 0.94 + 0.12 * sh ), vec3f( 0.014 ) * ( 0.8 + 0.4 * felt.r ), openM );
@@ -794,7 +801,7 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 			if ( ! wet ) {
 				let rd = hf - ( hi - 0.02 );
 				let rail = 1.0 - smoothstep( 0.02 - fp, 0.02 + fp, abs( rd ) );
-				let rw = sxWood( uv.x, hf * 40.0, 5.0, select( 0.0, 0.3, quarters ), fp );
+				let rw = sxWood( uv.x, rd, 5.0, select( 0.0, 0.3, quarters ), fp );
 				alb = mix( alb, rw.xyz * 1.05, rail );
 				rough = mix( rough, 0.34 + 0.15 * ( 1.0 - rw.w ), rail );
 				slope = mix( slope, vec2f( 0.0, - clamp( rd / 0.02, -1.0, 1.0 ) * 1.1 ), rail );
@@ -806,8 +813,15 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 				rough = mix( rough, rough - 0.1, rubbed );
 			}
 		}
+		// hands at the door jambs: a greyed, glossier patch at hand height
+		let hand = smoothstep( 0.8, 1.0, hf ) * ( 1.0 - smoothstep( 1.35, 1.6, hf ) );
+		let smudge = door * hand * smoothstep( 0.25, 0.75, mm.b );
+		// on the finish the wall shows there: greys and glosses paint and cloth a little, dulls glaze
+		alb *= 1.0 - select( select( 0.06, 0.1, quarters ), 0.05, wet && hf < hi ) * smudge;
+		rough = select( mix( rough, rough - select( 0.1, 0.03, quarters ), smudge ), mix( rough, rough + 0.08, smudge ), wet && hf < hi );
 		// skirting ( dry rooms ): a graphite vinyl cove base to 0.10 m, satin, its top lip rounded, scuffed pale where feet catch it
-		if ( ! wet ) {
+		// only below the heel band's top ( 0.34 m ) does any of this show; the reads are textureSampleGrad, fine in a branch
+		if ( ! wet && hf < 0.34 + 2.0 * fp ) {
 			let sk = 1.0 - smoothstep( 0.10 - fp, 0.10 + fp, hf );
 			let skH = sxTexUV( t_metal_panel_hab, uv, c, 0.3 );
 			var sc = vec3f( 0.05, 0.05, 0.052 ) * ( 0.92 + 0.16 * skH.r );
@@ -827,6 +841,9 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 		let dust = smoothstep( 0.1, 0.12, hf ) * ( 1.0 - smoothstep( 0.12, 0.5, hf ) ) * ma.g;
 		alb *= 1.0 - 0.1 * dust;
 		alb *= 1.0 - 0.08 * smoothstep( 1.6, 2.5, hf );
+		// window splays and other sloped faces take the sun at a graze, where any bent normal flickers lit / shadowed:
+		// every layer of them stays flat
+		slope *= 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) );
 	}
 	// a broad tone drift keeps big walls from reading flat
 	alb *= 0.975 + 0.05 * ma.r;
@@ -857,7 +874,8 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	// grilles and fastener hashes ( it moves the column seams by under 10 mm )
 	let roomH = room + 0.01 * ( select( 0.0, 1.0, c.n.x < 0.0 ) + select( 0.0, 2.0, c.n.z < 0.0 ) );
 	// the corridor and lounge plate has its rivets painted over ( see lived, below )
-	let softR = select( 0.0, 1.0, ( zone == 1 || zone == 2 ) && variant <= 1 );
+	// painted plate only: not the bare steel kick plate below 0.30 m, nor bare doors and ribs
+	let softR = select( 0.0, 1.0, ( zone == 1 || zone == 2 ) && variant <= 1 && ! ( variant == 0 && hf < 0.30 ) );
 	let H0 = metal_height( luv, hf, variant, roomH, fp, softR );
 	let Hx = metal_height( luv + vec2f( e, 0.0 ), hf, variant, roomH, fp, softR );
 	let Hy = metal_height( luv + vec2f( 0.0, e ), hf + select( 0.0, e, variant == 0 || variant == 2 ), variant, roomH, fp, softR );
@@ -929,7 +947,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 		metal = 0.0;
 		rough = 0.36 + 0.22 * ph.y; // some plates satin, some flat
 		// rivets wear through their paint on the dome
-		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 ) * ( 1.0 - 0.7 * lived );
+		let domeWear = H0.rivet * smoothstep( 0.4, 0.8, field + roomWear * 0.25 ) * ( 1.0 - 0.7 * lived * select( 1.0, 0.0, bareBase ) );
 		// the broken paint edge: a thin dark lip where the coat lifts, then the dark grey-green primer
 		let lip = ( smoothstep( thr - 0.01, thr, field ) - primer0 ) * ( 1.0 - fpChip );
 		alb = mix( alb, vec3f( 0.13, 0.15, 0.13 ), primer );
@@ -1028,7 +1046,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	// grime: blotches, darker toward the floor and in every cavity; drips hang below horizontal seams
 	let below = sat( - L.d.y / 0.05 ) * exp( - max( - L.d.y, 0.0 ) / 0.04 ) * select( 1.0, 0.0, variant == 1 );
 	var grime = ma.g * 0.22 * roomDirt + low * 0.3 * roomDirt + below * 0.25 * ma.b * roomDirt;
-	let cavS = H0.cav * ( 1.0 - 0.5 * H0.near * lived );
+	let cavS = H0.cav * ( 1.0 - 0.5 * H0.near * lived * select( 1.0, 0.0, bareBase ) );
 	grime += cavS * 0.7 + mn.b * 0.4;
 	grime += exp( - ds / 0.006 ) * 0.3 * roomDirt;
 	// toward the inside corners: the floor angle and the ceiling angle collect dirt and shadow

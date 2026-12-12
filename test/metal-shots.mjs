@@ -75,9 +75,12 @@ function roomViews() {
 
 async function rooms( args ) {
 
-	const out = resolve( args[ 0 ] && args[ 0 ].includes( '/' ) ? args.shift() : resolve( root, 'test/shots/metal-rooms' ) );
-	mkdirSync( out, { recursive: true } );
+	// the first argument is the output directory unless it names a view; every other argument must name one
 	const views = roomViews();
+	const out = resolve( args[ 0 ] && ! ( args[ 0 ] in views ) ? args.shift() : resolve( root, 'test/shots/metal-rooms' ) );
+	mkdirSync( out, { recursive: true } );
+	const bad = args.filter( ( n ) => ! ( n in views ) );
+	if ( bad.length ) throw new Error( `unknown room view ${ bad.join( ', ' ) }; known: ${ Object.keys( views ).join( ', ' ) }` );
 	const names = args.length ? args : Object.keys( views );
 	const PORT = Number( process.env.TEST_PORT || 5231 );
 	const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
