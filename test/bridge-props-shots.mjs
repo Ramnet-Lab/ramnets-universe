@@ -30,12 +30,24 @@ const VIEWS = {
 	// the rooms aft of the bridge ( hull z = eye z - 3.4 )
 	corridor: { walk: true, feet: [ 0, - 1.66, 9.9 ], target: [ 0, - 0.6, 20.4 ] },
 	crew_fwd: { walk: true, feet: [ - 2.0, - 1.66, 16.6 ], target: [ - 3.5, - 0.6, 9.6 ] },
-	crew_aft: { walk: true, feet: [ - 2.0, - 1.66, 10.0 ], target: [ - 3.5, - 0.6, 16.9 ] },
+	crew_aft: { walk: true, feet: [ - 2.0, - 1.66, 10.0 ], target: [ - 3.8, - 0.6, 16.6 ] },
 	sys_fwd: { walk: true, feet: [ 2.0, - 1.66, 16.2 ], target: [ 3.0, - 0.6, 9.6 ] },
 	sys_aft: { walk: true, feet: [ 2.0, - 1.66, 10.0 ], target: [ 3.0, - 0.6, 16.9 ] },
-	eng_port: { walk: true, feet: [ 0.6, - 1.66, 22.8 ], target: [ - 3.5, - 0.6, 22.6 ] },
-	eng_stbd: { walk: true, feet: [ - 0.6, - 1.66, 22.8 ], target: [ 3.5, - 0.6, 22.6 ] },
-	aft_room: { walk: true, feet: [ 0, - 1.66, 24.9 ], target: [ - 2.5, - 0.7, 26.8 ] },
+	quarters: { walk: true, feet: [ - 5.6, - 1.66, 16.5 ], target: [ - 9.0, - 0.6, 10.4 ] },
+	quarters_aft: { walk: true, feet: [ - 8.5, - 1.66, 10.2 ], target: [ - 5.0, - 0.8, 17.0 ] },
+	head: { walk: true, feet: [ - 1.9, - 1.66, 20.4 ], target: [ - 4.2, - 0.8, 17.4 ] },
+	galley: { walk: true, feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 16.6 ] },
+	// standing in the mess archway, looking in: the rim panels' ribs and rails over the quarters' twin
+	// from the mess and quarters waypoints ( hull x +-7.5, z 10 ), aft and down at the seam where the glass meets the solid rim
+	mess_seam: { walk: true, feet: [ 7.5, - 1.66, 13.4 ], target: [ 8.3, - 1.3, 17.0 ] },
+	quarters_seam: { walk: true, feet: [ - 7.5, - 1.66, 13.4 ], target: [ - 8.3, - 1.3, 17.0 ] },
+	arch: { walk: true, feet: [ 4.6, - 1.66, 16.6 ], target: [ 9.0, - 0.3, 17.0 ] },
+	mess: { walk: true, feet: [ 5.4, - 1.66, 17.3 ], target: [ 9.0, - 0.6, 11.0 ] },
+	mess_aft: { walk: true, feet: [ 8.5, - 1.66, 10.2 ], target: [ 5.0, - 0.8, 17.0 ] },
+	mess_corner: { walk: true, feet: [ 5.6, - 1.66, 13.6 ], target: [ 7.2, - 0.3, 17.6 ] },
+	eng_port: { walk: true, feet: [ 3.5, - 1.66, 21.6 ], target: [ - 7.0, - 0.7, 25.4 ] },
+	eng_stbd: { walk: true, feet: [ - 3.5, - 1.66, 21.6 ], target: [ 7.0, - 0.7, 25.4 ] },
+	eng_aft: { walk: true, feet: [ 0, - 1.66, 21.4 ], target: [ 0, - 0.7, 26.6 ] },
 	chase: { chase: true, ship: [ 0, 4, 34 ], system: 'torvalds' },
 };
 const gpuErrors = [];

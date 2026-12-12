@@ -237,17 +237,19 @@ export function cabinLightList() {
 
 	}
 
-	// the window sill band ( the cool strip under the glass round the bridge ), in chords of two panes. Only the panes
-	// forward of the bridge bulkhead: the ring aft of it is closed off behind the rooms' walls.
-	const win = cockpitWindows().filter( ( w ) => ( w.pts[ 0 ].z + w.pts[ 1 ].z ) / 2 + SEAT.z < CABIN_ROOMS.bridge[ 3 ] - 0.2 )
-		.sort( ( p, q ) => ( p.index + 16 ) % 32 - ( q.index + 16 ) % 32 );
+	// the window sill band ( the cool strip under the glass round the bridge and along the quarters and mess ), in chords of
+	// two panes, each lighting the room its panes open into. The panes behind the spine's rooms stay dark: walls close them off.
+	const room = ( w ) => { const x = ( w.pts[ 0 ].x + w.pts[ 1 ].x ) / 2 + SEAT.x, z = ( w.pts[ 0 ].z + w.pts[ 1 ].z ) / 2 + SEAT.z;
+		return z < CABIN_ROOMS.bridge[ 3 ] - 0.2 ? 'bridge' : [ 'quarters', 'mess' ].find( ( k ) => CABIN_ROOMS[ k ] && x >= CABIN_ROOMS[ k ][ 0 ] && x <= CABIN_ROOMS[ k ][ 2 ] && z <= CABIN_ROOMS[ k ][ 3 ] - 0.2 ); };
+	const win = cockpitWindows().filter( room ).sort( ( p, q ) => ( p.index + 16 ) % 32 - ( q.index + 16 ) % 32 );
 	for ( let i = 0; i < win.length; i += 2 ) {
 
-		const w0 = win[ i ], w1 = win[ Math.min( i + 1, win.length - 1 ) ];
+		const w0 = win[ i ], w1 = room( win[ i + 1 ] ?? w0 ) === room( w0 ) ? win[ Math.min( i + 1, win.length - 1 ) ] : w0;
+		if ( w1 === w0 && win[ i + 1 ] ) i --; // a pair split across two rooms: this pane alone, its neighbour starts the next chord
 		const a = w0.pts[ 0 ].clone().add( new Vector3( 0, - 0.15, 0 ) ), b = w1.pts[ 1 ].clone().add( new Vector3( 0, - 0.15, 0 ) );
 		// the band faces in, toward the disc's centre, a little up
 		const f = new Vector3( DISC.x - SEAT.x - ( a.x + b.x ) / 2, 0, DISC.z - SEAT.z - ( a.z + b.z ) / 2 ).normalize().setY( 0.4 ).normalize();
-		add( { kind: 'sill', a: a.toArray(), b: b.toArray(), col: BLUE, k: 0.7, soft: 0.6, range: 5, n: f.toArray(), oneSided: 1, size: 0.02, box: roomBox( 0, 0 ) } );
+		add( { kind: 'sill', a: a.toArray(), b: b.toArray(), col: BLUE, k: 0.7, soft: 0.6, range: 5, n: f.toArray(), oneSided: 1, size: 0.02, box: roomBox( ( a.x + b.x ) / 2 + SEAT.x, ( a.z + b.z ) / 2 + SEAT.z, 0.3 ) } );
 
 	}
 

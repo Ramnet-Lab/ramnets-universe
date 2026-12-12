@@ -172,6 +172,8 @@ export class ViewerHolo extends HoloBar {
 		const v = this.viewer, k = this.screen.items[ i ];
 		if ( i < 0 || i >= this.screen.items.length ) return;
 		v.focus = false;
+		const sc = k && this.c.screens[ k ];
+		if ( sc && typeof sc.wake === 'function' && ! sc.awake ) sc.wake(); // the GHZ rack reads its page on the first stand-up: or here
 		v.act( k === null || k === v.source ? '__clear' : k );
 		this._sync();
 

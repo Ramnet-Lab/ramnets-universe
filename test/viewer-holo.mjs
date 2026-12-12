@@ -71,6 +71,8 @@ async function controls( page, name ) {
 	ok( await page.evaluate( () => __vh.inView( 'title' ) && __app.cockpit.viewerList.pane.material.visible ), `${ name }: the bar is in view above the galaxy screen` );
 	ok( await page.evaluate( () => { const c = __app.cockpit, q = c.quads.galaxy, s = c.viewerList.screen, m = c.viewerList.pointAt( 0.5, ( s.barY + s.bar ) / s.height ); return m.clone().sub( q.center ).dot( q.up ) > q.h / 2; } ), `${ name }: its foot stands above the galaxy screen's top edge` );
 	ok( await page.evaluate( () => { const c = __app.cockpit; return c.viewerList.pointAt( 0.5, 0.5 ).x > 0 && c.music.pointAt( 0.5, 0.5 ).x < 0; } ), `${ name }: it stands on the right wing, the music bar on the left` );
+	// the science deck mounts on its own: its rows are in before the count is taken
+	ok( await page.waitForFunction( () => __app.cockpit.viewerList.screen.items.includes( 'sci_spectrum' ), null, { timeout: 30000 } ).then( () => true, () => false ), `${ name }: the science screens are in the list` );
 	let s = await state( page );
 	const want = await page.evaluate( () => Object.keys( __app.cockpit.screens ).filter( ( k ) => __app.cockpit.tex[ k ] && ! /(^|_)(pad|keys)$/.test( k ) && k !== 'mars' ) );
 	ok( s.items[ 0 ] === null && s.items.length === want.length + 1 && want.every( ( k ) => s.items.includes( k ) ), `${ name }: the list holds Clear and every screen the viewer takes ( ${ s.n - 1 } screens )` );
@@ -124,12 +126,34 @@ async function controls( page, name ) {
 	await click( page, 'row:0' );
 	ok( ! ( await state( page ) ).src, `${ name }: the Clear row clears it` );
 
+	// the GHZ rack, picked before anyone has stood up: woken, so the picture is not blank
+	const iG = ( await state( page ) ).items.indexOf( 'ghz' );
+	ok( iG > 0 && iG < 10 && await page.evaluate( () => ! __app.cockpit.screens.ghz.awake ), `${ name }: the GHZ rack is listed and still asleep ( row ${ iG } )` );
+	await click( page, 'row:' + iG );
+	ok( await page.evaluate( () => __app.cockpit.viewer.source === 'ghz' && __app.cockpit.screens.ghz.awake ), `${ name }: picking the GHZ rack wakes it` );
+	await click( page, 'row:0' );
+
+	// opening, only the part of the list drawn picks: the Clear row's place is empty glass until the list has opened that far
+	ok( await page.evaluate( () => {
+
+		const m = __app.cockpit.viewerList, s = m.screen, W = innerWidth, H = innerHeight, o = s.open, sc = s.scroll;
+		s.scroll = 0; s.open = 0.6;
+		const [ x, y ] = __vh.at( 'row:0' ), [ x9, y9 ] = __vh.at( 'row:9' ), half = m.pick( x, y, W, H, 1e9 ), low = m.pick( x9, y9, W, H, 1e9 );
+		s.open = 1;
+		const full = m.pick( x, y, W, H, 1e9 );
+		s.open = o; s.scroll = sc;
+		return ! half && !! low && !! full;
+
+	} ), `${ name }: while it opens, the hidden top rows do not pick, the drawn ones do` );
+
 	// scroll: the wheel, the down button ( touch ), to the last row
 	const [ rx, ry ] = await page.evaluate( () => __vh.at( 'row:' + ( __app.cockpit.viewerList.screen.scroll + 4 ) ) );
 	await page.mouse.move( rx, ry ); await page.waitForTimeout( 100 );
 	await page.mouse.wheel( 0, 120 ); await page.waitForTimeout( 300 );
 	const sc1 = ( await state( page ) ).scroll;
 	ok( sc1 === 1, `${ name }: the wheel scrolls the list ( 0 -> ${ sc1 } )` );
+	const hv = ( await state( page ) ).hov;
+	ok( hv === 'row:5', `${ name }: the row now under the pointer lights after the scroll ( ${ hv } )` );
 	const yaw0 = await page.evaluate( () => __app.cockpit.yaw );
 	for ( let i = 0; i < 30 && ( await state( page ) ).scroll < ( await state( page ) ).n - 10; i ++ ) { await touchTap( page, ...await page.evaluate( () => __vh.at( 'down' ) ) ); await page.waitForTimeout( 120 ); }
 	s = await state( page );
@@ -180,6 +204,13 @@ async function onFoot( page, name ) {
 	await page.keyboard.press( 'Escape' );
 	await page.waitForTimeout( 400 );
 	ok( ( await state( page ) ).open === 0, `${ name }: Escape folds it on foot` );
+	// opened with E, then the walker steps aside: off the centre dot, the list folds by itself
+	await page.keyboard.press( 'KeyE' );
+	await page.waitForTimeout( 500 );
+	ok( ( await state( page ) ).open === 1, `${ name }: E opens it again` );
+	await page.evaluate( () => { const c = __app.cockpit, r = c.viewerList.quad.right; c.feet.x -= r.x * 1.5; c.feet.z -= r.z * 1.5; } );
+	await page.waitForTimeout( 5500 );
+	ok( ( await state( page ) ).open === 0 && await page.evaluate( () => ! __app.cockpit.viewerList.hovered ), `${ name }: stepped off it, the list folds after a few seconds` );
 	await page.evaluate( () => __app.setWalking( false ) );
 	await page.waitForTimeout( 600 );
 

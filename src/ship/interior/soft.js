@@ -10,6 +10,12 @@
 //   5  chair shell: moulded soft-touch composite with a fine stipple
 //   6  chair metal: bead-blasted satin aluminium
 //   8  quilted insulation wall panels: woven cloth, diamond quilting with tufts, welted panel edges, grime low down
+// For the room modules' furniture ( ctx.uph( variant, box ) ):
+//   1  blanket: coarse wool weave, deep blue, rust or olive per bed, soft wrinkles
+//   2  linen: off-white cotton for sheets, pillows and mattresses, finer weave, creased
+//   3  wood: oak veneer ( walnut in the quarters ), grain along the part's longer face axis
+//   7  counter: warm white solid surface with a fine speckle, satin
+//   9  vinyl: wipe-clean teal vinyl with a faint grain, for mess benches and chair pads
 //
 // Maps ( rgba8unorm with mips: leather 1024^2 5.33 MiB, fabric and quilt 512^2 1.33 MiB each, 8.0 MiB ):
 //   leather  0.24 m  r, g: height slope ( 0.5 + slope * 0.5 ), b: cavity, a: tone ( 0.5 neutral )
@@ -190,7 +196,48 @@ fn surf_soft( c: SurfCtx ) -> Surf {
 	// stitch and perforation logic below reads the tilted faces as flat faces
 	let ln = soft_turn( c.n, c.tilt, -1.0 );
 	let lp = soft_turn( c.p, c.tilt, -1.0 );
-	if ( v > 7.5 ) {
+	if ( v > 8.5 || ( v > 0.5 && v < 3.5 ) || ( v > 6.5 && v < 7.5 ) ) {
+		// ---- the room modules' furnishings
+		let la = abs( ln );
+		let top = la.y >= max( la.x, la.z );
+		// the face's own plane in the part's upright frame; grain and weave run along its first axis
+		let fuv = select( select( lp.xy, lp.zy, la.x >= la.z ), lp.xz, top );
+		let wr = vec2f( mx_noise_float3( c.hull * vec3f( 9.0, 14.0, 9.0 ) ), mx_noise_float3( c.hull * vec3f( 9.0, 14.0, 9.0 ) + 4.0 ) );
+		if ( v < 2.5 ) {
+			// woven textiles: a coarse wool throw ( 1 ) or fine cotton ( 2 ), both creased
+			let blanket = v < 1.5;
+			let F = sxTexUV( t_soft_fabric, fuv, c, select( 0.04, 0.12, blanket ) );
+			let weaveVis = 1.0 - smoothstep( select( 0.0015, 0.004, blanket ), select( 0.006, 0.015, blanket ), fp );
+			let pick = hash21( floor( c.hull.xz / 1.1 ) + vec2f( 2.0, 9.0 ) );
+			let wool = select( select( vec3f( 0.09, 0.10, 0.05 ), vec3f( 0.20, 0.07, 0.035 ), pick > 0.66 ), vec3f( 0.035, 0.055, 0.11 ), pick < 0.4 );
+			var alb = select( vec3f( 0.56, 0.54, 0.5 ), wool, blanket ) * ( 1.0 + 0.3 * ( F.a - 0.5 ) * weaveVis );
+			// a woven band near the ends of a throw
+			let bandT = abs( fract( fuv.x / 0.9 ) - 0.5 );
+			alb = mix( alb, alb * vec3f( 1.6, 1.45, 1.2 ), select( 0.0, ( 1.0 - smoothstep( 0.4, 0.405, bandT ) ) * smoothstep( 0.37, 0.375, bandT ), blanket ) );
+			slope = soft_slope( F ) * weaveVis * select( 0.5, 0.8, blanket ) + wr * select( 0.06, 0.04, blanket );
+			s.albedo = alb;
+			s.rough = 0.95;
+			s.ao = mix( 0.75, 1.0, F.b );
+		} else if ( v < 3.5 ) {
+			let w = sxWood( fuv.x, fuv.y, floor( c.hull.x * 1.3 ) + floor( c.hull.z * 1.7 ) * 5.0, select( 0.0, 1.0, c.zone == 4.0 ), fp );
+			let rub = smoothstep( 0.05, 0.25, soft_edge( ln ).x );
+			s.albedo = w.xyz * ( 1.0 + 0.2 * rub );
+			s.rough = clamp( 0.4 + 0.2 * ( 1.0 - w.w ) - 0.1 * rub, 0.2, 0.8 );
+			slope = vec2f( 0.0, ( w.w - 0.5 ) * 0.04 ) * ( 1.0 - smoothstep( 0.0005, 0.002, fp ) );
+		} else if ( v < 7.5 ) {
+			let speck = smoothstep( 0.72, 0.9, mx_noise_float3( c.hull * 260.0 ) * 0.5 + 0.5 ) * ( 1.0 - smoothstep( 0.0006, 0.003, fp ) );
+			s.albedo = vec3f( 0.62, 0.6, 0.56 ) * ( 1.0 - 0.25 * speck );
+			s.rough = 0.3 + 0.1 * ( mx_noise_float3( c.hull * 6.0 ) * 0.5 + 0.5 );
+		} else {
+			let L = sxTexUV( t_soft_leather, fuv, c, 0.12 );
+			let e = soft_edge( ln );
+			let pipe = smoothstep( 0.2, 0.26, e.x );
+			slope = soft_slope( L ) * 0.25 * ( 1.0 - smoothstep( 0.003, 0.012, fp ) ) + wr * 0.015;
+			s.albedo = vec3f( 0.035, 0.13, 0.13 ) * ( 0.9 + 0.2 * L.a ) * ( 1.0 - 0.15 * pipe );
+			s.rough = clamp( 0.42 + 0.1 * ( 1.0 - L.b ) - 0.05 * pipe, 0.25, 0.8 );
+			s.ao = mix( 0.7, 1.0, L.b );
+		}
+	} else if ( v > 7.5 ) {
 		// ---- quilted insulation: woven cloth over diamond-quilted panels
 		let Q = sxTexUV( t_soft_quilt, c.uv + 0.3, c, 0.6 );
 		let F = sxTex( t_soft_fabric, c, 0.04 );

@@ -254,6 +254,31 @@ function gap( g, x, z ) {
 
 }
 
+// ---- the aft rooms on his own nav grid ( 0.5 m clearance ): from the corridor into the crew quarters, past the lounge's low table
+// and through the quarters door, and into the mess through the galley vestibule and its archway; and engineering's wings
+{
+
+	const m = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ) } ), nav = m._nav();
+	const E = ( x, z ) => [ x - SEAT.x, z - SEAT.z ];
+	for ( const [ name, to ] of [ [ 'crew quarters', [ - 7.5, 10 ] ], [ 'mess', [ 7.5, 10 ] ], [ 'engineering, port wing', [ - 5.5, 22.5 ] ], [ 'engineering, starboard wing', [ 5.5, 22.5 ] ] ] ) {
+
+		const legs = nav.path( ...E( 0, 10.1 ), ...E( ...to ) );
+		assert( legs, `his nav grid finds a way from the corridor to the ${ name }` );
+
+	}
+
+	console.log( 'PASS: his nav grid reaches the crew quarters, the mess and both wings of engineering from the corridor' );
+	// "aft" is one key for both ships: on the Asterline it takes him to engineering, in a cabin that names its own aft spot ( the
+	// Ranger's aft hatch, src/ranger/RangerCockpit.js ) to that spot
+	const ast = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ) } );
+	assert( ast.command( 'goto', 'aft' ) && ast.spot === 'engineering', 'on the Asterline "aft" is engineering' );
+	const hatch = { aft: { at: [ 0, 18.3 ], look: [ 0, 20.5 ], say: 'the aft hatch' }, bow: SPOTS.bow };
+	const own = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ), spots: hatch } );
+	assert( own.command( 'goto', 'aft' ) && own.spot === 'aft', 'a cabin with its own aft spot keeps it' );
+	console.log( 'PASS: "aft" goes to engineering on the Asterline and to a cabin\'s own aft spot elsewhere' );
+
+}
+
 // ---- 3. the tour: every room and back, through the real doors
 {
 
@@ -278,7 +303,7 @@ function gap( g, x, z ) {
 
 	};
 
-	const order = [ 'science', 'window', 'bow', 'chart', 'orrery', 'lounge', 'systems', 'engineering', 'aft', 'portWindow', 'browser' ];
+	const order = [ 'science', 'window', 'bow', 'chart', 'orrery', 'lounge', 'quarters', 'systems', 'mess', 'engineering', 'portWindow', 'browser' ];
 	for ( const name of order ) {
 
 		assert( m.command( 'goto', name ), `plans a way to ${ name }` );
@@ -376,6 +401,7 @@ function gap( g, x, z ) {
 		[ 'go back to your dock', { what: 'dock' } ], [ 'wander around', { what: 'roam' } ], [ 'go to the lounge', { what: 'goto', spot: 'lounge' } ],
 		[ 'walk to engineering', { what: 'goto', spot: 'engineering' } ], [ 'go to the science desk', { what: 'goto', spot: 'science' } ],
 		[ 'head to the port window', { what: 'goto', spot: 'portWindow' } ],
+		[ 'go to aft', { what: 'goto', spot: 'aft' } ], [ 'go to the mess', { what: 'goto', spot: 'mess' } ], [ 'go to the crew quarters', { what: 'goto', spot: 'quarters' } ],
 	];
 	for ( const [ t, want ] of cases ) {
 

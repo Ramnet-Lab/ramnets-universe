@@ -1108,6 +1108,7 @@ export class App {
 			onHome: () => this.goHome(),
 			onSkip: () => this.skipPrologue(),
 			onHolo: ( on ) => this.setHolo( on ),
+			onFreeLook: () => { this._freeToggle = true; }, // the Free look button: applied next frame with the same checks as I ( _freeLookFrame )
 			onReturn: () => this.onReturn(),
 			onReset: () => this.onReturn(), // R, confirmed: the same way back as from the lost screen, in the current view
 			onSound: ( on ) => this._onSound( on ),
@@ -1919,7 +1920,7 @@ export class App {
 			if ( this.mode !== 'chase' || e.pointerType === 'touch' ) return;
 			const i = this.holoShown ? this.holo.ringAt( e.clientX, e.clientY ) : - 1;
 			if ( i >= 0 ) this._sceneTap( e.clientX, e.clientY, false );
-			else this.input.requestLock();
+			else if ( ! this.shipCamera.free.on ) this.input.requestLock(); // free look drags to orbit, with the cursor free
 
 		} );
 		// the cockpit owns the pointer in cockpit mode: drag looks around the cabin, a click works the screen under it, the wheel scrolls it.
@@ -1959,6 +1960,7 @@ export class App {
 		} );
 		canvas.addEventListener( 'wheel', ( e ) => {
 
+			if ( this.shipCamera.free.on ) { e.preventDefault(); return; } // free look zooms with the wheel: an embedding page must not scroll too ( Input.passWheel )
 			const c = ck();
 			// px: lines ( a Firefox mouse wheel ) and pages turned to css px, so the NAV zoom feels the same on a wheel and a trackpad
 			const px = e.deltaY * ( e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1 );
@@ -2196,6 +2198,8 @@ export class App {
 
 		if ( this.nav ) this.nav.closeMap(); // first: closing puts the saved camera back, which must not overwrite the new mode's
 		const prev = this.mode;
+		this._freeFrom = null; // a view picked by hand ends free look ( ShipCamera.setMode ) and forgets the cockpit it came from
+		if ( this.ui ) this.ui.setFreeLook( false );
 		this.mode = mode;
 		this._fly = null;
 		const cam = this.camera;
@@ -2239,26 +2243,60 @@ export class App {
 
 	}
 
-	// F ( or a double tap ) in the chase view: free look. The camera orbits the hull ( drag, wheel, pinch ) and the craft takes no steering or
-	// thrust; F, a double tap or Esc ease it back to the chase seat. ( F in the cockpit walks the cabin, F in explore flies to the selected planet: UI ) Returns whether it is on.
+	// Free look, the orbit camera outside the ship: I or the Free look button from the chase view or the cockpit, F or a double tap in the
+	// chase view. The camera orbits the hull ( drag, wheel, pinch ) and the craft takes no steering or thrust; the same keys, the button
+	// or Esc ease it back, to the cockpit when it came from there. ( F in the cockpit walks the cabin, F in explore flies to the selected
+	// planet: UI ) Returns whether it is on.
 	_freeLookFrame( uiMode ) {
 
 		const sc = this.shipCamera, f = sc.free, inp = this.input;
-		const can = this.mode === 'chase' && uiMode === 'ship' && ! this._travel && ! this._prologue && ! this.nav.map.active; // opening the map leaves free look
-		const toggle = inp.hit( 'KeyF' ) || this._freeToggle; // F, a double tap or Esc ( the keydown listener )
+		// opening the map leaves free look; a desk's keys ( the science station, a crew desk, the holo browser ) are its own
+		const can = ( this.mode === 'chase' || this.mode === 'cockpit' && ! this.atScience && ! this.atCrew && ! this.atHolo ) && uiMode === 'ship' && ! this._travel && ! this._prologue && ! this.nav.map.active;
+		const toggle = ( this.mode === 'chase' && inp.hit( 'KeyF' ) ) || inp.hit( 'KeyI' ) || this._freeToggle; // F, I, a double tap, the button or Esc
 		this._freeToggle = false;
-		if ( f.on && ! can ) sc.setFreeLook( false );
-		else if ( can && toggle ) {
+		if ( this.ui ) this.ui.setFreeLookAvailable( can ); // the button greys out where a press would be dropped ( a desk, the map )
+		if ( f.on && ! can ) this.setFreeLook( false, false );
+		else if ( can && toggle ) this.setFreeLook( ! f.on );
+		if ( f.on ) { const l = inp.consumeLook(); sc.orbit( l.x, l.y, inp.consumeWheel(), inp.consumeDolly() ); }
+		return f.on;
 
-			sc.setFreeLook( ! f.on );
-			inp.consumeLook(); inp.consumeWheel();
+	}
+
+	// into free look or out of it. From the cockpit the view becomes the chase view first, with the craft's heading kept ( no keepView
+	// turn ), and leaving goes back to the seat the same way ( back false: it stays in the chase view, under the map or a jump )
+	setFreeLook( on, back = true ) {
+
+		const sc = this.shipCamera, inp = this.input;
+		if ( on && ! sc.free.on ) {
+
+			const from = this.mode;
+			if ( from === 'cockpit' ) {
+
+				if ( this.cockpit && this.cockpit.walking ) this.setWalking( false, 'helm' );
+				this._resetPose = true;
+				this.setMode( 'chase' );
+
+			}
+
+			this._freeFrom = from;
+			sc.setFreeLook( true );
 			// a turn under way stops at once and the stick centres: leaving free look later must not turn the ship
-			if ( f.on ) { this.shipControl.omega.set( 0, 0, 0 ); this.shipControl.stick.set( 0, 0, 0 ); }
+			this.shipControl.omega.set( 0, 0, 0 ); this.shipControl.stick.set( 0, 0, 0 );
+			if ( document.pointerLockElement ) document.exitPointerLock(); // a drag orbits: the cursor stays free for the Free look button
+
+		} else if ( ! on && sc.free.on ) {
+
+			sc.setFreeLook( false );
+			const seat = back && this._freeFrom === 'cockpit' && this.mode === 'chase';
+			this._freeFrom = null;
+			if ( seat ) { this._resetPose = true; this.setMode( 'cockpit' ); }
 
 		}
 
-		if ( f.on ) { const l = inp.consumeLook(); sc.orbit( l.x, l.y, inp.consumeWheel(), inp.consumeDolly() ); }
-		return f.on;
+		inp.consumeLook(); inp.consumeWheel();
+		// the key that switched it is spent: back in the cockpit the same F must not also stand the pilot up later this frame
+		inp.pressed.delete( 'KeyF' ); inp.pressed.delete( 'KeyI' );
+		if ( this.ui ) this.ui.setFreeLook( sc.free.on, this._freeFrom );
 
 	}
 
@@ -2389,7 +2427,8 @@ export class App {
 		if ( this.input.hit( 'KeyC' ) ) this.cycleMode();
 		if ( this.input.hit( 'KeyL' ) ) this.setLabels( ! this.labels );
 		if ( this.input.hit( 'KeyO' ) ) this.setHolo( ! this.holoOn );
-		for ( const [ key, mode ] of VIEW_KEYS ) if ( this.input.hit( key ) && this.mode !== mode ) this.setMode( mode );
+		// free look entered from the cockpit runs in the chase view: 2 still leaves it, for the chase seat ( setMode ends free look )
+		for ( const [ key, mode ] of VIEW_KEYS ) if ( this.input.hit( key ) && ( this.mode !== mode || this.shipCamera.free.on ) ) this.setMode( mode );
 		if ( ( this.input.hit( 'Digit0' ) || this.input.hit( 'Numpad0' ) ) && this.world.login !== HOME ) this.goHome();
 		let keyHeld = false;
 		for ( let i = 0; i < MOVE_KEYS.length; i ++ ) if ( this.input.down( MOVE_KEYS[ i ] ) ) { keyHeld = true; break; }

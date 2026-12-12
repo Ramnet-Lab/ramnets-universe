@@ -1,11 +1,15 @@
 import { ShaderModule } from '../engine/gpu/Shader.js';
 import { commonModule } from '../engine/render/wgsl/common.js';
 import { DISC, SEAT, CAB, SKYLIGHT } from './ShipGeometry.js';
-import { screenQuads, DASH_DROP } from '../cockpit/layout.js';
+import { screenQuads, DASH_DROP, CABIN_ROOMS } from '../cockpit/layout.js';
 
 const f = n => n.toFixed(5);
 const v = p => `vec3f(${p.toArray().map(f).join(',')})`;
 let cached;
+// the outboard rooms' aft walls ( hull z ): the quarters and the mess see the glass on their side forward of it
+const OUTBOARD_AFT = Math.max( CABIN_ROOMS.quarters?.[ 3 ] ?? 5.8, 5.8 );
+// and their forward walls: the bridge's aft bulkhead, so a bridge surface never sees through it to the panes beyond
+const OUTBOARD_FWD = CABIN_ROOMS.quarters?.[ 1 ] ?? 5.8;
 
 // Analytic reflections keep the observation deck inexpensive: one sky lookup and six
 // luminous display rectangles, with no history buffer or extra draw. The sky lookup is
@@ -36,8 +40,15 @@ fn cabinWindow(p: vec3f, ray: vec3f) -> f32 {
     let t = min(select(1e5,t0,t0>0.001),select(1e5,t1,t1>0.001));
     let hit = q+ray*t;
     let height = smoothstep(-0.12,-0.05,hit.y)*(1.0-smoothstep(1.50,1.59,hit.y));
-    // The aft bulkhead blocks outside light from entering the inhabited spine.
-    let bridge = (1.0-smoothstep(5.65,5.8,p.z+${f(SEAT.z)}))*(1.0-smoothstep(5.65,5.8,hit.z+${f(DISC.z)}));
+    // The bridge sees the glass forward of its aft bulkhead; the quarters and the mess, outboard of x 4.6 and forward of
+    // their aft walls, see the panes on their own side. The rooms of the spine between them are closed off.
+    let hz = p.z+${f(SEAT.z)};
+    let gz = hit.z+${f(DISC.z)};
+    let hx = p.x+${f(SEAT.x)};
+    let fwd = (1.0-smoothstep(5.65,5.8,hz))*(1.0-smoothstep(5.65,5.8,gz));
+    let out = smoothstep(4.6,4.75,abs(hx))*smoothstep(${f(OUTBOARD_FWD)},${f(OUTBOARD_FWD+0.15)},hz)*(1.0-smoothstep(${f(OUTBOARD_AFT-0.15)},${f(OUTBOARD_AFT)},hz))
+        *(1.0-smoothstep(${f(OUTBOARD_AFT-0.15)},${f(OUTBOARD_AFT)},gz))*select(0.0,1.0,hit.x*hx>0.0)*smoothstep(5.65,5.8,gz);
+    let bridge = max(fwd,out);
     let angle = atan2(hit.x,-hit.z);
     let seam = abs(fract(angle/${f(Math.PI*2/DISC.segments)}+0.5)-0.5);
     let mullion = 1.0-smoothstep(0.477,0.493,seam);

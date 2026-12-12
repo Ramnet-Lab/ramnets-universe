@@ -191,8 +191,10 @@ export class Ship {
 	updateDoors(dt, feet, other = null) {
 		if (!this.doors) return;
 		this.doors.update(dt,feet,other);
-		this.doorMaterial.set('doorOpenA',this.doors.open.slice(0,4));
-		this.doorMaterial.set('doorOpenB',[this.doors.open[4],0,0,0]);
+		// up to eight doors in two vec4s ( ShipMaterials DOOR_MAX ), whatever DOORS holds
+		const o=this.doors.open, at=(i)=>o[i]??0;
+		this.doorMaterial.set('doorOpenA',[at(0),at(1),at(2),at(3)]);
+		this.doorMaterial.set('doorOpenB',[at(4),at(5),at(6),at(7)]);
 	}
 
 	// an interior mesh ( cockpit shell, screens, lettering ): drawn only from the pilot's seat, never culled, no shadow map

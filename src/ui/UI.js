@@ -62,6 +62,7 @@ export class UI {
     <button type="button" class="ctlbtn" data-a="home" hidden>Home<kbd>0</kbd></button>
    </div>
    <p class="verr" data-verr role="alert" hidden></p>
+   <div class="vrow freerow"><button type="button" class="ctlbtn" data-a="orbitcam" aria-pressed="false" aria-label="Free look: orbit the camera round the ship" hidden>Free look<kbd>I</kbd></button></div>
   </div>
   <div class="topright">
    <div class="reads">
@@ -119,6 +120,7 @@ export class UI {
 </div>
 <button type="button" class="ctlbtn skip" data-a="skip" hidden aria-label="Skip the opening">Skip<kbd>Esc</kbd></button>
 <div class="dock">
+ <button type="button" class="ctlbtn" data-a="orbitcam" aria-pressed="false" aria-label="Free look: orbit the camera round the ship" hidden>Free look<kbd>I</kbd></button>
  <button type="button" class="ctlbtn" data-a="controls" aria-pressed="true" aria-label="Controls">Controls<kbd>H</kbd></button>
  <button type="button" class="ctlbtn" data-a="sound" aria-pressed="true" aria-expanded="false" aria-controls="ru-snd">Sound</button>
  <button type="button" class="ctlbtn holobtn" data-a="holo" aria-pressed="true" aria-label="Holographic HUD">HUD<kbd>O</kbd></button>
@@ -129,7 +131,7 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ), modename: q( '[data-modename]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), orbitcam: [ ...el.querySelectorAll( '[data-a=orbitcam]' ) ], skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ), modename: q( '[data-modename]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
@@ -263,7 +265,8 @@ export class UI {
 
 			// gestures, not keys. The tap rule mirrors App._bindPointer: a tap opens a planet in the explore view with the planet list available
 			const lines = v === 'explore' ? [ 'Drag: look around', 'Pinch: fly forward or back', 'Two fingers: slide', 'Tap a planet: open it' ]
-				: [ v === 'chase' ? 'Drag: steer' : 'Drag: look around', 'Hold Thrust, Boost or Reverse to fly', 'Tap a planet: open it' ];
+				: this._free ? [ 'Drag: orbit the ship', 'Pinch: zoom', 'Free look or a double tap: back' ]
+				: [ v === 'chase' ? 'Drag: steer' : 'Drag: look around', 'Hold Thrust, Boost or Reverse to fly', 'Tap a planet: open it', v === 'chase' ? 'Free look or a double tap: orbit the ship' : 'Free look: orbit the ship' ];
 			this.$.hotkeys.replaceChildren();
 			for ( const t of lines.filter( Boolean ) ) {
 
@@ -278,7 +281,10 @@ export class UI {
 
 		}
 
-		const rows = ( this._science && this._sciKind === 'browser' && v === 'cockpit' ? [
+		const rows = ( this._free ? [
+			[ [ 'Drag' ], 'Orbit the ship' ], [ [ 'Wheel' ], 'Zoom in and out' ], [ [ 'I', 'Esc' ], this._freeFrom === 'cockpit' ? 'Back to the cockpit' : 'Back to the chase view' ],
+			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
+		] : this._science && this._sciKind === 'browser' && v === 'cockpit' ? [
 			[ [ 'Type' ], 'Your keyboard or the desk keys type into the page' ], [ [ 'Click' ], 'Use the page, a tab or a button ( Open: a real tab )' ], [ [ 'Wheel' ], 'Scroll the page' ],
 			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Ctrl', 'M' ], 'Page sound on / off' ], [ [ 'Enter' ], 'Re-enable: try the Quantum Link now' ], [ [ 'Esc' ], 'Stand up' ],
 		] : this._science && v === 'cockpit' ? [
@@ -294,7 +300,7 @@ export class UI {
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], [ [ 'Y' ], 'Map' ], [ [ 'C' ], 'Board the ship' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : [
 			[ [ 'W', 'S' ], 'Thrust, reverse' ], [ [ '[', ']' ], 'Throttle ( Caps Lock: fine )' ], [ [ 'Shift' ], 'Afterburner, full' ],
-			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null, v === 'cockpit' && own ? [ [ 'U' ], 'Clear the main viewer' ] : null,
+			v === 'chase' ? [ [ 'Arrows', 'Mouse' ], 'Steer' ] : [ [ 'Arrows' ], 'Steer' ], v === 'cockpit' ? [ [ 'Drag' ], 'Look around' ] : null, v === 'cockpit' ? [ [ 'F' ], 'Stand up and walk' ] : null, v === 'cockpit' && own ? [ [ 'U' ], 'Clear the main viewer' ] : null, [ v === 'chase' ? [ 'I', 'F' ] : [ 'I' ], 'Free look: orbit round the ship' ],
 			[ [ 'A', 'D' ], 'Roll' ], [ [ ',', '.' ], 'Warp drive level ( while W )' ], [ [ '/' ], 'Auto time warp' ], [ [ 'Y', '4–8' ], 'Map, holds ( Shift: opposite )' ], v === 'cockpit' ? [ [ 'T', 'N', 'B' ], 'Orbit: transfer, node, burn ( = - set the node )' ] : null, // the rest is on the NAV screen
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'O' ], 'Holo HUD', 'holo' ], v === 'cockpit' ? null : [ [ '1', '2', '3' ], 'Views' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] ).filter( Boolean );
@@ -585,6 +591,34 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this._renderKeys();
 		this._renderMode();
 		for ( const b of this.el.querySelectorAll( '[data-view]' ) ) b.setAttribute( 'aria-pressed', b.dataset.view === mode ? 'true' : 'false' );
+		// free look circles the ship: the explore camera has none. Two copies: the dock's shows with the interface hidden, and with it up
+		// one on its own row above the views takes over, so the dock stays clear of the hold buttons by the navball ( ui.css )
+		for ( const b of this.$.orbitcam ) b.hidden = mode === 'explore';
+
+	}
+
+	// whether a press of the Free look button would be taken ( App._freeLookFrame, every frame ): not at a desk or with the map open
+	setFreeLookAvailable( can ) {
+
+		can = !! can;
+		if ( can === this._freeCan ) return;
+		this._freeCan = can;
+		for ( const b of this.$.orbitcam ) b.disabled = ! can;
+
+	}
+
+	// the orbit camera ( free look, App.setFreeLook ): the Free look button pressed, its own legend and mode name. from: the view it
+	// was entered from ( 'chase' or 'cockpit' ), the view it goes back to
+	setFreeLook( on, from ) {
+
+		on = !! on;
+		if ( on === !! this._free && from === this._freeFrom ) return;
+		this._free = on;
+		this._freeFrom = from;
+		this.el.dataset.free = on ? 'on' : 'off';
+		for ( const b of this.$.orbitcam ) b.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
+		this._renderKeys();
+		this._renderMode();
 
 	}
 
@@ -615,7 +649,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	_renderMode() {
 
 		const v = this.view;
-		this.$.modename.textContent = this._map ? 'Map' : v === 'explore' ? 'Explore' : this._walking && v === 'cockpit' ? 'Walking' : v === 'cockpit' ? 'Cockpit' : 'Chase';
+		this.$.modename.textContent = this._map ? 'Map' : this._free && v !== 'explore' ? 'Free look' : v === 'explore' ? 'Explore' : this._walking && v === 'cockpit' ? 'Walking' : v === 'cockpit' ? 'Cockpit' : 'Chase';
 
 	}
 
@@ -837,6 +871,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 			case 'resetno': this.closeReset( false ); break;
 			case 'home': if ( this.cb.onHome ) this.cb.onHome(); break;
 			case 'skip': if ( this.cb.onSkip ) this.cb.onSkip(); break;
+			case 'orbitcam': if ( this.cb.onFreeLook ) this.cb.onFreeLook( ! this._free ); break;
 			case 'holo': if ( this.cb.onHolo ) this.cb.onHolo( this.el.dataset.holo !== 'on' ); break;
 
 		}
