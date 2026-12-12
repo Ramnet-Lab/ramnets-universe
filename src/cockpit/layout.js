@@ -163,24 +163,25 @@ export const HOLO_TABLE = {
 export const CABIN_ROOMS = {
 	bridge: [ - 12.5, - 8.7, 12.5, 5.8 ],
 	corridor: [ - 1.5, 5.8, 1.5, 17.6 ],
-	crew: [ - 4.5, 5.8, - 1.5, 13.8 ],
-	systems: [ 1.5, 5.8, 4.5, 13.8 ],
-	portStore: [ - 4.5, 13.8, - 1.5, 17.6 ],
-	stbdStore: [ 1.5, 13.8, 4.5, 17.6 ],
-	engineering: [ - 4.5, 17.6, 4.5, 21.1 ],
-	aft: [ - 4.5, 21.1, 4.5, 23.4 ],
+	crew: [ - 4.6, 5.8, - 1.5, 13.8 ],
+	systems: [ 1.5, 5.8, 4.6, 13.8 ],
+	portStore: [ - 4.6, 13.8, - 1.5, 17.6 ], // the head
+	stbdStore: [ 1.5, 13.8, 4.6, 17.6 ], // the galley vestibule
+	engineering: [ - 7.5, 17.6, 7.5, 23.4 ], // the whole aft spine, the old aft common room included
+	aft: [ 0, 23.4, 0, 23.4 ], // merged into engineering: kept, empty, so the surface rooms keep their numbering
+	quarters: [ - 12.5, 5.8, - 4.6, 15.4 ], // under the dome, out to the rim
+	mess: [ 4.6, 5.8, 12.5, 15.4 ],
 };
 export const CABIN_ROOM_Y = [ - 1.2, 2.6 ]; // floor to dome, hull metres
 
 // Small practical lights that are not CABIN_LIGHTS strips: a, b the ends ( a point light has a = b ), col linear rgb,
 // k strength, n the side it faces ( one-sided ), soft the near-field softening in m^2, range m.
-// The amber floor lamps along both aisles, as one strip per room ( ShipGeometry lays them every 0.85 m at x = +-1.12 ).
-const AISLE = [ [ - 6.4, 5.6 ], [ 5.9, 17.5 ], [ 17.7, 21.0 ], [ 21.2, 23.0 ] ];
+// The amber floor lamps along both aisles, as one strip per room ( ShipGeometry lays them every 0.85 m at x = +-1.12, from the bow to the end of the corridor ).
+const AISLE = [ [ - 6.4, 5.6 ], [ 5.9, 17.5 ] ];
 const AMBER = [ 1.0, 0.44, 0.055 ];
 export const CABIN_PRACTICALS = [
 	...AISLE.flatMap( ( [ z0, z1 ] ) => [ - 1, 1 ].map( ( sx ) => ( { a: [ sx * 1.12, - 0.94, z0 ], b: [ sx * 1.12, - 0.94, z1 ], col: AMBER, k: 0.22, n: [ 0, 1, 0 ], soft: 0.08, range: 1.8 } ) ) ),
-	// engineering cabinet status lamps ( two per cabinet face, facing the centre line ) and the systems workbench's row
-	...[ - 1, 1 ].map( ( sx ) => ( { a: [ sx * 2.5, 0.9, 18.75 ], b: [ sx * 2.5, 0.9, 19.65 ], col: AMBER, k: 0.3, n: [ - sx, 0, 0 ], soft: 0.06, range: 2.2 } ) ),
+	// the systems workbench's row
 	{ a: [ 3.33, 0.02, 9.05 ], b: [ 3.33, 0.02, 11.15 ], col: AMBER, k: 0.25, n: [ - 1, 0, 0 ], soft: 0.06, range: 2.0 },
 	// ghzgod's rack: the status LEDs above its face blink green while the walker is near ( Cockpit GHZ_NEAR )
 	{ a: [ 3.30, 1.36, 7.7 ], b: [ 3.30, 1.36, 8.3 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: true },

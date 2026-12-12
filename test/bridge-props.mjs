@@ -32,8 +32,8 @@ const hullOf = ( x, y, z ) => [ x + SEAT.x, y + SEAT.y, z + SEAT.z ];
 // and nothing in the crew desk's claim ( ramnets-universe-stations ): the aft bulkhead's face out from the door frame ( |x| > 2.05,
 // z > 3.4 ) and the side runs along the glass aft of z -0.6 ( r > 9.5 about the disc centre ), decals on the bulkhead above its
 // screens ( y > 1.0 ) and the patches beside the door excepted. Aft of the bulkhead: inside the lounge, the systems room or
-// engineering, under the ceiling, never in the corridor or the sealed stores.
-const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 13.74 ], engineering: [ - 4.43, 17.66, 4.43, 21.04 ] };
+// engineering ( the whole aft spine ), under the ceiling, never in the corridor, the head, the galley, the quarters or the mess.
+const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 13.74 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
 const used = new Set();
 const decals = g.decals.attributes.position.array;
 eachVertex( ( x, y, z, m ) => {
@@ -75,7 +75,10 @@ const keepOut = [
 	[ 'holo browser desk', H( - 5.0, - 4.4, - 1.8, - 1.5 ) ], // ramnets-universe-holo-browser's desk, chair and hologram
 	[ 'corridor', H( - 1.44, 5.86, 1.44, 17.6 ) ],
 	[ 'lounge doorway', H( - 2.2, 9.2, - 1.44, 11.0 ) ], [ 'systems doorway', H( 1.44, 9.2, 2.2, 11.0 ) ],
-	[ 'engineering route', H( - 0.8, 17.5, 0.8, 21.2 ) ],
+	[ 'engineering doorway', H( - 1.1, 17.5, 1.1, 18.3 ) ],
+	// engineering's own machinery: the reactor at its centre and the conduits running out to the engines across its middle
+	[ 'reactor', H( - 1.9, 18.6, 1.9, 22.4 ) ], [ 'port conduits', H( - 7.43, 19.4, - 1.9, 21.6 ) ], [ 'starboard conduits', H( 1.9, 19.4, 7.43, 21.6 ) ],
+	[ 'quarters doorway', H( - 4.6, 12.3, - 3.9, 13.7 ) ],
 	[ 'lounge sofa', H( - 4.27, 7.6, - 3.43, 12.4 ) ],
 	[ 'ghzgod rack face', H( 2.6, 7.3, 3.35, 8.7 ) ],
 	[ 'chart table aisles', [ B.x - 2.2, B.z - 1.7, B.x + 2.2, B.z + 1.7 ] ],
@@ -154,7 +157,7 @@ console.log( 'Forward view, console, chart table, seat, doorways, science statio
 
 // the cabin's walking and clearance contracts, with the props' walk boxes in
 await import( './ship-bridge.mjs' );
-await import( './ship-corridors.mjs' ); // the seat-to-aft-common tour and the doors, with the props' walk boxes in
+await import( './ship-corridors.mjs' ); // the tour of every room and the doors, with the props' walk boxes in
 // the room tour of test/ship-corridors.mjs through the real doors, from the bridge's aft floor: every room's waypoint is still
 // reached past the props, and each room's dressing can be walked up to
 {
@@ -179,9 +182,9 @@ await import( './ship-corridors.mjs' ); // the seat-to-aft-common tour and the d
 
 	};
 	const tour = [ [ 0, 7.5 ], [ 0, 10.1 ], [ - 2.6, 10.1 ], [ - 2.4, 7.3 ], [ - 2.6, 10.1 ], [ - 2.0, 12.7 ], [ - 2.6, 10.1 ], [ 0, 10.1 ], [ 2.6, 10.1 ], [ 2.5, 8.0 ], [ 2.6, 10.1 ], [ 2.6, 12.3 ], [ 2.6, 10.1 ], [ 0, 10.1 ],
-		[ 0, 16 ], [ 0, 19 ], [ 0, 20.4 ], [ - 1.8, 20.5 ], [ 0, 20.4 ], [ 0, 22.4 ], [ - 2, 22.4 ], [ 2, 22.4 ], [ 0, 22.4 ], [ 0, 19 ], [ 0, 7.5 ], [ 0, 2.5 ] ];
+		[ 0, 16 ], [ 0, 18.4 ], [ - 5.4, 18.4 ], [ - 5.4, 19.4 ], [ - 6.8, 20.5 ], [ - 5.4, 21.9 ], [ - 4.5, 22.0 ], [ 0, 22.8 ], [ 4.5, 22.0 ], [ 6.8, 20.5 ], [ 5.4, 19.4 ], [ 5.4, 18.4 ], [ 0, 18.4 ], [ 0, 7.5 ], [ 0, 2.5 ] ];
 	for ( const p of tour ) move( ...p );
-	console.log( 'Room tour past the dressing: lounge ( garden, chart, table ), systems room ( store, rack, instruments ), engineering, aft common, back to the bridge' );
+	console.log( 'Room tour past the dressing: lounge ( garden, chart, table ), systems room ( store, rack, instruments ), engineering ( probe, sensor, crates, lockers ), back to the bridge' );
 
 }
 

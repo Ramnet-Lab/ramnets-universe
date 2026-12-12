@@ -284,6 +284,8 @@ const TEXT = [
 const textUV = ( i ) => { const col = i >> 3, row = i & 7; return [ col * 1024, 512 + row * 64, col * 1024 + 1024, 512 + row * 64 + 64 ]; };
 const uvOf = ( r ) => [ r[ 0 ] / ATLAS.w, r[ 1 ] / ATLAS.h, r[ 2 ] / ATLAS.w, r[ 3 ] / ATLAS.h ];
 
+// the face of engineering's aft bulkhead ( ShipGeometry: the wall at z 23.4, 0.07 thick )
+const ENG_AFT = 23.33;
 // walk boxes ( hull metres, grown by the walker's radius ) and lights the dressing adds
 const R = 0.23;
 export const PROP_OBSTACLES = [];
@@ -467,9 +469,9 @@ export function buildBridgeProps() {
 
 	// survey chart, on the lounge's aft wall facing the door and the sofa: a backlit chart of branching star lanes in a steel frame
 	// under a lamp hood
-	relocate( V( 3.8, F, BW ), V( - 3.0, F, 13.74 ), 0, () => {
+	relocate( V( 3.8, F, BW ), V( - 2.75, F, 13.74 ), 0, () => {
 
-		const xc = 3.8, hw = 1.36;
+		const xc = 3.8, hw = 1.1; // narrow enough to leave the quarters door its corner
 		const cw = hw - 0.05, ch = cw * 0.4, cy = F + 1.52; // the chart's own 5 : 2
 		paint( GRAPHITE ); m.box( V( xc, cy, BW - 0.03 ), cw + 0.06, ch + 0.06, 0.03 );
 		paint( STEEL, 2 );
@@ -486,7 +488,7 @@ export function buildBridgeProps() {
 	// a gyro on the lounge's low table: a stand and three gimbal rings turning at different rates
 	{
 
-		const gx = - 2.8, gz = 12.5, base = F + 0.745, gy = base + 0.21;
+		const gx = - 2.85, gz = 12.0, base = F + 0.745, gy = base + 0.21;
 		paint( GRAPHITE ); m.cyl( V( gx, base + 0.02, gz ), 0.1, 0.08, 0.04, 14 ); paint( STEEL ); m.cyl( V( gx, base + 0.07, gz ), 0.012, 0.012, 0.06, 6 );
 		paint( BRASS ); spin( gx, gz, 0.6 ); m.torus( V( gx, gy, gz ), 0.13, 0.008, 28, 5, 'z' );
 		spin( gx, gz, - 1.1, 1 ); m.torus( V( gx, gy, gz ), 0.105, 0.007, 24, 5, 'x' );
@@ -495,10 +497,11 @@ export function buildBridgeProps() {
 
 	}
 
-	// ---- engineering: the survey probe being readied on its turntable ( port ), a tripod sensor ( starboard ), the survey kit
-	// crates and two sample lockers in the aft corners
+	// ---- engineering: the survey kit keeps to the room's four outboard corners, clear of the reactor at its centre and the conduits
+	// running out to the engines across its middle: the survey probe on its turntable ( port forward ), a tripod sensor ( starboard
+	// forward ), the survey kit crates ( starboard aft ) and two sample lockers ( port aft ), each against a bulkhead
 	// the survey probe on its turntable: a foil-wrapped bus, a high-gain dish, two solar wings, a magnetometer boom
-	relocate( V( 7.05, F, 4.85 ), V( - 1.65, F, 19.2 ), 0, () => {
+	relocate( V( 7.05, F, 4.85 ), V( - 6.55, F, 18.55 ), 0, () => {
 
 		const px = 7.05, pz = 4.85, top = F + 0.32;
 		paint( GRAPHITE ); m.cyl( V( px, F + 0.08, pz ), 0.62, 0.66, 0.16, 28 );
@@ -534,8 +537,8 @@ export function buildBridgeProps() {
 
 	} );
 
-	// survey kit crates: two orange cases and a graphite one stacked in the starboard aft corner
-	relocate( V( 9.3, F, BW ), V( 3.45, F, 21.04 ), 0, () => {
+	// survey kit crates: two orange cases and a graphite one stacked in the starboard aft corner, against the aft bulkhead
+	relocate( V( 9.3, F, BW ), V( 5.95, F, ENG_AFT ), 0, () => {
 
 		const crate = ( c, hx, hy, hz, pal, text ) => {
 
@@ -558,7 +561,7 @@ export function buildBridgeProps() {
 	} );
 
 	// a tripod sensor head
-	relocate( V( 8.25, F, 4.3 ), V( 1.65, F, 19.2 ), 0, () => {
+	relocate( V( 8.25, F, 4.3 ), V( 6.75, F, 18.2 ), 0, () => {
 
 		const tx = 8.25, tz = 4.3, head = F + 1.3;
 		paint( STEEL );
@@ -595,10 +598,10 @@ export function buildBridgeProps() {
 		return o;
 
 	};
-	// low sample lockers against engineering's aft wall, port of the door ( local -z faces forward )
+	// low sample lockers against engineering's aft bulkhead in the port corner ( local -z faces forward )
 	const locker = ( x, items, seed ) => {
 
-		const hw = 0.46, d = 0.24, o = V( x, 0, 21.04 - d - 0.012 ), mk = m.mark, lk = led.mark, dk = dec.mark;
+		const hw = 0.46, d = 0.24, o = V( x, 0, ENG_AFT - d - 0.012 ), mk = m.mark, lk = led.mark, dk = dec.mark;
 		{
 
 			paint( WHITE ); m.bevel( V( 0, F + 0.34, 0 ), hw, 0.34, d, 0.02 );
@@ -614,8 +617,8 @@ export function buildBridgeProps() {
 
 	};
 	const top = F + 0.7;
-	locker( - 3.95, () => microscope( V( 0, top, 0.02 ) ), 0 );
-	locker( - 2.99, () => { paint( GRAPHITE ); m.bevel( V( 0, top + 0.03, 0 ), 0.3, 0.03, 0.18, 0.01 ); for ( let i = 0; i < 6; i ++ ) { paint( [ STEEL, SOIL, WHITE, TEAL, BRASS, SOIL ][ i ] ); m.sphere( V( - 0.22 + i * 0.09, top + 0.075, ( i % 2 ) * 0.06 - 0.03 ), 0.03 + 0.008 * ( i % 3 ), 6, 4, 0.7 ); } label( 15, V( 0, F + 0.18, - 0.252 ), 0.3, 0.07 ); }, 1 );
+	locker( - 6.75, () => microscope( V( 0, top, 0.02 ) ), 0 );
+	locker( - 5.79, () => { paint( GRAPHITE ); m.bevel( V( 0, top + 0.03, 0 ), 0.3, 0.03, 0.18, 0.01 ); for ( let i = 0; i < 6; i ++ ) { paint( [ STEEL, SOIL, WHITE, TEAL, BRASS, SOIL ][ i ] ); m.sphere( V( - 0.22 + i * 0.09, top + 0.075, ( i % 2 ) * 0.06 - 0.03 ), 0.03 + 0.008 * ( i % 3 ), 6, 4, 0.7 ); } label( 15, V( 0, F + 0.18, - 0.252 ), 0.3, 0.07 ); }, 1 );
 
 	function microscope( c ) {
 

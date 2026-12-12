@@ -31,7 +31,7 @@ console.log('Circular bridge footprint, tangent engines and aft envelope pass');
 const extN = exterior.reduce( ( n, g ) => n + triangles( g ), 0 );
 const intN = interior.reduce( ( n, g ) => n + triangles( g ), 0 );
 assert( extN < 20000 && intN < 24500, // interior: 23000 before the science station ( ~2.4k triangles )
-	'geometry stays inside the review budget' );
+	`geometry stays inside the review budget ( exterior ${ extN }, interior ${ intN } )` );
 console.log( `Static geometry: exterior ${ extN } triangles / ${ exterior.length } draws; interior ${ intN } triangles / ${ interior.length } draws` );
 
 const windows = cockpitWindows();
