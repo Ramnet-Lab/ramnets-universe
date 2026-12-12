@@ -1,5 +1,5 @@
 // Deck review shots: node test/deck-shots.mjs [outDir] [tag]
-//   Floors in every room from a standing eye ( 1.65 m ) and crouched close-ups ( eye 0.5 m over the deck ), saved as
+//   Floors at room distance, at grazing angles and from 0.3 m above the living-space finishes, saved as
 //   <outDir>/deck_<tag>_<view>.png. QS=&surf=deck adds query parameters. Feet are set directly ( cabin-local metres,
 //   hull minus SEAT ); the doors are stepped open around the feet so the aft rooms are visible.
 import { createServer } from 'vite';
@@ -27,6 +27,14 @@ const VIEWS = [
 	{ name: 'corridor', feet: [ 0, 6.8 ], target: [ 0, - 0.95, 11.5 ], eye: 1.65 },
 	{ name: 'corridor_close', feet: [ 0, 15.0 ], target: [ 0.1, - 0.95, 15.5 ], eye: 0.5 },
 	{ name: 'lounge', feet: [ - 2.0, 10.1 ], target: [ - 3.6, - 0.95, 12.6 ], eye: 1.65 },
+	{ name: 'corridor_tape', feet: [ 0.23, 12.86 ], target: [ 0.26, - 0.95, 12.97 ], eye: 0.3 },
+	{ name: 'lounge_close', feet: [ - 2.56, 10.51 ], target: [ - 2.53, - 0.95, 10.39 ], eye: 0.3 },
+	{ name: 'quarters_close', feet: [ - 5.61, 12.67 ], target: [ - 5.55, - 0.95, 12.54 ], eye: 0.3 },
+	{ name: 'head_close', feet: [ - 3.13, 15.31 ], target: [ - 3.16, - 0.95, 15.43 ], eye: 0.3 },
+	{ name: 'galley_close', feet: [ 2.92, 14.72 ], target: [ 3.0, - 0.95, 14.83 ], eye: 0.3 },
+	{ name: 'mess_close', feet: [ 6.48, 11.91 ], target: [ 6.56, - 0.95, 12.02 ], eye: 0.3 },
+	{ name: 'quarters_graze', feet: [ - 5.4, 12.91 ], target: [ - 6.56, - 0.95, 9.25 ], eye: 0.32 },
+	{ name: 'mess_graze', feet: [ 5.0, 13.03 ], target: [ 7.5, - 0.95, 9.26 ], eye: 0.32 },
 	{ name: 'systems', feet: [ 2.0, 10.1 ], target: [ 3.2, - 0.95, 7.0 ], eye: 1.65 },
 	{ name: 'engineering', feet: [ 0, 18.2 ], target: [ - 1.5, - 0.95, 20.4 ], eye: 1.65 },
 	{ name: 'engineering_close', feet: [ - 0.6, 19.2 ], target: [ - 0.9, - 0.95, 19.6 ], eye: 0.5 },
@@ -35,7 +43,9 @@ const VIEWS = [
 
 try {
 
-	const ctx = await browser.newContext( { viewport: { width: 1440, height: 900 }, colorScheme: 'dark' } );
+	const phone = process.env.PHONE === '1';
+	const ctx = await browser.newContext( { viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+		deviceScaleFactor: phone ? 2 : 1, hasTouch: phone, isMobile: phone, colorScheme: 'dark' } );
 	const page = await ctx.newPage();
 	page.setDefaultTimeout( 120000 );
 	const gpuErrors = [];
@@ -81,6 +91,9 @@ try {
 	}
 	const perf = await page.evaluate( () => ( { frame: __app.engine.frame, gpuMs: __app.engine.gpuMs ?? __app.engine.timings?.gpu ?? null } ) );
 	console.log( 'perf', JSON.stringify( perf ) );
+	const maps = await page.evaluate( () => window.__surf().maps.filter( m => m.kind === 'deck' ) );
+	console.log( 'deck maps', maps.map( m => m.label + ' ' + m.width + '×' + m.height ).join( ', ' ),
+		(maps.reduce( ( n, m ) => n + m.bytes, 0 ) / 1048576).toFixed( 2 ), 'MiB with mips' );
 	if ( gpuErrors.length ) throw new Error( 'GPU validation failed: ' + gpuErrors[ 0 ] );
 
 } finally {

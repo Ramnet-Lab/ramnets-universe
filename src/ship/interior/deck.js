@@ -5,13 +5,14 @@
 // non-uniform control flow, so it samples only through sxTex / sxTexUV and filters analytic detail by c.footprint.
 //
 // Floor language, by room ( c.room: 0 bridge, 1 corridor, 2 lounge, 3 systems, 4 / 5 stores, 6 engineering, 7 aft ):
-//   bridge, lounge, aft   graphite coated plate, polished, 1.0 x 0.75 m panels staggered by column. Walk lines ( the two
+//   bridge, aft           graphite coated plate, polished, 1.0 x 0.75 m panels staggered by column. Walk lines ( the two
 //                         aisles, the seat crossing, the door path ) are hazed by scuffs; the rest keeps its gloss.
 //   corridor              painted plate, 0.8 x 1.0 m panels; two black grit anti-slip strips along the walk line; paint worn
 //                         to bare steel along the centre.
 //   systems, stores       the corridor plate without strips, more scuffed.
 //   engineering           bare steel diamond ( checker ) plate, 1.0 x 1.0 m, grime packed between the lugs.
 // The zones behind the bridge ( c.zone, surface.js ) override the room where they apply:
+//   lounge ( 2 )          staggered graphite panels with satin enamel and a polished path along the front of the sofa
 //   quarters ( 4 )        slate blue cut-pile carpet tiles, 0.5 m, laid quarter-turned so alternate tiles catch the light
 //   head, galley ( 5, 6 ) small slate anti-slip porcelain tiles, 0.2 m, pale grout
 //   mess ( 7 )            warm stone porcelain, 0.6 m, speckled and faintly veined, polished but hazed along the walk lines
@@ -26,15 +27,17 @@
 //   grime  1024^2 over 4.0 m   r: dirt blotches, g: tone, b: polish smear, a: scuff streaks along +v
 //   tread   512^2 over 0.12 m  rg: diamond plate lug slope, b: lug height
 //   grit    512^2 over 0.1 m   rg: abrasive grit slope, b: grit height
-// Slopes are stored as 0.5 + slope * DECK_G.  Total about 14 MiB with mips.
+//   pile    512^2 over 0.24 m  rg: tuft slope, b: twisted yarn colours, a: lay of the pile
+//   stone  1024^2 over 1.2 m   rg: cleft relief, b: cut-stone face, a: mineral inclusions
+//   traffic 768^2 over 28 m    hull-space traffic along/across the ship, pivot wear, skirting dust
+// Slopes are stored as 0.5 + slope * DECK_G. Total 23 MiB with mips.
 
 import { CABIN_ROOMS } from '../../cockpit/layout.js';
+import { DOORS } from '../ShipDoors.js';
 
 export const DECK_G = 0.25;
-// a room's floor box for the wall-dirt falloff: its CABIN_ROOMS rectangle inset to the kick plates' faces
-// ( the outboard rooms fall back to the layout branch's bounds where CABIN_ROOMS has no entry for them )
-const FALLBACK = { quarters: [ - 12.5, 5.8, - 4.6, 15.4 ], mess: [ 4.6, 5.8, 12.5, 15.4 ] };
-const inset = ( k, dx, dz ) => { const r = CABIN_ROOMS[ k ] ?? FALLBACK[ k ]; return `vec4f( ${ [ r[ 0 ] + dx, r[ 1 ] + dz, r[ 2 ] - dx, r[ 3 ] - dz ].map( ( v ) => v.toFixed( 3 ) ).join( ', ' ) } )`; };
+// The room rectangles are in hull coordinates. Insets measure from the kick plates' faces.
+const inset = ( k, dx, dz ) => { const r = CABIN_ROOMS[ k ]; return `vec4f( ${ [ r[ 0 ] + dx, r[ 1 ] + dz, r[ 2 ] - dx, r[ 3 ] - dz ].map( ( v ) => v.toFixed( 3 ) ).join( ', ' ) } )`; };
 const rect = ( k ) => inset( k, 0, 0 );
 
 const g = DECK_G.toFixed( 3 );
@@ -188,11 +191,128 @@ ${ slope( 'deck_gritH', 512 ) }
 }
 `;
 
+// Four sub-texel samples integrate the face colour and give the mean slope over the actual bake texel.
+// The same functions therefore bake the 512/1024 maps and their half-size phone versions.
+const reliefBake = ( name ) => /* wgsl */`
+fn bake_deck_${ name }( uv: vec2f, m: f32 ) -> vec4f {
+	let d = 0.25 * fwidth( uv );
+	let a = deck_${ name }Point( uv - d );
+	let b = deck_${ name }Point( uv + vec2f( d.x, -d.y ) );
+	let c = deck_${ name }Point( uv + vec2f( -d.x, d.y ) );
+	let e = deck_${ name }Point( uv + d );
+	let grad = vec2f( ( b.x - a.x ) + ( e.x - c.x ), ( c.x - a.x ) + ( e.x - b.x ) ) / ( 4.0 * d * m );
+	return vec4f( 0.5 + grad * ${ g }, ( a.yz + b.yz + c.yz + e.yz ) * 0.25 );
+}
+`;
+
+// Cut ends cluster in staggered rows on a 3 mm gauge. The rows meander and disappear where the pile leans over.
+const PILE = /* wgsl */`
+${ NOISE }
+fn deck_pilePoint( uv: vec2f ) -> vec3f {
+	let lay = deck_pn( uv, vec2i( 18, 5 ), 61u );
+	let u = uv + vec2f( 0.009 * deck_pn( uv, vec2i( 9, 14 ), 62u ) + 0.002 * lay, 0.0 );
+	let row = 0.5 + 0.5 * cos( 6.2831853 * ( u.x * 80.0 + 0.13 * deck_pn( u, vec2i( 60, 46 ), 63u ) ) );
+	let tuft = deck_pn( u, vec2i( 106, 75 ), 64u );
+	let tips = deck_pn( u, vec2i( 174, 103 ), 65u );
+	let bundle = deck_pn( u, vec2i( 47, 20 ), 66u );
+	let cut = row * ( 0.6 + 0.4 * tuft );
+	let height = 0.00036 * cut + 0.00032 * tuft + 0.00013 * tips + 0.00048 * lay;
+	let yarn = 0.43 + 0.20 * tuft + 0.20 * tips + 0.14 * bundle + 0.12 * cut + 0.10 * lay;
+	return vec3f( height, sat( yarn ), 0.5 + 0.5 * lay );
+}
+${ reliefBake( 'pile' ) }
+`;
+
+// A cut across warped beds of silicate and calcite. The pale seam pinches out and branches. The dark flakes
+// and chalk grains are millimetres across. Only the anti-slip glaze reproduces the cleft's full relief.
+const STONE = /* wgsl */`
+${ NOISE }
+fn deck_stonePoint( uv: vec2f ) -> vec3f {
+	let warp = deck_fbm( uv, 3, 71u );
+	let q = uv + vec2f( 0.12 * warp, 0.065 * deck_pn( uv, vec2i( 4 ), 76u ) );
+	let bed = deck_pn( q, vec2i( 8, 29 ), 77u );
+	let split = deck_pn( q, vec2i( 3, 9 ), 78u );
+	let parting = q.x + 2.0 * q.y + 0.30 * split + 0.054 * bed;
+	let band = abs( fract( parting + 0.5 ) - 0.5 );
+	let branch = abs( fract( parting + 0.08 * split + 0.48 ) - 0.5 );
+	let vein = ( 1.0 - smoothstep( 0.002, 0.017, band ) ) * ( 0.18 + 0.82 * smoothstep( -0.55, 0.45, bed + warp ) );
+	let thread = ( 1.0 - smoothstep( 0.001, 0.008, branch ) ) * smoothstep( -0.24, 0.48, split );
+	let cut = vec2f( uv.x + uv.y, uv.y - uv.x );
+	let grit = deck_pn( uv, vec2i( 385, 350 ), 79u );
+	let sand = deck_pn( cut, vec2i( 238, 324 ), 80u );
+	let chips = smoothstep( 0.49, 0.81, grit + 0.21 * sand ) - 0.88 * smoothstep( 0.52, 0.83, -sand - 0.19 * grit );
+	let ledge = smoothstep( -0.10, 0.17, bed + warp );
+	let height = 0.00057 * ledge + 0.00046 * bed + 0.00019 * grit + 0.00017 * chips;
+	let face = 0.50 + 0.19 * warp + 0.065 * bed + 0.027 * ( ledge - 0.5 ) + 0.34 * vein + 0.15 * thread - 0.041 * ( 1.0 - smoothstep( 0.012, 0.045, band ) );
+	return vec3f( height, sat( face ), sat( 0.5 + 0.43 * chips + 0.08 * grit ) );
+}
+${ reliefBake( 'stone' ) }
+`;
+
+// Walk widths and pivots in hull metres. The quarters path stops in the open circulation space.
+// Each segment contributes to the fore/aft and athwartship wear in proportion to its direction.
+const routes = [
+	// The spine and its paired doorways.
+	[ 0, 5.2, 0, 18.1, 0.88 ], [ -2.78, 10.12, 1.9, 10.1, 0.78 ], [ -3.49, 15.7, 2.62, 15.7, 0.66 ],
+	// The lounge aisle turns through the quarters door.
+	[ -2.78, 8.6, -2.81, 12.65, 0.73 ], [ -2.81, 12.65, -4.65, 13.0, 0.66 ],
+	[ -4.65, 13.0, -6.1, 12.45, 0.65 ], [ -6.1, 12.45, -7.38, 9.2, 0.87 ],
+	// The vanity, galley vestibule and open arch to the mess.
+	[ -3.48, 14.68, -3.48, 16.52, 0.64 ], [ 2.62, 15.7, 3.30, 14.75, 0.76 ], [ 3.30, 14.75, 4.63, 13.17, 0.70 ],
+	// The serving counter and the aisle between the seats.
+	[ 4.63, 13.17, 6.26, 12.05, 0.77 ], [ 6.26, 12.05, 7.72, 10.70, 0.78 ],
+	[ 7.72, 10.70, 7.64, 7.03, 0.89 ], [ 5.04, 11.40, 7.05, 11.40, 0.65 ],
+];
+const wg = n => n.toFixed( 3 );
+const TRAFFIC = /* wgsl */`
+${ NOISE }
+fn deck_route( p: vec2f, a: vec2f, b: vec2f, width: f32 ) -> vec2f {
+	let v = b - a;
+	let rel = p - a - v * sat( dot( p - a, v ) / dot( v, v ) );
+	return abs( normalize( v ).yx ) * ( 1.0 - smoothstep( 0.0, width, length( rel ) ) );
+}
+fn bake_deck_traffic( uv: vec2f, m: f32 ) -> vec4f {
+	let h = ( uv - 0.5 ) * m + vec2f( 0.0, 12.0 );
+	let p = h + 0.14 * vec2f( deck_pn( uv, vec2i( 36 ), 83u ), deck_pn( uv, vec2i( 27 ), 84u ) );
+	var paths = vec2f( 0.0 );
+${ routes.map( ( [ x, z, u, v, width ] ) => `	paths = max( paths, deck_route( p, vec2f( ${ wg( x ) }, ${ wg( z ) } ), vec2f( ${ wg( u ) }, ${ wg( v ) } ), ${ wg( width ) } ) );` ).join( '\n' ) }
+	// Cleaning misses the kick plates and the two faces of a corner, but passes through the door openings.
+	var box = ${ rect( 'corridor' ) };
+	if ( h.x < -1.5 ) { box = select( ${ rect( 'crew' ) }, ${ rect( 'portStore' ) }, h.y >= ${ wg( CABIN_ROOMS.crew[ 3 ] ) } ); }
+	if ( h.x > 1.5 ) { box = ${ rect( 'stbdStore' ) }; }
+	var edge = min( h - box.xy, box.zw - h ) - 0.06;
+	if ( abs( h.x ) > 4.6 ) {
+		// The outboard rooms have two straight bulkheads and the faceted hull. Keep the nearest two for corner dirt.
+		edge = vec2f( abs( h.x ) - 4.6, h.y - 5.8 ) - 0.06;
+		let r = h - vec2f( 0.0, 3.8 );
+		let sector = atan2( r.y, r.x ) / 0.19634954;
+		let rim = 12.45 * 0.995185 - length( r ) * cos( ( sector - round( sector ) ) * 0.19634954 );
+		let first = min( edge.x, edge.y );
+		edge = vec2f( min( first, rim ), min( max( edge.x, edge.y ), max( first, rim ) ) );
+	}
+	var opening = 0.0;
+${ [ ...DOORS, { x: 4.6, z: 13.185, width: 1.27, axis: 'x' } ].map( d => {
+	const u = d.axis === 'x' ? 'x' : 'y', v = d.axis === 'x' ? 'y' : 'x';
+	return `	{ let d = abs( h - vec2f( ${ wg( d.x ) }, ${ wg( d.z ) } ) ); opening = max( opening, ( 1.0 - smoothstep( 0.08, 0.62, d.${ u } ) ) * ( 1.0 - smoothstep( ${ wg( d.width * 0.5 - 0.16 ) }, ${ wg( d.width * 0.5 ) }, d.${ v } ) ) ); }`;
+} ).join( '\n' ) }
+	let dirt = clamp( 0.75 + 0.3 * deck_fbm( uv, 58, 85u ), 0.0, 1.0 );
+	let coves = exp( -max( edge, vec2f( 0.0 ) ) / vec2f( 0.105 ) );
+	let dust = ( 0.65 * max( coves.x, coves.y ) + 0.35 * min( coves.x, coves.y ) ) * dirt * ( 1.0 - opening );
+	let pivot = max( opening, max( deck_route( p, vec2f( -3.49, 15.24 ), vec2f( -3.49, 16.1 ), 0.5 ).x,
+		deck_route( p, vec2f( 5.15, 11.32 ), vec2f( 6.97, 11.32 ), 0.52 ).y ) );
+	let border = min( uv, 1.0 - uv );
+	return vec4f( paths, pivot, dust ) * smoothstep( 0.0, 0.035, min( border.x, border.y ) );
+}
+`;
+
 export const DECK_MAPS = [
 	{ label: 'plate', width: 1024, height: 1024, metres: 0.5, wgsl: PLATE },
 	{ label: 'grime', width: 1024, height: 1024, metres: 4.0, wgsl: GRIME },
 	{ label: 'tread', width: 512, height: 512, metres: 0.12, wgsl: TREAD },
 	{ label: 'grit', width: 512, height: 512, metres: 0.1, wgsl: GRIT },
+	{ label: 'pile', width: 512, height: 512, metres: 0.24, wgsl: PILE },
+	{ label: 'stone', width: 1024, height: 1024, metres: 1.2, wgsl: STONE },
+	{ label: 'traffic', width: 768, height: 768, metres: 28.0, wgsl: TRAFFIC },
 ];
 
 // ---- the surface function
@@ -327,82 +447,128 @@ fn deck_nearScrew( l: vec2f, hs: vec2f, inset: f32, pitch: f32 ) -> vec2f {
 	return select( b, a, length( l - a ) < length( l - b ) );
 }
 
-// ---- the zones behind the bridge: carpet, tile, porcelain and grating
-// distance to the walls of a zone ( hull x, z ), the saucer's rim closing the outboard rooms
-fn deck_zoneWall( h: vec2f, zone: i32 ) -> f32 {
-	var box = ${ rect( 'quarters' ) };
-	if ( zone == 5 ) { box = ${ rect( 'portStore' ) }; }
-	if ( zone == 6 ) { box = ${ rect( 'stbdStore' ) }; }
-	if ( zone == 7 ) { box = ${ rect( 'mess' ) }; }
-	let rim = 12.45 * 0.945 - length( h - vec2f( 0.0, 3.8 ) );
-	return min( min( min( h.x - box.x, box.z - h.x ), min( h.y - box.y, box.w - h.y ) ), rim ) - 0.06;
+// A quarter turn rotates the sampling footprint as well as the pattern. Rotate the slopes back before shading.
+fn deck_turn( v: vec2f, turn: bool ) -> vec2f { return select( v, vec2f( v.y, -v.x ), turn ); }
+fn deck_footprint( c: SurfCtx, turn: bool ) -> SurfCtx {
+	var rotated = c;
+	rotated.duvdx = deck_turn( c.duvdx, turn );
+	rotated.duvdy = deck_turn( c.duvdy, turn );
+	return rotated;
 }
-fn deck_habitat( c: SurfCtx, zone: i32 ) -> Surf {
-	var o: Surf;
-	let h = c.hull.xz;
-	let fp = max( c.footprint, 1e-5 );
-	let tGrime = sxTexUV( t_deck_grime, h, c, 4.0 );
-	let tGrit = sxTexUV( t_deck_grit, h, c, 0.1 );
-	let tPlate = sxTexUV( t_deck_plate, h, c, 0.5 );
-	let walk = exp( - pow( deck_walkD( h ) / 0.5, 2.0 ) );
-	let wall = exp( - max( deck_zoneWall( h, zone ), 0.0 ) / 0.18 );
-	let microK = 1.0 - smoothstep( 0.0006, 0.003, fp );
-	var alb: vec3f; var rough: f32; var grad = vec2f( 0.0 ); var ao = 1.0;
-	if ( zone == 4 ) {
-		// cut-pile carpet: tiles turned a quarter each, so the pile's sheen checkers; heather flecks; flattened and paler on the walk
-		let t = floor( h / 0.5 );
-		let turn = ( t.x + t.y ) - 2.0 * floor( ( t.x + t.y ) * 0.5 );
-		let fleck = smoothstep( 0.6, 0.95, tGrit.z );
-		alb = vec3f( 0.062, 0.072, 0.095 ) * ( 0.92 + 0.12 * turn ) * ( 0.9 + 0.2 * tGrime.y );
-		alb = mix( alb, vec3f( 0.16, 0.16, 0.17 ), fleck * 0.35 * microK + 0.06 * ( 1.0 - microK ) );
-		alb *= 1.0 + 0.25 * walk * tGrime.w;
-		let P = fract( h / 0.5 ) * 0.5;
-		let seam = 1.0 - smoothstep( 0.0008, 0.0008 + fp, min( min( P.x, 0.5 - P.x ), min( P.y, 0.5 - P.y ) ) );
-		alb *= 1.0 - 0.35 * seam * microK;
-		rough = 0.97;
-		grad = deck_slope( tGrit ) * 0.4 * microK;
-		ao = 1.0 - 0.2 * seam;
-	} else {
-		// porcelain tiles with a grout joint: big warm stone in the mess, small slate anti-slip in the head and galley
-		let mess = zone == 7;
-		let sz = select( 0.2, 0.6, mess );
-		let gw = select( 0.0015, 0.0012, mess );
-		let k = floor( h / sz );
-		let P = h - ( k + 0.5 ) * sz;
-		let d = sz * 0.5 - abs( P );
-		let dm = min( d.x, d.y );
-		let grout = 1.0 - smoothstep( gw - fp * 0.75, gw + fp * 0.75, dm );
-		let groutM = mix( grout, 2.0 * gw / sz * 2.0, smoothstep( 0.003, 0.01, fp ) );
-		let th = deck_hash( k + vec2f( f32( zone ) * 5.0, 1.0 ) );
-		if ( mess ) {
-			let speck = smoothstep( 0.7, 0.92, mx_noise_float3( c.hull * 140.0 ) * 0.5 + 0.5 ) * microK;
-			let vein = smoothstep( 0.0, 0.08, abs( mx_noise_float3( vec3f( h * vec2f( 1.6, 0.7 ), th * 9.0 ) ) ) );
-			alb = vec3f( 0.33, 0.30, 0.255 ) * ( 0.92 + 0.14 * th ) * ( 0.94 + 0.06 * vein ) * ( 1.0 - 0.3 * speck );
-			rough = 0.22 + 0.08 * tGrime.z + 0.25 * tGrime.w * walk + 0.1 * walk;
-			grad = deck_slope( tPlate ) * 0.15;
-		} else {
-			alb = select( vec3f( 0.17, 0.17, 0.165 ), vec3f( 0.13, 0.16, 0.165 ), zone == 5 ) * ( 0.88 + 0.22 * th ) * ( 0.94 + 0.12 * tGrime.y );
-			rough = 0.52 + 0.08 * tGrit.z;
-			grad = deck_slope( tGrit ) * 0.5 * microK;
-		}
-		// the tile's edge rolls into the joint
-		let towards = select( vec2f( 0.0, sign( P.y ) ), vec2f( sign( P.x ), 0.0 ), d.x < d.y );
-		let roll = ( 1.0 - smoothstep( gw, gw + 0.003, dm ) ) * ( 1.0 - grout ) * microK;
-		grad += - towards * 0.5 * roll;
-		let groutCol = select( vec3f( 0.3, 0.3, 0.29 ), vec3f( 0.2, 0.19, 0.17 ), mess ) * ( 0.7 + 0.3 * ( 1.0 - tGrime.x ) );
-		alb = mix( alb, groutCol, groutM );
-		rough = mix( rough, 0.9, groutM );
-		ao = 1.0 - 0.4 * groutM;
+fn deck_traffic( h: vec2f, c: SurfCtx ) -> vec4f {
+	return sxTexUV( t_deck_traffic, h + vec2f( 14.0, 2.0 ), c, 28.0 );
+}
+// The intersection of a pixel interval and a strip, independently across x and z. A narrow joint retains its
+// area as one axis recedes at grazing angles. Opposite sides of a rolled edge cancel inside the same pixel.
+fn deck_coverage( d: vec2f, w: f32, pixel: vec2f ) -> vec2f {
+	let halfPixel = 0.5 * pixel;
+	return max( vec2f( 0.0 ), min( d + halfPixel, vec2f( w ) ) - max( d - halfPixel, vec2f( -w ) ) ) / pixel;
+}
+struct deck_Joint { core: f32, slope: vec2f }
+fn deck_joint( d: vec2f, pixel: vec2f, pitch: vec2f, halfGap: f32, lip: f32 ) -> deck_Joint {
+	let unresolved = smoothstep( 0.4 * pitch, pitch, pixel );
+	let band = mix( deck_coverage( d, halfGap, pixel ), 2.0 * halfGap / pitch, unresolved );
+	let offset = halfGap + 0.5 * lip;
+	let shoulders = deck_coverage( d - offset, 0.5 * lip, pixel ) - deck_coverage( d + offset, 0.5 * lip, pixel );
+	var j: deck_Joint;
+	j.core = band.x + band.y - band.x * band.y;
+	j.slope = shoulders * ( 1.0 - unresolved ) * ( 1.0 - band.yx );
+	return j;
+}
+// A heel turning or dragging through a busy patch leaves a tapered, slightly bowed edge. Keep its narrow
+// width in the pixel integral so marks fade to their average coverage while walking away.
+fn deck_rub( h: vec2f, c: SurfCtx, wear: vec4f, scuffZ: f32, crossOffset: vec2f ) -> f32 {
+	let traffic = max( wear.x, wear.y );
+	if ( max( traffic, wear.z ) == 0.0 ) { return 0.0; }
+	var dragged = scuffZ * wear.x;
+	if ( wear.y > 0.0 ) {
+		let cross = sxTexUV( t_deck_grime, deck_turn( h, true ) + crossOffset, deck_footprint( c, true ), 4.0 );
+		dragged = max( dragged, cross.w * wear.y );
 	}
-	// dust toward the walls and corners, and in the walk's scuffs
-	alb *= 1.0 - wall * ( 0.2 + 0.15 * tGrime.x );
-	rough = mix( rough, 0.8, wall * 0.4 );
-	ao *= 1.0 - 0.25 * wall;
-	o.albedo = max( alb, vec3f( 0.0 ) );
-	o.rough = clamp( rough, 0.08, 1.0 );
-	o.metal = 0.0;
-	o.nT = normalize( vec3f( - grad, 1.0 ) );
-	o.ao = clamp( ao, 0.05, 1.0 );
+	let visibility = 1.0 - smoothstep( 0.012, 0.09, c.footprint );
+	if ( visibility == 0.0 ) { return 0.65 * dragged; }
+	let cell = h / 0.46;
+	let seed = hash22( floor( cell ) + vec2f( 17.0, 36.0 ) );
+	let rel = ( fract( cell ) - 0.5 ) * 0.46 - ( seed - 0.5 ) * 0.20;
+	let dir = normalize( vec2f( 0.12 + wear.y + ( seed.x - 0.5 ) * ( 1.0 + wear.z ), 0.43 + wear.x ) );
+	let side = vec2f( -dir.y, dir.x );
+	let t = dot( rel, dir ) / ( 0.042 + 0.055 * seed.y );
+	let d = dot( rel, side ) - 0.015 * ( seed.y - 0.4 ) * t * t;
+	let px = max( 0.0004, abs( dot( c.duvdx, side ) ) + abs( dot( c.duvdy, side ) ) );
+	let w = 0.0015 + 0.003 * seed.x;
+	let line = max( 0.0, min( d + 0.5 * px, w ) - max( d - 0.5 * px, -w ) ) / px;
+	let heel = line * ( 1.0 - smoothstep( 0.22, 1.0, abs( t ) ) ) * smoothstep( 0.43, 0.8, seed.y );
+	return sat( 0.65 * dragged + heel * ( 0.28 * traffic + 0.78 * wear.z ) * visibility );
+}
+
+// The living spaces wear separate tile cuts. Only the installation, wear and cleaning follow the hull.
+fn deck_habitat( c: SurfCtx, zone: i32 ) -> Surf {
+	let h = c.hull.xz;
+	let carpet = zone == 4;
+	let mess = zone == 7;
+	let pitch = select( select( 0.2, 0.6, mess ), 0.5, carpet );
+	let k = floor( h / pitch );
+	let seed = hash22( k + vec2f( 13.0 * f32( zone ), -31.0 ) );
+	let turn = ( i32( k.x + k.y ) & 1 ) == 1;
+	var axis = select( vec2f( 1.0, 0.0 ), vec2f( 0.0, 1.0 ), turn );
+	if ( ! carpet ) { let a = 6.2831853 * seed.x; axis = vec2f( cos( a ), sin( a ) ); }
+	let toHull = mat2x2f( axis, vec2f( -axis.y, axis.x ) );
+	let toTile = transpose( toHull );
+	var local = c;
+	local.duvdx = toTile * c.duvdx;
+	local.duvdy = toTile * c.duvdy;
+	let q = toTile * h + seed * vec2f( 7.31, 11.93 );
+	let pixel = max( abs( c.duvdx ) + abs( c.duvdy ), vec2f( 0.0001 ) );
+	let edge = ( fract( h / pitch + 0.5 ) - 0.5 ) * pitch;
+	let tileVis = 1.0 - smoothstep( 0.22 * pitch, 0.9 * pitch, max( pixel.x, pixel.y ) );
+	let lot = ( seed.y - 0.5 ) * tileVis;
+	let wear = deck_traffic( h, c );
+	let traffic = sat( max( wear.x, wear.y ) + 0.32 * min( wear.x, wear.y ) );
+	let soil = sxTexUV( t_deck_grime, h + vec2f( 1.19, -0.57 ), c, 4.0 );
+	let dust = wear.w * ( 0.58 + 0.72 * soil.x );
+	var o = sxSurf();
+	var grad: vec2f;
+	if ( carpet ) {
+		let yarn = sxTexUV( t_deck_pile, q, local, 0.24 );
+		let j = deck_joint( edge, pixel, vec2f( pitch ), 0.00043, 0.0023 );
+		let pressed = traffic * ( 0.50 + 0.40 * soil.z ) + 0.10 * wear.z;
+		let yarnTint = mix( vec3f( 0.032, 0.049, 0.076 ), vec3f( 0.145, 0.197, 0.261 ), yarn.b );
+		o.albedo = yarnTint * ( 0.89 + 0.15 * soil.y + 0.15 * lot + select( -0.034, 0.034, turn ) * tileVis );
+		o.albedo *= ( 1.0 + 0.12 * pressed ) * ( 1.0 - 0.42 * j.core );
+		let tuftVis = 1.0 - smoothstep( 0.00065, 0.0030, c.footprint );
+		o.rough = 0.91 + 0.045 * yarn.a - 0.085 * pressed + 0.022 * ( 1.0 - tuftVis );
+		// Unresolved fibres broaden the lobe. Their mean normal is the backing normal, including on a turned tile.
+		let pile = deck_slope( yarn ) * ( 0.22 - 0.10 * pressed ) + vec2f( 0.0, ( yarn.a - 0.5 ) * 0.052 );
+		grad = ( toHull * pile + 0.12 * j.slope ) * tuftVis;
+		o.ao = 1.0 - 0.25 * j.core;
+	} else {
+		let face = sxTexUV( t_deck_stone, q, local, 1.2 );
+		let rub = deck_rub( h, c, wear, soil.w, vec2f( 0.31, 2.7 ) );
+		let j = deck_joint( edge, pixel, vec2f( pitch ), select( 0.00165, 0.0011, mess ), select( 0.0017, 0.0013, mess ) );
+		let mineral = face.a - 0.5;
+		var relief: vec2f;
+		if ( mess ) {
+			o.albedo = mix( vec3f( 0.210, 0.184, 0.148 ), vec3f( 0.54, 0.50, 0.423 ), face.b );
+			o.albedo *= ( 1.0 + 0.50 * mineral ) * vec3f( 1.0 + 0.14 * lot, 1.0 + 0.105 * lot, 1.0 + 0.065 * lot );
+			o.rough = 0.205 + 0.055 * face.b + 0.042 * soil.z + 0.035 * lot + traffic * ( 0.075 + 0.14 * soil.z ) + 0.17 * rub;
+			relief = deck_slope( face ) * 0.10;
+		} else {
+			let grain = sxTexUV( t_deck_grit, q + 0.24, local, 0.135 );
+			o.albedo = mix( vec3f( 0.069, 0.098, 0.111 ), vec3f( 0.242, 0.275, 0.28 ), face.b );
+			o.albedo *= ( 1.0 + 0.46 * mineral + 0.22 * lot ) * ( 0.96 + 0.16 * grain.z );
+			o.rough = 0.635 + 0.09 * mineral + 0.055 * grain.z + 0.035 * lot - 0.085 * traffic + 0.065 * rub;
+			relief = deck_slope( face ) * 0.95 + deck_slope( grain ) * ( 0.36 - 0.12 * traffic );
+		}
+		grad = toHull * relief * ( 1.0 - j.core ) + j.slope * select( 0.42, 0.34, mess );
+		let grout = select( vec3f( 0.48, 0.48, 0.435 ), vec3f( 0.255, 0.231, 0.188 ), mess ) * ( 0.90 + 0.19 * mineral - 0.25 * dust );
+		o.albedo = mix( o.albedo * ( 1.0 - 0.24 * rub ), grout, j.core );
+		o.rough = mix( min( o.rough, 0.735 ), 0.90 + 0.045 * mineral, j.core );
+		o.ao = 1.0 - 0.24 * j.core;
+	}
+	o.albedo *= 1.0 - 0.24 * dust;
+	o.rough = mix( o.rough, select( 0.73, 0.96, carpet ), 0.48 * dust );
+	o.ao *= 1.0 - 0.23 * dust;
+	o.nT = normalize( vec3f( -grad, 1.0 ) );
 	return o;
 }
 // engineering's grating: 1 m panels in a 30 mm frame, 5 mm bearing bars along z on a 33 mm pitch, 6 mm cross rods every
@@ -441,9 +607,13 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	let h = c.hull.xz;
 	let fp = max( c.footprint, 1e-5 );
 	let zone = i32( round( c.zone ) );
-	if ( zone >= 4 && zone <= 7 ) { return deck_habitat( c, zone ); }
+	// The frame mesh tags low faces in the furnished rooms as cabinetry (4) before it tests for floors.
+	// That alias and variant 0 reach the cabin deck. Variant 1 belongs to the cockpit.
+	let cabin = c.variant == 0.0 || c.variant == 4.0;
+	if ( cabin && zone >= 4 && zone <= 7 ) { return deck_habitat( c, zone ); }
 	if ( zone == 8 && abs( h.x ) > 1.0 ) { return deck_grating( c ); }
-	let room = select( i32( round( c.room ) ), 6, zone == 8 );
+	let livingPlate = cabin && ( zone == 1 || zone == 2 );
+	let room = select( select( i32( round( c.room ) ), 6, zone == 8 ), zone, livingPlate );
 	let bridgeLike = room == 0 || room == 2 || room == 7 || room < 0;
 	let eng = room == 6;
 	let corridor = room == 1;
@@ -459,31 +629,61 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	if ( access ) { pitch = 0.1; }
 
 	// ---- maps ( sampled at world metres so the patterns stay glued to the hull )
-	let tPlate = sxTexUV( t_deck_plate, h, c, 0.5 );
+	var finishUV = h;
+	var finishCtx = c;
+	var turned = false;
+	if ( livingPlate ) {
+		let cut = hash22( pid );
+		turned = cut.x > 0.5;
+		finishUV = deck_turn( h, turned ) + cut * vec2f( 2.37, 1.51 );
+		finishCtx = deck_footprint( c, turned );
+	}
+	let tPlate = sxTexUV( t_deck_plate, finishUV, finishCtx, 0.5 );
 	let tGrime = sxTexUV( t_deck_grime, h, c, 4.0 );
-	let tGrime2 = sxTexUV( t_deck_grime, h.yx * vec2f( 1.0, -1.0 ) + vec2f( 1.7, 0.3 ), c, 4.0 );
-	let tTread = sxTexUV( t_deck_tread, h, c, 0.12 );
-	let tGrit = sxTexUV( t_deck_grit, h, c, 0.1 );
 
 	// ---- masks
-	let walk = exp( - pow( deck_walkD( h ) / select( 0.5, 0.38, corridor ), 2.0 ) );
-	let wd = deck_wallD( h, room );
-	let wall = exp( - max( wd.x, 0.0 ) / 0.16 );
-	let corner = wall * exp( - max( wd.y, 0.0 ) / 0.35 );
+	var walk: f32; var wall: f32; var corner: f32; var scuff: f32;
+	if ( livingPlate ) {
+		let wear = deck_traffic( h, c );
+		walk = sat( max( wear.x, wear.y ) + 0.32 * min( wear.x, wear.y ) );
+		wall = wear.w;
+		corner = wall * wall;
+		scuff = deck_rub( h, c, wear, tGrime.w, vec2f( 1.7, 0.3 ) );
+	} else {
+		let tGrime2 = sxTexUV( t_deck_grime, h.yx * vec2f( 1.0, -1.0 ) + vec2f( 1.7, 0.3 ), c, 4.0 );
+		walk = exp( - pow( deck_walkD( h ) / select( 0.5, 0.38, corridor ), 2.0 ) );
+		let wd = deck_wallD( h, room );
+		wall = exp( - max( wd.x, 0.0 ) / 0.16 );
+		corner = wall * exp( - max( wd.y, 0.0 ) / 0.35 );
+		scuff = max( tGrime.w, tGrime2.w * 0.7 ) * ( 0.25 + 0.75 * walk ) * ( 1.0 - wall * 0.6 );
+	}
 	let dirt = tGrime.x;
 	let tone = tGrime.y;
-	// scuffs follow the walk direction: along z on the long lines, along x on the cross paths
-	let scuffZ = tGrime.w; let scuffX = tGrime2.w;
-	let scuff = max( scuffZ, scuffX * 0.7 ) * ( 0.25 + 0.75 * walk ) * ( 1.0 - wall * 0.6 );
 
 	// ---- base finish
 	var alb = vec3f( 0.0 ); var rough = 0.0; var metal = 0.0;
-	var grad = deck_slope( tPlate ) ; // micro: pits and orange peel
+	var grad = deck_slope( tPlate ); // micro: pits and orange peel
 	let pit = tPlate.w; let scratch = tPlate.z;
 	var ao = 1.0;
 	let panelTone = 0.88 + 0.24 * deck_hash( pid + 5.3 );
 	let panelRough = deck_hash( pid + 8.1 ) - 0.5;
-	if ( bridgeLike ) {
+	let pixel = max( abs( c.duvdx ) + abs( c.duvdy ), vec2f( 0.0001 ) );
+	let stipple = sat( length( grad ) * 11.0 );
+	if ( livingPlate ) {
+		// The sprayed orange peel and shallow ripples in the plate warp its reflected strip light.
+		grad *= select( 1.35, 1.70, corridor );
+		grad = select( grad, vec2f( -grad.y, grad.x ), turned );
+		let wave = vec2f( sin( 13.0 * P.l.x + 3.0 * P.l.y + ph * 8.7 ), sin( 20.0 * P.l.y - 5.0 * P.l.x + ph * 5.2 ) );
+		grad += wave * ( 0.011 + 0.013 * tone ) * ( 1.0 - smoothstep( 0.018, 0.14, fp ) );
+	}
+	if ( livingPlate && bridgeLike ) {
+		// Graphite enamel has a low satin sheen. Polishing and boot rubber break the lamp reflection differently.
+		alb = vec3f( 0.097, 0.109, 0.12 ) * panelTone * ( 0.88 + 0.19 * tone + 0.20 * stipple );
+		alb *= ( 1.0 - 0.27 * scuff ) * select( 1.0, 1.15, access );
+		rough = 0.275 + 0.083 * tGrime.z + 0.065 * panelRough + 0.045 * stipple - 0.06 * walk + 0.22 * scuff + 0.050 * scratch;
+		if ( access ) { rough += 0.075; }
+		grad *= 0.3;
+	} else if ( bridgeLike ) {
 		// graphite coated plate ( linear 0.11 ), hard polished clear coat, scuffs haze it
 		alb = vec3f( 0.105, 0.11, 0.118 ) * panelTone * ( 0.92 + 0.16 * tone );
 		rough = 0.13 + 0.05 * tGrime.z + 0.06 * panelRough + 0.16 * scuff + 0.14 * scratch * ( 0.3 + 0.7 * walk ) + 0.06 * walk;
@@ -494,6 +694,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 		if ( access ) { alb *= vec3f( 1.25, 1.24, 1.2 ); rough += 0.12; }
 	} else if ( eng ) {
 		// bare steel diamond plate: bright lug tops worn smooth, grime in the flats
+		let tTread = sxTexUV( t_deck_tread, h, c, 0.12 );
 		let lug = tTread.z;
 		let lugK = 1.0 - smoothstep( 0.0008, 0.004, fp );
 		grad = grad * 1.3 + deck_slope( tTread ) * lugK;
@@ -516,28 +717,53 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 		alb = mix( alb, vec3f( 0.32, 0.32, 0.31 ), sat( scratch * 1.6 - 0.5 ) * ( 0.04 + 0.35 * walk ) );
 		grad *= 1.2;
 		if ( access ) { alb *= vec3f( 0.82, 0.86, 0.9 ); }
-		// anti-slip strips: two dark grit tapes 50 mm wide, 0.25 m either side of the corridor's walk line, cut at every seam
-		if ( corridor ) {
+		if ( livingPlate ) {
+			// Stipple in the satin paint is rubbed down across the doorways. Only exposed scratches take a metal reflection.
+			let worn = smoothstep( 0.42, 0.85, scratch ) * walk * ( 0.22 + 0.64 * tGrime.z );
+			alb *= ( 0.96 + 0.21 * stipple ) * ( 1.0 - 0.26 * scuff );
+			alb = mix( alb, vec3f( 0.42, 0.43, 0.425 ), worn );
+			metal = worn * 0.82;
+			rough = mix( rough + 0.042 * stipple, 0.33, worn );
+		}
+		// Two 50 mm lengths of mineral tape per course, cut 40 mm short of the plate ends.
+		if ( corridor && ( ! livingPlate || abs( abs( h.x ) - 0.25 ) < 0.0257 + 0.5 * pixel.x ) ) {
+			let tGrit = sxTexUV( t_deck_grit, finishUV, finishCtx, 0.1 );
 			let ds = abs( abs( h.x ) - 0.25 ) - 0.025;
-			let aaS = fp * 0.75 + 0.0002;
-			let endCut = P.hs.y - abs( P.l.y ) - 0.04;
-			let strip = ( 1.0 - smoothstep( - aaS, aaS, ds ) ) * smoothstep( - aaS, aaS, endCut );
-			let gk = 1.0 - smoothstep( 0.0008, 0.003, fp );
-			let gritH = tGrit.z;
-			let tapeWear = smoothstep( 0.55, 0.9, tGrime.z * 0.7 + scuff * 0.6 );
-			// dark grey binder with pale mineral grains; worn tape loses grit and goes smooth and greyer
-			let grain = smoothstep( 0.55, 0.95, gritH ) * gk;
-			let tape = mix( vec3f( 0.085, 0.085, 0.088 ) * ( 0.8 + 0.4 * gritH ) + vec3f( 0.08 ) * grain, vec3f( 0.12, 0.12, 0.118 ), tapeWear * 0.6 );
-			alb = mix( alb, tape, strip );
-			rough = mix( rough, 0.85 - 0.2 * tapeWear, strip );
-			// the tape stands 0.6 mm proud: its cut edge catches the light
+			let dz = P.hs.y - abs( P.l.y );
+			let endCut = dz - 0.04;
 			let sideX = sign( h.x ) * sign( abs( h.x ) - 0.25 );
-			let edgeBand = ( 1.0 - smoothstep( 0.0, 0.0008 + aaS, abs( ds ) ) ) * smoothstep( - aaS, aaS, endCut ) * gk;
+			let tapeWear = smoothstep( 0.55, 0.9, tGrime.z * 0.7 + scuff * 0.6 );
+			var strip: f32; var tape: vec3f; var tapeRough: f32; var grit: vec2f; var lip: vec2f; var tapeEdge: f32;
+			if ( livingPlate ) {
+				let across = deck_coverage( vec2f( abs( h.x ) - 0.25 ), 0.025, pixel ).x;
+				let endGap = deck_coverage( vec2f( dz ), 0.04, pixel ).y;
+				let lengthMask = 1.0 - mix( endGap, 0.08 / size.y, smoothstep( size.y * 0.4, size.y, pixel.y ) );
+				strip = across * lengthMask;
+				let binder = mix( vec3f( 0.041, 0.044, 0.043 ), vec3f( 0.093, 0.086, 0.073 ), tapeWear );
+				tape = mix( binder, vec3f( 0.295, 0.285, 0.252 ), tGrit.z * ( 0.94 - 0.54 * tapeWear ) );
+				tapeRough = 0.885 - 0.10 * tapeWear;
+				let grain = deck_slope( tGrit );
+				grit = select( grain, vec2f( -grain.y, grain.x ), turned ) * ( 0.85 - 0.38 * tapeWear );
+				let rim = deck_coverage( vec2f( ds, endCut ), 0.00065, pixel ) * vec2f( lengthMask, across );
+				lip = -0.52 * vec2f( sideX, sign( P.l.y ) ) * rim;
+				tapeEdge = max( rim.x, rim.y );
+			} else {
+				let aa = fp * 0.75 + 0.0002;
+				let ends = smoothstep( -aa, aa, endCut );
+				strip = ( 1.0 - smoothstep( -aa, aa, ds ) ) * ends;
+				let gk = 1.0 - smoothstep( 0.0008, 0.003, fp );
+				let grain = smoothstep( 0.55, 0.95, tGrit.z ) * gk;
+				tape = mix( vec3f( 0.085, 0.085, 0.088 ) * ( 0.8 + 0.4 * tGrit.z ) + vec3f( 0.08 ) * grain, vec3f( 0.12, 0.12, 0.118 ), tapeWear * 0.6 );
+				tapeRough = 0.85 - 0.2 * tapeWear;
+				grit = deck_slope( tGrit ) * gk * ( 1.0 - 0.6 * tapeWear );
+				let edgeBand = ( 1.0 - smoothstep( 0.0, 0.0008 + aa, abs( ds ) ) ) * ends * gk;
+				lip = vec2f( -sideX * 0.6 * edgeBand, 0.0 );
+				tapeEdge = exp( -abs( ds ) / max( 0.0015, fp ) ) * ends;
+			}
+			alb = mix( alb, tape, strip );
+			rough = mix( rough, tapeRough, strip );
 			metal = mix( metal, 0.0, strip );
-			grad = mix( grad, deck_slope( tGrit ) * gk * ( 1.0 - 0.6 * tapeWear ), strip );
-			grad.x -= sideX * 0.6 * edgeBand;
-			// the tape's lifted edge collects dirt
-			let tapeEdge = exp( - abs( ds ) / max( 0.0015, fp ) ) * smoothstep( - aaS, aaS, endCut );
+			grad = mix( grad, grit, strip ) + lip;
 			ao *= 1.0 - 0.25 * tapeEdge;
 		}
 	}
@@ -555,12 +781,20 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	let dEdge = min( ex, ez );
 	let towards = select( vec2f( 0.0, sign( P.l.y ) ), vec2f( sign( P.l.x ), 0.0 ), ex < ez );
 	let gap = 0.0015;
-	let gapW = ( 1.0 - smoothstep( gap - fp, gap + fp, dEdge ) ) * min( 1.0, 2.0 * gap / fp + 0.15 );
+	var gapW = ( 1.0 - smoothstep( gap - fp, gap + fp, dEdge ) ) * min( 1.0, 2.0 * gap / fp + 0.15 );
 	let bev = ( 1.0 - smoothstep( gap + 0.0015, gap + 0.0025, dEdge ) ) * ( 1.0 - gapW );
 	let bevK = 1.0 - smoothstep( 0.0008, 0.004, fp );
-	grad += - towards * 0.55 * bev * bevK;
 	// grime packed along the seam, more where dirt lies anyway; the chamfer is rubbed bright on the walk lines
-	let seamDirt = exp( - max( dEdge - gap, 0.0 ) / 0.006 ) * ( 0.4 + 0.6 * dirt );
+	var seamDirt = exp( - max( dEdge - gap, 0.0 ) / 0.006 ) * ( 0.4 + 0.6 * dirt );
+	if ( livingPlate ) {
+		let edge = select( P.hs - abs( P.l ), abs( P.l ) - P.hs, P.l > vec2f( 0.0 ) );
+		let j = deck_joint( edge, pixel, size, gap, 0.002 );
+		gapW = j.core;
+		grad += 0.48 * j.slope;
+		seamDirt = deck_joint( edge, pixel, size, 0.0055, 0.002 ).core * ( 0.36 + 0.58 * dirt );
+	} else {
+		grad += -towards * 0.55 * bev * bevK;
+	}
 	alb *= 1.0 - 0.35 * seamDirt;
 	alb += vec3f( 0.08 ) * bev * bevK * walk * select( 0.5, 1.0, bridgeLike );
 	ao *= 1.0 - 0.3 * seamDirt;
@@ -580,17 +814,20 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 
 	// ---- screws
 	let inset = select( 0.022, 0.03, eng );
-	let sc = deck_nearScrew( P.l, P.hs, inset, pitch );
-	let sseed = deck_hash( pid * 1.37 + sc * 97.0 );
-	let fx = deck_screw( P.l - sc, sseed, fp );
-	let far = smoothstep( 0.004, 0.012, fp ); // past this a head is under a pixel: keep only its average tint
-	let cov = fx.cov * ( 1.0 - far );
-	grad = mix( grad, fx.h, cov );
-	alb = mix( alb, vec3f( fx.alb ) * vec3f( 0.98, 1.0, 1.02 ) * ( 1.0 - 0.25 * dirt ), cov );
-	alb *= 1.0 - fx.dark * ( 1.0 - far );
-	metal = mix( metal, fx.metal, cov );
-	rough = mix( rough, fx.rough, cov );
-	ao *= mix( 1.0, fx.ao, 1.0 - far );
+	let rowD = min( abs( ex - inset ), abs( ez - inset ) );
+	if ( ! livingPlate || ( fp < 0.012 && rowD < 0.0044 + max( 0.75 * fp, 0.00015 ) ) ) {
+		let sc = deck_nearScrew( P.l, P.hs, inset, pitch );
+		let sseed = deck_hash( pid * 1.37 + sc * 97.0 );
+		let fx = deck_screw( P.l - sc, sseed, fp );
+		let far = smoothstep( 0.004, 0.012, fp );
+		let cov = fx.cov * ( 1.0 - far );
+		grad = mix( grad, fx.h, cov );
+		alb = mix( alb, vec3f( fx.alb ) * vec3f( 0.98, 1.0, 1.02 ) * ( 1.0 - 0.25 * dirt ), cov );
+		alb *= 1.0 - fx.dark * ( 1.0 - far );
+		metal = mix( metal, fx.metal, cov );
+		rough = mix( rough, fx.rough, cov );
+		ao *= mix( 1.0, fx.ao, 1.0 - far );
+	}
 
 	// ---- dirt toward the walls and into the corners; the seam gap itself
 	alb *= 1.0 - wall * ( 0.18 + 0.12 * dirt ) - corner * 0.18;
@@ -614,7 +851,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	// micro normal fades out as its features drop under the pixel; the lost slope turns into roughness
 	let microK = 1.0 - smoothstep( 0.0004, 0.003, fp );
 	rough = clamp( rough + 0.08 * ( 1.0 - microK ) * select( select( 0.4, 1.0, eng ), 0.1, bridgeLike ), 0.08, 1.0 );
-	grad = grad * mix( 0.35, 1.0, microK );
+	if ( ! livingPlate ) { grad = grad * mix( 0.35, 1.0, microK ); }
 	o.albedo = max( alb, vec3f( 0.0 ) );
 	o.rough = select( rough, min( rough, 0.7 ), eng );
 	o.metal = sat( metal );
