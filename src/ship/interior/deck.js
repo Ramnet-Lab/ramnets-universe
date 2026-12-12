@@ -223,9 +223,8 @@ fn deck_wallD( h: vec2f, room: i32 ) -> vec2f {
 		case 3: { box = vec4f( 1.8, 6.12, 4.25, 13.5 ); }
 		case 4: { box = vec4f( -4.25, 14.1, -1.8, 17.3 ); }
 		case 5: { box = vec4f( 1.8, 14.1, 4.25, 17.3 ); }
-		case 6: { box = vec4f( -4.25, 17.9, 4.25, 20.8 ); }
-		case 7: { box = vec4f( -4.25, 21.4, 4.25, 23.1 ); }
-		case 8: { box = vec4f( -7.3, 17.9, 7.3, 23.1 ); }
+		// engineering: the whole aft spine since the aft common room joined it ( CABIN_ROOMS x +-7.5, z 17.6 .. 23.4 )
+		case 6, 7: { box = vec4f( -7.25, 17.9, 7.25, 23.1 ); }
 		default: { return vec2f( 9.0 ); }
 	}
 	let dx = min( h.x - box.x, box.z - h.x );
@@ -324,10 +323,10 @@ fn deck_nearScrew( l: vec2f, hs: vec2f, inset: f32, pitch: f32 ) -> vec2f {
 // ---- the zones behind the bridge: carpet, tile, porcelain and grating
 // distance to the walls of a zone ( hull x, z ), the saucer's rim closing the outboard rooms
 fn deck_zoneWall( h: vec2f, zone: i32 ) -> f32 {
-	var box = vec4f( -11.8, 5.8, -4.6, 17.6 );
+	var box = vec4f( -11.8, 5.8, -4.6, 15.4 );
 	if ( zone == 5 ) { box = vec4f( -4.6, 13.8, -1.5, 17.6 ); }
 	if ( zone == 6 ) { box = vec4f( 1.5, 13.8, 4.6, 17.6 ); }
-	if ( zone == 7 ) { box = vec4f( 4.6, 5.8, 11.8, 17.6 ); }
+	if ( zone == 7 ) { box = vec4f( 4.6, 5.8, 11.8, 15.4 ); }
 	let rim = 12.45 * 0.945 - length( h - vec2f( 0.0, 3.8 ) );
 	return min( min( min( h.x - box.x, box.z - h.x ), min( h.y - box.y, box.w - h.y ) ), rim ) - 0.06;
 }
@@ -437,9 +436,9 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	let zone = i32( round( c.zone ) );
 	if ( zone >= 4 && zone <= 7 ) { return deck_habitat( c, zone ); }
 	if ( zone == 8 && abs( h.x ) > 1.0 ) { return deck_grating( c ); }
-	let room = select( i32( round( c.room ) ), 8, zone == 8 );
+	let room = select( i32( round( c.room ) ), 6, zone == 8 );
 	let bridgeLike = room == 0 || room == 2 || room == 7 || room < 0;
-	let eng = room == 6 || room == 8;
+	let eng = room == 6;
 	let corridor = room == 1;
 
 	// ---- layout
@@ -596,7 +595,7 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 	ao *= 1.0 - 0.75 * gapW;
 
 	// engineering's walkway: a 50 mm yellow line along each edge, worn where boots cross it
-	if ( room == 8 ) {
+	if ( eng ) {
 		let yl = 1.0 - smoothstep( 0.025 - fp, 0.025 + fp, abs( abs( h.x ) - 0.955 ) );
 		let yw = smoothstep( 0.6, 0.85, tGrime.w * 0.8 + tGrime.x * 0.4 );
 		alb = mix( alb, vec3f( 0.55, 0.4, 0.06 ), yl * ( 1.0 - yw ) );

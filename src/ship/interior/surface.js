@@ -31,7 +31,7 @@ import { SEAT } from '../ShipGeometry.js';
 //   uv            metres on the dominant plane ( shPlane: a z-facing face uses p.xy, x-facing p.zy, y-facing p.xz )
 //   footprint     metres per pixel at p
 //   variant       see the routing table below
-//   room          see ROOMS below ( -1 outside every room )
+//   room          see ROOMS below ( -1 outside every room; 'aft' is empty since it joined engineering )
 //   zone          see ZONES below: the floor plan's spaces by hull position, independent of CABIN_ROOMS ( -1 outside )
 //   duvdx, duvdy  screen derivatives of uv ( sxTex uses them )
 //   t, b          cabin-local directions of +uv.x and +uv.y on the face; the shading normal is
@@ -86,7 +86,7 @@ import { SEAT } from '../ShipGeometry.js';
 //   8 engineering   z > 17.6, |x| < 7.6             machinery green-grey plate with a yellow safety band, steel bar grating
 //                                                   either side of a diamond plate walkway, dark service ceiling
 
-export const ROOMS = [ 'bridge', 'corridor', 'crew', 'systems', 'portStore', 'stbdStore', 'engineering', 'aft' ];
+export const ROOMS = [ 'bridge', 'corridor', 'crew', 'systems', 'portStore', 'stbdStore', 'engineering', 'aft', 'quarters', 'mess' ];
 export const ZONES = [ 'bridge', 'corridor', 'lounge', 'systems', 'quarters', 'head', 'galley', 'mess', 'engineering' ];
 export const KINDS = [ 'metal_panel', 'deck', 'soft', 'console' ];
 // albedo scale per lighting path: the cabin's emissive-only path and the dash's lit path ( which runs darker )

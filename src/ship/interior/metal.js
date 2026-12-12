@@ -699,7 +699,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 
 	// how hard each room works its metal: the bridge is kept, engineering and aft are worked
 	// bridge 0.3, corridor and crew 0.45, systems and stores 0.55, engineering and aft 0.75
-	let roomWear = select( select( select( select( 0.45, 0.75, room > 5.5 ), 0.55, room > 2.5 && room < 5.5 ), 0.3, room < 0.5 ), 0.75, zone == 8 );
+	let roomWear = select( select( select( select( 0.45, 0.75, ( room > 5.5 && room < 7.5 ) ), 0.55, room > 2.5 && room < 5.5 ), 0.3, room < 0.5 ), 0.75, zone == 8 );
 	let roomDirt = roomWear * select( 1.0, 0.4, variant == 3 ); // doors get wiped
 	let kick = variant == 0 && hf < 0.30;
 	let bareBase = variant >= 2 || kick;
@@ -708,7 +708,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	var paint = vec3f( 0.30, 0.33, 0.35 );
 	if ( variant == 1 ) { paint = vec3f( 0.24, 0.25, 0.26 ); }
 	if ( variant == 0 && L.band >= 2.0 ) { paint = vec3f( 0.34, 0.36, 0.375 ); }
-	paint = mix( paint, vec3f( 0.31, 0.32, 0.31 ), select( 0.0, 0.6, room > 5.5 ) );
+	paint = mix( paint, vec3f( 0.31, 0.32, 0.31 ), select( 0.0, 0.6, ( room > 5.5 && room < 7.5 ) ) );
 	// engineering: machinery green-grey below, dark gunmetal above, a dark service ceiling
 	let eng = zone == 8;
 	if ( eng ) {
@@ -783,7 +783,7 @@ fn surf_metal_panel( c: SurfCtx ) -> Surf {
 	alb = mix( alb, alb * 1.08, H0.hatch );
 	rough = mix( rough, rough - 0.05, H0.hatch );
 	// hazard stripes: 45° yellow and black on engineering and aft kick plates and round some ceiling hatches, worn at the toe
-	let hz = select( 0.0, 1.0, ( kick && room > 5.5 && ph.w > 0.45 ) || ( variant == 1 && H0.hatch > 0.0 && ph.w > 0.5 ) );
+	let hz = select( 0.0, 1.0, ( kick && ( room > 5.5 && room < 7.5 ) && ph.w > 0.45 ) || ( variant == 1 && H0.hatch > 0.0 && ph.w > 0.5 ) );
 	if ( hz > 0.0 ) {
 		// where: a 180 mm band on the kick plate; overhead a 50 mm frame round the hatch
 		let hd = metal_rbox( L.q - L.size * 0.5, vec2f( 0.25, 0.20 ), 0.02 );
