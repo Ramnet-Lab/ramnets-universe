@@ -41,6 +41,10 @@ const CSS = `
 .ru-ui .navmap b { font-weight: 400; color: var(--ink); }
 .ru-ui[data-map="on"] .thrust { display: none !important; }
 .ru-ui .navtog .short { display: none; }
+/* lit only while the instruments show: on, with the interface up ( hidden, the switch reads as off and pressing it brings them up ) */
+.ru-ui:not(.is-hidden)[data-nav="on"] .dock .navtog { color: rgb(150, 236, 255); border-color: rgba(120, 232, 255, .45); background: rgba(40, 120, 150, .28); }
+.ru-ui .dock .navtog::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); opacity: .6; }
+.ru-ui:not(.is-hidden)[data-nav="on"] .dock .navtog::before { background: rgb(120, 232, 255); opacity: 1; box-shadow: 0 0 6px rgba(120, 232, 255, .9); }
 @media (max-width: 767px) {
 	.ru-ui .navtog .long { display: none; }
 	.ru-ui .navtog .short { display: inline; }
@@ -82,7 +86,14 @@ export class NavPanel {
 		this.toggle.type = 'button';
 		this.toggle.dataset.a = 'orbitnav';
 		this.toggle.setAttribute( 'aria-label', 'Orbital navigation' );
-		this.toggle.addEventListener( 'click', () => nav.setEnabled( ! nav.enabled ) );
+		// with the interface hidden ( the ship views' default ) the instruments live in the hidden layer, so a plain toggle changed nothing
+		// on screen: there the switch shows the interface with the instruments on instead, and it only switches them off once they show
+		this.toggle.addEventListener( 'click', () => {
+
+			const ui = nav.app.ui;
+			if ( ui.hidden ) { ui.setHidden( false ); if ( ! nav.enabled ) nav.setEnabled( true ); } else nav.setEnabled( ! nav.enabled );
+
+		} );
 		const dock = root.querySelector( '.dock' );
 		if ( dock ) dock.insertBefore( this.toggle, dock.querySelector( '[data-sndhost]' ) );
 

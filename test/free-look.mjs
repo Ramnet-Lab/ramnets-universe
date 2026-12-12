@@ -1,7 +1,8 @@
 // Free look, the orbit camera outside the ship, through the running app ( Vite + headless Chrome with WebGPU ):
 //   node test/free-look.mjs          the checks: the Free look button and I from the chase view and the cockpit, a real mouse drag that
 //                                    orbits all the way round the hull ( every side, the top and the underside ) without entering it,
-//                                    the wheel zoom, and the way back to the view it came from
+//                                    the wheel zoom, the way back to the view it came from, and the dock's Orbit nav switch bringing
+//                                    its navball up with the interface hidden
 //   node test/free-look.mjs shots    four orbit angles ( top, underside, rear engines, bow ) at 1440x900, written to
 //                                    $SHOT_DIR/ramnets_orbit_<name>.png ( /tmp by default )
 // TEST_PORT picks the dev server's port.
@@ -52,7 +53,7 @@ const state = ( page ) => page.evaluate( () => {
 	const o = s.centerOffset || __C;
 	const p = cam.position.clone().sub( s.position ).applyQuaternion( q ).multiplyScalar( 1 / __S ).sub( o );
 	return { p: p.toArray(), shipF: new V( 0, 0, - 1 ).applyQuaternion( s.quaternion ).toArray(), free: a.shipCamera.free.on, blend: a.shipCamera.free.blend, mode: a.mode,
-		pressed: document.querySelector( '[data-a=orbitcam]' ).getAttribute( 'aria-pressed' ), shown: ! document.querySelector( '[data-a=orbitcam]' ).hidden,
+		pressed: document.querySelector( '.dock [data-a=orbitcam]' ).getAttribute( 'aria-pressed' ), shown: ! document.querySelector( '.dock [data-a=orbitcam]' ).hidden,
 		name: document.querySelector( '[data-modename]' ).textContent, keys: document.querySelector( '[data-hotkeys]' ).innerText };
 
 } );
@@ -85,7 +86,7 @@ try {
 	if ( SHOTS ) {
 
 		const page = await open( 'chase' );
-		await page.click( '[data-a=orbitcam]' );
+		await page.click( '[data-a=orbitcam]:visible' );
 		await frames( page, 30 );
 		for ( const [ name, yaw, pitch ] of [ [ 'top', 0.5, 1.35 ], [ 'underside', 2.4, - 1.3 ], [ 'rear', 0.35, 0.18 ], [ 'bow', Math.PI - 0.5, 0.25 ] ] ) {
 
@@ -109,7 +110,7 @@ try {
 		const s0 = await state( page );
 		check( 'the Free look button shows in the chase view', s0.shown && s0.pressed === 'false' );
 		check( 'the chase legend lists the orbit camera', /Free look: orbit/.test( s0.keys ) );
-		await page.click( '[data-a=orbitcam]' );
+		await page.click( '[data-a=orbitcam]:visible' );
 		await frames( page, 40 );
 		const s1 = await state( page );
 		check( 'the Free look button turns free look on', s1.free && s1.pressed === 'true' && s1.name === 'Free look', `free ${ s1.free }, pressed ${ s1.pressed }, mode name ${ s1.name }` );
@@ -180,10 +181,10 @@ try {
 		const c2 = await state( page );
 		check( 'Esc goes back to the cockpit', ! c2.free && c2.mode === 'cockpit' && c2.name === 'Cockpit', `free ${ c2.free }, ${ c2.mode }, ${ c2.name }` );
 		check( 'coming back leaves the ship unturned', deg( c0.shipF, c2.shipF ) < 0.1, `${ deg( c0.shipF, c2.shipF ).toFixed( 3 ) } deg` );
-		await page.click( '[data-a=orbitcam]' );
+		await page.click( '[data-a=orbitcam]:visible' );
 		await frames( page, 20 );
 		const c3 = await state( page );
-		await page.click( '[data-a=orbitcam]' );
+		await page.click( '[data-a=orbitcam]:visible' );
 		await frames( page, 20 );
 		const c4 = await state( page );
 		check( 'the Free look button goes out of the cockpit and back', c3.free && c3.mode === 'chase' && ! c4.free && c4.mode === 'cockpit', `${ c3.mode } ${ c3.free } -> ${ c4.mode } ${ c4.free }` );
@@ -194,6 +195,40 @@ try {
 		await frames( page, 10 );
 		const c5 = await state( page );
 		check( 'a view key leaves free look for that view', ! c5.free && c5.mode === 'explore' && ! c5.shown, `${ c5.mode }, button shown ${ c5.shown }` );
+		await page.close();
+
+		// 7. the dock's Orbit nav switch with the interface hidden ( the ship views' default ): pressing it brings the navball up, lit;
+		// pressed again, with the instruments showing, it switches them off
+		page = await open( 'chase' );
+		await frames( page, 20 );
+		const nav = () => page.evaluate( () => {
+
+			const h = document.querySelector( '.navhud' ), b = document.querySelector( '[data-a=orbitnav]' ), r = h.getBoundingClientRect(), cs = getComputedStyle( h );
+			return { on: __app.nav.enabled, hidden: __app.ui.hidden, ball: ! h.hidden && cs.visibility === 'visible' && r.width > 20 && getComputedStyle( h.closest( '.layer' ) ).opacity === '1', bg: getComputedStyle( b ).backgroundColor };
+
+		} );
+		await page.evaluate( () => __app.ui.setHidden( true ) );
+		await frames( page, 30 );
+		const n0 = await nav();
+		check( 'with the interface hidden the navball is out of sight and Orbit nav reads as off', n0.hidden && ! n0.ball, JSON.stringify( n0 ) );
+		await page.click( '[data-a=orbitnav]' );
+		await frames( page, 30 );
+		await page.waitForTimeout( 400 ); // the layer's fade
+		const n1 = await nav();
+		check( 'pressing Orbit nav shows the navball', n1.on && ! n1.hidden && n1.ball, JSON.stringify( n1 ) );
+		check( 'Orbit nav lights up while it shows', n1.bg !== n0.bg, `${ n0.bg } -> ${ n1.bg }` );
+		await page.click( '[data-a=orbitnav]' );
+		await frames( page, 30 );
+		const n2 = await nav();
+		check( 'pressing it again switches the instruments off', ! n2.on && ! n2.ball && n2.bg === n0.bg, JSON.stringify( n2 ) );
+		await page.click( '[data-a=orbitnav]' );
+		await frames( page, 30 );
+		check( 'and on again', ( await nav() ).ball );
+		// with the interface up the Free look button sits above the views, clear of the hold buttons, and works there too
+		const fb = await page.evaluate( () => { const b = [ ...document.querySelectorAll( '[data-a=orbitcam]' ) ].find( ( e ) => e.offsetParent && getComputedStyle( e ).display !== 'none' ); const r = b.getBoundingClientRect(); const hs = [ ...document.querySelectorAll( '.nb-hold, .ru-ui .dock .ctlbtn' ) ].filter( ( e ) => e.offsetParent && e !== b ).map( ( e ) => e.getBoundingClientRect() ); return { row: !! b.closest( '.freerow' ), clash: hs.some( ( h ) => h.left < r.right && h.right > r.left && h.top < r.bottom && h.bottom > r.top ) }; } );
+		await page.click( '[data-a=orbitcam]:visible' );
+		await frames( page, 10 );
+		check( 'with the interface up the Free look button sits above the views, clear of the rest, and works', fb.row && ! fb.clash && ( await state( page ) ).free, JSON.stringify( fb ) );
 		await page.close();
 
 	}

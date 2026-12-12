@@ -62,6 +62,7 @@ export class UI {
     <button type="button" class="ctlbtn" data-a="home" hidden>Home<kbd>0</kbd></button>
    </div>
    <p class="verr" data-verr role="alert" hidden></p>
+   <div class="vrow freerow"><button type="button" class="ctlbtn" data-a="orbitcam" aria-pressed="false" aria-label="Free look: orbit the camera round the ship" hidden>Free look<kbd>I</kbd></button></div>
   </div>
   <div class="topright">
    <div class="reads">
@@ -130,7 +131,7 @@ export class UI {
 		const q = ( s ) => el.querySelector( s );
 		this.$ = { snd: q( '[data-snd]' ), soundmute: q( '[data-a=soundmute]' ), hotkeys: q( '[data-hotkeys]' ), dist: q( '[data-r=dist]' ), clock: q( '[data-r=clock]' ), card: q( '[data-card]' ), rows: q( '[data-rows]' ), search: q( '[data-search]' ),
 			count: q( '[data-count]' ), spin: q( '[data-spin]' ), spinval: q( '[data-spinval]' ), theme: q( '[data-a=theme]' ), lostclock: q( '[data-lostclock]' ),
-			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), orbitcam: q( '[data-a=orbitcam]' ), skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ), modename: q( '[data-modename]' ) };
+			lostcount: q( '[data-lostcount]' ), controls: q( '[data-a=controls]' ), sound: q( '[data-a=sound]' ), sndhost: q( '[data-sndhost]' ), music: q( '[data-a=music]' ), vol: q( '[data-vol]' ), msnote: q( '[data-msnote]' ), nOrig: q( '[data-n=orig]' ), nFork: q( '[data-n=fork]' ), home: q( '[data-a=home]' ), holo: q( '[data-a=holo]' ), orbitcam: [ ...el.querySelectorAll( '[data-a=orbitcam]' ) ], skip: q( '[data-a=skip]' ), verr: q( '[data-verr]' ), mark: q( '[data-mark]' ), bodies: q( '[data-bodies]' ), lbl: q( '[data-listlbl]' ), fold: q( '[data-a=fold]' ), modename: q( '[data-modename]' ) };
 
 		this.chart = new GalaxyChart( {
 			el: q( '[data-chart]' ), galaxy, home,
@@ -590,7 +591,9 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this._renderKeys();
 		this._renderMode();
 		for ( const b of this.el.querySelectorAll( '[data-view]' ) ) b.setAttribute( 'aria-pressed', b.dataset.view === mode ? 'true' : 'false' );
-		this.$.orbitcam.hidden = mode === 'explore'; // free look circles the ship: the explore camera has none. In the dock, so it shows with the interface hidden
+		// free look circles the ship: the explore camera has none. Two copies: the dock's shows with the interface hidden, and with it up
+		// one on its own row above the views takes over, so the dock stays clear of the hold buttons by the navball ( ui.css )
+		for ( const b of this.$.orbitcam ) b.hidden = mode === 'explore';
 
 	}
 
@@ -603,7 +606,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this._free = on;
 		this._freeFrom = from;
 		this.el.dataset.free = on ? 'on' : 'off';
-		this.$.orbitcam.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
+		for ( const b of this.$.orbitcam ) b.setAttribute( 'aria-pressed', on ? 'true' : 'false' );
 		this._renderKeys();
 		this._renderMode();
 
