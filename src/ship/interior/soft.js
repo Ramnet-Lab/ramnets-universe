@@ -477,10 +477,11 @@ fn soft_veneer( c: SurfCtx, face: soft_Face ) -> Surf {
 	let leaf = clamp( floor( across / width ), 0.0, leaves - 1.0 );
 	let dark = select( 0.0, 1.0, c.zone == 4.0 );
 	let seed = 1.31 + face.seed * 31.0 + leaf * 0.83;
-	let b = across - leaf * width;
-	let wood = sxWood( face.p.x + face.seed, b, seed, dark, c.footprint );
-	let joint = max( select( 0.0, soft_strip( b, 0.00035, c.footprint ), leaf > 0.0 ),
-		select( 0.0, soft_strip( width - b, 0.00035, c.footprint ), leaf < leaves - 1.0 ) );
+	let fromEdge = across - leaf * width;
+	// sxWood places the pith near zero across the grain, measured from the centre of this leaf.
+	let wood = sxWood( face.p.x + face.seed, fromEdge - 0.5 * width, seed, dark, c.footprint );
+	let joint = max( select( 0.0, soft_strip( fromEdge, 0.00035, c.footprint ), leaf > 0.0 ),
+		select( 0.0, soft_strip( width - fromEdge, 0.00035, c.footprint ), leaf < leaves - 1.0 ) );
 	let edge = min( face.h.x - abs( face.p.x ), face.h.y - abs( face.p.y ) );
 	let polish = ( 1.0 - smoothstep( 0.0, 0.07, edge ) ) * ( 0.61 + 0.23 * mx_noise_float3( c.hull * 5.0 ) );
 	s.albedo = wood.rgb * ( 1.0 + 0.14 * polish - 0.16 * joint );
