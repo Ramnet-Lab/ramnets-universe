@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { Vector3, Ray } from '../src/engine/index.js';
 import { buildBridgeProps, PROP_OBSTACLES, PROP_PRACTICALS } from '../src/ship/BridgeProps.js';
 import { CABIN_WALK, SEAT, buildShipGeometry } from '../src/ship/ShipGeometry.js';
+import { TV_PICTURE } from '../src/ship/interior/quarters.js';
 import { CABIN_PRACTICALS, HOLO_TABLE, scienceSeat, STATIONS, stationPose, stationQuads, paneQuad } from '../src/cockpit/layout.js';
 import * as STATION_MODULES from './stations-modules.js';
 
@@ -33,9 +34,11 @@ const hullOf = ( x, y, z ) => [ x + SEAT.x, y + SEAT.y, z + SEAT.z ];
 // z > 3.4 ) and the side runs along the glass aft of z -0.6 ( r > 9.5 about the disc centre ), decals on the bulkhead above its
 // screens ( y > 1.0 ) and the patches beside the door excepted. Aft of the bulkhead: inside the lounge, the systems room or
 // engineering ( the whole aft spine ), under the ceiling, never in the corridor, the head, the galley, the quarters or the mess.
-// the quarters: the forward bulkhead and the inboard wall's faces, out to the rim ( the saucer's inner radius at z 5.86 ) and aft
-// to where the rim meets the spine; only the TV picture in the leds mesh stands there
-const ROOMS = { quarters: [ - 11.6, 5.86, - 4.67, 15.3 ], lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 12.39 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
+// The quarters' TV picture ( interior/quarters.js TV_PICTURE ) rides in the leds mesh: only leds vertices that are its own vertices
+// may stand in the quarters; any other prop there still fails.
+const TV_POINTS = TV_PICTURE.flatMap( t => t.p );
+const tvVertex = ( hx, hy, hz ) => TV_POINTS.some( ( [ x, y, z ] ) => Math.abs( x - hx ) < 1e-4 && Math.abs( y - hy ) < 1e-4 && Math.abs( z - hz ) < 1e-4 );
+const ROOMS = { lounge: [ - 4.43, 5.86, - 1.56, 13.74 ], systems: [ 1.56, 5.86, 4.43, 12.39 ], engineering: [ - 7.43, 17.66, 7.43, 23.33 ] };
 const used = new Set();
 const decals = g.decals.attributes.position.array;
 eachVertex( ( x, y, z, m ) => {
@@ -59,6 +62,7 @@ eachVertex( ( x, y, z, m ) => {
 
 	}
 
+	if ( m === g.leds && tvVertex( hx, hy, hz ) ) { used.add( 'quarters' ); return; }
 	const room = Object.entries( ROOMS ).find( ( [ , [ x0, z0, x1, z1 ] ] ) => hx >= x0 - 1e-3 && hx <= x1 + 1e-3 && hz >= z0 - 1e-3 && hz <= z1 + 1e-3 );
 	assert( room, `a prop stands outside the rooms ( ${ hx.toFixed( 2 ) }, ${ hy.toFixed( 2 ) }, ${ hz.toFixed( 2 ) } )` );
 	assert( hy > - 0.961 && hy < 1.51, 'room props stand on the floor and under the ceiling' );

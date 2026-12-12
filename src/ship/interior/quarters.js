@@ -8,6 +8,9 @@ const LOCKERS = { x: WALL - 0.30, z: 11.20, hx: 0.30, hz: 0.75 };
 const MEDIA = { x: WALL - 0.225, z: 9.325, hx: 0.225, hz: 1.025 };
 const TV = { x: WALL - 0.085, y: 0.25, z: 9.15, hw: 0.83, hh: 0.465 }; // the picture's centre and half sizes ( 1.66 x 0.93 m, 75 in )
 const CONSOLE_Z = 10.29; // the games console stands upright on the media console, clear of the screen's end and below it
+// its white side panels ( hull metres ): centre x and y, offset either side of CONSOLE_Z, half sizes, and the outward flare ( radians
+// about +x ); the core between them is 0.115 deep from the same centre, so its face is 15 mm behind the panels' front edges
+const PANEL = { x: MEDIA.x - 0.01, y: -0.245, dz: 0.043, h: [ 0.13, 0.198, 0.008 ], flare: 0.04 };
 const BEAN = { x: -8.35, z: 10.3 };
 // The throw rug's top face ( hull metres ): the fabrics shader draws its border and pattern to this rectangle.
 export const RUG = { x: -7.3, z: 10.35, hx: 1.2, hz: 0.85 };
@@ -85,12 +88,16 @@ export const TV_PICTURE = ( () => {
 		tri( at( u - 0.004, v - 0.004, 0.002 ), at( u + 0.004, v - 0.004, 0.002 ), at( u, v + 0.005, 0.002 ), [ 0.5, 0.5, 0.6 ] );
 
 	}
-	// the games console's light bars, down the seams between its white panels and black core
-	for ( const dz of [ -0.037, 0.037 ] ) {
+	// the games console's light bars, down the seams between its white panels and black core: each strip follows its panel's
+	// inner face ( 1.5 mm inboard of it, through the panel's own flare ) and stands 8 mm behind the panel's front edge, in front of
+	// the recessed core, so nothing covers it from the room
+	for ( const side of [ -1, 1 ] ) {
 
-		const x = WALL - 0.225 - 0.123, z = CONSOLE_Z + dz;
-		tri( [ x, -0.40, z - 0.002 ], [ x, -0.40, z + 0.002 ], [ x, -0.10, z + 0.002 ], [ 0.15, 0.4, 1.8 ] );
-		tri( [ x, -0.40, z - 0.002 ], [ x, -0.10, z + 0.002 ], [ x, -0.10, z - 0.002 ], [ 0.15, 0.4, 1.8 ] );
+		const a = side * PANEL.flare, x = PANEL.x - PANEL.h[ 0 ] + 0.008;
+		const seam = ( ly, lz ) => [ x, PANEL.y + ly * Math.cos( a ) - lz * Math.sin( a ), CONSOLE_Z + side * PANEL.dz + ly * Math.sin( a ) + lz * Math.cos( a ) ];
+		const inner = -side * PANEL.h[ 2 ], lo = -0.16, hi = 0.16, w0 = inner - side * 0.0005, w1 = inner - side * 0.0030;
+		tri( seam( lo, w0 ), seam( lo, w1 ), seam( hi, w1 ), [ 0.15, 0.4, 1.8 ] );
+		tri( seam( lo, w0 ), seam( hi, w1 ), seam( hi, w0 ), [ 0.15, 0.4, 1.8 ] );
 
 	}
 	return out;
@@ -198,7 +205,7 @@ export function buildQuarters( ctx ) {
 	const cx = mx - 0.01;
 	uph( 13, { c: [ cx, -0.443, CONSOLE_Z ], h: [ 0.07, 0.007, 0.055 ], r: 0.003, a: 0, psi: 0 } );
 	uph( 13, { c: [ cx, -0.255, CONSOLE_Z ], h: [ 0.115, 0.180, 0.034 ], r: 0.01, a: 0, psi: 0 } );
-	for ( const s of [ -1, 1 ] ) uph( 12, { c: [ cx, -0.245, CONSOLE_Z + s * 0.043 ], h: [ 0.13, 0.198, 0.008 ], r: 0.004, a: s * 0.04, psi: 0 } );
+	for ( const s of [ -1, 1 ] ) uph( 12, { c: [ PANEL.x, PANEL.y, CONSOLE_Z + s * PANEL.dz ], h: PANEL.h, r: 0.004, a: s * PANEL.flare, psi: 0 } );
 	// its controller, left on the console top
 	const kz = 8.80, kx = mx - 0.07;
 	uph( 12, { c: [ kx, -0.432, kz ], h: [ 0.045, 0.017, 0.075 ], r: 0.012, a: 0, psi: 0 } );
@@ -251,7 +258,7 @@ function buildBeanBag( m, CAB ) {
 		for ( let i = 0; i < U; i ++ ) {
 
 			const t = i / U * 2 * Math.PI, f = j / V * Math.PI, e = 1e-3;
-			const p = P( t, f );
+			const p = j === 0 || j === V ? P( 0, f ) : P( t, f ); // one position at each pole, as one normal
 			let n;
 			if ( j === 0 || j === V ) n = [ 0, j === 0 ? 1 : -1, 0 ];
 			else {
