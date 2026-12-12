@@ -8,6 +8,8 @@ const v = p => `vec3f(${p.toArray().map(f).join(',')})`;
 let cached;
 // the outboard rooms' aft walls ( hull z ): the quarters and the mess see the glass on their side forward of it
 const OUTBOARD_AFT = Math.max( CABIN_ROOMS.quarters?.[ 3 ] ?? 5.8, 5.8 );
+// and their forward walls: the bridge's aft bulkhead, so a bridge surface never sees through it to the panes beyond
+const OUTBOARD_FWD = CABIN_ROOMS.quarters?.[ 1 ] ?? 5.8;
 
 // Analytic reflections keep the observation deck inexpensive: one sky lookup and six
 // luminous display rectangles, with no history buffer or extra draw. The sky lookup is
@@ -44,7 +46,7 @@ fn cabinWindow(p: vec3f, ray: vec3f) -> f32 {
     let gz = hit.z+${f(DISC.z)};
     let hx = p.x+${f(SEAT.x)};
     let fwd = (1.0-smoothstep(5.65,5.8,hz))*(1.0-smoothstep(5.65,5.8,gz));
-    let out = smoothstep(4.6,4.75,abs(hx))*(1.0-smoothstep(${f(OUTBOARD_AFT-0.15)},${f(OUTBOARD_AFT)},hz))
+    let out = smoothstep(4.6,4.75,abs(hx))*smoothstep(${f(OUTBOARD_FWD)},${f(OUTBOARD_FWD+0.15)},hz)*(1.0-smoothstep(${f(OUTBOARD_AFT-0.15)},${f(OUTBOARD_AFT)},hz))
         *(1.0-smoothstep(${f(OUTBOARD_AFT-0.15)},${f(OUTBOARD_AFT)},gz))*select(0.0,1.0,hit.x*hx>0.0)*smoothstep(5.65,5.8,gz);
     let bridge = max(fwd,out);
     let angle = atan2(hit.x,-hit.z);

@@ -28,7 +28,14 @@
 //   grit    512^2 over 0.1 m   rg: abrasive grit slope, b: grit height
 // Slopes are stored as 0.5 + slope * DECK_G.  Total about 14 MiB with mips.
 
+import { CABIN_ROOMS } from '../../cockpit/layout.js';
+
 export const DECK_G = 0.25;
+// a room's floor box for the wall-dirt falloff: its CABIN_ROOMS rectangle inset to the kick plates' faces
+// ( the outboard rooms fall back to the layout branch's bounds where CABIN_ROOMS has no entry for them )
+const FALLBACK = { quarters: [ - 12.5, 5.8, - 4.6, 15.4 ], mess: [ 4.6, 5.8, 12.5, 15.4 ] };
+const inset = ( k, dx, dz ) => { const r = CABIN_ROOMS[ k ] ?? FALLBACK[ k ]; return `vec4f( ${ [ r[ 0 ] + dx, r[ 1 ] + dz, r[ 2 ] - dx, r[ 3 ] - dz ].map( ( v ) => v.toFixed( 3 ) ).join( ', ' ) } )`; };
+const rect = ( k ) => inset( k, 0, 0 );
 
 const g = DECK_G.toFixed( 3 );
 
@@ -219,10 +226,10 @@ fn deck_wallD( h: vec2f, room: i32 ) -> vec2f {
 			return vec2f( min( disc, bulk ), max( disc, bulk ) );
 		}
 		case 1: { box = vec4f( -1.2, 5.8, 1.2, 23.1 ); }
-		case 2: { box = vec4f( -4.25, 6.12, -1.8, 13.5 ); }
-		case 3: { box = vec4f( 1.8, 6.12, 4.25, 13.5 ); }
-		case 4: { box = vec4f( -4.25, 14.1, -1.8, 17.3 ); }
-		case 5: { box = vec4f( 1.8, 14.1, 4.25, 17.3 ); }
+		case 2: { box = ${ inset( 'crew', 0.32, 0.31 ) }; }
+		case 3: { box = ${ inset( 'systems', 0.32, 0.31 ) }; }
+		case 4: { box = ${ inset( 'portStore', 0.32, 0.31 ) }; }
+		case 5: { box = ${ inset( 'stbdStore', 0.32, 0.31 ) }; }
 		// engineering: the whole aft spine since the aft common room joined it ( CABIN_ROOMS x +-7.5, z 17.6 .. 23.4 )
 		case 6, 7: { box = vec4f( -7.25, 17.9, 7.25, 23.1 ); }
 		default: { return vec2f( 9.0 ); }
@@ -323,10 +330,10 @@ fn deck_nearScrew( l: vec2f, hs: vec2f, inset: f32, pitch: f32 ) -> vec2f {
 // ---- the zones behind the bridge: carpet, tile, porcelain and grating
 // distance to the walls of a zone ( hull x, z ), the saucer's rim closing the outboard rooms
 fn deck_zoneWall( h: vec2f, zone: i32 ) -> f32 {
-	var box = vec4f( -11.8, 5.8, -4.6, 15.4 );
-	if ( zone == 5 ) { box = vec4f( -4.6, 13.8, -1.5, 17.6 ); }
-	if ( zone == 6 ) { box = vec4f( 1.5, 13.8, 4.6, 17.6 ); }
-	if ( zone == 7 ) { box = vec4f( 4.6, 5.8, 11.8, 15.4 ); }
+	var box = ${ rect( 'quarters' ) };
+	if ( zone == 5 ) { box = ${ rect( 'portStore' ) }; }
+	if ( zone == 6 ) { box = ${ rect( 'stbdStore' ) }; }
+	if ( zone == 7 ) { box = ${ rect( 'mess' ) }; }
 	let rim = 12.45 * 0.945 - length( h - vec2f( 0.0, 3.8 ) );
 	return min( min( min( h.x - box.x, box.z - h.x ), min( h.y - box.y, box.w - h.y ) ), rim ) - 0.06;
 }

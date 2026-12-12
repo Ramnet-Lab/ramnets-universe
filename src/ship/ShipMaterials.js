@@ -339,7 +339,7 @@ const DOOR_PICK = /* wgsl */`
 	nT += vec3f( - gx * dSide * 0.5, - gy * 0.5, 0.0 ) * gK * select( 0.0, 1.0, max( abs( gd.x ), min( abs( gd.y ), abs( gd.z ) ) ) < gw * 2.5 || abs( dhf - 1.30 ) < gw * 2.5 || abs( de - ( dW - 0.06 ) ) < gw * 2.5 );
 	// the painted field: the ship's blue-grey, satin, a little worn round the mid rail where hands push
 	let paint = vec3f( 0.24, 0.27, 0.30 ) * ( 0.95 + 0.1 * mx_noise_float3( c.hull * vec3f( 3.0, 0.7, 3.0 ) ) );
-	let pushWear = smoothstep( 0.5, 0.9, mx_noise_float3( vec3f( de * 30.0, dhf * 12.0, f32( di ) ) ) * 0.5 + 0.5 ) * exp( - pow( ( dhf - 1.2 ) / 0.25, 2.0 ) ) * exp( - de / 0.35 );
+	let pushWear = smoothstep( 0.5, 0.9, mx_noise_float3( vec3f( de * 30.0, dhf * 12.0, f32( di ) ) ) * 0.5 + 0.5 ) * exp( - pow2( ( dhf - 1.2 ) / 0.25 ) ) * exp( - de / 0.35 );
 	let fieldP = field * dFace * ( 1.0 - pushWear * 0.7 );
 	sf.albedo = mix( sf.albedo, paint, fieldP );
 	sf.metal = mix( sf.metal, 0.0, fieldP );

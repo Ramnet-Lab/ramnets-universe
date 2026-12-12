@@ -126,26 +126,62 @@ const DEBUG_MODES = { off: 0, uv: 1, normal: 2, albedo: 3, rough: 4, ao: 5, meta
 const dbgParam = params.get( 'surf' ) || 'off';
 export const SURF_DEBUG = DEBUG_MODES[ dbgParam ] ?? ( KINDS.includes( dbgParam ) ? 100 + KINDS.indexOf( dbgParam ) : 0 );
 
+// The contract's structs and the shared helpers the surface modules call ( sxWood, sxSurf ), as WGSL on their own, for harnesses that compile surface modules without the
+// cabin's renderer ( test/surface-harness-*.mjs ). sxWood needs commonModule's mx_noise_float3.
+export const SURF_STRUCTS = /* wgsl */`
+// tilt: a reclined seat part's turn ( angle a, axis yaw psi; interior/seating.js ), zero for everything else
+struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, zone: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f, tilt: vec2f }
+struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
+`;
+export const SX_HELPERS = /* wgsl */`
+// sliced wood veneer, shared by the cabinetry ( metal_panel 4 ), wainscots and the room modules' wood ( soft 3 ).
+// a: metres along the grain, b: across it, seed: one per board ( shifts the figure ), dark: 0 oak .. 1 walnut.
+// Returns linear albedo in xyz and a grain height ( 0..1, pores and latewood low ) in w; detail under the pixel fades to its mean.
+fn sxWood( a: f32, b: f32, seed: f32, dark: f32, fp: f32 ) -> vec4f {
+	// growth rings: flat-sawn, so the latewood lines wander slowly along the board and cathedral where the cut crosses a ring
+	let warp = mx_noise_float3( vec3f( a * 0.9, b * 3.0, seed * 7.1 ) ) * 0.06 + mx_noise_float3( vec3f( a * 0.15, b * 0.6, seed * 3.3 ) ) * 0.25;
+	let ringW = mix( 0.0045, 0.0032, dark );
+	let rr = ( b + warp + 0.02 * a * mx_noise_float3( vec3f( seed, 1.0, 2.0 ) ) ) / ringW;
+	let ringVis = 1.0 - smoothstep( ringW * 0.3, ringW * 1.2, fp );
+	let late = mix( 0.35, smoothstep( 0.55, 0.95, fract( rr ) ), ringVis );
+	// pores: short dark dashes along the grain, gone to a mean tone at distance
+	let poreVis = 1.0 - smoothstep( 0.0003, 0.0015, fp );
+	let pore = smoothstep( 0.55, 0.85, mx_noise_float3( vec3f( a * 60.0, b * 900.0, seed ) ) ) * poreVis;
+	let board = 0.9 + 0.2 * fract( sin( seed * 91.7 ) * 4375.85 );
+	let streak = 0.94 + 0.12 * mx_noise_float3( vec3f( a * 0.4, b * 18.0, seed * 1.3 ) );
+	let light = mix( vec3f( 0.42, 0.27, 0.14 ), vec3f( 0.16, 0.085, 0.045 ), dark );
+	let deep = mix( vec3f( 0.27, 0.16, 0.075 ), vec3f( 0.075, 0.038, 0.02 ), dark );
+	let col = mix( light, deep, late * 0.65 + pore * 0.3 ) * board * streak;
+	return vec4f( col, 1.0 - 0.6 * late - 0.4 * pore );
+}
+fn sxSurf() -> Surf {
+	var s: Surf;
+	s.albedo = vec3f( 0.3 );
+	s.rough = 0.5;
+	s.metal = 0.0;
+	s.nT = vec3f( 0.0, 0.0, 1.0 );
+	s.ao = 1.0;
+	return s;
+}
+`;
 // ---- the shared WGSL: structs, the context builder ( uniform flow ), sampling helpers
 export const surfaceCoreModule = new ShaderModule( {
 	name: 'surfaceCore',
 	deps: [ commonModule ],
 	code: /* wgsl */`
-// tilt: a reclined seat part's turn ( angle a, axis yaw psi; interior/seating.js ), zero for everything else
-struct SurfCtx { p: vec3f, n: vec3f, uv: vec2f, footprint: f32, variant: f32, room: f32, zone: f32, duvdx: vec2f, duvdy: vec2f, t: vec3f, b: vec3f, hull: vec3f, curv: f32, panel: vec4f, panelU: vec3f, panelV: vec3f, tilt: vec2f }
-struct Surf { albedo: vec3f, rough: f32, metal: f32, nT: vec3f, ao: f32 }
-const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
+${ SURF_STRUCTS }const SX_SEAT = vec3f( ${ f( SEAT.x ) }, ${ f( SEAT.y ) }, ${ f( SEAT.z ) } );
 fn sxRoom( h: vec3f ) -> f32 {
 ${ ROOMS.map( ( r, i ) => { const b = CABIN_ROOMS[ r ]; return b ? `	if ( h.x >= ${ f( b[ 0 ] ) } && h.x <= ${ f( b[ 2 ] ) } && h.z >= ${ f( b[ 1 ] ) } && h.z <= ${ f( b[ 3 ] ) } ) { return ${ i }.0; }` : ''; } ).join( '\n' ) }
 	return -1.0;
 }
-// the floor plan's zones ( see ZONES ): fixed rectangles, so a finish never depends on how CABIN_ROOMS is split up
+// the floor plan's zones ( see ZONES ): fixed rectangles, except that the lounge / head and systems / galley splits follow
+// CABIN_ROOMS ( the galley vestibule reaches forward to the mess archway )
 fn sxZone( h: vec3f ) -> f32 {
 	if ( h.z < 5.8 ) { return 0.0; }
 	if ( h.z >= 17.6 ) { return select( -1.0, 8.0, abs( h.x ) <= 7.6 ); }
 	let ax = abs( h.x );
 	if ( ax <= 1.5 ) { return 1.0; }
-	if ( ax <= 4.6 ) { return select( select( 6.0, 3.0, h.z < 13.8 ), select( 5.0, 2.0, h.z < 13.8 ), h.x < 0.0 ); }
+	if ( ax <= 4.6 ) { return select( select( 6.0, 3.0, h.z < ${ f( CABIN_ROOMS.systems?.[ 3 ] ?? 13.8 ) } ), select( 5.0, 2.0, h.z < ${ f( CABIN_ROOMS.crew?.[ 3 ] ?? 13.8 ) } ), h.x < 0.0 ); }
 	return select( 7.0, 4.0, h.x < 0.0 );
 }
 // call in uniform control flow ( it takes derivatives ): p, n cabin-local, n normalized
@@ -209,36 +245,7 @@ fn sxBand( d: f32, w: f32, c: SurfCtx ) -> f32 {
 }
 // 1 while a feature of size s metres is resolved ( more than about 3 pixels ), fading to 0 below about 1 pixel
 fn sxVisible( s: f32, c: SurfCtx ) -> f32 { return smoothstep( 1.0, 3.0, s / max( c.footprint, 1e-6 ) ); }
-// sliced wood veneer, shared by the cabinetry ( metal_panel 4 ), wainscots and the room modules' wood ( soft 3 ).
-// a: metres along the grain, b: across it, seed: one per board ( shifts the figure ), dark: 0 oak .. 1 walnut.
-// Returns linear albedo in xyz and a grain height ( 0..1, pores and latewood low ) in w; detail under the pixel fades to its mean.
-fn sxWood( a: f32, b: f32, seed: f32, dark: f32, fp: f32 ) -> vec4f {
-	// growth rings: flat-sawn, so the latewood lines wander slowly along the board and cathedral where the cut crosses a ring
-	let warp = mx_noise_float3( vec3f( a * 0.9, b * 3.0, seed * 7.1 ) ) * 0.06 + mx_noise_float3( vec3f( a * 0.15, b * 0.6, seed * 3.3 ) ) * 0.25;
-	let ringW = mix( 0.0045, 0.0032, dark );
-	let rr = ( b + warp + 0.02 * a * mx_noise_float3( vec3f( seed, 1.0, 2.0 ) ) ) / ringW;
-	let ringVis = 1.0 - smoothstep( ringW * 0.3, ringW * 1.2, fp );
-	let late = mix( 0.35, smoothstep( 0.55, 0.95, fract( rr ) ), ringVis );
-	// pores: short dark dashes along the grain, gone to a mean tone at distance
-	let poreVis = 1.0 - smoothstep( 0.0003, 0.0015, fp );
-	let pore = smoothstep( 0.55, 0.85, mx_noise_float3( vec3f( a * 60.0, b * 900.0, seed ) ) ) * poreVis;
-	let board = 0.9 + 0.2 * fract( sin( seed * 91.7 ) * 4375.85 );
-	let streak = 0.94 + 0.12 * mx_noise_float3( vec3f( a * 0.4, b * 18.0, seed * 1.3 ) );
-	let light = mix( vec3f( 0.42, 0.27, 0.14 ), vec3f( 0.16, 0.085, 0.045 ), dark );
-	let deep = mix( vec3f( 0.27, 0.16, 0.075 ), vec3f( 0.075, 0.038, 0.02 ), dark );
-	let col = mix( light, deep, late * 0.65 + pore * 0.3 ) * board * streak;
-	return vec4f( col, 1.0 - 0.6 * late - 0.4 * pore );
-}
-fn sxSurf() -> Surf {
-	var s: Surf;
-	s.albedo = vec3f( 0.3 );
-	s.rough = 0.5;
-	s.metal = 0.0;
-	s.nT = vec3f( 0.0, 0.0, 1.0 );
-	s.ao = 1.0;
-	return s;
-}
-// the debug views ( ?surf=uv|normal|albedo|rough|ao|metal|kind ): colour to show, or a negative red channel for none
+${ SX_HELPERS }// the debug views ( ?surf=uv|normal|albedo|rough|ao|metal|kind ): colour to show, or a negative red channel for none
 fn sxDebug( mode: i32, c: SurfCtx, s: Surf, N: vec3f, kind: i32 ) -> vec3f {
 	if ( mode == 1 ) { let g = fract( c.uv ); let l = max( sxBand( g.x - 0.5, 0.49, c ), 0.0 ); return vec3f( g, 0.3 ) * ( 0.4 + 0.6 * l ); }
 	if ( mode == 2 ) { return N * 0.5 + 0.5; }
