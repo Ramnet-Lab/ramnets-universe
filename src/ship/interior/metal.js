@@ -534,7 +534,8 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 	let quarters = zone == 4;
 	let wet = zone == 5 || zone == 6;
 	// warm white: painted composite and laminate, a little warmer in the quarters
-	let warmWhite = select( vec3f( 0.56, 0.53, 0.48 ), vec3f( 0.42, 0.385, 0.34 ), quarters );
+	// the quarters' walls above the wainscot are a muted blue-grey wool, the others warm white
+	let warmWhite = select( vec3f( 0.48, 0.45, 0.405 ), vec3f( 0.17, 0.2, 0.215 ), quarters );
 	if ( variant == 1 ) {
 		// acoustic ceiling tiles 0.6 m with a 12 mm shadow reveal; a fine perforation that averages to a slightly darker tone
 		let P = fract( uv / 0.6 ) * 0.6;
@@ -582,16 +583,20 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 		if ( zone == 7 ) { hi = 0.95; }
 		if ( zone == 6 ) { hi = 1.5; }
 		if ( zone == 5 ) { hi = 1.8; }
-		alb = warmWhite;
-		rough = 0.78;
-		// panel reveals in the white: 1.2 m apart, a 4 mm shadow gap
+		// wrapped panels 1.2 m wide behind a 4 mm shadow gap, each a shade off its neighbours, with a woven texture up close and
+		// a soft fall-off toward the ceiling, so a long wall reads as panels and not as one flat sheet of paint
+		let pk = floor( uv.x / 1.2 );
+		let weave = ( mm.r - 0.5 ) * ( 1.0 - smoothstep( 0.0008, 0.003, fp ) );
+		alb = warmWhite * ( 0.93 + 0.1 * hash21( vec2f( pk, 7.0 + f32( zone ) ) ) ) * ( 1.0 + select( 0.12, 0.3, quarters ) * weave );
+		alb *= 1.0 - 0.12 * smoothstep( 1.6, 2.5, hf );
+		rough = select( 0.78, 0.95, quarters );
 		let gx = metal_groove( abs( fract( uv.x / 1.2 + 0.5 ) - 0.5 ) * 1.2, 0.002, fp );
 		alb *= 1.0 - 0.4 * gx.x;
 		slope.x += gx.y * 0.6;
 		cav = gx.x;
 		if ( zone == 7 ) {
 			// the mess's terracotta wayfinding band
-			let band = smoothstep( 1.55 - fp, 1.55 + fp, hf ) * ( 1.0 - smoothstep( 1.70 - fp, 1.70 + fp, hf ) );
+			let band = smoothstep( 1.55 - fp, 1.55 + fp, hf ) * ( 1.0 - smoothstep( 1.70 - fp, 1.70 + fp, hf ) ) * ( 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) ) );
 			alb = mix( alb, vec3f( 0.42, 0.15, 0.07 ), band );
 		}
 		if ( hf < hi ) {

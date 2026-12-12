@@ -376,7 +376,7 @@ fn deck_habitat( c: SurfCtx, zone: i32 ) -> Surf {
 			grad = deck_slope( tPlate ) * 0.15;
 		} else {
 			alb = select( vec3f( 0.17, 0.17, 0.165 ), vec3f( 0.13, 0.16, 0.165 ), zone == 5 ) * ( 0.88 + 0.22 * th ) * ( 0.94 + 0.12 * tGrime.y );
-			rough = 0.62 + 0.1 * tGrit.z;
+			rough = 0.52 + 0.08 * tGrit.z;
 			grad = deck_slope( tGrit ) * 0.5 * microK;
 		}
 		// the tile's edge rolls into the joint
@@ -603,12 +603,14 @@ fn surf_deck( c: SurfCtx ) -> Surf {
 		metal = mix( metal, 0.0, yl * ( 1.0 - yw ) );
 		rough = mix( rough, 0.55, yl );
 	}
+	// the cabin lamps drop their highlight outright on faces rougher than 0.75 ( CabinLights ): a plate whose dirt carries its
+	// roughness back and forth across that line breaks into black islands, so the working floor stays under it ( applied as the roughness is stored, below )
 	// micro normal fades out as its features drop under the pixel; the lost slope turns into roughness
 	let microK = 1.0 - smoothstep( 0.0004, 0.003, fp );
 	rough = clamp( rough + 0.08 * ( 1.0 - microK ) * select( select( 0.4, 1.0, eng ), 0.1, bridgeLike ), 0.08, 1.0 );
 	grad = grad * mix( 0.35, 1.0, microK );
 	o.albedo = max( alb, vec3f( 0.0 ) );
-	o.rough = rough;
+	o.rough = select( rough, min( rough, 0.7 ), eng );
 	o.metal = sat( metal );
 	o.nT = normalize( vec3f( - grad, 1.0 ) );
 	o.ao = clamp( ao, 0.05, 1.0 );
