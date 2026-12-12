@@ -85,7 +85,9 @@ async function rooms( args ) {
 	const browser = await chromium.launch( { channel: 'chrome', headless: true, args: [ '--enable-unsafe-webgpu' ] } );
 	try {
 
-		const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+		// PHONE=1 renders as a phone would: touch and a coarse pointer, so the surfaces bake at half size ( HALF in surface.js )
+		const phone = !! process.env.PHONE;
+		const page = await browser.newPage( phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } } );
 		page.setDefaultTimeout( 90000 );
 		page.on( 'pageerror', ( e ) => console.error( '[page exception]', e.message ) );
 		page.on( 'console', ( m ) => { if ( m.type() === 'error' ) console.error( '[page]', m.text() ); } );

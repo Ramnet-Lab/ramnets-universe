@@ -612,11 +612,11 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 		let tileC = select( vec3f( 0.50, 0.49, 0.46 ), vec3f( 0.44, 0.445, 0.44 ), quarters );
 		var tile = tileC * ( 0.965 + 0.05 * th.z + 0.08 * select( 0.0, 1.0, th.w < 0.06 ) );
 		// fissured mineral face: worm-like fissures and a fine mottle, both from the bake ( the mips take them to their mean )
-		tile *= ( 1.0 - 0.13 * H.a ) * ( 0.96 + 0.08 * H.r );
+		tile *= ( 1.0 - 0.07 * H.a ) * ( 0.96 + 0.08 * H.r );
 		let barC = vec3f( 0.56, 0.555, 0.54 );
 		alb = mix( tile * ( 1.0 - 0.45 * lip ), barC, bar );
 		rough = mix( 0.94, 0.42, bar );
-		cav = 0.6 * lip + 0.2 * H.a * ( 1.0 - bar );
+		cav = 0.6 * lip + 0.07 * H.a * ( 1.0 - bar );
 		let tP = P - 0.3;
 		let ax = select( vec2f( 0.0, sign( tP.y ) ), vec2f( sign( tP.x ), 0.0 ), abs( tP.x ) > abs( tP.y ) );
 		// the bar's face is flat; the tile's lip rolls down toward the bar
@@ -694,17 +694,21 @@ fn metal_habitat( c: SurfCtx, variant: i32, zone: i32 ) -> Surf {
 			slope.x += - ps * metal_roll( pd - 0.003, 0.01, 0.004, fp ) * ( 1.0 - gx.x );
 			alb *= ( 1.0 - 0.75 * gx.x ) * ( 1.0 - 0.25 * sat( 1.0 - ( pd - 0.003 ) / 0.01 ) );
 			cav = gx.x;
+			slope *= 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) ); // flat on the window splays, as the painted walls
 		} else {
 			// satin emulsion over composite: warm white, an orange-peel roll texture, a breath of tone drift from panel to panel
 			let peel = sxTexUV( t_metal_panel_hab, uv + ph * 5.0, c, 0.15 );
 			let drift = sxTexUV( t_metal_panel_hab, uv, c, 3.0 );
 			alb = vec3f( 0.48, 0.45, 0.405 ) * ( 0.975 + 0.05 * ph.x ) * ( 0.97 + 0.06 * drift.b );
 			rough = 0.52 + 0.08 * ( peel.r - 0.5 ) + 0.06 * ( ph.y - 0.5 );
-			slope = ( peel.rg - 0.5 ) * 0.035;
+			slope = ( peel.rg - 0.5 ) * 0.008 * ( 1.0 - smoothstep( 0.0008, 0.003, fp ) );
 			let gx = metal_groove( pd, 0.002, fp );
 			alb *= 1.0 - 0.6 * gx.x;
 			slope.x += gx.y * 0.6 - ps * metal_roll( pd - 0.002, 0.0015, 0.0004, fp ) * ( 1.0 - gx.x );
 			cav = gx.x;
+			// window splays and other sloped faces take the sun at a graze, where any bent normal flickers lit / shadowed:
+			// keep them flat
+			slope *= 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) );
 			if ( zone == 7 ) {
 				// the mess's terracotta wayfinding band, a slightly heavier coat with a crisp taped edge
 				let band = smoothstep( 1.55 - fp, 1.55 + fp, hf ) * ( 1.0 - smoothstep( 1.70 - fp, 1.70 + fp, hf ) ) * ( 1.0 - smoothstep( 0.2, 0.35, abs( c.n.y ) ) );
