@@ -260,7 +260,7 @@ function gap( g, x, z ) {
 
 	const m = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ) } ), nav = m._nav();
 	const E = ( x, z ) => [ x - SEAT.x, z - SEAT.z ];
-	for ( const [ name, to ] of [ [ 'crew quarters', [ - 7.5, 10 ] ], [ 'mess', [ 7.5, 10 ] ], [ 'engineering, port wing', [ - 5.5, 22.5 ] ], [ 'engineering, starboard wing', [ 5.5, 22.5 ] ] ] ) {
+	for ( const [ name, to ] of [ [ 'crew quarters', [ - 7.7, 11.9 ] ], [ 'mess', [ 7.5, 10 ] ], [ 'engineering, port wing', [ - 5.5, 22.5 ] ], [ 'engineering, starboard wing', [ 5.5, 22.5 ] ] ] ) {
 
 		const legs = nav.path( ...E( 0, 10.1 ), ...E( ...to ) );
 		assert( legs, `his nav grid finds a way from the corridor to the ${ name }` );

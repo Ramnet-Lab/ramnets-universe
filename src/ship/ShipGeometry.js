@@ -735,6 +735,8 @@ export function buildInteriorGeometry() {
  const s=shell(true), frame=new Mesher(), ribs=new Mesher(), wall=new Mesher(), lamps=new Mesher(), lights=new Mesher();
  // Upholstery: one mesh per recline, its tilt ( a, psi ) in colour g, b for the soft surface ( interior/seating.js ).
  const upholstery=new Map(), uph=(variant,b)=>{const k=[variant,b.a,b.psi].join();if(!upholstery.has(k))upholstery.set(k,{m:new Mesher(),col:[variant,b.a,b.psi]});upholstery.get(k).m.tiltedBevelBox(b);};
+ // the upholstery mesh of a variant, untilted, for furniture that builds its own smooth surface ( vertices and normals in p, n )
+ const uphMesh=variant=>{const k=[variant,0,0].join();if(!upholstery.has(k))upholstery.set(k,{m:new Mesher(),col:[variant,0,0]});return upholstery.get(k).m;};
  // A continuous low observation rail leaves the full panoramic upper glass clear.
  for(const w of panes) {
   const [a,b]=w.pts;
@@ -864,7 +866,7 @@ export function buildInteriorGeometry() {
  lamps.box(V3(-4.51,0.97,15.75),0.012,0.015,0.6);
  frame.bevelBox(V3(-4.2,-0.72,17.1),0.22,0.2,0.26,0.08); frame.box(V3(-4.47,-0.35,17.1),0.06,0.2,0.24); // WC and its cistern
  frame.box(V3(-4.03,-0.35,16.62),0.5,0.6,0.025); // its screen
- const ctx={frame,wall,lamps,lights,uph,beam,V3,CAB};
+ const ctx={frame,wall,lamps,lights,uph,uphMesh,beam,V3,CAB};
  buildQuarters(ctx); buildMess(ctx); buildEngineering(ctx);
  holoTable(frame,wall,lights);
  // the skylight ribs are structural frame ( surface kind 2 ), not ceiling plate

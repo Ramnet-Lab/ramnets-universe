@@ -48,7 +48,7 @@ export const SPOTS = {
 	systems: { at: [ 2.5, 8.0 ], look: [ 3.4, 8.0 ], say: 'the systems room' },
 	// the aft rooms: the quarters and the mess fill the saucer's aft quadrants, engineering the aft spine ( he stands inside its door,
 	// clear of the reactor at the room's centre )
-	quarters: { at: [ - 7.5, 10.0 ], look: [ - 11, 9.0 ], say: 'the crew quarters' },
+	quarters: { at: [ - 7.7, 11.9 ], look: [ - 10.5, 12.8 ], say: 'the crew quarters' }, // aft of the bean bag, off the rug, at the window
 	mess: { at: [ 7.5, 10.0 ], look: [ 11, 9.0 ], say: 'the mess' },
 	engineering: { at: [ 0, 18.3 ], look: [ 0, 20.5 ], say: 'engineering' },
 };

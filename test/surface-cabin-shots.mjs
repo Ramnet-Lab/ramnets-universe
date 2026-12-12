@@ -33,7 +33,7 @@ const VIEWS = {
 	aft_room: { feet: [ 0, - 1.66, 24.9 ], target: [ - 2.5, - 0.9, 26.8 ], open: 0 },
 	// the layout branch's rooms ( quarters and mess outboard, head and galley off the corridor's aft end )
 	quarters: { feet: [ - 5.6, - 1.66, 16.5 ], target: [ - 9.0, - 0.6, 10.4 ], open: 0 },
-	quarters_aft: { feet: [ - 8.5, - 1.66, 10.2 ], target: [ - 5.0, - 0.8, 17.0 ], open: 0 },
+	quarters_aft: { feet: [ - 7.0, - 1.66, 12.4 ], target: [ - 5.0, - 0.8, 17.0 ], open: 0 },
 	head: { feet: [ - 1.9, - 1.66, 20.4 ], target: [ - 4.2, - 0.8, 17.4 ], open: 1 },
 	galley_l: { feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 17.6 ], open: 1 },
 	mess: { feet: [ 5.4, - 1.66, 17.3 ], target: [ 9.0, - 0.6, 11.0 ], open: 0 },
