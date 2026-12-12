@@ -74,15 +74,20 @@ import { SEAT } from '../ShipGeometry.js';
 //
 // ---- zones ( SurfCtx.zone, hull metres; the floor plan behind the bridge ) and the finishes each gives the shared kinds
 //   0 bridge        z < 5.8                         as before
-//   1 corridor      |x| < 1.5, z 5.8 .. 17.6        painted plate, grit strips
-//   2 lounge        x -4.6 .. -1.5, z 5.8 .. 13.8   quilted walls, graphite deck ( as before )
+//   1 corridor      |x| < 1.5, z 5.8 .. 17.6        painted plate with its rivets painted over, hand-greyed beside the door jambs,
+//                                                   grit strips
+//   2 lounge        x -4.6 .. -1.5, z 5.8 .. 13.8   quilted walls, graphite deck, painted plate as the corridor's ( as before )
 //   3 systems       x 1.5 .. 4.6, z 5.8 .. 13.8     painted plate
-//   4 quarters      x < -4.6, z 5.8 .. 17.6         walnut wainscot under warm greige walls, acoustic ceiling tiles, slate blue
-//                                                   carpet tiles, walnut cabinetry
-//   5 head          x -4.6 .. -1.5, z 13.8 .. 17.6  pale sea-green subway tile walls, small slate anti-slip floor tiles
-//   6 galley        x 1.5 .. 4.6, z 13.8 .. 17.6    white subway tile to 1.5 m, slate anti-slip floor, oak and laminate cabinetry
-//   7 mess          x > 4.6, z 5.8 .. 17.6          oak slat wainscot, warm white walls with a terracotta wayfinding band,
-//                                                   acoustic ceiling tiles, warm stone porcelain floor, oak and laminate cabinetry
+//   4 quarters      x < -4.6, z 5.8 .. 17.6         walnut panel wainscot under blue-grey wool hopsack wall panels, pale 600 mm
+//                                                   mineral-fibre ceiling tiles on a white T-bar, slate blue carpet tiles,
+//                                                   walnut cabinetry
+//   5 head          x -4.6 .. -1.5, z 13.8 .. 17.6  sea-green glazed 150 x 75 subway tile to 1.8 m with a pencil cap and cove row,
+//                                                   pale grout, small slate anti-slip floor tiles
+//   6 galley        x 1.5 .. 4.6, z 13.8 .. 17.6    white subway tile to 1.5 m, satin paint above, slate anti-slip floor, oak and
+//                                                   laminate cabinetry
+//   7 mess          x > 4.6, z 5.8 .. 17.6          oak slat wainscot on felt under an oak rail, warm white satin walls with a
+//                                                   terracotta wayfinding band, mineral-fibre ceiling tiles, warm stone porcelain
+//                                                   floor, oak and laminate cabinetry
 //   8 engineering   z > 17.6, |x| < 7.6             machinery green-grey plate with a yellow safety band, steel bar grating
 //                                                   either side of a diamond plate walkway, dark service ceiling
 
@@ -137,22 +142,35 @@ export const SX_HELPERS = /* wgsl */`
 // sliced wood veneer, shared by the cabinetry ( metal_panel 4 ), wainscots and the room modules' wood ( soft 3 ).
 // a: metres along the grain, b: across it, seed: one per board ( shifts the figure ), dark: 0 oak .. 1 walnut.
 // Returns linear albedo in xyz and a grain height ( 0..1, pores and latewood low ) in w; detail under the pixel fades to its mean.
+// Flat-sawn: the face cuts the log's rings off its pith, so the rings are circles about a pith that lies d metres behind the
+// face and drifts slowly along the board, and the latewood lines close into cathedral arches where the cut climbs through them.
 fn sxWood( a: f32, b: f32, seed: f32, dark: f32, fp: f32 ) -> vec4f {
-	// growth rings: flat-sawn, so the latewood lines wander slowly along the board and cathedral where the cut crosses a ring
-	let warp = mx_noise_float3( vec3f( a * 0.9, b * 3.0, seed * 7.1 ) ) * 0.06 + mx_noise_float3( vec3f( a * 0.15, b * 0.6, seed * 3.3 ) ) * 0.25;
-	let ringW = mix( 0.0045, 0.0032, dark );
-	let rr = ( b + warp + 0.02 * a * mx_noise_float3( vec3f( seed, 1.0, 2.0 ) ) ) / ringW;
-	let ringVis = 1.0 - smoothstep( ringW * 0.3, ringW * 1.2, fp );
-	let late = mix( 0.35, smoothstep( 0.55, 0.95, fract( rr ) ), ringVis );
-	// pores: short dark dashes along the grain, gone to a mean tone at distance
-	let poreVis = 1.0 - smoothstep( 0.0003, 0.0015, fp );
-	let pore = smoothstep( 0.55, 0.85, mx_noise_float3( vec3f( a * 60.0, b * 900.0, seed ) ) ) * poreVis;
-	let board = 0.9 + 0.2 * fract( sin( seed * 91.7 ) * 4375.85 );
-	let streak = 0.94 + 0.12 * mx_noise_float3( vec3f( a * 0.4, b * 18.0, seed * 1.3 ) );
-	let light = mix( vec3f( 0.42, 0.27, 0.14 ), vec3f( 0.16, 0.085, 0.045 ), dark );
-	let deep = mix( vec3f( 0.27, 0.16, 0.075 ), vec3f( 0.075, 0.038, 0.02 ), dark );
-	let col = mix( light, deep, late * 0.65 + pore * 0.3 ) * board * streak;
-	return vec4f( col, 1.0 - 0.6 * late - 0.4 * pore );
+	let sh = fract( sin( vec3f( seed * 91.7, seed * 47.3 + 1.3, seed * 13.9 + 7.1 ) ) * 4375.85 );
+	let warp = mx_noise_float3( vec3f( a * 0.9, b * 3.0, seed * 7.1 ) ) * 0.004 + mx_noise_float3( vec3f( a * 0.15, b * 0.6, seed * 3.3 ) ) * 0.012;
+	let ringW = mix( 0.0045, 0.0032, dark ) * ( 0.75 + 0.5 * sh.x );
+	let bc = ( sh.y - 0.5 ) * 0.25 + 0.03 * sin( a * 2.1 + seed );
+	let depth = 0.04 + 0.12 * sh.z + 0.025 * sin( a * ( 0.6 + sh.x ) + seed * 3.0 );
+	let rr = ( length( vec2f( b - bc, depth ) ) + warp ) / ringW;
+	// the ring profile over a year: earlywood light and open, darkening into the latewood, then the next year starts sharply.
+	// fw: the pixel in rings; the sharp start softens with it and the whole profile goes to its mean once rings crowd a pixel
+	let fw = fp / ringW;
+	let t = fract( rr );
+	let lateS = smoothstep( 0.45, 0.92, t ) * ( 1.0 - smoothstep( 1.0 - clamp( fw * 1.5, 0.04, 0.5 ), 1.0, t ) );
+	let late = mix( lateS, 0.3, smoothstep( 0.25, 0.55, fw ) );
+	// the earlywood pores: oak's ring-porous band reads as dark, open grain; walnut's are scattered and finer. Under a pixel
+	// they are their mean tone, carried in the earlywood band
+	let early = mix( 1.0 - smoothstep( 0.0, 0.3, t ), 0.25, smoothstep( 0.25, 0.55, fw ) ) * ( 1.0 - 0.6 * dark );
+	let poreVis = 1.0 - smoothstep( 0.00008, 0.00025, fp );
+	let poreN = smoothstep( 0.5, 0.85, mx_noise_float3( vec3f( a * 300.0, b * 1400.0, seed ) ) );
+	let pore = mix( 0.16, poreN, poreVis ) * ( 0.5 + 0.5 * early + 0.5 * dark );
+	// the board: its own tone and a slight hue swing; long mineral streaks, stronger in walnut
+	let board = 0.86 + 0.28 * sh.x;
+	let hue = vec3f( 1.0 + 0.07 * ( sh.y - 0.5 ), 1.0, 1.0 - 0.1 * ( sh.y - 0.5 ) );
+	let streak = 1.0 + ( 0.08 + 0.1 * dark ) * mx_noise_float3( vec3f( a * 0.4, b * 22.0, seed * 1.3 ) );
+	let light = mix( vec3f( 0.44, 0.29, 0.155 ), vec3f( 0.17, 0.09, 0.048 ), dark );
+	let deep = mix( vec3f( 0.25, 0.145, 0.065 ), vec3f( 0.07, 0.036, 0.02 ), dark );
+	let col = mix( light, deep, late * 0.7 + pore * 0.3 + early * 0.12 ) * board * hue * streak;
+	return vec4f( col, sat( 1.0 - 0.6 * late - 0.4 * pore ) );
 }
 fn sxSurf() -> Surf {
 	var s: Surf;
