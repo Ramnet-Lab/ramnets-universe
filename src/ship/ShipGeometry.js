@@ -748,7 +748,8 @@ export function buildInteriorGeometry() {
  // walls at x = +-4.6, sit under the dome. Floors overlap the circular deck slightly below its top to avoid coplanar surfaces.
  frame.box(V3(0,CAB.floor-0.045,11.75),4.67,0.035,5.95);
  frame.box(V3(0,CAB.floor-0.045,20.5),7.57,0.035,2.97);
- frame.box(V3(0,1.56,11.7),4.67,0.04,5.9);
+ // the spine's ceiling ends inside the x = +-4.6 walls ( faces at +-4.54 and +-4.66 ), so its end can't fight the outer faces
+ frame.box(V3(0,1.56,11.7),4.6,0.04,5.9);
  frame.box(V3(0,1.56,20.5),7.57,0.04,2.97);
  const partition=(axis,pos,lo,hi)=>{
   const mid=(lo+hi)/2,half=(hi-lo)/2;
