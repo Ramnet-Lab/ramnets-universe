@@ -30,6 +30,7 @@ const LOOK_SIDE_M = - 5;
 const HULL_BOX = { min: new Vector3( - 13.9, - 1.5, - 9 ), max: new Vector3( 13.9, 2.6, 24.6 ) };
 const FREE_MARGIN = 0.1; // the camera stays this share of the ship's length clear of the hull box
 const FREE_MAX = 4; // the farthest orbit radius, in ship lengths
+const FREE_MIN = 0.55; // the nearest, in ship lengths: over the dome or under the keel the hull box alone would allow a few metres, a view of one panel
 const FREE_PITCH = 1.5; // rad: stops short of the pole, so the view never flips
 const _hc = new Vector3(), _hh = new Vector3(), _dir = new Vector3(), _fq = new Quaternion(), _cm = new Vector3();
 
@@ -129,12 +130,13 @@ export class ShipCamera {
 
 	}
 
-	// the nearest orbit radius ( world ) along a unit direction in the ship frame that keeps the camera outside the grown hull box
+	// the nearest orbit radius ( world ) along a unit direction in the ship frame that keeps the camera outside the grown hull box,
+	// and never nearer the hull's centre than FREE_MIN ship lengths, so the whole ship stays in frame
 	freeMinRadius( dx, dy, dz ) {
 
 		this._hullBox();
 		const t = Math.min( _hh.x / Math.max( Math.abs( dx ), 1e-6 ), _hh.y / Math.max( Math.abs( dy ), 1e-6 ), _hh.z / Math.max( Math.abs( dz ), 1e-6 ) );
-		return t * SHIP_SCALE;
+		return Math.max( t, FREE_MIN * ( this.ship.lengthM || REF_LENGTH ) ) * SHIP_SCALE;
 
 	}
 
