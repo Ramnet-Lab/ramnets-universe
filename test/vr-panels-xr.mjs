@@ -43,6 +43,17 @@ try {
 	await page.goto( `http://127.0.0.1:${ port }/?vr=1&mode=cockpit&prologue=0&scale=1&noAudio&relay=off&gh=off`, { waitUntil: 'load' } );
 	const wait = ( fn, ...args ) => page.waitForFunction( fn, { timeout: 60000, polling: 100 }, ...args );
 	const frames = async ( n = 5 ) => { const f = await page.evaluate( () => __xrMock.draws.both ); await wait( ( f ) => __xrMock.draws.both >= f, f + n ); };
+	const tap = async ( hand, button ) => {
+
+		for ( const down of [ true, false ] ) {
+
+			const buttons = Array.from( { length: 6 }, ( _, i ) => ( { pressed: down && i === button } ) );
+			await page.evaluate( ( hand, buttons ) => __xrMock.setController( hand, { buttons } ), hand, buttons );
+			await frames( 2 );
+
+		}
+
+	};
 	await wait( () => window.__app?.revealed && __app.xr.supported.binding && __app.engine.frame > 20 );
 	await page.evaluate( async () => {
 
@@ -64,7 +75,9 @@ try {
 
 				if ( ! slot.overlay.on ) continue;
 				const [ x, y, width, height ] = slot.overlay.rect;
-				boxes[ kind ] = [ x / w, y / h, width / w, height / h ];
+				const v = a.cockpit.eyeView, q = slot.quad;
+				const center = q.center.clone().sub( v.eye ).applyQuaternion( v.quat.clone().invert() );
+				boxes[ kind ] = { bounds: [ x / w, y / h, width / w, height / h ], center: center.toArray(), upY: q.up.y };
 
 			}
 
@@ -74,23 +87,28 @@ try {
 	const shot = async ( name, kinds ) => {
 
 		await frames();
-		const { eyes, boxes, canvases } = await page.evaluate( async ( kinds ) => {
+		const { eyes, boxes, canvases, rig } = await page.evaluate( async ( kinds ) => {
 
-			const boxes = structuredClone( panelEyes ), canvases = {};
+			const boxes = structuredClone( panelEyes ), canvases = {}, rig = __app.cockpit.xrRig === __app.xr;
 			for ( const k of kinds ) canvases[ k ] = __app.xrPanels.slots[ k ].screen.canvas.toDataURL();
-			return { boxes, canvases, eyes: await __xrMock.readEyes( 1080 ) };
+			return { boxes, canvases, rig, eyes: await __xrMock.readEyes( 1080 ) };
 
 		}, kinds );
+		assert.ok( rig, name + ' uses the controller rig' );
 		const left = png( eyes.left ), right = png( eyes.right ), { width, height } = await sharp( left ).metadata();
 		await sharp( { create: { width: 2 * width + 8, height, channels: 3, background: '#000' } } ).composite( [
 			{ input: left, left: 0, top: 0 }, { input: right, left: width + 8, top: 0 },
 		] ).png().toFile( join( out, 'xr-' + name + '-eyes.png' ) );
 		for ( const k of kinds ) for ( const [ eye, image ] of [ [ 'left', left ], [ 'right', right ] ] ) {
 
-			assert.ok( boxes[ eye ][ k ], name + ' ' + eye + ' eye drew ' + k );
-			const score = await matchCanvas( image, boxes[ eye ][ k ], png( canvases[ k ] ) );
-			assert.ok( score > 0.35, `${ name } ${ eye } eye ${ k } canvas correlation ${ score.toFixed( 2 ) }` );
-			console.log( `PASS ${ name }, ${ eye } eye ${ k } pixels match the canvas (${ score.toFixed( 2 ) })` );
+			const box = boxes[ eye ][ k ], label = `${ name }, ${ eye } eye ${ k }`;
+			assert.ok( box, label + ' drew' );
+			const [ x, y, z ] = box.center, depth = - z;
+			assert.ok( box.upY > 0.999, label + ' upright in the ship' );
+			assert.ok( Math.abs( x ) < 0.08 && Math.abs( y ) < 0.4 && depth > 0.9 && depth < 1.3, label + ' in front of the eye at ' + box.center.join( ', ' ) );
+			const score = await matchCanvas( image, box.bounds, png( canvases[ k ] ) );
+			assert.ok( score > 0.35, `${ label } canvas correlation ${ score.toFixed( 2 ) }` );
+			console.log( `PASS ${ label } is level, ${ depth.toFixed( 2 ) } m ahead, and matches its canvas (${ score.toFixed( 2 ) })` );
 
 		}
 
@@ -106,14 +124,15 @@ try {
 
 	} );
 	await wait( () => __app.atScience && __app.xr.head.position.x > 0.11 );
+	await tap( 'left', 5 ); // Y opens the menu at the tracked head.
 	assert.ok( await page.evaluate( () => {
 
 		const a = __app, c = a.cockpit, xr = a.xr, p = a.xrPanels, pos = c.eye.clone(), rot = c.headQuat.clone();
 		xr.rigShip( pos, rot );
 		pos.add( xr.head.position.clone().applyQuaternion( rot ) ); rot.multiply( xr.head.quaternion );
-		const seated = c.eye.clone().set( 0, 0, - 1 ).applyQuaternion( c.headQuat );
-		return Math.abs( seated.y ) > 0.12 && p.head.position.distanceTo( pos ) < 1e-6 && p.head.quaternion.angleTo( rot ) < 1e-6 &&
-			p.toggleMenu() && p.menuAnchor.position.distanceTo( pos ) < 1e-6;
+		return a.atScience && c.xrRig === xr && c._seatPose().pitch < - 0.12 &&
+			p.head.position.distanceTo( pos ) < 1e-6 && p.head.quaternion.angleTo( rot ) < 1e-6 &&
+			p.menuOpen && p.menuAnchor.position.distanceTo( pos ) < 1e-6;
 
 	} ), 'a pitched science seat uses the levelled XR rig and the tracked head offset' );
 	await page.evaluate( () => __app.xrPanels.act( 'recenter' ) );
@@ -121,13 +140,9 @@ try {
 	await shot( 'science-menu', [ 'menu' ] );
 	await page.evaluate( () => __app.xrPanels.act( 'controls' ) );
 	await shot( 'controls', [ 'menu' ] );
-	await page.evaluate( () => {
-
-		const a = __app; a.xrPanels.closeMenu(); a.setWalking( true ); a.setWalking( false, 'helm' );
-		a.selectByName( 'quest-hud', true, { centre: false } );
-
-	} );
-	await wait( () => __app.xrPanels.slots.card.shown && __app.xrPanels.slots.nav.shown );
+	await tap( 'right', 5 ); // B closes the menu and keeps the player seated.
+	await page.evaluate( () => __app.selectByName( 'quest-hud', true, { centre: false } ) );
+	await wait( () => __app.atScience && __app.xrPanels.slots.card.shown && __app.xrPanels.slots.nav.shown );
 	const card = () => page.evaluate( () => {
 
 		const { center, up, w, h } = __app.xrPanels.slots.card.quad;
@@ -137,17 +152,21 @@ try {
 	const before = await card();
 	await page.setViewport( { width: 720, height: 640 } ); await frames();
 	assert.deepEqual( await card(), before, 'resizing the desktop window keeps the VR project card in the same place at the same size' );
-	await shot( 'project-nav', [ 'card', 'nav' ] );
+	await shot( 'science-project-nav', [ 'card', 'nav' ] );
 	await page.evaluate( () => {
 
-		const a = __app; a._closeCard(); a.setWalking( true ); a.cockpit.walkYaw = Math.PI / 2; a.cockpit.walkPitch = 0.45;
-		a.orbit.say( 'Autopilot off', 'warn', 30 );
+		const a = __app; a._closeCard(); a.setWalking( true ); a.orbit.say( 'Autopilot off', 'warn', 30 );
+		// Stand beside the science chair and turn the headset toward the aisle, clear of the instruments.
+		const yaw = 0.24 + Math.PI / 2;
+		__xrMock.setHead( [ 0.12, 1.70, - 0.16 ], [ 0, Math.sin( yaw / 2 ), 0, Math.cos( yaw / 2 ) ] );
 
 	} );
-	await wait( () => __app.xrPanels.target?.text === 'Sit down' && __app.xrPanels.slots.prompt.shown );
+	await wait( () => __app.cockpit.atScienceSeat && __app.xrPanels.target?.text === 'Sit down' && __app.xrPanels.slots.prompt.shown );
 	// After the walker's quarter turn, let the head-following labels settle face-on for the pixel comparison.
 	await wait( () => { const p = __app.xrPanels; return p.lazy.quaternion.angleTo( p.head.quaternion ) < 0.001 && p.lazy.position.distanceTo( p.head.position ) < 0.003; } );
-	await shot( 'prompt-status', [ 'prompt', 'status' ] );
+	await shot( 'science-prompt-status', [ 'prompt', 'status' ] );
+	await tap( 'right', 4 ); // A follows the prompt back into this seat.
+	await wait( () => __app.atScience && ! __app.xrPanels.slots.prompt.shown );
 
 	const noPanels = () => page.evaluate( () => __app.xr.active && ! __app.xrPanels.cockpit && ! __app.xrPanels.toggleMenu() &&
 		! __app.post.screens.items.includes( firstMenu.overlay ) && ! firstMenu.mesh.visible );
