@@ -1,0 +1,393 @@
+// VR rendering on the fake headset ( test/xr/xr-mock.js ), headless Chrome: node test/vr-render.mjs [outDir]       ( TEST_PORT, 5234 )
+//   Standalone ( ?vr=1 ): the Enter VR button, one click in; both eyes drawn every frame; each eye's projection is its XRView's; the
+//   stereo disparity ( near things shift outward between the eyes, far ones only by the asymmetric frusta ); the HUD panel and the crisp
+//   cockpit screens in both eyes; the quality change and the hidden headset; no WebGPU validation error; Exit VR puts the desktop back
+//   exactly ( its state, and its pixels on a pinned frame ). Embedded ( ?embed=1 in a host page ): the host's Engage click with VR on
+//   enters at once ( ramnet:vr on ); without a click the view answers 'click' and shows its button, which enters; the headset's exit
+//   answers 'off'. Side-by-side eye images go to outDir. LAYOUT=shared runs it with both eyes in one texture.
+import { createServer } from 'vite';
+import puppeteer from 'puppeteer-core';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import sharp from 'sharp';
+
+const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
+const PORT = Number( process.env.TEST_PORT || 5234 );
+const out = process.argv[ 2 ] || '/tmp/vr-render';
+mkdirSync( out, { recursive: true } );
+// LAYOUT=shared: the fake headset puts both eyes side by side in one texture ( viewports ), as some runtimes do
+const mockSrc = readFileSync( resolve( root, 'test/xr/xr-mock.js' ), 'utf8' );
+const mock = ( process.env.LAYOUT ? `window.__xrMockOptions = { layout: '${ process.env.LAYOUT }' };` : '' ) + mockSrc;
+const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
+await server.listen();
+const browser = await puppeteer.launch( { executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true,
+	args: [ '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required' ], defaultViewport: { width: 1280, height: 800 } } );
+const settle = ( ms ) => new Promise( ( r ) => setTimeout( r, ms ) );
+let failed = 0;
+const pass = ( ok, what, detail = '' ) => { console.log( `${ ok ? 'PASS' : 'FAIL' } ${ what }${ detail ? ': ' + detail : '' }` ); if ( ! ok ) failed ++; };
+const gpuErrors = [];
+const watch = ( page ) => {
+
+	page.on( 'pageerror', ( e ) => { console.log( `[exception] ${ e.message }` ); gpuErrors.push( 'exception: ' + e.message ); } );
+	page.on( 'console', ( m ) => { const t = m.text(); if ( /WGSL error|pipeline.*failed|WebGPU:|device lost|validation|Invalid/i.test( t ) ) { console.log( `[gpu] ${ t }` ); gpuErrors.push( t ); } } );
+
+};
+
+// the scene pinned: the craft parked facing the hole, nothing moving
+const PIN = () => { const a = __app; a.adaptive = false; a.flight.setPose( { world: [ 0, 4, 40 ], observer: 'static' } ); a.flight.update = () => {}; a.ship.position.set( 0, 4, 40 ); a.ship.lookAt( a.ship.position.clone().set( 0, 0, 0 ) ); a.setHolo?.( false ); };
+// GPU validation errors, from the device itself
+const TRAP = async () => { const { GPU } = await import( '/src/engine/gpu/GPU.js' ); window.__gpuErr = []; GPU.device.addEventListener( 'uncapturederror', ( e ) => window.__gpuErr.push( e.error.message ) ); };
+// the desktop state Exit VR must restore
+const SNAP = () => {
+
+	const a = __app, p = a.post, c = a.camera, d = ( k ) => Object.getOwnPropertyDescriptor( p.taau, k );
+	window.__taauGet = window.__taauGet || { texture: d( 'texture' )?.get, output: d( 'output' )?.get };
+	return JSON.stringify( {
+		canvas: [ a.engine.canvas.width, a.engine.canvas.height ], running: a.engine.running, xrLoop: !! a.engine.xrSession,
+		aa: p.aaMode, ao: p.aoEnabled, scale: p.scale, traceScale: p.traceScale, outputView: !! p.outputView, outputSize: p.outputSize, vr: p.vr, meter: p.meter,
+		fov: + c.fov.toFixed( 6 ), aspect: + c.aspect.toFixed( 6 ), near: c.near, proj8: + c.projectionMatrix.elements[ 8 ].toFixed( 6 ), hud: [ a.hud.width, a.hud.height, a.hud.dpr, a.hud.panel || false ],
+		steps: [ a.trace.maxStepsRest, a.trace.maxStepsMoving ], taau: d( 'texture' )?.get === window.__taauGet.texture && d( 'output' )?.get === window.__taauGet.output,
+		eyeView: a.cockpit ? a.cockpit.eyeView : null, button: document.querySelector( '#vr-enter' )?.dataset.show,
+	} );
+
+};
+
+// a pinned desktop frame ( the loop stopped, the clocks held ), as PNG bytes; the loop runs again after
+async function pinnedShot( page ) {
+
+	const url = await page.evaluate( async () => {
+
+		const a = __app, { GPU } = await import( '/src/engine/gpu/GPU.js' ), { G } = await import( '/src/engine/render/Frame.js' );
+		a.engine.stop();
+		const was = a.clockPaused;
+		a.clockPaused = true; a._sdt = 1 / 60;
+		for ( let i = 0; i < 40; i ++ ) { GPU.frame = 5000 + i; G.time.value = 10; a.timeM = 100; a._frame( 1 / 60 ); }
+		await GPU.queue.onSubmittedWorkDone();
+		const u = a.engine.canvas.toDataURL( 'image/png' );
+		a.clockPaused = was;
+		a.engine.clock.reset();
+		a.engine.start( ( dt ) => a._frame( dt ) );
+		return u;
+
+	} );
+	return Buffer.from( url.split( ',' )[ 1 ], 'base64' );
+
+}
+
+async function pixelDiff( a, b ) {
+
+	const A = await sharp( a ).raw().toBuffer( { resolveWithObject: true } ), B = await sharp( b ).raw().toBuffer( { resolveWithObject: true } );
+	if ( A.info.width !== B.info.width || A.info.height !== B.info.height ) return 1;
+	let n = 0;
+	const c = A.info.channels;
+	for ( let i = 0; i < A.data.length; i += c ) if ( Math.max( Math.abs( A.data[ i ] - B.data[ i ] ), Math.abs( A.data[ i + 1 ] - B.data[ i + 1 ] ), Math.abs( A.data[ i + 2 ] - B.data[ i + 2 ] ) ) > 24 ) n ++;
+	return n / ( A.data.length / c );
+
+}
+
+const gray = async ( url ) => { const b = Buffer.from( url.split( ',' )[ 1 ], 'base64' ); const r = await sharp( b ).greyscale().raw().toBuffer( { resolveWithObject: true } ); return { d: r.data, w: r.info.width, h: r.info.height, png: b }; };
+
+// the horizontal shift s ( px ) best matching L( x ) to R( x - s ) over rows y0 .. y1 ( normalised cross-correlation of gradients )
+function bestShift( L, R, y0, y1, smin, smax, x0 = 1, x1 = L.w - 1 ) {
+
+	const w = L.w;
+	const gx = ( I, x, y ) => I.d[ y * w + Math.min( w - 1, x + 1 ) ] - I.d[ y * w + Math.max( 0, x - 1 ) ];
+	let best = - Infinity, bs = 0;
+	for ( let s = smin; s <= smax; s ++ ) {
+
+		let ab = 0, aa = 0, bb = 0;
+		for ( let y = y0; y < y1; y ++ ) for ( let x = Math.max( x0, s + 1 ); x < Math.min( x1, w - 1 + s ); x ++ ) {
+
+			const a = gx( L, x, y ), b = gx( R, x - s, y );
+			ab += a * b; aa += a * a; bb += b * b;
+
+		}
+
+		const ncc = ab / Math.sqrt( aa * bb + 1e-9 );
+		if ( ncc > best ) { best = ncc; bs = s; }
+
+	}
+
+	return { s: bs, ncc: best };
+
+}
+
+async function sideBySide( eyes, path ) {
+
+	const L = Buffer.from( eyes.left.split( ',' )[ 1 ], 'base64' ), R = Buffer.from( eyes.right.split( ',' )[ 1 ], 'base64' );
+	const m = await sharp( L ).metadata();
+	await sharp( { create: { width: m.width * 2 + 8, height: m.height, channels: 3, background: '#000' } } ).composite( [ { input: L, left: 0, top: 0 }, { input: R, left: m.width + 8, top: 0 } ] ).png().toFile( path );
+	console.log( `  eyes: ${ path }` );
+
+}
+
+try {
+
+	// ================================================================ standalone, ?vr=1
+	{
+
+		const page = await browser.newPage();
+		watch( page );
+		await page.evaluateOnNewDocument( mock );
+		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&scale=1&noAudio&vr=1`, { waitUntil: 'load', timeout: 120000 } );
+		await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 40, { timeout: 180000, polling: 500 } );
+		await page.evaluate( PIN );
+		await page.evaluate( TRAP );
+		await settle( 1500 );
+		pass( await page.evaluate( () => __app.xr.supported.headset && __app.xr.supported.binding ), 'app.xr.supported: the headset and the binding' );
+		pass( await page.evaluate( () => document.querySelector( '#vr-enter' )?.dataset.show === 'on' ), '?vr=1 shows the Enter VR button' );
+		const before = await page.evaluate( SNAP );
+		const shotBefore = await pinnedShot( page );
+		await settle( 1500 );
+		const base = await pixelDiff( shotBefore, await pinnedShot( page ) ); // two desktop frames apart, no VR: the clocks and the upscale's history
+
+		// one click in
+		const events = await page.evaluate( () => { window.__xrEv = []; __app.xr.addEventListener( 'start', () => __xrEv.push( 'start' ) ); __app.xr.addEventListener( 'end', () => __xrEv.push( 'end' ) ); return true; } );
+		await page.click( '#vr-enter' );
+		await page.waitForFunction( () => __app.xr.active && __xrMock.frames > 30, { timeout: 60000, polling: 200 } ).catch( () => {} );
+		pass( events && await page.evaluate( () => __app.xr.active && __xrEv.includes( 'start' ) ), 'one click on Enter VR starts the session ( start event )' );
+		pass( await page.evaluate( () => document.querySelector( '#vr-enter' ).textContent.includes( 'Exit VR' ) ), 'the button reads Exit VR while in VR' );
+
+		// both eyes, every frame
+		const d0 = await page.evaluate( () => ( { ...__xrMock.draws, engine: __app.engine.frame } ) );
+		await settle( 1500 );
+		const d1 = await page.evaluate( () => ( { ...__xrMock.draws, engine: __app.engine.frame } ) );
+		const nf = d1.frames - d0.frames, nb = d1.both - d0.both;
+		pass( nf > 20 && nb === nf, 'both eyes drawn in every XR frame', `${ nb } of ${ nf } frames` );
+		pass( Math.abs( ( d1.engine - d0.engine ) - nf ) <= 1, 'the headset drives the frames ( the window loop is off )', `${ d1.engine - d0.engine } app frames, ${ nf } XR frames` );
+
+		// each eye's projection is its view's ( the camera after the frame is the right eye's )
+		const proj = await page.evaluate( () => {
+
+			const e = __app.camera.projectionMatrix.elements;
+			const v = __xrMock.lastViews[ 1 ].projectionMatrix;
+			return { d: Math.max( ...[ 0, 5, 8, 9 ].map( ( i ) => Math.abs( e[ i ] - v[ i ] ) ) ), reversed: e[ 10 ] >= 0 && e[ 11 ] === - 1, fov: __app.camera.fov, aspect: __app.camera.aspect };
+
+		} );
+		pass( proj.d < 1e-5 && proj.reversed, 'the eye camera takes the view\'s asymmetric projection, in the engine\'s reversed depth', `max diff ${ proj.d.toExponential( 1 ) }, fov ${ proj.fov.toFixed( 1 ) }, aspect ${ proj.aspect.toFixed( 3 ) }` );
+		const eyePos = await page.evaluate( () => {
+
+			const a = __app, ev = a.cockpit.eyeView, c = a.cockpit;
+			return { ipdShip: ev ? ev.eye.distanceTo( c.eye ) * 2 : 0, fov: c.fov(), win: c.windowPolygon( 1000, 1000, c.fov() ).length };
+
+		} );
+		pass( Math.abs( eyePos.ipdShip - 0.064 ) < 1e-3, 'the IPD is 64 mm in ship metres ( cockpit eye view )', `${ ( eyePos.ipdShip * 1000 ).toFixed( 1 ) } mm` );
+		pass( eyePos.win > 0, 'the cockpit\'s window polygon follows the eye', `${ eyePos.win } loops` );
+
+		// the stereo: undo the frusta's own offset ( far things ), and what is left is the parallax of near things
+		const eyes = await page.evaluate( () => __xrMock.readEyes( 512 ) );
+		await sideBySide( eyes, `${ out }/vr_cockpit_eyes.png` );
+		const L = await gray( eyes.left ), R = await gray( eyes.right );
+		const inf = await page.evaluate( () => { const p = __xrMock.lastViews[ 1 ].projectionMatrix; return p[ 8 ]; } ); // right eye e8: far things shift by e8 * width
+		const sInf = inf * L.w;
+		// the centre console in the left eye ( one depth, about 0.8 m away )
+		const low = bestShift( L, R, Math.round( L.h * 0.55 ), Math.round( L.h * 0.95 ), Math.round( sInf ) - 10, Math.round( sInf ) + 60, Math.round( L.w * 0.45 ), Math.round( L.w * 0.75 ) );
+		pass( low.s - sInf > 3 && low.ncc > 0.12, 'disparity: the dashboard ( near ) shifts outward beyond the far shift, left eye to the right', `shift ${ low.s } px vs far ${ sInf.toFixed( 1 ) } px at ${ L.w } wide ( ncc ${ low.ncc.toFixed( 2 ) } )` );
+
+		// the crisp screens and the HUD panel, in both eyes
+		const crisp = await page.evaluate( async () => {
+
+			const s = __app.post.screens, r = s.render.bind( s ), per = [];
+			s.render = ( ...a ) => { r( ...a ); per.push( s.drawn ); };
+			await new Promise( ( ok ) => setTimeout( ok, 600 ) );
+			s.render = r;
+			let both = 0;
+			for ( let i = 0; i + 1 < per.length; i += 2 ) if ( per[ i ] > 0 && per[ i + 1 ] > 0 ) both ++;
+			return { pairs: Math.floor( per.length / 2 ), both };
+
+		} );
+		pass( crisp.pairs > 5 && crisp.both === crisp.pairs, 'the crisp cockpit screens draw in both eyes', `${ crisp.both } of ${ crisp.pairs } frames` );
+		const hudDiff = await page.evaluate( async () => {
+
+			const h = __app.hud;
+			h._labelsWas = __app.labels;
+			__app.setLabels?.( true );
+			await new Promise( ( ok ) => setTimeout( ok, 400 ) );
+			const on = await __xrMock.readEyes( 256 );
+			const c = h.compositeVR;
+			h.compositeVR = ( enc, view ) => view;
+			await new Promise( ( ok ) => setTimeout( ok, 400 ) );
+			const off = await __xrMock.readEyes( 256 );
+			h.compositeVR = c;
+			__app.setLabels?.( h._labelsWas );
+			return { on, off, panel: h._panelOn, size: [ h.width, h.height ] };
+
+		} );
+		const hd = [ await pixelDiff( Buffer.from( hudDiff.on.left.split( ',' )[ 1 ], 'base64' ), Buffer.from( hudDiff.off.left.split( ',' )[ 1 ], 'base64' ) ), await pixelDiff( Buffer.from( hudDiff.on.right.split( ',' )[ 1 ], 'base64' ), Buffer.from( hudDiff.off.right.split( ',' )[ 1 ], 'base64' ) ) ];
+		pass( hudDiff.panel && hd[ 0 ] > 0.0005 && hd[ 1 ] > 0.0005, 'the HUD panel shows in both eyes', `${ ( hd[ 0 ] * 100 ).toFixed( 2 ) } % / ${ ( hd[ 1 ] * 100 ).toFixed( 2 ) } % of pixels, panel ${ hudDiff.size.join( 'x' ) } CSS px` );
+
+		// quality: the layer is made again at the next frame, the frames go on
+		for ( const q of [ 'low', 'high', 'medium' ] ) {
+
+			const r = await page.evaluate( async ( q ) => { __app.xr.quality = q; const f = __xrMock.frames; await new Promise( ( ok ) => setTimeout( ok, 700 ) ); return { frames: __xrMock.frames - f, eye: __app.xr.eyeSize(), aa: __app.post.aaMode, steps: __app.trace.maxStepsRest }; }, q );
+			pass( r.frames > 10, `quality ${ q }`, `eye ${ r.eye.join( 'x' ) }, ${ r.aa }, ${ r.steps } steps, ${ r.frames } frames in 0.7 s` );
+
+		}
+
+		// the headset's system screen: no frames, then on again
+		const vis = await page.evaluate( async () => {
+
+			__xrMock.setVisibility( 'hidden' );
+			const f0 = __xrMock.frames;
+			await new Promise( ( ok ) => setTimeout( ok, 500 ) );
+			const f1 = __xrMock.frames;
+			__xrMock.setVisibility( 'visible' );
+			await new Promise( ( ok ) => setTimeout( ok, 500 ) );
+			return { hidden: f1 - f0, visible: __xrMock.frames - f1 };
+
+		} );
+		pass( vis.hidden <= 1 && vis.visible > 10, 'a hidden session draws nothing, and resumes', `${ vis.hidden } frames hidden, ${ vis.visible } after` );
+
+		// recentre: the head turned and moved, then recentred, reads as the rest pose
+		const rc = await page.evaluate( async () => {
+
+			__xrMock.setHead( [ 0.3, 1.5, 0.2 ], [ 0, Math.sin( 0.4 ), 0, Math.cos( 0.4 ) ] );
+			__app.xr.recenter();
+			await new Promise( ( ok ) => setTimeout( ok, 200 ) );
+			const h = __app.xr.head;
+			const r = { p: h.position.length(), q: Math.abs( h.quaternion.w ) };
+			__xrMock.setHead( [ 0, 1.6, 0 ] ); __app.xr.recenter();
+			await new Promise( ( ok ) => setTimeout( ok, 200 ) );
+			return r;
+
+		} );
+		pass( rc.p < 1e-4 && rc.q > 0.9999, 'recenter puts the head at the rig\'s origin, facing ahead', `|p| ${ rc.p.toExponential( 1 ) }` );
+
+		// poseToWorld: a controller pose into the cockpit's pick space
+		const ptw = await page.evaluate( () => {
+
+			const a = __app, x = a.xr, src = x.inputSources()[ 1 ], V = a.camera.position.constructor;
+			if ( ! src || ! x.frame ) return { src: !! src };
+			return { src: true };
+
+		} );
+		pass( ptw.src, 'two controllers are input sources', '' );
+
+		// explore view: everything is far, so the eyes differ only by the frusta
+		await page.evaluate( () => __app.setMode( 'explore' ) );
+		await settle( 1500 );
+		const ex = await page.evaluate( () => __xrMock.readEyes( 512 ) );
+		await sideBySide( ex, `${ out }/vr_explore_eyes.png` );
+		const EL = await gray( ex.left ), ER = await gray( ex.right );
+		const far = bestShift( EL, ER, Math.round( EL.h * 0.3 ), Math.round( EL.h * 0.7 ), Math.round( sInf ) - 20, Math.round( sInf ) + 20 );
+		pass( Math.abs( far.s - sInf ) <= 2, 'far scene ( free view ): the eyes differ by the frusta alone, so each eye\'s FOV is its own', `shift ${ far.s } px vs ${ sInf.toFixed( 1 ) } px ( ncc ${ far.ncc.toFixed( 2 ) } )` );
+		// the HUD panel over the free view, with the planets' labels
+		await page.evaluate( () => { window.__lab = __app.labels; __app.setLabels( true ); } );
+		await settle( 1200 );
+		await sideBySide( await page.evaluate( () => __xrMock.readEyes( 768 ) ), `${ out }/vr_explore_hud_eyes.png` );
+		await page.evaluate( () => { __app.setLabels( window.__lab ); __app.setMode( 'cockpit' ); } );
+		await settle( 800 );
+
+		const errs = await page.evaluate( () => window.__gpuErr.slice() );
+		pass( errs.length === 0 && gpuErrors.length === 0, 'no WebGPU validation errors in VR', [ ...errs, ...gpuErrors ].slice( 0, 3 ).join( ' | ' ) );
+
+		// out: the menu's Exit VR
+		await page.click( '#vr-enter' );
+		await page.waitForFunction( () => ! __app.xr.active, { timeout: 10000 } ).catch( () => {} );
+		await settle( 800 );
+		await page.evaluate( PIN );
+		const after = await page.evaluate( SNAP );
+		pass( after === before, 'Exit VR restores the desktop state exactly', after === before ? '' : `\n  before ${ before }\n  after  ${ after }` );
+		pass( await page.evaluate( () => __xrEv.includes( 'end' ) && __app.engine.frame > 0 ), 'the end event, and the window loop runs again' );
+		await settle( 5000 ); // the auto exposure re-adapts from the eye's metering ( a few seconds )
+		const shotAfter = await pinnedShot( page );
+		writeFileSync( `${ out }/desktop_before_vr.png`, shotBefore ); writeFileSync( `${ out }/desktop_after_vr.png`, shotAfter );
+		const pd = await pixelDiff( shotBefore, shotAfter );
+		pass( pd <= Math.max( 0.001, base * 2 ), 'the desktop picture after VR matches the one before ( pinned frame )', `${ ( pd * 100 ).toFixed( 3 ) } % of pixels differ by more than 24 levels; ${ ( base * 100 ).toFixed( 3 ) } % between two desktop shots without VR` );
+
+		// in again by the API, out by the headset
+		const again = await page.evaluate( async () => { const ok = await __app.xr.enter(); return ok; } );
+		pass( again, 'app.xr.enter() starts a second session ( with a click\'s activation )' );
+		await page.evaluate( () => __xrMock.endSession() );
+		await settle( 400 );
+		pass( await page.evaluate( () => ! __app.xr.active && ! __app.engine.xrSession && __app.engine.running ), 'the headset\'s own exit restores the desktop loop' );
+		await page.close();
+
+	}
+
+	// ================================================================ embedded: the host's messages
+	for ( const withClick of [ true, false ] ) {
+
+		const page = await browser.newPage();
+		watch( page );
+		await page.evaluateOnNewDocument( mock );
+		await page.setRequestInterception( true );
+		page.on( 'request', ( r ) => {
+
+			if ( ! r.url().includes( '/vr-host.html' ) ) return r.continue();
+			r.respond( { contentType: 'text/html', body: `<!doctype html><style>html,body{margin:0;height:100%;background:#000}iframe{position:fixed;inset:0;width:100%;height:100%;border:0}#go{position:fixed;z-index:5;left:10px;top:10px}</style>
+<button id="go">Engage VR</button><iframe allow="xr-spatial-tracking; autoplay" src="/index.html?embed=1&prologue=0&mode=cockpit&noAudio&scale=1"></iframe>
+<script>
+window.__states = []; window.__ready = false;
+const f = document.querySelector( 'iframe' );
+addEventListener( 'message', ( e ) => { const d = e.data || {}; if ( d.type === 'ramnet:ready' ) { window.__ready = true; f.contentWindow.postMessage( { type: 'ramnet:resume' }, location.origin ); ${ withClick ? '' : 'setTimeout( () => f.contentWindow.postMessage( { type: "ramnet:vr", enter: true }, location.origin ), 6500 );' } } if ( d.type === 'ramnet:vr' ) window.__states.push( d.state + ( d.message ? ' ' + d.message : '' ) ); } );
+document.getElementById( 'go' ).onclick = () => f.contentWindow.postMessage( { type: 'ramnet:vr', enter: true }, location.origin );
+</script>` } );
+
+		} );
+		await page.goto( `http://127.0.0.1:${ PORT }/vr-host.html`, { waitUntil: 'load', timeout: 120000 } );
+		await page.waitForFunction( () => window.__ready, { timeout: 180000, polling: 500 } );
+		const frame = page.frames().find( ( f ) => f.url().includes( 'embed=1' ) );
+		if ( withClick ) await frame.evaluate( PIN ); // ( an evaluate carries a user gesture: not in the no-click case, whose message waits 6.5 s past any )
+		await settle( 1000 );
+		if ( withClick ) {
+
+			await page.click( '#go' ); // the Engage click in the host page: its activation reaches the same-origin view
+			await page.waitForFunction( () => window.__states.length > 0, { timeout: 30000 } ).catch( () => {} );
+			const st = await page.evaluate( () => window.__states.slice() );
+			pass( st[ 0 ] === 'on', 'embedded: the host\'s Engage click with VR on enters at once ( ramnet:vr on )', st.join( ', ' ) );
+
+		} else {
+
+			await page.waitForFunction( () => window.__states.length > 0, { timeout: 30000 } ).catch( () => {} );
+			const st = await page.evaluate( () => window.__states.slice() );
+			pass( st[ 0 ] === 'click', 'embedded, no click: the view answers ramnet:vr click', st.join( ', ' ) );
+			pass( await frame.evaluate( () => document.querySelector( '#vr-enter' )?.dataset.show === 'on' ), 'embedded, no click: the view shows its Enter VR button' );
+			await frame.click( '#vr-enter' );
+			await page.waitForFunction( () => window.__states.includes( 'on' ), { timeout: 20000 } ).catch( () => {} );
+			pass( await page.evaluate( () => window.__states.includes( 'on' ) ), 'embedded: one click on the view\'s button enters ( ramnet:vr on )' );
+
+		}
+
+		await frame.waitForFunction( () => __app.xr.active && __xrMock.frames > 20, { timeout: 30000 } ).catch( () => {} );
+		const d = await frame.evaluate( () => ( { ...__xrMock.draws } ) );
+		pass( d.frames > 20 && d.both >= d.frames - 2, 'embedded: both eyes drawn', `${ d.both } of ${ d.frames }` );
+		if ( withClick ) {
+
+			const eyes = await frame.evaluate( () => __xrMock.readEyes( 512 ) );
+			await sideBySide( eyes, `${ out }/vr_embedded_eyes.png` );
+
+		}
+
+		await frame.evaluate( () => __xrMock.endSession() );
+		await page.waitForFunction( () => window.__states.includes( 'off' ), { timeout: 10000 } ).catch( () => {} );
+		pass( await page.evaluate( () => window.__states.includes( 'off' ) ), 'embedded: the headset\'s exit answers ramnet:vr off' );
+		pass( await frame.evaluate( () => document.querySelector( '#vr-enter' )?.dataset.show !== 'on' ), 'embedded: the button is put away after VR' );
+		await page.close();
+
+	}
+
+	// ================================================================ no headset: nothing shows, nothing is asked
+	{
+
+		const page = await browser.newPage();
+		watch( page );
+		await page.evaluateOnNewDocument( 'window.__xrMockOptions = { headset: false };' + mockSrc );
+		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&scale=1&noAudio`, { waitUntil: 'load', timeout: 120000 } );
+		await page.waitForFunction( () => window.__app && window.__app.revealed, { timeout: 180000, polling: 500 } );
+		const r = await page.evaluate( () => ( { sup: __app.xr.supported.headset, btn: document.querySelector( '#vr-enter' )?.dataset.show || 'none' } ) );
+		pass( ! r.sup && r.btn !== 'on', 'no headset: no button, app.xr.supported.headset false', JSON.stringify( r ) );
+		await page.close();
+
+	}
+
+} finally {
+
+	await browser.close();
+	await server.close();
+
+}
+
+console.log( failed ? `${ failed } FAILED` : 'ALL PASS' );
+process.exit( failed ? 1 : 0 );
