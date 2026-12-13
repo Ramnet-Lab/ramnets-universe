@@ -29,7 +29,10 @@ export const GPU = {
 	async init( { canvas = null, requiredLimits = {}, headless = false, xrCompatible = false } = {} ) {
 
 		if ( ! navigator.gpu ) throw new Error( 'WebGPU is not available in this browser.' );
-		const adapter = await navigator.gpu.requestAdapter( xrCompatible ? { powerPreference: 'high-performance', xrCompatible: true } : { powerPreference: 'high-performance' } );
+		let adapter = await navigator.gpu.requestAdapter( xrCompatible ? { powerPreference: 'high-performance', xrCompatible: true } : { powerPreference: 'high-performance' } );
+		// no XR compatible adapter on this GPU: an ordinary one, and VR marked unavailable ( xrRefused )
+		this.xrRefused = false;
+		if ( ! adapter && xrCompatible ) { adapter = await navigator.gpu.requestAdapter( { powerPreference: 'high-performance' } ); xrCompatible = false; this.xrRefused = true; }
 		this.xrCompatible = xrCompatible;
 		if ( ! adapter ) throw new Error( 'No WebGPU adapter found.' );
 		this.adapter = adapter;

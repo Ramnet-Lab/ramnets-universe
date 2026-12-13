@@ -17,7 +17,7 @@ export function xrDetect( fresh = false ) {
 		return { headset, binding };
 
 	} )();
-	if ( ! fresh || ! _first ) _first = p;
+	_first = p; // a fresh probe replaces the startup one: a headset unplugged since is not hidden by it
 	return p;
 
 }
@@ -27,7 +27,22 @@ export function xrDetect( fresh = false ) {
 export async function xrAdapterOptions() {
 
 	if ( typeof window === 'undefined' || typeof window.XRGPUBinding !== 'function' ) return {};
+	if ( _refused ) return {};
 	const s = await xrDetect();
 	return s.headset && s.binding ? { xrCompatible: true } : {};
+
+}
+
+// the GPU gave no XR compatible adapter ( a headset is no promise of one ): the next requests ask for an ordinary one
+let _refused = false;
+export function xrAdapterRefused() {
+
+	_refused = true;
+
+}
+
+export function xrAdapterWasRefused() {
+
+	return _refused;
 
 }

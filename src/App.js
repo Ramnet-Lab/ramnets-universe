@@ -2756,8 +2756,9 @@ export class App {
 
 		const sel = this.selected;
 		const b = this.world.bodies[ sel ];
-		if ( sel < 0 || ! b || this.ui.hidden || this.tags.some( ( t ) => t.index === sel ) || ! this._free ) return null;
-		const W = window.innerWidth, H = window.innerHeight, f = this._free;
+		const vr = this.xr.active; // VR: on the HUD panel, its own free gap ( no page panels around it )
+		if ( sel < 0 || ! b || this.ui.hidden || this.tags.some( ( t ) => t.index === sel ) || ! ( vr || this._free ) ) return null;
+		const W = vr ? this.hud.width : window.innerWidth, H = vr ? this.hud.height : window.innerHeight, f = vr ? this.xr.panelFree : this._free;
 		const cam = this.camera;
 		const v = _tmp.copy( b.position ).applyMatrix4( cam.matrixWorldInverse );
 		const front = v.z < 0;
@@ -2825,8 +2826,9 @@ export class App {
 
 				const n = q.project( cam );
 				fpm = this._fpm;
-				fpm.x = ( n.x * 0.5 + 0.5 ) * window.innerWidth;
-				fpm.y = ( 0.5 - n.y * 0.5 ) * window.innerHeight;
+				const vr = this.xr.active; // VR: the HUD panel's size
+				fpm.x = ( n.x * 0.5 + 0.5 ) * ( vr ? this.hud.width : window.innerWidth );
+				fpm.y = ( 0.5 - n.y * 0.5 ) * ( vr ? this.hud.height : window.innerHeight );
 
 			}
 
@@ -3331,10 +3333,11 @@ export class App {
 	// GPU_WINDOW samples, and let _onGpuTime judge the medians over seconds.
 	_trackGpu( dt ) {
 
-		if ( ! this._gpuPending && this.engine.frame % GPU_SAMPLE_EVERY === 0 ) {
+		// VR: timed from the first eye's submit, and only a frame that drew an eye ( none while tracking is lost )
+		if ( ! this._gpuPending && this.engine.frame % GPU_SAMPLE_EVERY === 0 && ! ( this.xr.active && ! this.xr.submitT0 ) ) {
 
 			this._gpuPending = true;
-			this._gpuStart = this.xr.active ? this.xr.submitT0 : performance.now(); // VR: from the first eye's submit
+			this._gpuStart = this.xr.active ? this.xr.submitT0 : performance.now();
 			GPU.queue.onSubmittedWorkDone().then( this._onGpuDone );
 
 		}

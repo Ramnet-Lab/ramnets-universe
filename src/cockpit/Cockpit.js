@@ -102,6 +102,16 @@ function quadGeometry( q, withColor ) {
 //   const cockpit = new Cockpit( { ship, camera } );  shipCamera.cockpit = cockpit;
 //   each frame ( cockpit mode ):  cockpit.update( dt )
 //   pointer:  const { action, consumed } = cockpit.pointerDown / pointerMove / pointerUp( x, y, viewW, viewH, button )
+// a camera-space point to CSS px on a w x h view: the symmetric view of this fov, or the VR eye's asymmetric one ( ev: Cockpit.eyeView ).
+// A module function, not a method: RangerCockpit borrows windowPolygon and screenCenter from this class
+function toPx( ev, x, y, z, w, h, fov, out, k ) {
+
+	if ( ev ) { out[ k ] = w * ( x / - z + ev.l ) / ( ev.l + ev.r ); out[ k + 1 ] = h * ( ev.t - y / - z ) / ( ev.t + ev.b ); return; }
+	const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
+	out[ k ] = w / 2 + x / - z * f; out[ k + 1 ] = h / 2 - y / - z * f;
+
+}
+
 export class Cockpit {
 
 	// screens: the helm's screen painters when another cockpit already made them ( the Ranger's, src/ranger ): both then show the same ones
@@ -527,16 +537,6 @@ export class Cockpit {
 
 	}
 
-	// a camera-space point to CSS px on a w x h view: the symmetric view of this fov, or the VR eye's asymmetric one
-	_toPx( x, y, z, w, h, fov, out, k ) {
-
-		const v = this.eyeView;
-		if ( v ) { out[ k ] = w * ( x / - z + v.l ) / ( v.l + v.r ); out[ k + 1 ] = h * ( v.t - y / - z ) / ( v.t + v.b ); return; }
-		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
-		out[ k ] = w / 2 + x / - z * f; out[ k + 1 ] = h / 2 - y / - z * f;
-
-	}
-
 	_updateHead( dt ) {
 
 		if ( this.walking ) {
@@ -818,7 +818,7 @@ export class Cockpit {
 			}
 
 			let c = 0;
-			for ( let k = 0; k < m; k += 3 ) { this._toPx( poly[ k ], poly[ k + 1 ], poly[ k + 2 ], w, h, fov, loop, c ); c += 2; }
+			for ( let k = 0; k < m; k += 3 ) { toPx( this.eyeView, poly[ k ], poly[ k + 1 ], poly[ k + 2 ], w, h, fov, loop, c ); c += 2; }
 			if ( loop.length !== c ) loop.length = c;
 
 			if ( loop.length < 6 ) continue;
@@ -882,7 +882,7 @@ export class Cockpit {
 		for ( const p of front.pts ) {
 
 			_v.copy( p ).sub( ev ? ev.eye : COCKPIT_EYE ).applyQuaternion( _q );
-			this._toPx( _v.x, _v.y, _v.z, w, h, fov, px, 0 );
+			toPx( this.eyeView, _v.x, _v.y, _v.z, w, h, fov, px, 0 );
 			const x = px[ 0 ], y = px[ 1 ];
 			x0 = Math.min( x0, x ); x1 = Math.max( x1, x ); y0 = Math.min( y0, y ); y1 = Math.max( y1, y );
 
@@ -918,7 +918,7 @@ export class Cockpit {
 			if ( Math.abs( denominator ) < 1e-6 || planeDistance / denominator <= 0 ) return null;
 			_v.copy( _dir ).multiplyScalar( planeDistance / denominator ).add( from ).sub( eye ).applyQuaternion( _q2 );
 			if ( _v.z > - 0.05 ) return null;
-			this._toPx( _v.x, _v.y, _v.z, w, h, fov, pt, 0 );
+			toPx( this.eyeView, _v.x, _v.y, _v.z, w, h, fov, pt, 0 );
 			out.push( pt[ 0 ], pt[ 1 ] );
 
 		}
@@ -937,7 +937,7 @@ export class Cockpit {
 		_v.copy( q.center ).sub( ev ? ev.eye : this.eye ).applyQuaternion( _q );
 		if ( _v.z > - 1e-3 ) return null;
 		const pt = this._px2 || ( this._px2 = [ 0, 0 ] );
-		this._toPx( _v.x, _v.y, _v.z, w, h, this.fov(), pt, 0 );
+		toPx( this.eyeView, _v.x, _v.y, _v.z, w, h, this.fov(), pt, 0 );
 		const x = pt[ 0 ], y = pt[ 1 ];
 		return x >= 0 && x <= w && y >= 0 && y <= h ? [ x, y ] : null;
 

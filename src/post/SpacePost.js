@@ -170,7 +170,7 @@ export class SpacePost {
 		this.outputTexture = null;
 		this.outputSize = null;
 		// VR ( src/xr ): the eye's texture view drawn into in place of the canvas, and its format when not outputFormat; vr: no
-		// motion blur; meter: false skips the auto exposure's metering this frame ( the second eye: both share the first's )
+		// motion blur; meter: false skips the auto exposure's metering this frame ( all but the last eye: both eyes use one exposure )
 		this.outputView = null;
 		this.outputViewFormat = null;
 		this.vr = false;

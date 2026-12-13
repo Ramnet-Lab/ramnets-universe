@@ -7,9 +7,9 @@
 import { GPU } from '../engine/gpu/GPU.js';
 import { Vector3, Quaternion } from '../engine/math/index.js';
 import { SHIP_SCALE } from '../ship/Ship.js';
-import { xrDetect } from './detect.js';
+import { xrDetect, xrAdapterWasRefused } from './detect.js';
 import { XRButton } from './XRButton.js';
-import { renderStereo, applyQuality, restoreDesktop } from './XRRender.js';
+import { renderStereo, applyQuality, restoreDesktop, PANEL_FREE } from './XRRender.js';
 
 // per-eye cost: the projection layer's scale ( of the headset's recommended eye size ), the tracer's resolution ( of the eye's ),
 // its step budget and the anti-aliasing. No temporal pass runs in VR ( see XRRender.js ), so the AA is spatial
@@ -20,15 +20,19 @@ export const VR_QUALITY = {
 };
 const ANDROID = typeof navigator !== 'undefined' && /Android/i.test( navigator.userAgent || '' );
 const EMBED = typeof location !== 'undefined' && new URLSearchParams( location.search ).get( 'embed' ) === '1' && window.parent !== window;
-const _v = new Vector3(), _q = new Quaternion(), _q2 = new Quaternion(), _f = new Vector3();
+const _v = new Vector3(), _q = new Quaternion(), _q2 = new Quaternion(), _pq = new Quaternion(), _f = new Vector3();
 const _Y = new Vector3( 0, 1, 0 );
+const refused = () => GPU.xrRefused || xrAdapterWasRefused(); // this device's GPU gave no XR compatible adapter ( main.js, GPU.init )
 
 // a rotation's yaw alone ( about +Y ): the rig never tilts or rolls the world
 export function levelYaw( q, out ) {
 
 	_f.set( 0, 0, - 1 ).applyQuaternion( q );
-	if ( Math.abs( _f.y ) > 0.999 ) _f.set( 0, 1, 0 ).applyQuaternion( q ).multiplyScalar( Math.sign( _f.y ) ); // straight up or down: the top of the view
-	return out.setFromAxisAngle( _Y, Math.atan2( - _f.x, - _f.z ) );
+	if ( Math.abs( _f.y ) < 0.99 ) return out.setFromAxisAngle( _Y, Math.atan2( - _f.x, - _f.z ) );
+	// near straight up or down the forward axis has little horizontal part left: the right axis stays level there, and the heading
+	// is a quarter turn from it ( for a yaw of a, right = ( cos a, 0, - sin a ) )
+	_f.set( 1, 0, 0 ).applyQuaternion( q );
+	return out.setFromAxisAngle( _Y, Math.atan2( - _f.z, _f.x ) );
 
 }
 
@@ -45,12 +49,13 @@ export class XRManager {
 		this.head = { position: new Vector3(), quaternion: new Quaternion() };
 		this.views = []; // this frame's eyes: { eye, proj ( Float32Array ), position, quaternion ( rig frame, metres ) }
 		this.metresToWorld = SHIP_SCALE; // world units per metre: the ship's scale, everywhere
+		this.panelFree = PANEL_FREE; // the HUD panel's free gap ( App._chevron )
 		this._quality = ANDROID ? 'low' : 'medium';
 		this._qualityDirty = false;
 		this._listeners = { start: new Set(), end: new Set() };
 		this._entering = false;
 		this.button = new XRButton( () => this._onButton() );
-		this.submitT0 = 0;
+		this.submitT0 = 0; // when this frame's first eye was submitted, or 0 for a frame that drew no eye
 
 	}
 
@@ -73,6 +78,7 @@ export class XRManager {
 
 		this._detected = xrDetect( fresh ).then( ( s ) => {
 
+			this._note = '';
 			this.supported = { headset: s.headset, binding: s.binding };
 			this._showButton();
 			return this.supported;
@@ -90,10 +96,23 @@ export class XRManager {
 		if ( EMBED ) { this.button.set( 'hidden' ); return; }
 		if ( this._asked || ( s.headset && s.binding ) ) {
 
-			if ( s.headset && ! s.binding ) this.button.set( 'hint', 'this browser has no WebGPU for VR' );
+			const why = this._unusable();
+			if ( why ) this.button.set( 'hint', this._note || why );
 			else this.button.set( 'enter' );
 
 		} else this.button.set( 'hidden' );
+
+	}
+
+	// why VR cannot start on this page, or '' when it can
+	_unusable() {
+
+		const s = this.supported;
+		if ( ! s.headset ) return 'no VR headset found';
+		if ( ! s.binding ) return 'this browser has no WebGPU for VR';
+		// the adapter was made before a headset was seen, or the GPU gave no XR compatible adapter: WebGPU cannot change it afterwards
+		if ( ! GPU.xrCompatible ) return refused() ? 'this GPU cannot drive the headset' : 'reload the page to use the headset';
+		return '';
 
 	}
 
@@ -118,7 +137,15 @@ export class XRManager {
 	// the host page's answer ( embedded only )
 	_post( state, message ) {
 
-		if ( ! EMBED ) return;
+		if ( ! EMBED ) {
+
+			// standalone: the note goes by the button ( a click that cannot start VR says why )
+			if ( state === 'unsupported' ) { this._note = message; this.button.set( 'hint', message ); }
+			else if ( state === 'failed' ) this.button.set( 'enter', message ); // it may work on another try
+			return;
+
+		}
+
 		const msg = { type: 'ramnet:vr', state };
 		if ( message ) msg.message = message;
 		window.parent.postMessage( msg, location.origin );
@@ -195,8 +222,8 @@ export class XRManager {
 		if ( this.active ) { this._post( 'on' ); return; }
 		if ( ! this._detected || ! this.supported.headset ) await this.detect();
 		const s = this.supported;
-		if ( ! s.headset || ! s.binding ) { this._post( 'unsupported', ! s.headset ? 'no VR headset found' : 'this browser has no WebXR/WebGPU binding' ); return; }
-		this.enter();
+		if ( ! s.headset || ! s.binding || refused() ) { this._post( 'unsupported', this._unusable() ); return; }
+		this.enter(); // a headset seen only after the adapter was made: enter() answers 'failed', reload
 
 	}
 
@@ -208,6 +235,7 @@ export class XRManager {
 		const xr = navigator.xr;
 		if ( ! xr ) { this._post( 'unsupported', 'no WebXR in this browser' ); return false; }
 		if ( typeof window.XRGPUBinding !== 'function' ) { this._post( 'unsupported', 'this browser has no WebXR/WebGPU binding' ); return false; }
+		if ( refused() ) { this._post( 'unsupported', 'this GPU cannot drive the headset' ); return false; }
 		if ( ! GPU.xrCompatible ) {
 
 			// the adapter was requested before a headset was seen: WebGPU cannot make it XR compatible afterwards
@@ -299,9 +327,10 @@ export class XRManager {
 	_makeLayer() {
 
 		const q = VR_QUALITY[ this._quality ];
-		// COPY_DST: an eye whose viewport is a part of a shared texture is drawn apart and copied in ( XRRender.js )
-		this._layer = this._binding.createProjectionLayer( { colorFormat: this.format, scaleFactor: q.layerScale, textureUsage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST } );
-		this.session.updateRenderState( { layers: [ this._layer ] } );
+		// COPY_DST: an eye whose viewport is a part of a shared texture is drawn apart and copied in ( XRRender.js ). The render state
+		// changes at the next frame: until the new layer is in it, the eyes keep drawing into the one the compositor shows
+		this._pendingLayer = this._binding.createProjectionLayer( { colorFormat: this.format, scaleFactor: q.layerScale, textureUsage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST } );
+		this.session.updateRenderState( { layers: [ this._pendingLayer ] } );
 
 	}
 
@@ -332,7 +361,7 @@ export class XRManager {
 		this.active = false;
 		this.session = null;
 		this.refSpace = this._baseSpace = null;
-		this._binding = this._layer = null;
+		this._binding = this._layer = this._pendingLayer = null;
 		this.frame = null;
 		this.views.length = 0;
 		this.head.position.set( 0, 0, 0 );
@@ -381,6 +410,8 @@ export class XRManager {
 	_onFrame( t, frame ) {
 
 		this.frame = frame;
+		const pl = this._pendingLayer, rs = this.session.renderState;
+		if ( pl && rs && rs.layers && rs.layers.includes( pl ) ) { this._layer = pl; this._pendingLayer = null; }
 		if ( this._qualityDirty ) {
 
 			this._qualityDirty = false;
@@ -416,6 +447,7 @@ export class XRManager {
 	// the eye's sub image this frame: its texture view, size and viewport
 	subImage( v ) {
 
+		if ( ! this._layer ) return null;
 		const s = this._binding.getViewSubImage( this._layer, v.view );
 		const d = s.getViewDescriptor();
 		const t = s.colorTexture, vp = s.viewport;
@@ -470,7 +502,7 @@ export class XRManager {
 		const t = pose.transform, p = t.position, o = t.orientation;
 		const rp = this._rp || ( this._rp = new Vector3() ), rq = this._rq || ( this._rq = new Quaternion() );
 		_v.set( p.x, p.y, p.z );
-		_q.set( o.x, o.y, o.z, o.w );
+		_pq.set( o.x, o.y, o.z, o.w ); // its own scratch: rigWorld uses _q
 		if ( this.rigShip( rp, rq ) ) outOrigin.copy( _v ).applyQuaternion( rq ).add( rp );
 		else {
 
@@ -479,9 +511,9 @@ export class XRManager {
 
 		}
 
-		_q.premultiply( rq );
-		outDir.set( 0, 0, - 1 ).applyQuaternion( _q );
-		if ( outQuat ) outQuat.copy( _q );
+		_pq.premultiply( rq );
+		outDir.set( 0, 0, - 1 ).applyQuaternion( _pq );
+		if ( outQuat ) outQuat.copy( _pq );
 		return true;
 
 	}

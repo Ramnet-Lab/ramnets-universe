@@ -16,7 +16,9 @@ Enter VR button; so does any page load where a headset and the binding are found
 
 **Detection** ( `detect.js` ). Only where `XRGPUBinding` exists, or VR is asked for ( `?vr=1`, the host's message ), is
 `navigator.xr.isSessionSupported( 'immersive-vr' )` asked. A headset with the binding makes both adapter requests ( `main.js` and
-`GPU.init` ) ask for `xrCompatible: true`. Anywhere else nothing is asked and startup is as before.
+`GPU.init` ) ask for `xrCompatible: true`. Anywhere else nothing is asked and startup is as before. A headset is no promise of an
+XR compatible adapter: when the GPU gives none, both ask again for an ordinary one, the desktop starts as usual and VR is marked
+unavailable on that device ( the button greyed: "this GPU cannot drive the headset"; the host gets `unsupported` ).
 
 **The session** ( `XR.js` ). `enter()` requests `immersive-vr` with `webgpu` required and `local-floor` optional, makes an
 `XRGPUBinding` on the app's device, a projection layer in the binding's preferred colour format ( `rgba8unorm` or `bgra8unorm`;
@@ -29,9 +31,10 @@ The host's pause stops the window loop as before; during VR the session keeps ru
 **A frame.** The XR frame arrives: `app.xr.frame`, `head` and the views are updated. `App._frame` runs as on the desktop (
 controls and panels read `app.xr` ) and sets the camera: that camera is the **rig**. `XRRender.renderStereo` then draws:
 
-1. The HUD's view: the rig's pose with a fixed, symmetric 36° view stands in for the camera while the readouts, the planets' tags
+1. The bodies are placed at this frame's time ( `world.update`, once: it does not depend on the view ).
+2. The HUD's view: the rig's pose with a fixed, symmetric 36° view stands in for the camera while the readouts, the planets' tags
    ( by projection ) and the nav lines are made, at the panel's size ( 1100 x 688 CSS px at 1.5 ). The panel is drawn once.
-2. Each eye, in its own submit ( uniform buffers are written before a submit: two eyes in one would both get the second's camera ):
+3. Each eye, in its own submit ( uniform buffers are written before a submit: two eyes in one would both get the second's camera ):
    the camera is rig x eye ( `XRView.transform`, metres, scaled to the world by the ship's scale, so the IPD is in ship metres ), the
    projection is the view's own ( its x / y terms, the engine's reversed depth with the app's near and far; the headset's depth
    range is not used ). The camera's `fov` and `aspect` cover the whole asymmetric view, for what reads them as a centred frustum.
@@ -44,7 +47,7 @@ yaw; pitch and roll come from the head alone. In the cockpit, `Cockpit.eyeView` 
 functions ( `fov`, `windowPolygon`, `_clipPlanes`, `glassBand`, `glassQuad`, `screenCenter` ) follow it.
 
 **Nothing temporal crosses between the eyes.** No temporal upscale ( a spatial AA: FXAA or SMAA ), no jitter, no lens shift, no
-motion blur, no GTAO temporal filter; the auto exposure meters the first eye and both use it. The tracer runs one step budget.
+motion blur, no GTAO temporal filter; the auto exposure meters once, after the last eye, so both eyes use the same exposure. The tracer runs one step budget.
 
 ## Quality
 
@@ -68,7 +71,9 @@ on Android and 90 Hz elsewhere.
   enters.
 - The view answers `{ type: 'ramnet:vr', state, message? }`: `on`; `off` ( the headset's exit, Exit VR, a lost session ); `click`;
   `failed` ( `message`: the error's name and text ); `unsupported` ( no headset, or no binding ).
-- Not embedded: the button ( `XRButton.js` ), shown with `?vr=1` or a headset with the binding. It reads Exit VR while in VR.
+- Not embedded: the button ( `XRButton.js` ), shown with `?vr=1` or a headset with the binding. It reads Exit VR while in VR. Where
+  VR cannot start ( no headset, no binding, a GPU with no XR compatible adapter, a headset plugged in after the page started ) it is
+  greyed with the reason; a failed start keeps it clickable with the error beside it.
 
 ## `app.xr`
 
@@ -92,6 +97,7 @@ app.xr.eyeSize()            // [ width, height ] of an eye's texture
 app.xr.frameMs()            // the frame budget ( ms )
 app.xr.rigShip( p, q ), app.xr.rigWorld( p, q )            // the rig in cockpit space ( or null ) and in the world
 app.xr.views                // this frame's eyes: { eye, proj, position, quaternion } ( refSpace, metres )
+app.xr.panelFree            // the HUD panel's free gap, CSS px ( the edge chevron's bounds )
 ```
 
 ## Testing with the fake headset
@@ -105,18 +111,22 @@ await page.evaluateOnNewDocument( readFileSync( 'test/xr/xr-mock.js', 'utf8' ) )
 ```
 
 Options: `headset`, `binding`, `requireActivation` ( default true ), `frameRate` ( 72 ), `eye` ( [ 2064, 2208 ], Quest 3 ), `layout`
-( `'array'` or `'shared'`: both eyes side by side in one texture ), `format` ( `'rgba8unorm'` ). The hook `window.__xrMock`:
-`setHead( p, q )`, `setController( hand, { position, orientation, buttons, axes } )`, `setVisibility( state )`, `endSession()`,
+( `'array'` or `'shared'`: both eyes side by side in one texture ), `format` ( `'rgba8unorm'` ), `xrAdapter` ( false: no XR
+compatible adapter ). With `binding: false` a native `XRGPUBinding` is hidden too. The hook `window.__xrMock`:
+`setHead( p, q )`, `setController( hand, { position, orientation, buttons, axes } )`, `setVisibility( state )`, `setTracking( on )`, `endSession()`,
 `deviceChange( headset )`, `frames`, `draws` ( frames with each eye's layer drawn ), `readEyes( maxWidth )` ( both eyes as PNG data
-URLs, from the same frame ), `haptics` ( every pulse ), `session`, `layer`, `lastViews`.
+URLs, from the layer the compositor shows, one frame ), `haptics` ( every pulse ), `staleWrites` ( writes into a layer not yet in the
+render state ), `session`, `layer`, `lastViews`.
 
 Note that puppeteer's `page.evaluate` carries a user gesture: an `enter()` from it has activation.
 
-- `node test/vr-render.mjs [outDir]`: both eyes every frame, the projections, the disparity, the HUD panel and the crisp screens in
-  both eyes, quality, visibility, recentring, no WebGPU errors, Exit VR restoring the desktop, and the host messages. Saves
+- `node test/vr-render.mjs [outDir]` ( `LAYOUT=shared` for one wide texture ): both eyes every frame, the projections, the
+  disparity, the HUD panel, its cues and the crisp screens in both eyes, the frame's order, quality, visibility, tracking loss,
+  recentring, levelling, controller poses, no WebGPU errors, Exit VR restoring the desktop ( also after a resize and a view switch ),
+  the host messages ( a late one too ), no headset, no XR compatible adapter, and the Ranger on the desktop and in VR. Saves
   side-by-side eye images.
-- `node test/xr/bench.mjs vr` and `node test/xr/bench.mjs desktop`: GPU time per stereo frame for each quality, and per desktop
-  frame at `?scale=1`.
+- `node test/xr/bench.mjs vr` and `node test/xr/bench.mjs desktop`: GPU time per stereo frame for each quality ( both eyes of one
+  XR frame summed ), and per desktop frame at `?scale=1`.
 - `node test/xr/desktop-pixels.mjs <dir>` ( `BASE=<dir>` to compare ): a pinned desktop frame, for a before-and-after check.
 
 The mock never ships: nothing under `src/` imports it.

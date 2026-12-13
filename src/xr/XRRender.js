@@ -6,7 +6,8 @@
 //     at the panel's size; the panel is drawn once ( HudLayer.renderPanel ) and laid over each eye at PANEL.D in front of the rig
 //   each eye: the camera = rig x eye ( XRView ), the projection from the view's matrix ( asymmetric ), drawn into the eye's sub image
 // Nothing temporal crosses between the eyes: the upscale's history, GTAO's temporal filter and the motion blur are off in VR ( a
-// spatial AA instead ), there is no jitter or lens shift, and the auto exposure meters the first eye only ( both share it ).
+// spatial AA instead ), there is no jitter or lens shift, and the auto exposure meters once, after the last eye ( both use the
+// exposure metered the frame before ).
 import { GPU } from '../engine/gpu/GPU.js';
 import { FrameUniforms } from '../engine/render/Frame.js';
 import { Vector2, Vector3, Quaternion } from '../engine/math/index.js';
@@ -14,6 +15,8 @@ import { Vector2, Vector3, Quaternion } from '../engine/math/index.js';
 // the HUD panel: CSS px and their pixel ratio, its distance ( metres, in front of the rig ), its vertical field of view from the rig
 // ( its centre is on the rig's axis: the HUD's view from the rig puts each tag on the line to its planet )
 export const PANEL = { w: 1100, h: 688, dpr: 1.5, D: 2.5, vfov: 36 };
+// the panel's free gap for the selected planet's edge chevron ( App._chevron ), CSS px
+export const PANEL_FREE = { l: 24, t: 24, r: PANEL.w - 24, b: PANEL.h - 24 };
 const DEG = Math.PI / 180;
 const _rigP = new Vector3(), _rigQ = new Quaternion(), _v = new Vector3(), _q = new Quaternion(), _hudIn = new Vector2();
 const _rows = new Float64Array( 9 );
@@ -54,8 +57,8 @@ export function applyQuality( app, xr, q ) {
 
 		xr._desk = {
 			aa: post.aaMode, ao: post.aoEnabled, scale: post.scale, traceScale: post.traceScale,
-			gtaoTemporal: post.gtao ? post.gtao.useTemporalFiltering : undefined, rest: app.trace.maxStepsRest, moving: app.trace.maxStepsMoving, fov: app.camera.fov, aspect: app.camera.aspect,
-			lens: app.lens ? app.lens.slice() : null, hud: [ app.hud.width, app.hud.height, app.hud.dpr ],
+			gtaoTemporal: post.gtao ? post.gtao.useTemporalFiltering : undefined, rest: app.trace.maxStepsRest, moving: app.trace.maxStepsMoving,
+			lens: app.lens ? app.lens.slice() : null, hud: [ app.hud.width, app.hud.height, app.hud.dpr ], cockpits: new Set(),
 			texture: Object.getOwnPropertyDescriptor( post.taau, 'texture' ), output: Object.getOwnPropertyDescriptor( post.taau, 'output' ),
 		};
 		post.vr = true;
@@ -101,10 +104,12 @@ export function restoreDesktop( app, xr ) {
 
 	}
 
-	cam.fov = d.fov;
-	cam.aspect = d.aspect;
+	// the camera's shape: each VR frame gave the camera back its own fov ( the view mode's, changed by a switch during VR ) and
+	// aspect; the window may have changed since
+	cam.aspect = window.innerWidth / window.innerHeight;
 	cam.updateProjectionMatrix();
 	if ( d.lens ) app.lens = d.lens;
+	for ( const c of d.cockpits ) c.eyeView = null; // every cockpit drawn in VR ( a ship switch keeps the other's in its kit )
 	if ( app.cockpit ) app.cockpit.eyeView = null;
 	app.hud.exitPanel();
 
@@ -149,8 +154,12 @@ function eyeRows( p, q, out ) {
 export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 
 	const views = xr.views, cam = app.camera, post = app.post, S = xr.metresToWorld;
-	if ( ! views.length ) { GPU.submit(); return; } // no pose this frame ( tracking lost ): the headset shows the last one
+	xr.submitT0 = 0;
+	// the bodies at this frame's time: the same for both eyes and for the HUD's tags, so once and first
+	app.world.update( dt, app.timeM );
+	if ( ! views.length || ! xr._layer ) { GPU.submit(); return; } // no pose this frame ( tracking lost ): the headset shows the last one
 	xr.rigWorld( _rigP, _rigQ );
+	const fov0 = cam.fov, aspect0 = cam.aspect; // the view mode's own, given back at the end
 	const ck = app.mode === 'cockpit' && app.cockpit && app.cockpit.active ? app.cockpit : null;
 	const rigShip = ck ? xr.rigShip( new Vector3(), xr._rigShipQ || ( xr._rigShipQ = new Quaternion() ) ) && xr._rigShipQ : null;
 
@@ -184,6 +193,7 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 		if ( ck ) {
 
 			const ev = ck.eyeView || ( ck.eyeView = { eye: new Vector3(), quat: new Quaternion(), rig: new Quaternion(), l: 1, r: 1, t: 1, b: 1 } );
+			xr._desk.cockpits.add( ck );
 			ev.rig.copy( rigShip );
 			ev.eye.copy( v.position ).applyQuaternion( rigShip ).add( ck.eye );
 			ev.quat.copy( rigShip ).multiply( v.quaternion );
@@ -196,14 +206,14 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 		post.outputSize = { width: vp.width, height: vp.height };
 		post.outputViewFormat = xr.format;
 		post.outputView = sub.full ? sub.view : scratch( xr, vp.width, vp.height ).createView();
-		post.meter = i === 0;
+		// the auto exposure meters the last eye, after both are drawn: both use the exposure metered last frame
+		post.meter = i === views.length - 1;
 		xr._eye = { rows: eyeRows( p, v.quaternion, _rows ), origin: v.position, rect };
 
 		post.cabinView = shipMode && app.ship.view === 'cockpit';
 		post.beginFrame();
 		if ( app.cabinLights ) app.cabinLights.update( i ? 0 : dt, { ship: app.ship, camera: cam, on: app.ship.view === 'cockpit', doors: app.ship.doors, ledsOn: app.cockpit.screens.ghz.near } );
 		const s = post.internalSize( app._v );
-		app.world.update( i ? 0 : dt, app.timeM );
 		const covered = post.cabinView && ! post.decoupled && ! ( app.envProbe && app.envProbe.swapsThisFrame( app._probeForce().force ) ) &&
 			app.shipRenderer.renderOpaque( cam, s.x, s.y );
 		post.renderTrace( app.trace, { covered } );
@@ -225,9 +235,13 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 	}
 
 	xr._eye = null;
-	// the rig again for whatever reads the camera between frames ( picking, the interface )
+	// the rig again for whatever reads the camera between frames ( picking, the interface ), with the view mode's fov and aspect: a
+	// mode switch or a resize during VR sets them, and the desktop gets them back on exit
 	cam.position.copy( _rigP );
 	cam.quaternion.copy( _rigQ );
+	cam.fov = fov0;
+	cam.aspect = aspect0;
+	cam.updateProjectionMatrix();
 	cam.updateMatrixWorld();
 
 }
