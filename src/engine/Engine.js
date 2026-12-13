@@ -19,14 +19,15 @@ export class Engine {
 
 	}
 
-	async init() {
+	// xrCompatible: request an XR compatible adapter ( src/xr/detect.js decides )
+	async init( { xrCompatible = false } = {} ) {
 
 		const canvas = document.createElement( 'canvas' );
 		canvas.tabIndex = 0;
 		this.container.appendChild( canvas );
 		this.canvas = canvas;
 		this.domElement = canvas;
-		await GPU.init( { canvas } );
+		await GPU.init( { canvas, xrCompatible } );
 		Profiler.init(); // ?perf=1 only: per-pass GPU timestamps
 		this.meshRenderer = new MeshRenderer();
 		this.meshRenderer.syncPipelines = false; // compile in the background (App.precompile waits for them)
@@ -81,6 +82,9 @@ export class Engine {
 
 	start( update ) {
 
+		this._update = update;
+		this.running = true;
+		if ( this.xrSession ) return; // the headset's frames drive the update until its session ends ( stopXR starts this loop again )
 		const loop = ( t ) => {
 
 			this.clock.update( t );
@@ -98,7 +102,46 @@ export class Engine {
 
 	stop() {
 
+		this.running = false;
 		cancelAnimationFrame( this._raf );
+
+	}
+
+	// While a WebXR session runs its animation frames drive the update, and the window loop does not draw. onFrame( t, xrFrame ) runs
+	// first in each ( the poses ), then the update with the same smoothed dt as the window loop. The loop keeps its running state: a
+	// stop() during the session ( the host's pause ) is applied when it ends.
+	startXR( session, onFrame ) {
+
+		const wasRunning = this.running;
+		cancelAnimationFrame( this._raf );
+		this.running = wasRunning;
+		this.xrSession = session;
+		this.clock.reset();
+		const loop = ( t, xrFrame ) => {
+
+			if ( this.xrSession !== session ) return;
+			this._xrRaf = session.requestAnimationFrame( loop );
+			this.clock.update( t );
+			let dt = this.clock.getDelta();
+			if ( dt > 0.1 ) dt = 0.1;
+			this.frame ++;
+			if ( onFrame( t, xrFrame ) === false ) return;
+			if ( this._update ) this._update( dt, this.clock.getElapsed() );
+
+		};
+
+		this._xrRaf = session.requestAnimationFrame( loop );
+
+	}
+
+	stopXR() {
+
+		const s = this.xrSession;
+		if ( ! s ) return;
+		this.xrSession = null;
+		try { s.cancelAnimationFrame( this._xrRaf ); } catch { /* the session already ended */ }
+		this.clock.reset();
+		if ( this.running && this._update ) this.start( this._update );
 
 	}
 

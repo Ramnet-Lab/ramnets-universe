@@ -116,7 +116,16 @@ fn fragment( in: FSIn ) -> vec4f {
 }
 `,
 		} );
-		this.items.push( { mesh, quad, texture, gain, seam, uniforms, pass, rect: [ 0, 0, 0, 0 ], cut: null } );
+		const alt = {}; // the pass for each other output format ( the VR headset's: SpacePost.prepareFormat )
+		for ( const f of this.post._formats.keys() ) alt[ f ] = pass.withFormats( [ f ] );
+		this.items.push( { mesh, quad, texture, gain, seam, uniforms, pass, alt, rect: [ 0, 0, 0, 0 ], cut: null } );
+
+	}
+
+	// every screen's pass for another output format too
+	addFormat( format ) {
+
+		for ( const it of this.items ) if ( ! it.alt[ format ] ) it.alt[ format ] = it.pass.withFormats( [ format ] );
 
 	}
 
@@ -183,8 +192,8 @@ fn fragment( in: FSIn ) -> vec4f {
 
 	}
 
-	// draw the visible screens over the finished output ( after the final pass )
-	render( view, W, H ) {
+	// draw the visible screens over the finished output ( after the final pass ); format: the output's, when not the canvas'
+	render( view, W, H, format = null ) {
 
 		this.drawn = 0;
 		if ( ! this.items.length || ! this._prepare( W, H ) ) return;
@@ -197,7 +206,7 @@ fn fragment( in: FSIn ) -> vec4f {
 			const [ x, y, w, h ] = it.rect;
 			rp.setViewport( 0, 0, W, H, 0, 1 );
 			rp.setScissorRect( x, y, w, h );
-			it.pass.draw( rp );
+			( format ? it.alt[ format ] : it.pass ).draw( rp );
 			this.drawn ++;
 
 		}
