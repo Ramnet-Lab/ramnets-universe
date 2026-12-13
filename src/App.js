@@ -474,6 +474,7 @@ export class App {
 
 		if ( on === !! this.paused ) return;
 		this.paused = on;
+		this.loungeScreen?.setPaused( on ); // the frame loop stops: the film's link goes to standby by itself
 		const a = this.audio, ctx = a && a.ctx;
 		if ( on ) {
 
@@ -2512,7 +2513,8 @@ export class App {
 				this._cockpitFeed( dt );
 				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
-				this.loungeScreen?.frame( dt );
+				// the lounge's screen is the Asterline's: while the Ranger is flown it is put away as out of the cockpit ( standby, let go )
+				if ( this.shipChoice.current === 'asterline' ) this.loungeScreen?.frame( dt ); else this.loungeScreen?.away( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				if ( this.cockpit.walking ) this._interactFrame(); // after the update: the prompt picks from the pose this frame renders
 				this._holoTableFrame( dt );

@@ -91,6 +91,7 @@ export class RelayClient {
 		this.url = url;
 		this.site = site === 'youtube' ? 'youtube' : 'code';
 		this.media = null;
+		this.caps = []; // what this session's relay can do beyond the basics ( its ready message's caps, e.g. 'media-cmd' )
 		this.WS = WS;
 		this.decode = decode;
 		this.onChange = onChange;
@@ -119,7 +120,7 @@ export class RelayClient {
 		this._set( 'connecting' );
 		this.error = null; this.endReason = null; this.blocked = null; this.queue = null;
 		this.stale = !! this.frame; // the last picture stays up until the new session's first
-		this.sent = 'active'; this._connT = 0; this.audioInfo = null; this.media = null;
+		this.sent = 'active'; this._connT = 0; this.audioInfo = null; this.media = null; this.caps = [];
 		if ( this.onReset ) this.onReset();
 		const gen = ++ this._gen;
 		const q = new URLSearchParams( { w: String( Math.round( w ) ), h: String( Math.round( h ) ) } );
@@ -244,7 +245,8 @@ export class RelayClient {
 			case 'ready':
 				this.sid = String( m.sid || '' ); this.w = m.w | 0; this.h = m.h | 0;
 				this.idleS = this.idleLeft = Math.max( 10, Number( m.idleS ) || 120 );
-				this.queue = null; this.audioInfo = m.audio || null; this._set( 'live' );
+				this.queue = null; this.audioInfo = m.audio || null; this.caps = Array.isArray( m.caps ) ? m.caps.map( String ) : [];
+				this._set( 'live' );
 				if ( ! this.audioWant ) this._send( { t: 'audio', on: false } ); // sessions start with sound on
 				this._syncMode();
 				if ( this._pendingNav ) { this._send( { t: 'nav', url: this._pendingNav } ); this._pendingNav = null; }
@@ -370,6 +372,16 @@ export class RelayClient {
 		const url = String( text ).trim().slice( 0, 2000 );
 		if ( this.live ) { this._input(); this._send( { t: 'nav', url } ); } else if ( this.open ) this._pendingNav = url; // sent once ready
 		return null;
+
+	}
+
+	// a command straight to the page's film player ( act: 'toggle', 'play', 'pause', 'full', 'unfull' ), whatever has the page's focus.
+	// Only where the relay says it can ( caps 'media-cmd' ): false otherwise, and the caller presses the player's keys instead
+	mediaCmd( act ) {
+
+		if ( ! this.live || ! this.caps.includes( 'media-cmd' ) || ! /^(toggle|play|pause|full|unfull)$/.test( act ) ) return false;
+		this._input();
+		return this._send( { t: 'media', act } );
 
 	}
 

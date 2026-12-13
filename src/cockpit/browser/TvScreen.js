@@ -24,6 +24,9 @@ const [ W, H ] = L.canvas, BOT = H - L.strip, HOME = 'https://www.youtube.com/';
 export const START = 'https://www.youtube.com/results?search_query=space+4k';
 // a watch page's film id, or null
 const filmId = ( u ) => { const m = /^https:\/\/(?:www\.)?youtube\.com\/watch\?(?:.*&)?v=([\w-]{6,20})/.exec( u || '' ); return m ? m[ 1 ] : null; };
+// what was typed as an address to open with: a YouTube address as it is, words as a YouTube search ( as the relay reads them )
+const typedUrl = ( s ) => /^https?:\/\//i.test( s ) ? s : /^[^\s/]+\.[a-z]{2,}(?:[/:?#]|$)/i.test( s ) ? 'https://' + s : 'https://www.youtube.com/results?search_query=' + encodeURIComponent( s );
+const FULL_WAIT = 4000; // ms a full screen press is assumed done before a report confirms it ( the relay reports every 2 s )
 const C = {
 	ground: '#030405', strip: '#0c0e11', box: 'rgba(255,255,255,0.07)', boxHi: 'rgba(255,255,255,0.18)', on: 'rgba(255,255,255,0.13)',
 	rule: 'rgba(255,255,255,0.16)', text: '#e9ebee', dim: '#8d939c', faint: '#5a6068', accent: '#ff4e45', amber: '#ffb54a', focus: '#7fb8ff',
@@ -41,7 +44,11 @@ export class TvScreen extends Screen {
 		this.search = { focus: false, text: '', caret: 0, all: false };
 		this.lastUrl = START; // the page a new session opens on ( kept across links: LoungeScreen resumes there )
 		this.autoFull = true; // a film fills the screen as it starts
-		this._fullFor = null; // the film last sent to full screen
+		this._fullFor = null; // the film sent to full screen on this page ( once per film and page: a reload, or a new link, may again )
+		this._leftFor = null; // the film whose full screen was left by hand ( it stays left, across links too )
+		this._pendFull = null; // { full, at }: a full screen press not yet confirmed by the relay's report
+		this._pageUrl = null; // the page the full screen state above belongs to
+		this._wasFull = false; // the last report's full screen
 		this.lastFilm = null; // { url, time }: the film last reported on a watch page, so a new link picks it up where it was
 		this.hoverKey = null;
 		this.hoverAt = null;
@@ -72,10 +79,23 @@ export class TvScreen extends Screen {
 	_relayChanged( what ) {
 
 		const R = this.relay;
+		if ( what === 'state' && R.state === 'connecting' ) { this._pageUrl = null; this._pendFull = null; }
 		if ( what === 'page' && R.live && R.page.url && /^https:\/\/(www\.)?youtube\.com\//.test( R.page.url ) ) {
 
+			// a new page ( another film, a reload such as YouTube's &themeRefresh, a new link ): its film may fill the screen again
+			if ( R.page.url !== this._pageUrl ) { this._pageUrl = R.page.url; this._fullFor = null; this._pendFull = null; this._wasFull = false; }
 			this.lastUrl = R.page.url;
-			if ( R.media ) this.lastFilm = { url: R.page.url, time: R.media.time };
+			const m = R.media, id = filmId( R.page.url );
+			if ( m ) {
+
+				this.lastFilm = { url: R.page.url, time: m.time };
+				const p = this._pendFull;
+				if ( p && ( m.full === p.full || Date.now() - p.at > FULL_WAIT ) ) this._pendFull = null; // confirmed, or it never took
+				// left on the page itself ( YouTube's own button or f ): that film stays left
+				if ( this._wasFull && ! m.full && ! this._pendFull && id ) this._leftFor = id;
+				this._wasFull = !! m.full;
+
+			}
 			this._autoFull();
 
 		}
@@ -90,8 +110,9 @@ export class TvScreen extends Screen {
 	firstUrl() {
 
 		const u = this.lastUrl || START, f = this.lastFilm;
-		if ( ! f || f.url !== u || ! ( f.time > 5 ) ) return u;
-		try { const x = new URL( u ); x.searchParams.set( 't', Math.floor( f.time ) + 's' ); return x.href; } catch { return u; }
+		if ( ! f || f.url !== u ) return u;
+		// the moment last reported replaces any t the address had ( one near the start: none, the film starts at 0 )
+		try { const x = new URL( u ); if ( f.time > 5 ) x.searchParams.set( 't', Math.floor( f.time ) + 's' ); else x.searchParams.delete( 't' ); return x.href; } catch { return u; }
 
 	}
 
@@ -99,7 +120,8 @@ export class TvScreen extends Screen {
 
 		this.search.focus = false;
 		const s = String( text ).trim();
-		if ( s ) this.relay.nav( s );
+		// with no session open ( between attempts ) the next one opens there instead of the last page
+		if ( s && ! this.relay.nav( s ) && ! this.relay.open ) { this.lastUrl = typedUrl( s ); this.lastFilm = null; }
 		if ( ! this.relay.open && this.canEnable ) this.enable();
 		this.dirty = true;
 
@@ -110,17 +132,26 @@ export class TvScreen extends Screen {
 	reload() { if ( this.relay.open ) this.relay.reload(); else this.enable(); }
 	home() { this.navigate( HOME ); }
 
-	// YouTube's own keys, sent as presses: k plays and pauses, f fills the viewport with the film ( and leaves it )
-	_press( key, code ) { this.relay.key( { key, code } ); this.dirty = true; }
-	playPause() { this._press( 'k', 'KeyK' ); }
-	get full() { const m = this.relay.media; return !! ( this.relay.live && m && m.full ); }
-	// f, and the state assumed until the relay's next report ( every 2 s ) so a second press does not undo the first
-	fullScreen() {
+	// the player's own controls: through the relay's media command where it has one ( straight at the player, whatever has the page's
+	// focus ), else YouTube's keys sent as presses ( k plays and pauses, f fills the viewport with the film and leaves it )
+	_player( act, key, code ) { if ( ! this.relay.mediaCmd( act ) ) this.relay.key( { key, code } ); this.dirty = true; }
+	playPause() { this._player( 'toggle', 'k', 'KeyK' ); }
+	// full screen as last reported, or as pressed until a report confirms it ( FULL_WAIT )
+	get full() {
 
-		const m = this.relay.media;
-		this._press( 'f', 'KeyF' );
-		if ( m ) m.full = ! m.full;
-		this._fullFor = filmId( this.relay.page.url ) || this._fullFor;
+		const R = this.relay, m = R.media, p = this._pendFull;
+		if ( ! ( R.live && m ) ) return false;
+		if ( p && Date.now() - p.at < FULL_WAIT ) return p.full;
+		return !! m.full;
+
+	}
+	// into full screen or out of it ( byHand: the visitor's choice, remembered for the film when it leaves full screen )
+	fullScreen( byHand = true ) {
+
+		const to = ! this.full, id = filmId( this.relay.page.url );
+		this._player( to ? 'full' : 'unfull', 'f', 'KeyF' );
+		this._pendFull = { full: to, at: Date.now() };
+		if ( id ) { this._fullFor = id; if ( byHand ) this._leftFor = to ? null : id; }
 
 	}
 
@@ -128,10 +159,10 @@ export class TvScreen extends Screen {
 	_autoFull() {
 
 		const R = this.relay, m = R.media, id = filmId( R.page.url );
-		if ( ! this.autoFull || ! R.live || ! m || ! id || id === this._fullFor ) return;
+		if ( ! this.autoFull || ! R.live || ! m || ! id || id === this._fullFor || id === this._leftFor || this._pendFull ) return;
 		if ( m.full ) { this._fullFor = id; return; }
 		if ( m.paused || ! ( m.time > 0.3 ) ) return;
-		this.fullScreen();
+		this.fullScreen( false );
 
 	}
 
@@ -180,6 +211,8 @@ export class TvScreen extends Screen {
 		if ( mod && ( k === 'r' || k === 'R' ) ) { this.reload(); return true; }
 		if ( ! s.focus ) {
 
+			// f: the player's full screen, tracked as the strip's button is ( Esc then knows the state before the next report )
+			if ( this.relay.live && this.relay.media && ! mod && ! e.alt && ( k === 'f' || k === 'F' ) ) { this.fullScreen(); return true; }
 			if ( this.relay.live ) { this.relay.key( e ); return true; } // the page has the keys ( YouTube's: k, space, f, j, l ... )
 			if ( k === 'Enter' && this.canEnable ) { this.enable(); return true; }
 			if ( k.length === 1 && ! mod ) { this.focusSearch(); } else return false;
@@ -228,8 +261,10 @@ export class TvScreen extends Screen {
 
 	}
 
-	wheel( dy ) {
+	// a wheel step at ( u, v ) on the screen ( the cockpit's pick for this event ), or where the pointer last hovered
+	wheel( dy, u, v ) {
 
+		if ( u !== undefined && v !== undefined ) this.hover( u, v );
 		const p = this.hoverAt && this._liveAt( this.hoverAt[ 0 ], this.hoverAt[ 1 ] );
 		if ( p ) this.relay.wheel( p[ 0 ], p[ 1 ], dy );
 
@@ -283,8 +318,11 @@ export class TvScreen extends Screen {
 		const b0 = Math.floor( this.blink * 2 );
 		this.blink += dt;
 		if ( this.search.focus && Math.floor( this.blink * 2 ) !== b0 ) this.dirty = true;
-		if ( this.away ) return;
 		const R = this.relay;
+		// a refusal's note in the strip lasts 5 s: repaint when it goes, even on a still page
+		const bl = !! ( R.blocked && Date.now() - R.blocked.at < 5000 );
+		if ( bl !== this._blShown ) { this._blShown = bl; this.dirty = true; }
+		if ( this.away ) return;
 		// the film's clock, once a second ( a repaint of the strip with the next picture, or alone when the picture is still )
 		const t = this.mediaTime, clock = t === null ? '' : clockText( t ) + ( R.media.duration ? ' / ' + clockText( R.media.duration ) : '' );
 		if ( clock !== this._clock ) { this._clock = clock; this.dirty = true; }
