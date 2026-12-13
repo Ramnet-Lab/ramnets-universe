@@ -21,6 +21,7 @@ class FakeXR extends EventTarget {
 	active = false;
 	quality = 'medium';
 	head = { position: new Vector3( 0.1, 0.04, - 0.2 ), quaternion: new Quaternion() };
+	rigShip( p, q ) { p.copy( c.eye ); q.identity(); return true; }
 	recenter() { this.recentered = true; }
 	exit() { this.exited = true; this.active = false; this.dispatchEvent( new Event( 'end' ) ); }
 }
@@ -54,6 +55,7 @@ const a = {
 };
 const p = new XRPanels( a, false );
 assert.equal( p.active, false ); assert.equal( c.keys.length, 0 ); assert.equal( a.ui.onPanelView, undefined );
+c.headQuat.setFromEuler( new Euler( - 0.25, 0, 0 ) ); // a science seat tilts the desktop camera down
 xr.active = true; xr.dispatchEvent( new Event( 'start' ) );
 assert.equal( c.keys.length, 5 ); assert.equal( overlay.items.length, 5 );
 const tick = () => { p.slots.prompt.screen.update( 1 / 60 ); for ( const s of Object.values( p.slots ) ) s.screen.draw(); };
@@ -78,6 +80,7 @@ assert.equal( c.last[ menu.key ], - 1 );
 menu.screen.draw(); assert.ok( menu.shown && menu.mesh.visible && menu.group.pick() );
 assert.ok( menu.quad.up.distanceTo( new Vector3( 0, 1, 0 ) ) < 1e-9 );
 const eye = c.eye.clone().add( xr.head.position );
+assert.ok( p.head.position.distanceTo( eye ) < 1e-9 && p.head.quaternion.angleTo( xr.head.quaternion ) < 1e-6 );
 assert.ok( Math.abs( menu.quad.center.distanceTo( eye ) - 1 ) < 0.02 );
 const anchored = menu.quad.center.clone(), right = menu.quad.right.clone();
 const corner = new Vector3().fromBufferAttribute( menu.mesh.geometry.attributes.position, 0 );

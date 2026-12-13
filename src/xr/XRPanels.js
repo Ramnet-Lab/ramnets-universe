@@ -108,6 +108,8 @@ export class XRPanels {
 				a.post.screens.items.push( overlay );
 
 			}
+			// The headset may have prepared its output format while these screens were put away.
+			if ( a.xr?.active && a.xr.format !== a.post.outputFormat ) a.post.screens.addFormat( a.xr.format );
 
 		} else this.build( c );
 		a.ui.root.toggleAttribute( 'data-xr-panels', true );
@@ -178,13 +180,12 @@ export class XRPanels {
 	readHead( out ) {
 
 		const c = this.cockpit, xr = this.app.xr;
-		out.position.copy( c.eye ); out.quaternion.copy( c.headQuat );
-		if ( xr?.active ) {
+		if ( xr?.active && xr.rigShip( out.position, out.quaternion ) ) {
 
-			out.position.add( _offset.copy( xr.head.position ).applyQuaternion( c.headQuat ) );
+			out.position.add( _offset.copy( xr.head.position ).applyQuaternion( out.quaternion ) );
 			out.quaternion.multiply( xr.head.quaternion );
 
-		}
+		} else { out.position.copy( c.eye ); out.quaternion.copy( c.headQuat ); }
 		return out;
 
 	}

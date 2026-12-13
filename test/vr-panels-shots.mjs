@@ -50,11 +50,10 @@ async function check( name ) {
 			a.adaptive = false; a.flight.setPose( { world: [ 0, 4, 40 ], observer: 'static' } );
 			a.ui.setKeys( false, false ); a.setHolo( true );
 			window.panelClicks = [];
-			a.xr ||= { active: false, quality: 'medium' }; // the desktop branch also runs before vr-core is merged
 			for ( const id of [ 'recenter', 'exit' ] ) {
 
-				const original = a.xr[ id ]?.bind( a.xr );
-				a.xr[ id ] = () => { panelClicks.push( [ id ] ); return original?.(); };
+				const original = a.xr[ id ].bind( a.xr );
+				a.xr[ id ] = () => { panelClicks.push( [ id ] ); return original(); };
 
 			}
 			const nav = a._navAuto.bind( a );
