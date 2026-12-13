@@ -19,9 +19,9 @@ const ok = ( cond, msg ) => { console.log( `${ cond ? 'ok  ' : 'FAIL' } ${ msg }
 
 try {
 
-	const { SCENES } = await import( './surface-soft-checks.mjs' );
 	const reports = {};
-	const phoneViews = [ 'soft_lounge', 'quilt_near', 'blanket_near', 'rug_full', 'rug_edge', 'bean_near', 'plastic_white', 'plastic_black' ];
+	const phoneViews = [ 'soft_lounge', 'quilt_near', 'blanket_near', 'rug_full', 'rug_edge', 'bean_near', 'plastic_white', 'plastic_black',
+		'quarters_bunk', 'quarters_media_front', 'quarters_rug', 'quarters_bean', 'quarters_white' ];
 	for ( const phone of [ false, true ] ) {
 
 		const ctx = await browser.newContext( { viewport: { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone } );
@@ -32,13 +32,14 @@ try {
 		await page.goto( `http://127.0.0.1:${ PORT }/test/surface-soft.html` );
 		await page.waitForFunction( () => window.__result, null, { timeout: 600000 } );
 		const result = await page.evaluate( () => window.__result );
+		const scenes = await page.evaluate( async () => ( await import( '/test/surface-soft-checks.mjs' ) ).SCENES );
 		const device = phone ? 'phone' : 'desktop';
 		reports[ device ] = result;
 		for ( const c of result.checks ) ok( c.pass, `${ device } ${ c.name }${ c.detail ? ': ' + c.detail : '' }` );
 		if ( result.error ) throw new Error( result.error );
 		ok( await page.evaluate( () => __harness.half ) === phone, `${ device } bake resolution` );
 
-		for ( const [ name, scene ] of Object.entries( SCENES ) ) {
+		for ( const [ name, scene ] of Object.entries( scenes ) ) {
 
 			if ( phone && !phoneViews.includes( name ) ) continue;
 			const views = !phone && name.endsWith( '_near' ) ? [ 'lit', 'normal', 'rough', 'albedo' ]

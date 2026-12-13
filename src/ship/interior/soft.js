@@ -7,7 +7,7 @@ import { SEATING_CUSHIONS, seatingBevel } from './seating.js';
 import { buildMess } from './mess.js';
 import * as Q from './quarters.js';
 
-const RUG = Q.RUG ?? { x: -7.4, z: 10.3, hx: 1.2, hz: 0.85 };
+const RUG = Q.RUG ?? { x: -7.3, z: 10.35, hx: 1.2, hz: 0.85 };
 export { RUG };
 const f = x => x.toFixed( 5 );
 const vec = a => `vec${ a.length }f( ${ a.map( f ).join( ', ' ) } )`;
@@ -16,15 +16,25 @@ const vec = a => `vec${ a.length }f( ${ a.map( f ).join( ', ' ) } )`;
 // to keep a cut piece of cloth, a sewn edge, or a sheet of veneer registered to its box as furniture moves.
 const pieces = new Map( [ 0, 1, 2, 3, 7, 9 ].map( variant => [ variant, [] ] ) );
 pieces.set( 0, [ ...SEATING_CUSHIONS ] );
-const skip = () => {};
-const mesh = { box: skip, bevelBox: skip, tiltedBevelBox: skip, quad: skip, tri: skip, poly: skip, tess: skip };
-const room = {
-	frame: mesh, wall: mesh, lamps: mesh, lights: mesh, beam: skip, V3: ( x, y, z ) => new Vector3( x, y, z ), CAB,
-	uph: ( variant, box ) => pieces.get( variant )?.push( box ),
-	uphMesh: () => ( { p: { push: skip }, n: { push: skip } } ), // curved upholstery needs no box metadata
-};
-Q.buildQuarters( room );
-buildMess( room );
+// Room builders can add meshes, draw methods and vertex buffers independently of upholstery.
+// An unused operation can be called, chained or iterated just like an empty mesh.
+const emptyMesh = new Proxy( () => emptyMesh, {
+	get( _, key ) {
+		if ( key === 'length' ) return 0;
+		if ( key === 'then' ) return undefined;
+		if ( key === Symbol.iterator ) return () => [][ Symbol.iterator ]();
+		if ( key === Symbol.toPrimitive ) return () => 0;
+		return emptyMesh;
+	},
+	set: () => true,
+} );
+export function visitUpholstery( build, uph ) {
+	const room = { uph, V3: ( x, y, z ) => new Vector3( x, y, z ), CAB };
+	build( new Proxy( room, { get: ( ctx, key ) => Object.hasOwn( ctx, key ) ? ctx[ key ] : emptyMesh } ) );
+}
+const collect = ( variant, box ) => pieces.get( variant )?.push( box );
+visitUpholstery( Q.buildQuarters, collect );
+visitUpholstery( buildMess, collect );
 
 // A folded cuff belongs to its nearest full-width throw, including on a bank of parallel bunks.
 const throws = pieces.get( 1 ).filter( b => Math.min( b.h[ 0 ], b.h[ 2 ] ) > 0.18 );
@@ -336,6 +346,8 @@ fn soft_line( d: f32, w: f32, fp: f32 ) -> f32 {
 	return 1.0 - smoothstep( w - aa, w + aa, d );
 }
 fn soft_fade( size: f32, fp: f32 ) -> f32 { return 1.0 - smoothstep( size * 0.6, size * 2.0, fp ); }
+// A repeated motif needs at least two pixels per period. Its mean survives below that scale.
+fn soft_period( pitch: f32, fp: f32 ) -> f32 { return 1.0 - smoothstep( 0.20 * pitch, 0.50 * pitch, fp ); }
 // which mesh-space axis the bevel runs along ( the one the normal is most perpendicular to ) and how far the normal has
 // turned off the nearest face: 0 on a face, ~0.29 at the middle of a 45 degree bevel
 fn soft_edge( n: vec3f ) -> vec2f {
@@ -354,7 +366,7 @@ fn soft_strip( d: f32, halfWidth: f32, fp: f32 ) -> f32 {
 }
 fn soft_dashes( along: f32, pitch: f32, fp: f32 ) -> f32 {
 	let d = ( fract( along / pitch ) - 0.5 ) * pitch;
-	return mix( 0.63, soft_strip( d, pitch * 0.315, fp ), soft_fade( pitch * 0.48, fp ) );
+	return mix( 0.63, soft_strip( d, pitch * 0.315, fp ), soft_period( pitch, fp ) );
 }
 struct soft_Hem { d: f32, inward: vec2f, along: f32, welt: f32, trough: f32, stitch: f32, slope: vec2f }
 fn soft_hem( face: soft_Face, fp: f32, radius: f32 ) -> soft_Hem {
@@ -445,7 +457,9 @@ fn soft_bedding( c: SurfCtx, face: soft_Face, sc: SurfCtx, wool: bool ) -> Surf 
 		col = dyes[ face.dye ];
 		let column = fract( p.x / 0.064 ) - 0.5;
 		let angle = ( p.y + abs( column ) * 0.064 ) * TWO_PI / 0.0058;
-		let visible = soft_fade( 0.0025, fp );
+		let diagonal = vec2f( sign( column ), 1.0 );
+		let twillFP = max( abs( dot( sc.duvdx, diagonal ) ), abs( dot( sc.duvdy, diagonal ) ) );
+		let visible = soft_period( 0.0058, max( fp, twillFP ) );
 		weave = cos( angle ) * visible;
 		twillSlope = -0.063 * sin( angle ) * visible * vec2f( sign( column ), 1.0 );
 		let end = face.end;
@@ -455,7 +469,8 @@ fn soft_bedding( c: SurfCtx, face: soft_Face, sc: SurfCtx, wool: bool ) -> Surf 
 	} else if ( face.h.x > 0.65 && face.h.y < 0.13 ) {
 		// Paired woven ticking on the boxing of a mattress.
 		let phaseM = ( fract( p.x / 0.021 ) - 0.5 ) * 0.021;
-		col *= 1.0 - 0.17 * soft_strip( abs( phaseM ) - 0.0016, 0.00065, fp ) * soft_fade( 0.009, fp );
+		let stripes = soft_strip( abs( phaseM ) - 0.0016, 0.00065, fp );
+		col *= 1.0 - 0.17 * mix( 0.0026 / 0.021, stripes, soft_period( 0.021, fp ) );
 	}
 	let shell = soft_crown( face ) * select( 0.12, 0.035, wool );
 	let slope = soft_slope( F ) * select( 0.43, 0.82, wool ) + shell + swell + e.slope + twillSlope + select( 0.31, 0.27, wool ) * pulls.xy;
@@ -471,17 +486,19 @@ fn soft_veneer( c: SurfCtx, face: soft_Face ) -> Surf {
 	var s = sxSurf();
 	// Matched veneer leaves run the length of a desk. Only a real cross-grain joint changes
 	// the figure; the front edge is banded with a continuous strip along its own long axis.
-	let leaves = select( 1.0, max( 1.0, round( 2.0 * face.h.y / 0.22 ) ), face.known );
-	let width = 2.0 * face.h.y / leaves;
-	let across = face.p.y + face.h.y;
-	let leaf = clamp( floor( across / width ), 0.0, leaves - 1.0 );
+	let leaves = max( 1.0, round( 2.0 * face.h.y / 0.22 ) );
+	// A surface without box metadata is laid in 200 mm leaves centred on multiples of 200 mm.
+	let width = select( 0.20, 2.0 * face.h.y / leaves, face.known );
+	let across = face.p.y + select( 0.10, face.h.y, face.known );
+	let index = floor( across / width );
+	let leaf = select( index, clamp( index, 0.0, leaves - 1.0 ), face.known );
 	let dark = select( 0.0, 1.0, c.zone == 4.0 );
 	let seed = 1.31 + face.seed * 31.0 + leaf * 0.83;
 	let fromEdge = across - leaf * width;
 	// sxWood places the pith near zero across the grain, measured from the centre of this leaf.
 	let wood = sxWood( face.p.x + face.seed, fromEdge - 0.5 * width, seed, dark, c.footprint );
-	let joint = max( select( 0.0, soft_strip( fromEdge, 0.00035, c.footprint ), leaf > 0.0 ),
-		select( 0.0, soft_strip( width - fromEdge, 0.00035, c.footprint ), leaf < leaves - 1.0 ) );
+	let joint = max( select( 0.0, soft_strip( fromEdge, 0.00035, c.footprint ), !face.known || leaf > 0.0 ),
+		select( 0.0, soft_strip( width - fromEdge, 0.00035, c.footprint ), !face.known || leaf < leaves - 1.0 ) );
 	let edge = min( face.h.x - abs( face.p.x ), face.h.y - abs( face.p.y ) );
 	let polish = ( 1.0 - smoothstep( 0.0, 0.07, edge ) ) * ( 0.61 + 0.23 * mx_noise_float3( c.hull * 5.0 ) );
 	s.albedo = wood.rgb * ( 1.0 + 0.14 * polish - 0.16 * joint );
@@ -545,7 +562,7 @@ fn soft_rug( c: SurfCtx ) -> Surf {
 	let pitch = 2.0 * field.x / 3.0;
 	// Three hooked lozenges share a madder field. Secondary half-diamonds fill the spandrels.
 	// A colour change takes place on a weft pick. Subpixel steps fade back to a smooth dye boundary.
-	let pickY = p.y + ( 0.5 - fract( p.y / 0.00245 ) ) * 0.00245 * soft_fade( 0.0011, fp );
+	let pickY = p.y + ( 0.5 - fract( p.y / 0.00245 ) ) * 0.00245 * soft_period( 0.00245, fp );
 	let x = abs( fract( p.x / pitch + 0.5 ) - 0.5 ) * pitch;
 	let y = abs( pickY ) / field.y;
 	let d = x / pitch + y * 0.65;
@@ -581,7 +598,7 @@ fn soft_rug( c: SurfCtx ) -> Surf {
 	let seam = soft_strip( edge - 0.0155, 0.0011, fp );
 	col = mix( col, vec3f( 0.224, 0.102, 0.053 ), binding );
 	let yarn = sxTexUV( t_soft_fabric, c.uv, c, 0.098 ); // 2.45 mm wool picks
-	let abrash = mx_noise_float3( vec3f( p.x * 0.9, p.y * 26.0, 4.1 ) ) * soft_fade( 0.015, fp );
+	let abrash = mx_noise_float3( vec3f( p.x * 0.9, p.y * 26.0, 4.1 ) ) * soft_period( 1.0 / 26.0, fp );
 	let overcast = soft_dashes( along + edge * 0.45, 0.0038, fp );
 	s.albedo = col * ( 1.0 + 0.72 * ( yarn.a - 0.5 ) + 0.09 * abrash - 0.14 * seam + binding * 0.14 * ( overcast - 0.63 ) );
 	s.rough = 0.89 + 0.09 * ( 0.5 - yarn.a ) + 0.028 * abrash - 0.12 * binding;
@@ -625,16 +642,27 @@ fn soft_boucle( c: SurfCtx ) -> Surf {
 
 fn soft_plastic( c: SurfCtx, white: bool ) -> Surf {
 	var s = sxSurf();
+	if ( white ) {
+		// A fine mould tooling finish. Once the 0.3 mm grain is subpixel the broad panel is clean satin.
+		let detail = soft_period( 0.00030, c.footprint );
+		s.albedo = vec3f( 0.842, 0.853, 0.850 );
+		s.rough = 0.47;
+		if ( detail > 0.0 ) {
+			let grain = sxTex( t_soft_leather, c, 0.045 );
+			s.rough += 0.012 * ( grain.a - 0.5 ) * detail;
+			s.nT = normalize( vec3f( -soft_slope( grain ) * ( 0.009 * detail ), 1.0 ) );
+		}
+		return s;
+	}
 	let mould = sxTex( t_soft_leather, c, 0.055 );
 	let finish = sxTex( t_soft_finish, c, 0.12 );
 	let handling = mx_noise_float3( c.hull * 9.0 + 7.0 ) * soft_fade( 0.046, c.footprint );
 	let oil = finish.b * smoothstep( -0.24, 0.54, handling );
 	let dust = finish.g * ( 0.14 + 0.86 * max( c.n.y, 0.0 ) );
-	let base = select( vec3f( 0.022, 0.023, 0.026 ), vec3f( 0.734, 0.747, 0.746 ), white );
-	s.albedo = base * ( 1.0 + select( 0.030, 0.015, white ) * ( finish.a - 0.5 ) ) + select( 0.008, 0.0005, white ) * dust;
+	s.albedo = vec3f( 0.022, 0.023, 0.026 ) * ( 1.0 + 0.030 * ( finish.a - 0.5 ) ) + 0.008 * dust;
 	// Oil chiefly broadens the reflected lobe, so its whorls show up under a moving, grazing highlight.
-	s.rough = select( 0.215, 0.39, white ) + select( 0.055, 0.018, white ) * ( finish.a - 0.5 ) + select( 0.16, 0.018, white ) * oil + 0.030 * dust;
-	s.nT = normalize( vec3f( -soft_slope( mould ) * select( 0.025, 0.051, white ), 1.0 ) );
+	s.rough = 0.215 + 0.055 * ( finish.a - 0.5 ) + 0.16 * oil + 0.030 * dust;
+	s.nT = normalize( vec3f( -soft_slope( mould ) * 0.025, 1.0 ) );
 	return s;
 }
 
