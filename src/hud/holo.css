@@ -6,6 +6,9 @@
 .holo *, .holo *::before, .holo *::after { box-sizing: border-box; margin: 0; padding: 0; }
 .holo-cv { position: absolute; inset: 0; width: 100%; height: 100%; }
 
+/* The cockpit screens carry this HUD in a headset and its desktop preview. */
+[data-xr-panels] :is(.holo, .interact, .apnote, .scinote, .lostscreen, [data-confirm]) { visibility: hidden; pointer-events: none; }
+
 /* the hover popup */
 .holo-pop { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; gap: 2px; padding: 7px 11px 8px; min-width: 120px; max-width: 240px;
 	background: var(--hglass); border: 1px solid rgba(var(--h), .38); border-left: 2px solid var(--hc); box-shadow: 0 0 14px rgba(var(--h), .16), inset 0 0 12px rgba(var(--h), .06);

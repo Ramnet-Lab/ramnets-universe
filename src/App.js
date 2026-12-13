@@ -45,6 +45,7 @@ import { UI } from './ui/UI.js';
 import { HudLayer } from './ui/HudLayer.js';
 import { Nav } from './nav/Nav.js';
 import { HoloHud } from './hud/HoloHud.js';
+import { XRPanels } from './xr/XRPanels.js';
 import { TagPass } from './render/TagPass.js';
 import { kerrParams } from './physics/kerr.js';
 import * as K from './physics/kerrCPU.js';
@@ -375,6 +376,7 @@ export class App {
 		}
 
 		this.nav = new Nav( this ); // ghzgod's orbital navigation ( src/nav ): frames, the predicted path, holds, nodes, the ball and the map
+		this.xrPanels = new XRPanels( this );
 		await GPU.pipelinesReady();
 		window.__app = this;
 		window.__nav = this.nav;
@@ -2040,7 +2042,7 @@ export class App {
 	// per walking frame: the prompt follows the target, and E uses it
 	_interactFrame() {
 
-		this.ui.setInteract( this._interactTarget() );
+		this.ui.setInteract( this.xrPanels?.active ? this.xrPanels.readPrompt() : this._interactTarget() );
 		if ( this.input.hit( 'KeyE' ) ) this._interact();
 
 	}

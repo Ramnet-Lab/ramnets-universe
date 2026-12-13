@@ -480,7 +480,8 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		const star = cause === 'star', planet = cause === 'planet', root = this.$.lostclock.closest( '.lostc' );
 		if ( root ) {
 
-			root.querySelector( '[data-losttitle]' ).textContent = planet ? 'Crashed into ' + ( body || 'a planet' ) : star ? 'Burned up in the star' : 'Past the event horizon';
+			this.lostTitle = planet ? 'Crashed into ' + ( body || 'a planet' ) : star ? 'Burned up in the star' : 'Past the event horizon';
+			root.querySelector( '[data-losttitle]' ).textContent = this.lostTitle;
 			root.querySelector( '[data-lostsub]' ).textContent = planet ? 'Contact with the surface. Signal lost.' : star ? 'The hull reached the photosphere.' : 'Outside, that moment never arrives.';
 
 		}
@@ -512,7 +513,8 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 
 	get resetOpen() {
 
-		return ! this.el.querySelector( '[data-confirm]' ).hidden;
+		const d = this._resetDialog || ( this._resetDialog = this.el.querySelector( '[data-confirm]' ) );
+		return ! d.hidden;
 
 	}
 
@@ -598,6 +600,7 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		// free look circles the ship: the explore camera has none. Two copies: the dock's shows with the interface hidden, and with it up
 		// one on its own row above the views takes over, so the dock stays clear of the hold buttons by the navball ( ui.css )
 		for ( const b of this.$.orbitcam ) b.hidden = mode === 'explore';
+		this.onPanelView?.();
 
 	}
 

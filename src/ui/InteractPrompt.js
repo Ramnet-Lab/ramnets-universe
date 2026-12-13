@@ -31,7 +31,8 @@ export class InteractPrompt {
 	set( t, touch ) {
 
 		const key = t ? t.key : '', loading = !! ( t && t.loading );
-		if ( key === this._key && !! touch === this._touch && loading === this._loading ) return;
+		if ( key === this._key && t?.text === this.target?.text && !! touch === this._touch && loading === this._loading ) return;
+		this.target = t;
 		this._key = key;
 		this._touch = !! touch;
 		this._loading = loading;
