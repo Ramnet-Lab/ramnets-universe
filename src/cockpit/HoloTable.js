@@ -4,6 +4,7 @@ import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { LAYERS } from '../engine/render/SceneRenderer.js';
 import { HOLO_TABLE } from './layout.js';
+import { RayDrag } from './RayDrag.js';
 import { holoMaterial, holoMapR, holoRadial, HOLO_C, HOLO_D, HOLO_HW, HOLO_HL, HOLO_Y0, HOLO_Y1 } from './HoloTableMaterial.js';
 import { centerOf, STAR_T } from '../data/seed.js';
 import { knownSystems } from '../data/galaxy.js';
@@ -299,6 +300,8 @@ function atlasFont( ctx, style ) {
 }
 
 const _d = new Vector3(), _to = new Vector3(), _td = new Vector3(), _v = new Vector3(), _w = new Vector3();
+const _head = new Quaternion();
+const facing = ( ck ) => ck.xrRig ? _head.copy( ck.headQuat ).multiply( ck.xrRig.head.quaternion ) : ck.headQuat;
 const fin = ( x, d = 0 ) => Number.isFinite( x ) ? x : d;
 const col = ( c, a ) => [ c[ 0 ], c[ 1 ], c[ 2 ], a ];
 const smooth = ( a, b, x ) => { const t = Math.min( 1, Math.max( 0, ( x - a ) / ( b - a ) ) ); return t * t * ( 3 - 2 * t ); };
@@ -667,7 +670,7 @@ export class HoloTable {
 	holding() {
 
 		const d = this.down;
-		return this.keyGrab || !! ( d && d.hit && ( d.hit.kind !== 'button' || d.hit.id === 'grab' ) && d.hit.kind !== 'bill' );
+		return this.keyGrab || !! this.gripDrag || !! ( d && d.hit && ( d.hit.kind !== 'button' || d.hit.id === 'grab' ) && d.hit.kind !== 'bill' );
 
 	}
 
@@ -882,14 +885,14 @@ export class HoloTable {
 		// the hover under the pointer ( the centre dot when walking under pointer lock )
 		this.hover = - 1; this.hoverBtn = null; this.hoverBill = null; this.hoverPath = - 1;
 		this._pathPickable = !! ( app.orbit && app.orbit.active && ! ( app.orbit.autopilot.active && app.orbit.autopilot.kind === 'transfer' ) );
-		if ( this.pointer && cockpit && ! opening ) {
+		if ( ( this.pointer || this.rayHover ) && cockpit && ! opening ) {
 
-			const [ x, y, w, h ] = this.pointer;
+			const [ x, y, w, h ] = this.pointer || [];
 			const galPick = this.layer !== 'galaxy' || t0 - this._gPickAt > 50; // the galaxy's 14k points: 20 picks a second
-			if ( galPick ) {
+			if ( this.rayHover || galPick ) {
 
 				if ( this.layer === 'galaxy' ) this._gPickAt = t0;
-				const hit = this.pick( cockpit, x, y, w, h );
+				const hit = this.rayHover || this.pick( cockpit, x, y, w, h );
 				if ( hit && hit.kind === 'planet' ) this.hover = hit.index;
 				if ( hit && hit.kind === 'button' ) this.hoverBtn = hit;
 				if ( hit && hit.kind === 'bill' ) this.hoverBill = hit;
@@ -1625,9 +1628,9 @@ export class HoloTable {
 	// the ray through css px ( x, y ): _to, _td in table metres
 	_ray( ck, x, y, w, h ) {
 
-		const th = ck.th, aspect = w / h;
-		_td.set( ( x / w * 2 - 1 ) * th * aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
-		_to.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
+		ck._ray( x, y, w, h, _to, _td );
+		_td.applyQuaternion( FRAME_I );
+		_to.sub( CENTRE ).applyQuaternion( FRAME_I );
 
 	}
 
@@ -1635,6 +1638,12 @@ export class HoloTable {
 	_rayNearCentre( ck, x, y, w, h ) {
 
 		this._ray( ck, x, y, w, h );
+		return this._nearCentre();
+
+	}
+
+	_nearCentre() {
+
 		const o = this.view.off, t = Math.max( 0.05, ( o[ 0 ] - _to.x ) * _td.x + ( o[ 1 ] - _to.y ) * _td.y + ( o[ 2 ] - _to.z ) * _td.z );
 		return new Vector3().copy( _to ).addScaledVector( _td, t );
 
@@ -1647,7 +1656,8 @@ export class HoloTable {
 		const o = this.view.off;
 		_to.copy( ck.eye ).sub( CENTRE ).applyQuaternion( FRAME_I );
 		const dist = Math.max( 0.4, Math.hypot( o[ 0 ] - _to.x, o[ 1 ] - _to.y, o[ 2 ] - _to.z ) );
-		const r = _v.set( 1, 0, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I ), f = _w.set( 0, 0, - 1 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
+		const head = facing( ck );
+		const r = _v.set( 1, 0, 0 ).applyQuaternion( head ).applyQuaternion( FRAME_I ), f = _w.set( 0, 0, - 1 ).applyQuaternion( head ).applyQuaternion( FRAME_I );
 		r.y = 0; f.y = 0;
 		if ( r.lengthSq() < 1e-6 ) r.set( - f.z, 0, f.x );
 		if ( f.lengthSq() < 1e-6 ) f.set( r.z, 0, - r.x );
@@ -1692,11 +1702,27 @@ export class HoloTable {
 
 		if ( ! ck || this._openingNow ) return null;
 		this._ray( ck, x, y, w, h );
+		return this._pickRay( ck, uiOnly );
+
+	}
+
+	pickRay( ck, origin, dir ) {
+
+		if ( ! ck || this._openingNow ) return null;
+		_to.copy( origin ).sub( CENTRE ).applyQuaternion( FRAME_I );
+		_td.copy( dir ).applyQuaternion( FRAME_I );
+		return this._pickRay( ck, false );
+
+	}
+
+	_pickRay( ck, uiOnly ) {
+
 		const tv = this._volume();
 		if ( this.bills.length ) {
 
 			// the list's rows face the eye: the hit in the camera's right / up at each row's anchor
-			const r = _v.set( 1, 0, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I ), u = _w.set( 0, 1, 0 ).applyQuaternion( ck.headQuat ).applyQuaternion( FRAME_I );
+			const head = facing( ck );
+			const r = _v.set( 1, 0, 0 ).applyQuaternion( head ).applyQuaternion( FRAME_I ), u = _w.set( 0, 1, 0 ).applyQuaternion( head ).applyQuaternion( FRAME_I );
 			const f = new Vector3().crossVectors( u, r );
 			for ( const b of this.bills ) {
 
@@ -1706,7 +1732,7 @@ export class HoloTable {
 				if ( tt <= 0 || tt > REACH ) continue;
 				const px = _to.x + _td.x * tt - b.A[ 0 ], py = _to.y + _td.y * tt - b.A[ 1 ], pz = _to.z + _td.z * tt - b.A[ 2 ];
 				const lx = px * r.x + py * r.y + pz * r.z, ly = px * u.x + py * u.y + pz * u.z;
-				if ( lx > b.x0 && lx < b.x1 && ly > b.y0 && ly < b.y1 ) return { kind: 'bill', i: b.i, op: b.op, a: b.a, on: b.on };
+				if ( lx > b.x0 && lx < b.x1 && ly > b.y0 && ly < b.y1 ) return { kind: 'bill', i: b.i, op: b.op, a: b.a, on: b.on, t: tt };
 
 			}
 
@@ -1723,11 +1749,12 @@ export class HoloTable {
 			const tt = _v.copy( p.c ).sub( _to ).dot( p.n ) / den;
 			if ( tt <= 0 ) continue;
 			_w.copy( _to ).addScaledVector( _td, tt ).sub( p.c );
-			if ( Math.abs( _w.dot( p.u ) ) < p.w / 2 + 0.004 && Math.abs( _w.dot( p.v ) ) < p.d / 2 + 0.004 ) return { kind: 'button', id, side: p.side };
+			const u = _w.dot( p.u ), v = _w.dot( p.v );
+			if ( Math.abs( u ) < p.w / 2 + 0.004 && Math.abs( v ) < p.d / 2 + 0.004 ) return { kind: 'button', id, side: p.side, t: tt, u: u / p.w + 0.5, v: 0.5 - v / p.d };
 
 		}
 
-		if ( uiOnly || this.charting && this.layer === 'system' ) return this.charting ? { kind: 'table' } : null;
+		if ( uiOnly || this.charting && this.layer === 'system' ) return this.charting ? { kind: 'table', t: tv } : null;
 		if ( this.layer === 'system' ) {
 
 			let best = null, bd = PICK_RAD;
@@ -1739,7 +1766,7 @@ export class HoloTable {
 				const along = p.dot( _td );
 				if ( along <= 0 ) continue;
 				const ang = Math.sqrt( Math.max( 0, p.lengthSq() - along * along ) ) / along;
-				if ( ang < bd ) { bd = ang; best = { kind: 'planet', index: e.index, name: e.name }; }
+				if ( ang < bd ) { bd = ang; best = { kind: 'planet', index: e.index, name: e.name, t: along }; }
 
 			}
 
@@ -1748,7 +1775,7 @@ export class HoloTable {
 			const P = this._pathPts;
 			if ( P && this._pathPickable ) {
 
-				let bi = - 1, bd2 = PICK_RAD * 0.7;
+				let bi = - 1, bt = 0, bd2 = PICK_RAD * 0.7;
 				const n = P.length / 3, st = Math.max( 1, Math.floor( n / 900 ) );
 				for ( let i = 0; i < n; i += st ) {
 
@@ -1758,21 +1785,21 @@ export class HoloTable {
 					const along = q.dot( _td );
 					if ( along <= 0 ) continue;
 					const ang = Math.sqrt( Math.max( 0, q.lengthSq() - along * along ) ) / along;
-					if ( ang < bd2 ) { bd2 = ang; bi = i; }
+					if ( ang < bd2 ) { bd2 = ang; bi = i; bt = along; }
 
 				}
 
-				if ( bi >= 0 ) return { kind: 'path', index: bi };
+				if ( bi >= 0 ) return { kind: 'path', index: bi, t: bt };
 
 			}
 
-			return { kind: 'table' };
+			return { kind: 'table', t: tv };
 
 		}
 
 		const g = this.g;
-		if ( ! g ) return { kind: 'table' };
-		let best = - 1, bd = G_PICK_RAD;
+		if ( ! g ) return { kind: 'table', t: tv };
+		let best = - 1, bt = 0, bd = G_PICK_RAD;
 		const P = g.P, Q = this.P.galaxy;
 		for ( let i = 0; i < g.n; i ++ ) {
 
@@ -1782,11 +1809,11 @@ export class HoloTable {
 			const along = px * _td.x + py * _td.y + pz * _td.z;
 			if ( along <= 0 ) continue;
 			const ang = Math.sqrt( Math.max( 0, px * px + py * py + pz * pz - along * along ) ) / along;
-			if ( ang < bd ) { bd = ang; best = i; }
+			if ( ang < bd ) { bd = ang; best = i; bt = along; }
 
 		}
 
-		return best >= 0 ? { kind: 'system', i: best, login: g.logins[ best ] } : { kind: 'table' };
+		return best >= 0 ? { kind: 'system', i: best, login: g.logins[ best ], t: bt } : { kind: 'table', t: tv };
 
 	}
 
@@ -1795,6 +1822,8 @@ export class HoloTable {
 	// mods: { shift, alt }
 	pointerMove( ck, x, y, w, h, mods = {} ) {
 
+		this.rayHover = null;
+		if ( this.down?.ray ) return false;
 		const last = this.pointer;
 		this.pointer = [ x, y, w, h ];
 		const d = this.down;
@@ -1835,6 +1864,12 @@ export class HoloTable {
 	pointerDown( ck, x, y, w, h, free, button = 0 ) {
 
 		const hit = this.pick( ck, x, y, w, h );
+		return this._pressHit( hit, x, y, free, button );
+
+	}
+
+	_pressHit( hit, x, y, free, button ) {
+
 		if ( ! hit || ( button === 2 && ( hit.kind === 'button' || hit.kind === 'bill' ) ) ) return false;
 		this.down = { x, y, px: x, py: y, moved: 0, free, hit, button };
 		this._grabT = performance.now() / 1000;
@@ -1843,16 +1878,57 @@ export class HoloTable {
 
 	}
 
+	pointerDownRay( ck, origin, dir, hit = this.pickRay( ck, origin, dir ) ) {
+
+		if ( ! this._pressHit( hit, 0, 0, true, 0 ) ) return false;
+		this.down.ray = new RayDrag( ck, origin, dir, hit.t );
+		return true;
+
+	}
+
+	// A grip near the table works like Z. A held trigger on the map works like a mouse drag.
+	pointerMoveRay( ck, origin, dir, hit, grip ) {
+
+		this.rayHover = hit;
+		this.pointer = null;
+		if ( ! grip ) this.gripDrag = null;
+		else if ( ! this.gripDrag ) this.gripDrag = new RayDrag( ck, origin, dir, Math.max( 0.4, hit?.t ?? 1 ) );
+		const d = this.down, drag = d?.ray || this.gripDrag;
+		if ( ! drag ) return;
+		const x = drag.x, y = drag.y;
+		if ( ! drag.move( origin, dir ) ) { if ( d ) d.moved = Infinity; return; }
+		if ( d ) d.moved = Math.max( d.moved, Math.hypot( drag.x, drag.y ) );
+		if ( this.holding() && ( ! d || d.moved >= 3 ) && ( x !== drag.x || y !== drag.y ) ) this.grab( ck, drag.x - x, drag.y - y, {}, ck.viewH );
+
+	}
+
+	pointerUpRay( ck, origin, dir, hit, app ) {
+
+		const d = this.down;
+		if ( ! d?.ray ) return { consumed: false, action: null };
+		this.pointerMoveRay( ck, origin, dir, hit, false );
+		const result = this._releaseHit( hit, app.world, app );
+		result.clicked = !! hit && d.moved < 5;
+		return result;
+
+	}
+
 	// the release: a click on a button presses it, on a planet or a galaxy system picks it. Returns what the app has to do
 	// ( for App._holoTableAct ) or null; consumed says whether the table had the press
 	pointerUp( ck, x, y, w, h, view, world, app ) {
+
+		if ( ! this.down || this.down.ray ) return { consumed: false, action: null };
+		return this._releaseHit( this.pick( ck, x, y, w, h ), world, app );
+
+	}
+
+	_releaseHit( hit, world, app ) {
 
 		const d = this.down;
 		this.down = null;
 		if ( ! d ) return { consumed: false, action: null };
 		if ( d.hit.kind === 'button' && d.hit.id === 'grab' ) { this.fired.push( 'grab' ); return { consumed: true, action: null }; } // a hold, not a click
 		if ( ( d.moved >= 5 || d.button === 2 ) && d.hit.kind !== 'button' && d.hit.kind !== 'bill' ) return { consumed: true, action: null };
-		const hit = this.pick( ck, x, y, w, h );
 		if ( ! hit ) return { consumed: true, action: null };
 		if ( hit.kind === 'button' ) return { consumed: true, action: this.press( hit.id, app, hit.side ) };
 		if ( hit.kind === 'bill' ) {
@@ -1924,6 +2000,14 @@ export class HoloTable {
 		if ( ! this.pick( ck, x, y, w, h, true ) && ! this._volumeAt( ck, x, y, w, h ) ) return false;
 		this.zoom( dy, this._rayNearCentre( ck, x, y, w, h ) );
 		return true;
+
+	}
+
+	wheelRay( origin, dir, dy ) {
+
+		_to.copy( origin ).sub( CENTRE ).applyQuaternion( FRAME_I );
+		_td.copy( dir ).applyQuaternion( FRAME_I );
+		this.zoom( dy, this._nearCentre() );
 
 	}
 
