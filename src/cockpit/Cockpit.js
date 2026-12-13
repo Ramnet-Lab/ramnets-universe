@@ -231,7 +231,8 @@ export class Cockpit {
 
 	// a seat the pilot can take with F beside it ( Esc stands up ), by station name. spec ( eye space ): eye ( the seated eye ), yaw
 	// ( the head's rest yaw: + turns left ), pitch, yawLim, pitchMin, pitchMax ( radians ), base ( the floor point under the chair ),
-	// sitR ( F within this of base sits here ), nearR ( the station runs within this ), standAt ( where standing up puts the feet )
+	// sitR ( F within this of base sits here ), nearR ( the station runs within this ), standAt ( where standing up puts the feet ),
+	// room ( optional, hull [ x0, z0, x1, z1 ]: the seat is reached only from inside it, never through its walls )
 	addSeat( name, spec ) {
 
 		this.seatSpecs[ name ] = spec;
@@ -244,7 +245,7 @@ export class Cockpit {
 		const s = this.seatSpecs[ name ];
 		if ( ! s || ! this.active ) return false;
 		if ( this.station === name && ! this.walking ) return true;
-		return this.walking && Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z ) < s.nearR;
+		return this.walking && this._inSeatRoom( s ) && Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z ) < s.nearR;
 
 	}
 
@@ -263,10 +264,19 @@ export class Cockpit {
 		for ( const n in this.seatSpecs ) {
 
 			const s = this.seatSpecs[ n ], d = Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z );
-			if ( d < s.sitR && d < bd ) { best = n; bd = d; }
+			if ( d < s.sitR && d < bd && this._inSeatRoom( s ) ) { best = n; bd = d; }
 
 		}
 		return best;
+
+	}
+
+	// the feet are inside the seat's room ( hull metres; a seat without one is reached from anywhere within its radius )
+	_inSeatRoom( s ) {
+
+		if ( ! s.room ) return true;
+		const [ x0, z0, x1, z1 ] = s.room, S = SHIP_GEO.SEAT, x = this.feet.x + S.x, z = this.feet.z + S.z;
+		return x > x0 && x < x1 && z > z0 && z < z1;
 
 	}
 
@@ -1197,7 +1207,8 @@ export class Cockpit {
 		if ( hit && hit.viewer ) this._hover( hit.name, hit.u, hit.v, hit.px, true );
 		if ( hit && hit.name === 'nav' ) { this.screens.nav.zoomWheel( opts.px ?? dy, !! opts.pinch ); return true; }
 		if ( hit && hit.viewer ) { const sc = this.screens[ hit.name ]; if ( sc.wheel ) sc.wheel( dy ); return true; }
-		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy ); return true; }
+		// ( u, v: where this wheel is, for a screen that scrolls the spot under it, as the lounge's film screen does )
+		if ( hit && ( hit.name.startsWith( 'sci_' ) || hit.name.startsWith( 'crew_' ) || this._holoGroup( hit.name ) ) ) { if ( this.screens[ hit.name ].wheel ) this.screens[ hit.name ].wheel( dy, hit.u, hit.v ); return true; }
 		if ( ! hit || hit.name !== 'worlds' ) return false;
 		this.screens.worlds.wheel( dy );
 		return true;

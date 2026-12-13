@@ -74,9 +74,12 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	}
 
 	// F beside the sofa sits in the nearest seat, whichever is listed first
-	const sb = ( x, z ) => Cockpit.prototype._seatBeside.call( { walking: true, feet: new Vector3( x, - 1.66, z ).sub( new Vector3( 0, 0, SEAT.z ) ), seatSpecs: S } );
+	const walker = ( x, z ) => ( { walking: true, active: true, feet: new Vector3( x, - 1.66, z ).sub( new Vector3( 0, 0, SEAT.z ) ), seatSpecs: S, _inSeatRoom: Cockpit.prototype._inSeatRoom } );
+	const sb = ( x, z ) => Cockpit.prototype._seatBeside.call( walker( x, z ) );
 	check( 'F in front of a seat sits in that seat, not the first in range', LOUNGE_SEAT_Z.every( ( z, i ) => sb( - 2.95, z + 0.1 ) === 'lounge' + i ), LOUNGE_SEAT_Z.map( ( z ) => sb( - 2.95, z + 0.1 ) ).join() );
 	check( 'F across the room at the screen sits nowhere here', sb( - 1.9, 9.1 ) === null );
+	check( 'F in the quarters beyond the lounge\'s wall sits nowhere, though lounge4 is within reach', sb( - 4.95, 12.22 ) === null && Math.hypot( - 4.95 - ( S.lounge4.base.x + SEAT.x ), 12.22 - ( S.lounge4.base.z + SEAT.z ) ) < S.lounge4.sitR
+		&& ! Cockpit.prototype.seatNear.call( walker( - 4.95, 12.22 ), 'lounge4' ) );
 
 }
 
@@ -175,7 +178,89 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	tv.draw();
 	check( 'the last picture stays up, dimmed, while it comes back', tv.view === 'dim' );
 	check( 'clock text', clockText( 75 ) === '1:15' && clockText( 3725 ) === '1:02:05' && clockText( 0 ) === '0:00' );
+	// the resume time follows the film: rewound near the start, the next link starts it from 0, not from the old t
+	ready( ws2 ); page( ws2, ws2.q.get( 'url' ) );
+	ws2.msg( { t: 'media', time: 2.0, duration: 596.5, paused: true } );
+	ws2.end( 1006 );
+	for ( let i = 0; i < 12; i ++ ) r.tick( 0.5 );
+	const ws3 = MockWS.all[ MockWS.all.length - 1 ];
+	check( 'rewound to the start, the next link drops the old t ( not back to 5 min )', ws3 !== ws2 && /[?&]v=aqz-KE-bpKQ/.test( ws3.q.get( 'url' ) ) && ! /[?&]t=/.test( ws3.q.get( 'url' ) ), ws3.q.get( 'url' ) );
+	ready( ws3 ); page( ws3, 'https://www.youtube.com/watch?v=aqz-KE-bpKQ&t=302s' );
+	ws3.msg( { t: 'media', time: 40.6, duration: 596.5, paused: false } );
+	check( 'a fresh position replaces the address\'s t', /[?&]t=40s/.test( tv.firstUrl() ) && ! /t=302s/.test( tv.firstUrl() ), tv.firstUrl() );
+	// a search between attempts opens the next link there ( not on the old page )
+	ws3.end( 1006 );
+	check( 'between attempts: no session open', ! r.open && r.keep );
+	tv.navigate( 'lofi beats' );
+	const ws4 = MockWS.all[ MockWS.all.length - 1 ];
+	check( 'a search made between attempts opens the next link on that search, at once', ws4 !== ws3 && ws4.q.get( 'url' ) === 'https://www.youtube.com/results?search_query=lofi%20beats', ws4.q.get( 'url' ) );
+	ws4.end( 1006 );
+	tv.home();
+	const ws5 = MockWS.all[ MockWS.all.length - 1 ];
+	check( 'Home between attempts opens YouTube\'s home', ws5 !== ws4 && ws5.q.get( 'url' ) === 'https://www.youtube.com/', ws5.q.get( 'url' ) );
+	// the wheel scrolls where it is, even with no hover yet
+	ready( ws5 ); page( ws5, 'https://www.youtube.com/' );
+	tv.hoverAt = null; ws5.sent.length = 0;
+	tv.wheel( 120, 0.5, 0.3 );
+	const wh = ws5.of( 'wheel' );
+	check( 'a wheel step scrolls the page under it ( its own u, v ), not a stale hover', wh.length === 1 && Math.abs( wh[ 0 ].x - 480 ) <= 1 && Math.abs( wh[ 0 ].y - Math.round( 0.3 * TV.H / TV.BOT * 540 ) ) <= 1, JSON.stringify( ws5.sent ) );
+	// a refusal's note goes when it expires, on a page that does not change
+	r.nav( 'github.com' ); tv.update( 0.1 ); tv.draw();
+	r.blocked.at -= 6000; tv.update( 0.1 );
+	check( 'the refusal\'s note is repainted away when it expires', tv.dirty );
 	r.release();
+
+}
+
+// ---- full screen: across links, YouTube's theme reload, a manual exit, and the player's own commands
+{
+
+	MockWS.all = [];
+	const r = new RelayClient( { ...relayOpts, site: 'youtube' } ), tv = new TvScreen( r, 1 );
+	const X = 'https://www.youtube.com/watch?v=YE7VzlLtp-4';
+	tv.lastUrl = X;
+	r.hold( { w: 960, h: 540, first: () => tv.firstUrl() } ); r.tick( 0 );
+	let ws = MockWS.all[ 0 ];
+	const fulls = () => ws.of( 'key' ).filter( ( m ) => m.key === 'f' && m.type === 'down' ).length;
+	ready( ws ); page( ws, X );
+	ws.msg( { t: 'media', time: 1.0, duration: 600, paused: false, full: false } );
+	ws.msg( { t: 'media', time: 3.0, duration: 600, paused: false, full: false } ); // a report from before the press
+	check( 'pressed: full while the relay\'s reports catch up, pressed once', fulls() === 1 && tv.full );
+	// YouTube's dark theme reload ( &themeRefresh=1 ): the press is lost, so the reloaded page is filled again
+	page( ws, X + '&themeRefresh=1' );
+	ws.msg( { t: 'media', time: 0.5, duration: 600, paused: false, full: false } );
+	check( 'after YouTube\'s theme reload the film fills the screen again', fulls() === 2, String( fulls() ) );
+	ws.msg( { t: 'media', time: 2.5, duration: 600, paused: false, full: true } );
+	// the link drops mid-film: the new one restores full screen
+	ws.end( 1006 );
+	for ( let i = 0; i < 12; i ++ ) r.tick( 0.5 );
+	ws = MockWS.all[ MockWS.all.length - 1 ];
+	ready( ws ); page( ws, ws.q.get( 'url' ) );
+	ws.msg( { t: 'media', time: 3.0, duration: 600, paused: false, full: false } );
+	check( 'a film full screen when its link dropped is full screen again on the next link', fulls() === 1, String( fulls() ) );
+	ws.msg( { t: 'media', time: 5.0, duration: 600, paused: false, full: true } );
+	// left by hand: it stays left, on this link and the next
+	tv.fullScreen();
+	ws.msg( { t: 'media', time: 7.0, duration: 600, paused: false, full: false } );
+	ws.end( 1006 );
+	for ( let i = 0; i < 12; i ++ ) r.tick( 0.5 );
+	ws = MockWS.all[ MockWS.all.length - 1 ];
+	ready( ws ); page( ws, ws.q.get( 'url' ) );
+	ws.msg( { t: 'media', time: 7.5, duration: 600, paused: false, full: false } );
+	check( 'a film whose full screen was left by hand stays windowed on the next link', fulls() === 0 && ! tv.full, String( fulls() ) );
+	r.release();
+	// with the relay's media command ( caps media-cmd ) the strip's buttons go straight to the player, never as typed keys
+	MockWS.all = [];
+	const r2 = new RelayClient( { ...relayOpts, site: 'youtube' } ), tv2 = new TvScreen( r2, 1 );
+	r2.hold( { w: 960, h: 540, first: X } ); r2.tick( 0 );
+	const w2 = MockWS.all[ 0 ];
+	w2.msg( { t: 'ready', sid: 's2', site: 'youtube', w: 960, h: 540, idleS: 120, caps: [ 'media-cmd' ] } );
+	tv2.autoFull = false; page( w2, X );
+	w2.msg( { t: 'media', time: 9.0, duration: 600, paused: false, full: false } );
+	w2.sent.length = 0;
+	tv2.playPause(); tv2.fullScreen();
+	check( 'the relay\'s media command: play / pause and full screen go to the player, not to a focused field', w2.of( 'media' ).map( ( m ) => m.act ).join() === 'toggle,full' && ! w2.of( 'key' ).length, JSON.stringify( w2.sent ) );
+	r2.release();
 
 }
 
@@ -212,9 +297,21 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	for ( let i = 0; i < 20; i ++ ) L.away( 1 );
 	check( 'out of the cockpit: let go after 15 s', ! L.relay.keep );
 	app.mode = 'cockpit';
-	// seated: the keyboard is the screen's; on foot it is not
+	// let go away from the lounge: back in the cockpit at the helm it stays let go until the next visit to the lounge
+	cockpit.eye.copy( hull( 0, 0.95, 0 ) );
 	MockWS.all.length = 0;
-	L.frame( 0.016 ); const w2 = MockWS.all[ 0 ]; ready( w2 ); L.frame( 0.016 );
+	for ( let i = 0; i < 10; i ++ ) L.frame( 0.1 );
+	check( 'a link let go stays let go back at the helm ( it needs a visit to the lounge )', ! L.relay.keep && ! MockWS.all.length );
+	cockpit.eye.copy( hull( - 3.0, 0.7, 9.0 ) );
+	// the host's pause ( App.setPaused ): standby at once, let go after a while; unpaused, it runs again
+	L.frame( 0.016 ); ready( MockWS.all[ 0 ] ); L.frame( 0.016 );
+	L.setPaused( true );
+	check( 'the host\'s pause puts the link on standby at once, a release pending', L.relay.mode === 'standby' && MockWS.all[ 0 ].of( 'standby' ).length === 1 && !! L._hideTimer );
+	L.setPaused( false );
+	L.frame( 0.016 );
+	check( 'unpaused in the lounge: active again', L.relay.mode === 'active' && L.relay.keep );
+	// seated: the keyboard is the screen's; on foot it is not
+	const w2 = MockWS.all[ 0 ]; // the link opened above
 	const ev = ( key, more = {} ) => { const e = { key, code: 'Key' + key.toUpperCase(), target: null, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, prevented: false, stopped: false, ...more };
 		e.preventDefault = () => { e.prevented = true; }; e.stopImmediatePropagation = () => { e.stopped = true; }; return e; };
 	const k1 = ev( 'k' ); L._keydown( k1 );
@@ -224,7 +321,29 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	const k2 = ev( 'k' ); L._keydown( k2 );
 	check( 'seated on the sofa the keys go to the page', k2.prevented && k2.stopped && w2.of( 'key' ).length === 2 );
 	const c1 = ev( 'c', { ctrlKey: true } ); L._keydown( c1 );
-	check( 'the real browser\'s Ctrl C passes', ! c1.prevented );
+	check( 'the real browser\'s Ctrl C passes ( copies ), and never reaches the ship\'s keys ( C )', ! c1.prevented && c1.stopped && w2.of( 'key' ).length === 2 );
+	// a focused button or field of the interface keeps its keys and its paste
+	const button = { tagName: 'BUTTON' }, field = { tagName: 'TEXTAREA' };
+	const en = ev( 'Enter', { target: button } ); L._keydown( en );
+	const eb = ev( 'Escape', { target: button } ); L._keydown( eb );
+	check( 'a focused interface button keeps Enter and Esc ( no key to the page, no standing up )', ! en.prevented && ! eb.prevented && w2.of( 'key' ).length === 2 && ! cockpit.walking );
+	const pst = { target: field, clipboardData: { getData: () => 'hello tars' }, prevented: false, preventDefault() { this.prevented = true; } };
+	L._pasted( pst );
+	check( 'a paste into an interface field ( TARS\'s chat ) stays there', ! pst.prevented && ! w2.of( 'text' ).length );
+	const pst2 = { target: null, clipboardData: { getData: () => 'lofi' }, prevented: false, preventDefault() { this.prevented = true; } };
+	L._pasted( pst2 );
+	check( 'a paste in the scene goes to the page', pst2.prevented && w2.of( 'text' ).length === 1 );
+	// the real f: full screen tracked at once, so Esc leaves it ( before the next report ) instead of standing up
+	page( w2, 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' );
+	L.screen.autoFull = false;
+	w2.msg( { t: 'media', time: 10, duration: 600, paused: false, full: false } );
+	w2.sent.length = 0;
+	L._keydown( ev( 'f' ) );
+	w2.msg( { t: 'media', time: 11, duration: 600, paused: false, full: false } ); // from before the press
+	const e1 = ev( 'Escape' ); L._keydown( e1 );
+	const fs = w2.of( 'key' ).filter( ( m ) => m.key === 'f' && m.type === 'down' ).length;
+	check( 'f then Esc before the report: Esc leaves full screen, still seated', fs === 2 && ! cockpit.walking && app.stood === 0, `${ fs } ${ app.stood }` );
+	w2.msg( { t: 'media', time: 12, duration: 600, paused: false, full: true } ); // from before the Esc
 	const esc = ev( 'Escape' ); L._keydown( esc );
 	check( 'Esc stands up', app.stood === 1 && cockpit.walking );
 	// the sound: full from the sofa, a whisper through the walls

@@ -408,7 +408,7 @@ export function loungeSeats( zs ) {
 		const dx = L.x - L.eyeX, dz = L.z - z;
 		const yaw = Math.atan2( - dx, - dz ), pitch = Math.atan2( L.y - L.eyeY, Math.hypot( dx, dz ) );
 		out[ 'lounge' + i ] = { eye: e, yaw, pitch, yawLim: L.yawLim, pitchMin: L.pitchMin, pitchMax: L.pitchMax,
-			base: eye( L.baseX, - 0.95, z ), sitR: L.sitR, nearR: L.sitR, standAt: eye( L.standX, - 0.95, z ), lounge: true };
+			base: eye( L.baseX, - 0.95, z ), sitR: L.sitR, nearR: L.sitR, standAt: eye( L.standX, - 0.95, z ), room: L.room, lounge: true };
 
 	} );
 	return out;

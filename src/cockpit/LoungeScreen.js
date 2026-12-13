@@ -38,6 +38,14 @@ export function inLounge( eye ) {
 
 }
 
+// the key or paste event's target is the scene ( the page itself or the canvas ), not a focused field or button of the interface
+export function sceneHasFocus( t ) {
+
+	if ( ! t || ! t.tagName ) return true; // the window or the document
+	return t.tagName === 'CANVAS' || t.tagName === 'BODY' || t.tagName === 'HTML';
+
+}
+
 export class LoungeScreen {
 
 	// opts: relay: { url, WebSocket, decode } ( tests: a mock relay )
@@ -54,7 +62,7 @@ export class LoungeScreen {
 		this.screen.onSound = () => this.toggleSound();
 		this.quad = loungeScreenQuad();
 		this._leftT = Infinity; // s since the eye was last in the lounge ( Infinity: never yet, the link waits for a first visit )
-		this._outT = 0; this._hidden = false; this._gone = false;
+		this._outT = 0; this._hidden = false; this._gone = false; this._paused = false;
 
 		this.seats = loungeSeats( LOUNGE_SEAT_Z );
 		for ( const [ n, spec ] of Object.entries( this.seats ) ) c.addSeat( n, spec );
@@ -63,13 +71,7 @@ export class LoungeScreen {
 
 		if ( typeof document !== 'undefined' && typeof window !== 'undefined' ) {
 
-			this._onVis = () => {
-
-				clearTimeout( this._hideTimer );
-				if ( document.hidden ) { this.relay.setMode( 'standby' ); this._hideTimer = setTimeout( () => { this._hidden = true; this.relay.release(); }, HIDE_S * 1000 ); }
-				else this._hidden = false;
-
-			};
+			this._onVis = () => this._syncHidden();
 			this._onHide = () => { this._gone = true; this.relay.release(); };
 			this._onShow = () => { this._gone = false; };
 			this._onKey = ( e ) => this._keydown( e );
@@ -81,6 +83,25 @@ export class LoungeScreen {
 			window.addEventListener( 'paste', this._onPaste, true );
 
 		}
+
+	}
+
+	// the host paused the page ( App.setPaused: the frame loop stops, the document stays shown ): as a hidden tab, standby at once and
+	// let go after HIDE_S
+	setPaused( on ) {
+
+		this._paused = !! on;
+		this._syncHidden();
+
+	}
+
+	// the tab hidden or the host's pause: standby, and the link let go after HIDE_S ( nothing runs frame() meanwhile )
+	_syncHidden() {
+
+		clearTimeout( this._hideTimer );
+		const off = this._paused || ( typeof document !== 'undefined' && document.hidden );
+		if ( off ) { this.relay.setMode( 'standby' ); this._hideTimer = setTimeout( () => { this._hidden = true; this.relay.release(); }, HIDE_S * 1000 ); }
+		else this._hidden = false;
 
 	}
 
@@ -96,7 +117,8 @@ export class LoungeScreen {
 		this.screen.away = ! here;
 		this._outT = 0;
 		this._leftT = here ? 0 : this._leftT + dt;
-		if ( this._hidden || this._gone || ! R.available || this._leftT > LEAVE_S ) R.release();
+		// held while here; after leaving, only a link still held stays held for LEAVE_S ( one let go waits for the next visit )
+		if ( this._hidden || this._gone || ! R.available || ( ! here && ( ! R.keep || this._leftT > LEAVE_S ) ) ) R.release();
 		else {
 
 			R.hold( { w: L.page[ 0 ], h: L.page[ 1 ], first: () => this.screen.firstUrl() } );
@@ -143,12 +165,10 @@ export class LoungeScreen {
 	// browser's own Ctrl and Cmd shortcuts pass ); Escape closes the search box, else stands up
 	_keydown( e ) {
 
-		if ( ! this.seated ) return;
-		const t = e.target;
-		if ( t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ) ) return;
+		if ( ! this.seated || ! sceneHasFocus( e.target ) ) return; // a focused button or field of the interface keeps its keys
 		if ( /^F\d{1,2}$/.test( e.key ) ) return;
-		if ( ( e.ctrlKey || e.metaKey ) && ! /^[lLkKmMrRaA]$/.test( e.key ) ) return; // copy, paste and the real browser's tabs pass
-		if ( e.altKey && ! /^Arrow(Left|Right)$/.test( e.key ) ) return;
+		// copy, paste and the real browser's tabs keep their default, but never reach the ship's keys ( Ctrl C is not the C key )
+		if ( ( ( e.ctrlKey || e.metaKey ) && ! /^[lLkKmMrRaA]$/.test( e.key ) ) || ( e.altKey && ! /^Arrow(Left|Right)$/.test( e.key ) ) ) { e.stopImmediatePropagation(); return; }
 		e.preventDefault();
 		e.stopImmediatePropagation();
 		this.key( { key: e.key, code: e.code, shift: e.shiftKey, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey } );
@@ -170,7 +190,7 @@ export class LoungeScreen {
 
 	_pasted( e ) {
 
-		if ( ! this.seated ) return;
+		if ( ! this.seated || ! sceneHasFocus( e.target ) ) return; // a paste into a field of the interface ( TARS's chat ) stays there
 		const s = e.clipboardData && e.clipboardData.getData( 'text' );
 		if ( ! s ) return;
 		e.preventDefault();
