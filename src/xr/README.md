@@ -112,8 +112,9 @@ await page.evaluateOnNewDocument( readFileSync( 'test/xr/xr-mock.js', 'utf8' ) )
 
 Options: `headset`, `binding`, `requireActivation` ( default true ), `frameRate` ( 72 ), `eye` ( [ 2064, 2208 ], Quest 3 ), `layout`
 ( `'array'` or `'shared'`: both eyes side by side in one texture ), `format` ( `'rgba8unorm'` ), `xrAdapter` ( false: no XR
-compatible adapter ). With `binding: false` a native `XRGPUBinding` is hidden too. The hook `window.__xrMock`:
-`setHead( p, q )`, `setController( hand, { position, orientation, buttons, axes } )`, `setVisibility( state )`, `setTracking( on )`, `endSession()`,
+compatible adapter ), `deny` ( requestSession refuses with NotAllowedError even after a click ), `unequal` ( the right eye's
+viewport 90 % of the left's ). In the shared layout `textureWidth` is the backing texture's ( both eyes ). With `binding: false` a native `XRGPUBinding` is hidden too. The hook `window.__xrMock`:
+`setHead( p, q )`, `setController( hand, { position, orientation, buttons, axes } )`, `setVisibility( state )`, `setTracking( on )`, `resetSpace()` ( the system's recentre: each base reference space fires 'reset' ), `endSession()`,
 `deviceChange( headset )`, `frames`, `draws` ( frames with each eye's layer drawn ), `readEyes( maxWidth )` ( both eyes as PNG data
 URLs, from the layer the compositor shows, one frame ), `haptics` ( every pulse ), `staleWrites` ( writes into a layer not yet in the
 render state ), `session`, `layer`, `lastViews`.
