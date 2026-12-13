@@ -296,7 +296,7 @@ export class UI {
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to TARS (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a crew, science or browser desk or on the lounge sofa when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a desk or on the lounge sofa when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
 			[ [ 'M' ], 'Talk to TARS (hold: speak)' ], [ [ 'P' ], 'Call TARS ( again: follow, Shift: dock )' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [

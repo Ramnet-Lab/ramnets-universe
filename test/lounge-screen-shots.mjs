@@ -1,6 +1,6 @@
 // Lounge film screen shots: node test/lounge-screen-shots.mjs [outDir] [tag]      ( BROWSER=firefox for Firefox; RELAY=ws://... )
 //   The crew lounge's film screen in the running app: standing in the lounge, seated on the sofa with YouTube's home up, a film
-//   playing, and the walk-up prompt from inside the lounge and from the corridor behind its wall ( never through the wall ).
+//   playing and filling the screen by itself, Esc out of full screen and then up, the end seats' views, and the walk-up prompt from inside the lounge and from the corridor behind its wall ( never through the wall ).
 //   RELAY points the screen at a relay ( a local one: cd ../holo-relay && PORT=8790 HOST=127.0.0.1 node src/server.js ); without
 //   it the screen shows its offline card. Saved as <outDir>/lounge_<tag>_<view>.png. Firefox on macOS needs a window ( headful ).
 import { createServer } from 'vite';
@@ -49,6 +49,25 @@ try {
 		c.walkYaw = Math.atan2( - d[ 0 ], - d[ 2 ] ); c.walkPitch = Math.asin( d[ 1 ] / Math.hypot( ...d ) );
 
 	}, [ feet, target ] );
+	// seated: the angle ( degrees ) between the head's resting view and the picture's centre
+	const facing = () => page.evaluate( () => {
+
+		const c = __app.cockpit, L = __app.loungeScreen, q = L.quad, V = c.eye.constructor;
+		const centre = q.center.clone().addScaledVector( q.up, q.h / 2 - q.w * 540 / 960 / 2 ); // the picture's centre, above the strip
+		const fwd = new V( 0, 0, - 1 ).applyQuaternion( c.headQuat ), to = centre.sub( c.eye ).normalize();
+		return Math.acos( Math.min( 1, fwd.dot( to ) ) ) * 180 / Math.PI;
+
+	} );
+	// sit in the named sofa seat: stand at its base, F
+	const sitIn = async ( name ) => {
+
+		const b = await page.evaluate( ( n ) => { const s = __app.cockpit.seatSpecs[ n ]; return [ s.base.x, s.base.z - 3.4 ]; }, name );
+		await stand( [ b[ 0 ] + 0.6, b[ 1 ] ], [ - 1.6, 0.45, b[ 1 ] ] );
+		await page.evaluate( () => __app.setWalking( false ) );
+		await settle( 1500 );
+		return page.evaluate( () => __app.cockpit.station );
+
+	};
 	const state = () => page.evaluate( () => { const L = __app.loungeScreen, R = L.relay; return { state: R.state, live: R.live, mode: R.mode, url: R.page && R.page.url, title: R.page && R.page.title, media: R.media, view: L.screen.view, frames: R.framesIn ?? null, here: L.here, seated: L.seated }; } );
 
 	// standing in the lounge by the garden, the screen and the sofa in view
@@ -64,14 +83,18 @@ try {
 	await settle( 2500 );
 	s = await state();
 	pass( s.seated && await page.evaluate( () => __app.cockpit.station === 'lounge2' && __app.atLounge && __app.ui._sciKind === 'lounge' ), 'F in front of the middle cushion sits there, the legend is the lounge\'s', JSON.stringify( s ) );
+	let a = await facing();
+	pass( a < 2, 'from the middle seat the head rests facing the picture\'s centre', a.toFixed( 2 ) + ' deg' );
 	await shoot( 'sofa_home' );
 	if ( RELAY ) {
 
 		await page.evaluate( ( u ) => __app.loungeScreen.relay.nav( u ), FILM );
-		await settle( 12000 );
+		await page.waitForFunction( () => { const m = __app.loungeScreen.relay.media; return m && m.full && m.time > 1; }, { timeout: 30000, polling: 500 } ).catch( () => {} );
+		await settle( 2500 );
 		s = await state();
 		pass( s.live && /watch/.test( s.url || '' ) && s.media && s.media.time > 1, 'a film plays on the screen', JSON.stringify( s ) );
-		await shoot( 'sofa_film' );
+		pass( s.media && s.media.full === true, 'the film fills the screen by itself', JSON.stringify( s.media ) );
+		await shoot( 'sofa_full' );
 		// YouTube's own keys from the real keyboard: k pauses
 		await page.keyboard.press( 'k' );
 		await settle( 3500 );
@@ -79,12 +102,29 @@ try {
 		pass( s.media && s.media.paused === true, 'k on the real keyboard pauses the film', JSON.stringify( s.media ) );
 		await page.keyboard.press( 'k' );
 		await settle( 1500 );
+		// Esc leaves the film's full screen and stays seated
+		await page.keyboard.press( 'Escape' );
+		await settle( 3500 );
+		s = await state();
+		pass( s.media && s.media.full === false && s.seated && await page.evaluate( () => ! __app.cockpit.walking ), 'Esc first leaves full screen, still seated', JSON.stringify( s.media ) );
+		await shoot( 'sofa_film' );
 
 	}
 	// stand up ( Esc ) and walk out into the corridor behind the screen's wall, looking at the wall: no prompt through it
 	await page.keyboard.press( 'Escape' );
 	await settle( 800 );
 	pass( await page.evaluate( () => __app.cockpit.walking ), 'Esc stands up from the sofa' );
+	// the sofa's end seats: each head rests facing the picture's centre
+	for ( const n of [ 'lounge0', 'lounge4' ] ) {
+
+		const st = await sitIn( n );
+		a = await facing();
+		pass( st === n && a < 2, `F beside ${ n } sits there, the head resting on the picture's centre`, `${ st } ${ a.toFixed( 2 ) } deg` );
+		await shoot( 'seat_' + n );
+		await page.keyboard.press( 'Escape' );
+		await settle( 800 );
+
+	}
 	await stand( [ - 0.5, 9.1 ], [ - 2.6, 0.45, 9.1 ] );
 	await settle( 1500 );
 	const through = await page.evaluate( () => { const c = __app.cockpit; return c.interactTarget( innerWidth, innerHeight ); } );

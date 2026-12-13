@@ -250,6 +250,7 @@ export class RelayClient {
 				if ( this._pendingNav ) { this._send( { t: 'nav', url: this._pendingNav } ); this._pendingNav = null; }
 				break;
 			case 'state':
+				if ( String( m.url || '' ) !== this.page.url ) this.media = null; // another page: the last film's report is not this one's
 				this.page = { url: String( m.url || '' ), title: String( m.title || '' ), loading: !! m.loading, canGoBack: !! m.canGoBack, canGoForward: !! m.canGoForward };
 				this._emit( 'page' ); break;
 			case 'mode': if ( m.mode === 'standby' || m.mode === 'active' ) { this.sent = m.mode; this._syncMode(); } break; // the server's switch ( input ends standby there too )
