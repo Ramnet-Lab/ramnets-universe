@@ -127,6 +127,15 @@ export class Input {
 
 	}
 
+	// Escape has several owners, including the focused field and the seated desk's capture
+	// listener. Deliver the controller's Back through the same DOM path and frame key state.
+	back() {
+
+		const target = document.activeElement || this.dom;
+		for ( const type of [ 'keydown', 'keyup' ] ) target.dispatchEvent( new KeyboardEvent( type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true } ) );
+
+	}
+
 	down( code ) {
 
 		return this.enabled && this.keys.has( code );

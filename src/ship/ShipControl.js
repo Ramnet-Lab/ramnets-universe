@@ -65,7 +65,7 @@ export class ShipControl {
 
 	}
 
-	update( dt, active ) {
+	update( dt, active, axes = null ) {
 
 		const s = this.ship, inp = this.input;
 		let cmd = 0, ab = false;
@@ -78,13 +78,20 @@ export class ShipControl {
 			const look = inp.consumeLook();
 			if ( ! this.mouseSteer ) { look.x = 0; look.y = 0; st.set( 0, 0, 0 ); }
 			cmd = this.cmd ? this.cmd.throttle : ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 );
-			const roll = ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 );
+			let roll = ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 );
 			ab = this.cmd ? this.cmd.afterburner : inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
 			// mouse deltas move the stick; arrow keys hold it at full deflection
 			st.x = MathUtils.clamp( st.x - look.y * STICK_PER_PX, - 1, 1 );
 			st.y = MathUtils.clamp( st.y - look.x * STICK_PER_PX, - 1, 1 );
-			const kx = ( inp.down( 'ArrowDown' ) ? 1 : 0 ) - ( inp.down( 'ArrowUp' ) ? 1 : 0 ); // flight-stick convention: Up pushes the nose down
-			const ky = ( inp.down( 'ArrowLeft' ) ? 1 : 0 ) - ( inp.down( 'ArrowRight' ) ? 1 : 0 );
+			let kx = ( inp.down( 'ArrowDown' ) ? 1 : 0 ) - ( inp.down( 'ArrowUp' ) ? 1 : 0 ); // flight-stick convention: Up pushes the nose down
+			let ky = ( inp.down( 'ArrowLeft' ) ? 1 : 0 ) - ( inp.down( 'ArrowRight' ) ? 1 : 0 );
+			if ( axes ) {
+
+				kx += axes.pitch;
+				ky += axes.yaw;
+				roll = MathUtils.clamp( roll + axes.roll, - 1, 1 );
+
+			}
 			tgt.x = MathUtils.clamp( st.x + kx, - 1, 1 ) * RATE_LIMIT.x;
 			tgt.y = MathUtils.clamp( st.y + ky, - 1, 1 ) * RATE_LIMIT.y;
 			tgt.z = - roll * RATE_LIMIT.z;

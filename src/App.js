@@ -14,6 +14,7 @@ import { Ship } from './ship/Ship.js';
 import { ShipRenderer, applyDiskLight } from './ship/ShipRenderer.js';
 import { ShipCamera } from './ship/ShipCamera.js';
 import { ShipControl } from './ship/ShipControl.js';
+import { XRControls } from './xr/XRControls.js';
 import { World } from './world/World.js';
 import { EarthClock } from './flight/earthClock.js';
 import { MILLER_REPO } from './data/special.js';
@@ -27,7 +28,7 @@ import { MarsVoice } from './audio/MarsVoice.js';
 import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
 import { MarsSound } from './mars/MarsSound.js';
-import { Cockpit } from './cockpit/Cockpit.js';
+import { besideHelm, Cockpit } from './cockpit/Cockpit.js';
 import { CLEAR_KEY } from './cockpit/MainViewer.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
@@ -782,8 +783,16 @@ export class App {
 			variant: new URLSearchParams( location.search ).get( 'marsllm' ) || undefined, // ?marsllm=smol-wasm forces the CPU ( src/mars/models.js ), for testing
 		} );
 		const typing = ( e ) => { const t = e.target; return t && ( t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ); };
-		window.addEventListener( 'keydown', ( e ) => { if ( e.code === 'KeyM' && ! typing( e ) && ! e.ctrlKey && ! e.metaKey && ! e.altKey ) chat.key( true, e.repeat ); } );
-		window.addEventListener( 'keyup', ( e ) => { if ( e.code === 'KeyM' ) chat.key( false ); } );
+		const talkKeys = new Set();
+		this.marsTalkKey = ( key, down ) => {
+
+			const held = talkKeys.size > 0;
+			if ( down ) talkKeys.add( key ); else talkKeys.delete( key );
+			if ( held !== ( talkKeys.size > 0 ) ) chat.key( ! held );
+
+		};
+		window.addEventListener( 'keydown', ( e ) => { if ( e.code === 'KeyM' && ! e.repeat && ! typing( e ) && ! e.ctrlKey && ! e.metaKey && ! e.altKey ) this.marsTalkKey( 'M', true ); } );
+		window.addEventListener( 'keyup', ( e ) => { if ( e.code === 'KeyM' ) this.marsTalkKey( 'M', false ); } );
 
 	}
 
@@ -949,7 +958,7 @@ export class App {
 
 		const ht = this.holoTable, c = this.cockpit;
 		if ( ! ht ) return;
-		if ( c.walking && this.input.locked ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
+		if ( c.walking && this.input.locked && ! c.xrRig ) ht.pointer = [ window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight ];
 		const near = c.walking && ht.distance( c ) < 2;
 		if ( near ) ht.turn( ( this.input.down( 'KeyE' ) ? 1 : 0 ) - ( this.input.down( 'KeyQ' ) ? 1 : 0 ), dt );
 		ht.keyGrab = near && this.input.down( 'KeyZ' ); // Z held: the pointer's movement moves the hologram
@@ -1983,7 +1992,8 @@ export class App {
 			if ( ck() && ck().escape() ) return;
 			if ( this.shipCamera.free.on ) { this._freeToggle = true; return; } // free look has first claim on Esc: it leaves free look and nothing else
 			// Esc closes the holo card in any view ( the explore interface's own Esc clears the same selection )
-			if ( this._cardName && ! ( this.ui.mode === 'explore' && this.ui.selected ) ) this.selectByName( null );
+			if ( this._cardName && ! ( this.ui.mode === 'explore' && this.ui.selected ) ) { this.selectByName( null ); return; }
+			if ( this.xr?.active && ck() && ! ck().walking && this.ui.mode === 'ship' && ! e.defaultPrevented ) this.setWalking( true );
 
 		} );
 		canvas.addEventListener( 'pointerdown', ( e ) => { if ( e.button === 0 ) this._down = { x: e.clientX, y: e.clientY }; } );
@@ -2028,17 +2038,27 @@ export class App {
 		const c = this.cockpit;
 		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' || this.nav.map.active ) return null;
 		if ( this.holoTable && this.holoTable.distance( c ) < 2 ) return null;
-		return c.interactTarget( window.innerWidth, window.innerHeight );
+		const w = window.innerWidth, h = window.innerHeight;
+		if ( c.xrRig && this.shipChoice.current === 'ranger' ) return this.xrControls.rangerGaze( 'interactTarget', w, h );
+		return c.interactTarget( w, h );
 
 	}
 
 	// E or a tap on the prompt: uses what it names as a click at the centre dot would
-	_interact() {
+	_interact( sit = false ) {
 
 		const t = this._interactTarget();
-		if ( ! t || t.loading ) return;
-		const W = window.innerWidth, H = window.innerHeight;
-		this._cockpitResult( this.cockpit.interact( W, H ), W / 2, H / 2, false );
+		if ( ! t ) {
+
+			const c = this.cockpit;
+			if ( sit && c && ( c.canSit ? c.canSit() : besideHelm( c ) ) ) this.setWalking( false );
+			return;
+
+		}
+		if ( t.loading ) return;
+		const c = this.cockpit, W = window.innerWidth, H = window.innerHeight;
+		const result = c.xrRig && this.shipChoice.current === 'ranger' ? this.xrControls.rangerGaze( 'interact', W, H ) : c.interact( W, H );
+		this._cockpitResult( result, W / 2, H / 2, false );
 
 	}
 
@@ -2260,7 +2280,7 @@ export class App {
 
 		const sc = this.shipCamera, f = sc.free, inp = this.input;
 		// opening the map leaves free look; a desk's keys ( the science station, a crew desk, the holo browser ) are its own
-		const can = ( this.mode === 'chase' || this.mode === 'cockpit' && ! this.atScience && ! this.atCrew && ! this.atHolo ) && uiMode === 'ship' && ! this._travel && ! this._prologue && ! this.nav.map.active;
+		const can = ! this.xr?.active && ( this.mode === 'chase' || this.mode === 'cockpit' && ! this.atScience && ! this.atCrew && ! this.atHolo ) && uiMode === 'ship' && ! this._travel && ! this._prologue && ! this.nav.map.active;
 		const toggle = ( this.mode === 'chase' && inp.hit( 'KeyF' ) ) || inp.hit( 'KeyI' ) || this._freeToggle; // F, I, a double tap, the button or Esc
 		this._freeToggle = false;
 		if ( this.ui ) this.ui.setFreeLookAvailable( can ); // the button greys out where a press would be dropped ( a desk, the map )
@@ -2276,6 +2296,7 @@ export class App {
 	setFreeLook( on, back = true ) {
 
 		const sc = this.shipCamera, inp = this.input;
+		if ( on && this.xr?.active ) return;
 		if ( on && ! sc.free.on ) {
 
 			const from = this.mode;
@@ -2315,8 +2336,10 @@ export class App {
 
 		const c = this.cockpit;
 		if ( ! c || this.mode !== 'cockpit' ) return;
+		const risingInRanger = on && ! c.walking && c.xrRig && this.shipChoice.current === 'ranger';
 		c.setWalking( on, station );
-		if ( c.walking ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
+		if ( risingInRanger ) c.walkYaw = 0; // stand facing the helm, independent of the desktop camera's last pan
+		if ( c.walking && ! this.xr?.active ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
 		this.input.consumeLook();
 		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience || this.atBrowser || this.atLounge, this.atBrowser ? 'browser' : this.atLounge ? 'lounge' : 'science' ); }
 		if ( this.atScience ) this._ensureScience();
@@ -2474,6 +2497,8 @@ export class App {
 		if ( this.mode !== 'explore' ) { this.input.consumeDolly(); this.input.consumePan(); } // touch gestures steer only the free camera
 		const shipMode = this.mode !== 'explore';
 		if ( shipMode ) this.ship.velocity.set( 0, 0, 0 ); // the placeholder Newtonian motion is replaced by the flight model
+		const vr = this.xr?.active ? ( this.xrControls ||= new XRControls( this ) ) : null;
+		if ( vr ) vr.update( dt );
 		const walking = this.mode === 'cockpit' && !! this.cockpit && this.cockpit.walking; // on foot: the keys walk, the craft coasts
 		const science = this.atScience || this.atCrew || this.atHolo; // at the science station, a crew position or the holo browser: no flight keys, the autopilot flies on ( _orbitFrame )
 		this.nav.keys( shipMode && ! walking && ! science && ! freeLook );
@@ -2481,9 +2506,9 @@ export class App {
 		const mapKeys = this.nav.map.active; // the map owns the keys ( Tab, Shift+Tab, Delete ): no pilot input, the autopilot flies on
 		this._orbitFrame( dt, shipMode, walking, science || freeLook || mapKeys ); // free look: the orbit keys are off too, the autopilot flies on
 		this._navFrame( dt, walking );
-		this._throttleFrame( dt, shipMode, walking || science || freeLook || mapKeys );
+		this._throttleFrame( dt, shipMode, walking || science || freeLook || mapKeys, vr?.flight );
 		this.shipControl.cmd = this.thrustCmd;
-		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook && ! this.nav.map.active ); // the map owns the pointer
+		this.shipControl.update( dt, shipMode && ! walking && ! science && ! freeLook && ! this.nav.map.active, vr?.flight ); // the map owns the pointer
 		this._warpFrame( shipMode, walking || science );
 		this._orbitSteer( dt );
 		this.nav.steer( dt );
@@ -2510,8 +2535,10 @@ export class App {
 				if ( this.cockpit.walking ) {
 
 					const inp = this.input, l = this._holoTableLook( inp.consumeLook() );
-					this.cockpit.walkStep( dt, ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 ),
-						inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ), inp.locked ? l.x : 0, inp.locked ? l.y : 0 );
+					let fwd = ( inp.down( 'KeyW' ) ? 1 : 0 ) - ( inp.down( 'KeyS' ) ? 1 : 0 ), strafe = ( inp.down( 'KeyD' ) ? 1 : 0 ) - ( inp.down( 'KeyA' ) ? 1 : 0 );
+					if ( vr ) { fwd += vr.forward; strafe += vr.strafe; }
+					this.cockpit.walkStep( dt, fwd, strafe, inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) || !! vr?.run,
+						inp.locked && ! vr ? l.x : 0, inp.locked && ! vr ? l.y : 0 );
 
 				}
 
@@ -2521,6 +2548,7 @@ export class App {
 				// the lounge's screen is the Asterline's: while the Ranger is flown it is put away as out of the cockpit ( standby, let go )
 				if ( this.shipChoice.current === 'asterline' ) this.loungeScreen?.frame( dt ); else this.loungeScreen?.away( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
+				if ( vr ) vr.afterMove();
 				if ( this.cockpit.walking ) this._interactFrame(); // after the update: the prompt picks from the pose this frame renders
 				this._holoTableFrame( dt );
 
@@ -3227,7 +3255,7 @@ export class App {
 	// W / S at the set throttle ( THROTTLE_LEVELS ), [ / ] step it, Caps Lock a tenth of it, Shift the afterburner at full; a tap fires a
 	// PULSE_S pulse. Only in the pilot seat of a ship view ( never on foot, in the opening or a jump ). The autopilot's own throttle wins
 	// in _flightStep while it flies ( a flight key cancels it first, OrbitGame._keys )
-	_throttleFrame( dt, shipMode, walking ) {
+	_throttleFrame( dt, shipMode, walking, axes = null ) {
 
 		const inp = this.input, c = this.thrustCmd;
 		const live = shipMode && ! walking && ! this._travel && ! this._prologue;
@@ -3236,10 +3264,12 @@ export class App {
 		this._pulseW = inp.hit( 'KeyW' ) ? PULSE_S : Math.max( 0, this._pulseW - dt );
 		this._pulseS = inp.hit( 'KeyS' ) ? PULSE_S : Math.max( 0, this._pulseS - dt );
 		const fwd = inp.down( 'KeyW' ) || this._pulseW > 0, rev = inp.down( 'KeyS' ) || this._pulseS > 0;
-		const boost = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' );
+		const boost = inp.down( 'ShiftLeft' ) || inp.down( 'ShiftRight' ) || !! axes?.afterburner;
 		c.fine = !! inp.caps && ! boost;
 		c.level = boost ? 1 : this.throttleLevel * ( c.fine ? THROTTLE_FINE : 1 );
-		c.throttle = live ? ( ( fwd ? 1 : 0 ) - ( rev ? 1 : 0 ) ) * c.level : 0;
+		let throttle = ( fwd ? 1 : 0 ) - ( rev ? 1 : 0 );
+		if ( axes ) throttle = MathUtils.clamp( throttle + axes.throttle, - 1, 1 );
+		c.throttle = live ? throttle * c.level : 0;
 		c.afterburner = live && boost;
 
 	}
