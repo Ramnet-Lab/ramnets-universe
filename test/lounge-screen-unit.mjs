@@ -287,6 +287,17 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	page( ws, R0( ws ), { loading: false } );
 	ws.msg( { t: 'media', time: 0.6, duration: 600, paused: false, full: false } );
 	check( 'reloaded ( Reload, Ctrl R ): the film fills the screen again, not taken as left by hand', ws.of( 'reload' ).length === 1 && fulls() === 1 && tv._leftFor === null, `${ fulls() } ${ tv._leftFor }` );
+	ws.msg( { t: 'media', time: 2.0, duration: 600, paused: false, full: true } );
+	// a reload whose load-complete report never comes: the deadline ends the wait, and the playing film is followed again
+	tv.reload();
+	page( ws, R0( ws ), { loading: true } );
+	ws.msg( { t: 'media', time: 2.5, duration: 600, paused: false, full: true } );
+	const now0 = Date.now;
+	Date.now = () => now0() + 9000;
+	ws.msg( { t: 'media', time: 9.0, duration: 600, paused: false, full: true } );
+	page( ws, R0( ws ), { loading: true } );
+	Date.now = now0;
+	check( 'a reload never reported loaded: after the deadline the film\'s resume time is followed again', tv._reload === null && tv.lastFilm && tv.lastFilm.time === 9, JSON.stringify( tv.lastFilm ) );
 	r.release();
 	// with the relay's media command ( caps media-cmd ) the strip's buttons go straight to the player, never as typed keys
 	MockWS.all = [];
@@ -384,9 +395,17 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	const kf = w2.of( 'key' );
 	check( 'Shift F goes to the page as F with Shift, and the screen predicts no full screen from it', kf.length === 2 && kf[ 0 ].key === 'F' && kf[ 0 ].mods.shift && ! L.screen.full && ! w2.of( 'media' ).length, JSON.stringify( kf ) );
 	// a modified key from a focused interface button: its own handlers run, and it is taken back out of the ship's keys
-	app.input = { pressed: new Set( [ 'KeyC' ] ) };
+	app.input = { pressed: new Set( [ 'KeyC', 'KeyA' ] ), keys: new Set( [ 'KeyC', 'KeyA' ] ), down( c ) { return this.keys.has( c ); } };
 	L._keyAfter( ev( 'c', { ctrlKey: true, target: button } ) );
-	check( 'Ctrl C from a focused button never stays a ship key ( C )', ! app.input.pressed.has( 'KeyC' ) );
+	L._keyAfter( ev( 'a', { ctrlKey: true, code: 'KeyA', target: button } ) );
+	check( 'Ctrl C and a held Ctrl A from a focused button are neither pressed nor held ship keys ( before keyup )', ! app.input.pressed.has( 'KeyC' ) && ! app.input.down( 'KeyC' ) && ! app.input.down( 'KeyA' ) && ! app.input.pressed.has( 'KeyA' ) );
+	// f then Esc before the next report: the f went to the page ( full screen, or YouTube's search field ), so the Esc goes there too
+	w2.sent.length = 0;
+	L._keydown( ev( 'f' ) );
+	L._keydown( ev( 'Escape' ) );
+	const fe = w2.of( 'key' ).filter( ( m ) => m.type === 'down' ).map( ( m ) => m.key );
+	check( 'f then Esc before a report: both go to the page, still seated', fe.join() === 'f,Escape' && ! cockpit.walking && app.stood === 0, `${ fe } ${ app.stood }` );
+	w2.msg( { t: 'media', time: 12, duration: 600, paused: false, full: false } );
 	const esc = ev( 'Escape' ); L._keydown( esc );
 	check( 'Esc stands up', app.stood === 1 && cockpit.walking );
 	// the sound: full from the sofa, a whisper through the walls

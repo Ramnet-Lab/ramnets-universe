@@ -32,7 +32,9 @@ const MAX_TEXT = 200; // the search box's length, in characters ( code points: a
 // the code units of the character before or at a caret ( a surrogate pair is two )
 const before = ( t, i ) => i >= 2 && /[\udc00-\udfff]/.test( t[ i - 1 ] ) && /[\ud800-\udbff]/.test( t[ i - 2 ] ) ? 2 : i >= 1 ? 1 : 0;
 const at = ( t, i ) => i + 1 < t.length && /[\ud800-\udbff]/.test( t[ i ] ) && /[\udc00-\udfff]/.test( t[ i + 1 ] ) ? 2 : i < t.length ? 1 : 0;
-const cut = ( t, n ) => Array.from( t ).slice( 0, n ).join( '' );
+// the first n characters ( code points ), without walking the rest of a long paste
+const cut = ( t, n ) => { let i = 0, c = 0; for ( const ch of t ) { if ( c ++ === n ) break; i += ch.length; } return t.slice( 0, i ); };
+const F_WAIT = 2000; // ms an Esc after a forwarded f goes to the page, until a fresh report says what the f did
 const C = {
 	ground: '#030405', strip: '#0c0e11', box: 'rgba(255,255,255,0.07)', boxHi: 'rgba(255,255,255,0.18)', on: 'rgba(255,255,255,0.13)',
 	rule: 'rgba(255,255,255,0.16)', text: '#e9ebee', dim: '#8d939c', faint: '#5a6068', accent: '#ff4e45', amber: '#ffb54a', focus: '#7fb8ff',
@@ -97,9 +99,15 @@ export class TvScreen extends Screen {
 			if ( rl ) {
 
 				// every report until the page has loaded again is the old one's; the first after that is fresh
-				if ( R.page.loading ) rl.loading = true;
-				if ( rl.done ) { if ( R.media !== rl.media ) this._reload = null; }
-				else { rl.media = R.media; if ( ! R.page.loading && ( rl.loading || Date.now() - rl.at > RELOAD_WAIT ) ) rl.done = true; }
+				// the deadline ends the wait whatever the loading flag says ( a load that is never reported finished )
+				if ( Date.now() - rl.at > RELOAD_WAIT ) this._reload = null;
+				else {
+
+					if ( R.page.loading ) rl.loading = true;
+					if ( rl.done ) { if ( R.media !== rl.media ) this._reload = null; }
+					else { rl.media = R.media; if ( ! R.page.loading && rl.loading ) rl.done = true; }
+
+				}
 				if ( this._reload ) return void ( this.dirty = true );
 
 			}
@@ -228,6 +236,16 @@ export class TvScreen extends Screen {
 
 	}
 
+	// an Esc within F_WAIT of a forwarded f, with no fresh report since: the f may have filled the screen ( or gone into YouTube's
+	// own search field ), so the Esc goes to the page, which leaves full screen or takes focus off that field, instead of standing up
+	escToPage() {
+
+		const f = this._fSent;
+		this._fSent = null;
+		return !! ( f && this.relay.live && Date.now() - f.at < F_WAIT && this.relay.media === f.media );
+
+	}
+
 	// a key from the real keyboard ( seated ): { key, code, ctrl, meta, alt, shift }. Returns true when it was used
 	key( e ) {
 
@@ -243,7 +261,14 @@ export class TvScreen extends Screen {
 
 			// every key goes as pressed ( case and Shift kept ): the page decides what it does, so nothing is predicted from it ( an f
 			// may fill the screen, or go into YouTube's own search field )
-			if ( this.relay.live ) { this.relay.key( e ); return true; } // the page has the keys ( YouTube's: k, space, f, j, l ... )
+			if ( this.relay.live ) {
+
+				// an f may have filled the screen: an Esc soon after it goes to the page too ( see escToPage )
+				if ( ( k === 'f' || k === 'F' ) && ! mod && ! e.alt ) this._fSent = { at: Date.now(), media: this.relay.media };
+				this.relay.key( e ); // the page has the keys ( YouTube's: k, space, f, j, l ... )
+				return true;
+
+			}
 			if ( k === 'Enter' && this.canEnable ) { this.enable(); return true; }
 			if ( k.length === 1 && ! mod ) { this.focusSearch(); } else return false;
 

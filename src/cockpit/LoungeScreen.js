@@ -181,12 +181,13 @@ export class LoungeScreen {
 	}
 
 	// a modified key that reached the ship's Input from a focused interface button ( its own handlers ran, so it is not stopped
-	// before them ): taken back out of the ship's keys while seated, so Ctrl C never acts as C
+	// before them ): taken back out of the ship's keys ( pressed and held ) while seated, so Ctrl C never acts as C
 	_keyAfter( e ) {
 
 		if ( ! this.seated || ! ( e.ctrlKey || e.metaKey || e.altKey ) ) return;
 		const inp = this.app.input;
 		if ( inp && inp.pressed ) inp.pressed.delete( e.code );
+		if ( inp && inp.keys ) inp.keys.delete( e.code ); // held too: down() would steer
 
 	}
 
@@ -195,6 +196,7 @@ export class LoungeScreen {
 		if ( e.key === 'Escape' && ! this.screen.search.focus ) {
 
 			if ( this.screen.full ) this.screen.fullScreen(); // out of a film's full screen first
+			else if ( this.screen.escToPage() ) this.screen.relay.key( { key: 'Escape', code: 'Escape' } ); // just after an f: the page's
 			else if ( this.seated && this.app.setWalking ) this.app.setWalking( true );
 			return true;
 

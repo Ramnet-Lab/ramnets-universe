@@ -145,12 +145,16 @@ try {
 		await shoot( 'seat_' + n );
 		await page.keyboard.press( 'Escape' );
 		// stood up before the next move ( a slow browser's late Esc would otherwise stand up after it, back in the lounge )
-		await page.waitForFunction( () => __app.cockpit.walking, { timeout: 10000, polling: 100 } ).catch( () => {} );
+		const stood = await page.waitForFunction( () => __app.cockpit.walking, { timeout: 10000, polling: 100 } ).then( () => true, () => false );
+		pass( stood, 'Esc stands up from ' + n );
 		await settle( 300 );
 
 	}
 	await stand( [ - 0.5, 9.1 ], [ - 2.6, 0.45, 9.1 ] );
-	await settle( 1500 );
+	// the eye has followed the feet into the corridor ( after standing up it eases over from the seat; a slow or throttled browser takes longer )
+	const arrived = await page.waitForFunction( () => { const c = __app.cockpit; return Math.hypot( c.eye.x - c.feet.x, c.eye.z - c.feet.z ) < 0.3; }, { timeout: 15000, polling: 100 } ).then( () => true, () => false );
+	pass( arrived, 'standing in the corridor, the eye is at the feet' );
+	await settle( 500 );
 	const through = await page.evaluate( () => { const c = __app.cockpit; return { t: c.interactTarget( innerWidth, innerHeight ), walking: c.walking, station: c.station, eye: [ c.eye.x, c.eye.y + 0.71, c.eye.z - 3.4 ].map( ( v ) => + v.toFixed( 2 ) ), feet: [ c.feet.x, c.feet.z - 3.4 ].map( ( v ) => + v.toFixed( 2 ) ) }; } );
 	pass( ! through.t || through.t.key !== 'tv_screen', 'from the corridor the screen is not picked through its wall', JSON.stringify( through ) );
 	await stand( [ - 2.6, 9.1 ], [ - 1.6, 0.45, 9.1 ] );
