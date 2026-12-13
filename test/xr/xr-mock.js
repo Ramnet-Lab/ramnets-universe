@@ -19,7 +19,8 @@
 //   setController( 'left' | 'right', { position, orientation, buttons: [ { pressed, touched, value } ], axes: [ x, y, x, y ] } )
 //   setVisibility( 'visible' | 'visible-blurred' | 'hidden' ), setTracking( on ), resetSpace() ( the system's recentre ), endSession(),
 //   deviceChange()
-//   frames                 XR animation frames run;  draws: { frames, both, left, right } frames where each eye's layer was drawn
+//   frames                 XR animation frames run; draws: { frames, both, left, right } frames where each eye was copied
+//   layerRenderPasses      render passes targeting a projection layer
 //   readEyes( maxWidth )   Promise of { width, height, left, right }: each eye's pixels as a PNG data URL ( scaled to maxWidth )
 //   haptics                [ { hand, intensity, duration } ] every pulse
 //   staleWrites            writes into a layer not in the session's render state ( shown by no compositor ); layer._writes per layer
@@ -71,7 +72,7 @@
 		spaces: [], // the base reference spaces, for their reset events
 		ctrl: { left: { p: [ - 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] }, right: { p: [ 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] } },
 	};
-	const hook = window.__xrMock = { frames: 0, draws: { frames: 0, both: 0, left: 0, right: 0 }, haptics: [], staleWrites: 0, session: null, layer: null, lastViews: null, options: O };
+	const hook = window.__xrMock = { frames: 0, draws: { frames: 0, both: 0, left: 0, right: 0 }, layerRenderPasses: 0, haptics: [], staleWrites: 0, session: null, layer: null, lastViews: null, options: O };
 
 	// ---------------------------------------------------------------- transforms and spaces
 	class XRRigidTransform {
@@ -212,7 +213,8 @@
 			this.renderState = new XRRenderState();
 			this.visibilityState = 'visible';
 			this.frameRate = O.frameRate;
-			this.supportedFrameRates = new Float32Array( [ 72, 90, 120 ] );
+			this.supportedFrameRates = new Float32Array( [ 72, 80, 90, 120 ] );
+			this._rateRequests = [];
 			this.environmentBlendMode = 'opaque';
 			this.interactionMode = 'world-space';
 			this.inputSources = [];
@@ -232,7 +234,13 @@
 
 		}
 
-		async updateTargetFrameRate( r ) { this.frameRate = r; }
+		async updateTargetFrameRate( r ) {
+
+			this._rateRequests.push( r );
+			if ( ! this.supportedFrameRates.includes( r ) ) throw domErr( 'NotSupportedError', 'unsupported frame rate' );
+			this.frameRate = r;
+
+		}
 
 		async requestReferenceSpace( type ) {
 
@@ -375,9 +383,9 @@
 
 	}
 
-	// which eye's layer each render pass and copy writes ( draws ), through views made from the layer's texture
+	// Track copies into each eye and render passes targeting any layer view.
 	const drawn = { left: false, right: false };
-	const tagged = new WeakMap(); // GPUTextureView -> { eye, layer }
+	const tagged = new WeakMap(); // GPUTextureView -> projection layer
 	const texLayer = new WeakMap(); // a layer's GPUTexture -> the layer
 	// a write into a layer: counted on the layer, and as stale when the layer is not ( yet ) in the session's render state: the
 	// compositor would not show it ( updateRenderState applies at the next frame )
@@ -393,7 +401,12 @@
 		const brp = GPUCommandEncoder.prototype.beginRenderPass;
 		GPUCommandEncoder.prototype.beginRenderPass = function ( desc ) {
 
-			for ( const a of desc?.colorAttachments || [] ) { const t = a && tagged.get( a.view ); if ( t ) { noteWrite( t.layer ); if ( t.eye !== 'shared' ) drawn[ t.eye ] = true; } }
+			for ( const a of desc.colorAttachments ) {
+
+				const layer = a && ( tagged.get( a.view ) || tagged.get( a.resolveTarget ) );
+				if ( layer ) { noteWrite( layer ); hook.layerRenderPasses ++; break; }
+
+			}
 			return brp.call( this, desc );
 
 		};
@@ -402,7 +415,12 @@
 
 			const L = texLayer.get( dst.texture );
 			if ( L ) noteWrite( L );
-			if ( L ) for ( const v of L._views ) if ( ( dst.origin?.z || 0 ) === v.layer && ( dst.origin?.x || 0 ) === v.viewport.x ) drawn[ v.eye ] = true;
+			if ( L ) for ( const { eye, layer, viewport } of L._views ) {
+
+				if ( ( dst.origin?.z || 0 ) === layer && ( dst.origin?.x || 0 ) === viewport.x && ( dst.origin?.y || 0 ) === viewport.y &&
+					size[ 0 ] === viewport.width && size[ 1 ] === viewport.height ) drawn[ eye ] = true;
+
+			}
 			return ctt.call( this, src, dst, size );
 
 		};
@@ -432,13 +450,11 @@
 			texLayer.set( this._tex, this );
 			const k = ( i ) => i === 1 && O.unequal ? 0.9 : 1; // unequal: the right eye smaller
 			this._views = [ 'left', 'right' ].map( ( eye, i ) => ( { eye, layer: O.layout === 'shared' ? 0 : i, viewport: { x: O.layout === 'shared' ? i * W : 0, y: 0, width: Math.round( W * k( i ) ), height: Math.round( H * k( i ) ) } } ) );
-			// views of the texture made for an eye's layer count as that eye's draws
-			const tex = this._tex, views = this._views, cv = tex.createView.bind( tex );
+			const tex = this._tex, cv = tex.createView.bind( tex );
 			tex.createView = ( d = {} ) => {
 
 				const v = cv( d );
-				const L = d.baseArrayLayer || 0;
-				if ( O.layout === 'shared' ) tagged.set( v, { eye: 'shared', layer: this } ); else { const e = views.find( ( x ) => x.layer === L ); if ( e && ( d.arrayLayerCount ?? 1 ) === 1 ) tagged.set( v, { eye: e.eye, layer: this } ); }
+				tagged.set( v, this );
 				return v;
 
 			};
@@ -483,19 +499,6 @@
 			return { colorTexture: layer._tex, depthStencilTexture: null, motionVectorTexture: null, viewport: v.viewport, getViewDescriptor: () => ( { dimension: '2d', baseArrayLayer: v.layer, arrayLayerCount: 1 } ) };
 
 		}
-
-	}
-
-	// the shared layout counts an eye as drawn when its viewport was written by a copy ( or by a pass with the whole texture )
-	if ( O.layout === 'shared' ) {
-
-		const brp = GPUCommandEncoder.prototype.beginRenderPass;
-		GPUCommandEncoder.prototype.beginRenderPass = function ( desc ) {
-
-			for ( const a of desc?.colorAttachments || [] ) if ( a && tagged.get( a.view )?.eye === 'shared' ) { drawn.left = drawn.right = true; }
-			return brp.call( this, desc );
-
-		};
 
 	}
 

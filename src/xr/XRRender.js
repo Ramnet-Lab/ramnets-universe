@@ -4,7 +4,7 @@
 // Per frame ( after App._frame has run the simulation and set the camera, which is the rig ):
 //   the HUD: the rig's pose with a fixed symmetric view stands in for the camera while the readouts, tags and nav lines are made,
 //     at the panel's size; the panel is drawn once ( HudLayer.renderPanel ) and laid over each eye at PANEL.D in front of the rig
-//   each eye: the camera = rig x eye ( XRView ), the projection from the view's matrix ( asymmetric ), drawn into the eye's sub image
+//   each eye: the camera = rig x eye ( XRView ), the projection from the view's matrix ( asymmetric ), the finished image copied into its viewport
 // Nothing temporal crosses between the eyes: the upscale's history, GTAO's temporal filter and the motion blur are off in VR ( a
 // spatial AA instead ), there is no jitter or lens shift, and the auto exposure meters once, after the last eye ( both use the
 // exposure metered the frame before ).
@@ -87,6 +87,9 @@ export function restoreDesktop( app, xr ) {
 	post.vr = false;
 	post.meter = true;
 	post.outputView = null;
+	xr._scratch?.destroy();
+	xr._otherScratch?.destroy();
+	xr._scratch = xr._otherScratch = null;
 	post.outputViewFormat = null;
 	post.outputViewSize = null;
 	post.outputSize = null;
@@ -214,7 +217,8 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 		post.outputSize = size;
 		post.outputViewSize = vp;
 		post.outputViewFormat = xr.format;
-		post.outputView = sub.full ? sub.view : scratch( xr, vp.width, vp.height ).createView();
+		const eye = scratch( xr, vp, subs[ 0 ].viewport );
+		post.outputView = eye.createView();
 		// the auto exposure meters the last eye, after both are drawn: both use the exposure metered last frame
 		post.meter = i === views.length - 1;
 		xr._eye = { rows: eyeRows( p, v.quaternion, _rows ), origin: v.position, rect };
@@ -230,12 +234,8 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 		app.shipRenderer.render( cam, s.x, s.y );
 		post.render();
 		post.endFrame();
-		if ( ! sub.full ) {
-
-			// a shared texture: the eye's viewport is a part of it
-			GPU.getEncoder().copyTextureToTexture( { texture: xr._scratch }, { texture: sub.texture, origin: { x: vp.x, y: vp.y, z: sub.layer } }, [ vp.width, vp.height, 1 ] );
-
-		}
+		// Quest Browser 157 repeats the eye vertically with blocky bands when drawn into the layer. Copying costs no measurable GPU time on low.
+		GPU.getEncoder().copyTextureToTexture( { texture: eye }, { texture: sub.texture, origin: { x: vp.x, y: vp.y, z: sub.layer } }, [ vp.width, vp.height, 1 ] );
 
 		if ( i === 0 ) xr.submitT0 = performance.now();
 		GPU.submit();
@@ -254,12 +254,13 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 
 }
 
-// the eye's own texture when its viewport is a part of a shared one
-function scratch( xr, w, h ) {
+// Equal eyes reuse one texture. Unequal eyes keep one each to avoid reallocating every frame.
+function scratch( xr, { width: w, height: h }, first ) {
 
-	const t = xr._scratch;
+	const key = w === first.width && h === first.height ? '_scratch' : '_otherScratch';
+	const t = xr[ key ];
 	if ( t && t.width === w && t.height === h && t.format === xr.format ) return t;
 	if ( t ) t.destroy();
-	return ( xr._scratch = GPU.device.createTexture( { label: 'xr eye', size: [ w, h ], format: xr.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } ) );
+	return ( xr[ key ] = GPU.device.createTexture( { label: 'xr eye', size: [ w, h ], format: xr.format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } ) );
 
 }

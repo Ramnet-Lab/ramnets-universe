@@ -38,9 +38,9 @@ controls and panels read `app.xr` ) and sets the camera: that camera is the **ri
    the camera is rig x eye ( `XRView.transform`, metres, scaled to the world by the ship's scale, so the IPD is in ship metres ), the
    projection is the view's own ( its x / y terms, the engine's reversed depth with the app's near and far; the headset's depth
    range is not used ). The camera's `fov` and `aspect` cover the whole asymmetric view, for what reads them as a centred frustum.
-   The tracer, the star field, the craft and the post chain draw into the eye's sub image ( its texture layer and viewport; an eye
-   whose viewport is part of a shared texture is drawn apart and copied in ). The HUD panel is laid over the resolved image where
-   the eye's ray meets the panel's plane, 2.5 m in front of the rig.
+   The tracer, the star field, the craft and the post chain render each eye into an app-owned texture. The HUD panel appears where
+   the eye's ray meets its plane, 2.5 m in front of the rig. The finished eye is copied into its viewport in the projection layer.
+   This avoids repeated images and blocky bands on Quest Browser 157 in the texture-array layout.
 
 The rig is level: in the ship views it keeps the seat's ( or the camera's ) yaw in the craft's frame, in the free view the world's
 yaw; pitch and roll come from the head alone. In the cockpit, `Cockpit.eyeView` holds the eye being drawn, and the view-shape
@@ -51,8 +51,9 @@ motion blur, no GTAO temporal filter; the auto exposure meters once, after the l
 
 ## Quality
 
-`app.xr.quality` is `'low'`, `'medium'` or `'high'` ( default low on Android, medium elsewhere ); a change applies at the next
-frame and makes the layer again.
+`app.xr.quality` is `'low'`, `'medium'` or `'high'`. Standalone headsets (Android, OculusBrowser, Quest, Pico or Wolvic in the
+user agent) start on low and request 72 Hz if supported. PC VR starts on medium and keeps the headset's frame rate.
+Changing quality recreates the projection layer at the next frame.
 
 | quality | layer scale | tracer scale | steps | AA | AO |
 | --- | --- | --- | --- | --- | --- |
@@ -62,7 +63,7 @@ frame and makes the layer again.
 
 With adaptive quality on ( `app.adaptive` ), only the step budget moves, between half the quality's and all of it: down after 2 s over
 90 % of the frame budget, up after 6 s under 60 %, 3 s at least between changes. The budget is the session's `frameRate`, else 72 Hz
-on Android and 90 Hz elsewhere.
+on standalone headsets and 90 Hz elsewhere.
 
 ## Entering
 
@@ -115,7 +116,7 @@ Options: `headset`, `binding`, `requireActivation` ( default true ), `frameRate`
 compatible adapter ), `deny` ( requestSession refuses with NotAllowedError even after a click ), `unequal` ( the right eye's
 viewport 90 % of the left's ). In the shared layout `textureWidth` is the backing texture's ( both eyes ). With `binding: false` a native `XRGPUBinding` is hidden too. The hook `window.__xrMock`:
 `setHead( p, q )`, `setController( hand, { position, orientation, buttons, axes } )`, `setVisibility( state )`, `setTracking( on )`, `resetSpace()` ( the system's recentre: each base reference space fires 'reset' ), `endSession()`,
-`deviceChange( headset )`, `frames`, `draws` ( frames with each eye's layer drawn ), `readEyes( maxWidth )` ( both eyes as PNG data
+`deviceChange( headset )`, `frames`, `draws` ( frames with each eye copied ), `layerRenderPasses`, `readEyes( maxWidth )` ( both eyes as PNG data
 URLs, from the layer the compositor shows, one frame ), `haptics` ( every pulse ), `staleWrites` ( writes into a layer not yet in the
 render state ), `session`, `layer`, `lastViews`.
 
