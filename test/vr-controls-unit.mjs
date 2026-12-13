@@ -39,10 +39,10 @@ const xr = Object.assign( new EventTarget(), { active: true, frame: { getPose( s
 	poseToWorld( pose, o, dir, q ) { o.copy( pose.position ); dir.set( 0, 0, - 1 ).applyQuaternion( pose.quaternion ); q?.copy( pose.quaternion ); return true; },
 	recenter() { actions.push( 'recenter' ); } } );
 let menu = false;
-const app = { xr, input, mode: 'cockpit', cockpit: c, nav: { map: { active: false } },
+const app = { xr, input, mode: 'cockpit', shipChoice: { current: 'asterline' }, cockpit: c, nav: { map: { active: false } },
 	_interact: ( sit ) => actions.push( sit ? 'interact or sit' : 'interact' ), marsTalkKey: ( key, down ) => actions.push( key + ' ' + down ),
 	_cockpitResult: ( hit ) => { if ( hit.action ) actions.push( hit.action.type ); },
-	xrPanels: { toggleMenu() { menu = ! menu; }, back() { if ( ! menu ) return false; menu = false; return true; } } };
+	xrPanels: { toggleMenu() { menu = ! menu; }, closeMenu() { if ( ! menu ) return false; menu = false; return true; } } };
 const controls = new XRControls( app ), frame = () => controls.update( 1 / 72 );
 
 stick( l, 0.12, - 0.14 ); stick( r, 0.1, 0 ); frame();
@@ -101,8 +101,13 @@ actions.length = 0;
 for ( const [ s, i ] of [ [ r, 4 ], [ l, 4 ], [ r, 3 ] ] ) { press( s, i, true ); frame(); frame(); press( s, i, false ); frame(); }
 assert.deepEqual( actions, [ 'interact or sit', 'X true', 'X false', 'recenter' ] );
 press( l, 5, true ); frame(); frame(); assert.equal( menu, true ); press( l, 5, false ); frame();
-press( r, 5, true ); frame(); assert.equal( menu, false ); press( r, 5, false ); frame();
+const beforeBack = actions.length;
+press( r, 5, true ); frame(); assert.equal( menu, false ); assert.equal( actions.length, beforeBack ); press( r, 5, false ); frame();
 press( r, 5, true ); frame(); frame(); assert.deepEqual( actions.slice( - 2 ), [ 'keydown Escape', 'keyup Escape' ] );
 press( l, 4, true ); frame(); xr.dispatchEvent( new Event( 'end' ) );
 assert.equal( actions.at( - 1 ), 'X false' ); assert.equal( controls.models.parent, null ); assert.equal( c.xrRig, null );
 console.log( 'PASS interact, Back through Escape, menu priority, MARS press/release, recenter and session cleanup' );
+
+app.shipChoice.current = 'ranger'; actions.length = 0; frame();
+assert.deepEqual( actions, [] ); assert.equal( controls.models.parent, null ); assert.equal( controls.flight, null );
+console.log( 'PASS controller input stays with the Asterline' );

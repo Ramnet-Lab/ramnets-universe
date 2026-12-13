@@ -195,6 +195,7 @@ export class XRControls {
 	update( dt ) {
 
 		const a = this.app, xr = a.xr, l = this.left, r = this.right;
+		if ( a.shipChoice.current !== 'asterline' ) { this.end(); return; }
 		this.forward = this.strafe = 0; this.flight = null;
 		this._setCockpit( a.mode === 'cockpit' && a.cockpit?.active ? a.cockpit : null );
 		const c = this.cockpit;
@@ -210,8 +211,8 @@ export class XRControls {
 		if ( l.source !== left && ( l.buttons & PRIMARY ) ) a.marsTalkKey?.( 'X', false );
 		l.read( left, xr ); r.read( right, xr );
 		if ( r.pressed & STICK ) xr.recenter();
-		if ( l.pressed & SECONDARY ) a.xrPanels?.toggleMenu?.();
-		if ( ( r.pressed & SECONDARY ) && ! a.xrPanels?.back?.() ) a.input.back();
+		if ( l.pressed & SECONDARY ) a.xrPanels?.toggleMenu();
+		if ( ( r.pressed & SECONDARY ) && ! a.xrPanels?.closeMenu() ) a.input.back();
 		if ( l.pressed & PRIMARY ) a.marsTalkKey?.( 'X', true );
 		if ( l.released & PRIMARY ) a.marsTalkKey?.( 'X', false );
 		if ( ! c ) return;
