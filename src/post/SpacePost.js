@@ -173,6 +173,7 @@ export class SpacePost {
 		// motion blur; meter: false skips the auto exposure's metering this frame ( all but the last eye: both eyes use one exposure )
 		this.outputView = null;
 		this.outputViewFormat = null;
+		this.outputViewSize = null; // outputView's own size when it is not outputSize ( the final pass scales; the crisp screens need it )
 		this.vr = false;
 		this.meter = true;
 		this.afterSpatial = null;
@@ -291,7 +292,7 @@ fn fragment( in: FSIn ) -> vec4f {
 		ao.radius.value = AO_RADIUS;
 		ao.thickness.value = AO_THICKNESS;
 		ao.scale.value = 1.3;
-		ao.useTemporalFiltering = true;
+		ao.useTemporalFiltering = ! this.vr; // VR: the rotation sequence would differ between the eyes ( built during VR, from its first eye )
 		ao._build();
 		this.aoBlurX = new RenderTarget( 1, 1, { colors: [ 'r16float' ], label: 'aoBlurX' } );
 		this.aoBlurY = new RenderTarget( 1, 1, { colors: [ 'r16float' ], label: 'aoBlurY' } );
@@ -841,7 +842,8 @@ fn fragment( in: FSIn ) -> vec4f {
 		const out = this.outputView || ( this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView() );
 		const fmt = this.outputView && this.outputViewFormat !== this.outputFormat ? this.outputViewFormat : null;
 		( fmt ? this._formats.get( fmt ) : this._finalPass ).render( { colorViews: [ out ], clear: CLR } );
-		this.screens.render( out, this._outW, this._outH, fmt );
+		const vs = this.outputView && this.outputViewSize;
+		this.screens.render( out, vs ? vs.width : this._outW, vs ? vs.height : this._outH, fmt );
 		// meter this frame's image; the result is used from the next frame on
 		if ( this.meter ) this.meterKernel.dispatch( [ 1, 1, 1 ] );
 
