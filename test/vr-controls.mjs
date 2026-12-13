@@ -34,7 +34,7 @@ try {
 	await page.waitForFunction( () => __app.xr.active && __xrMock.draws.both >= 3 );
 	await page.evaluate( async () => {
 
-		const { Vector3, Quaternion } = await import( '/src/engine/index.js' );
+		const { Matrix4, Vector3, Quaternion } = await import( '/src/engine/index.js' );
 		const { SEAT } = await import( '/src/ship/ShipGeometry.js' );
 		const a = __app, c = a.cockpit, m = __xrMock, up = new Vector3( 0, 1, 0 ), ahead = new Vector3( 0, 0, - 1 );
 		const frames = ( n = 1 ) => new Promise( ( resolve, reject ) => {
@@ -55,11 +55,12 @@ try {
 			return q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h );
 
 		};
-		const click = async ( hand, target, name ) => {
+		const click = async ( hand, target, name, origin = null ) => {
 
 			// Express an authored ship point in the mock's floor space, independently of XR.poseToWorld.
 			const yaw = c.walking ? c.walkYaw : c._seatPose().yaw;
-			const grip = new Vector3( hand === 'right' ? 0.17 : - 0.17, - 0.19, - 0.22 ).applyQuaternion( a.xr.head.quaternion );
+			const grip = origin ? origin.clone().sub( c.eye ).applyAxisAngle( up, - yaw )
+				: new Vector3( hand === 'right' ? 0.17 : - 0.17, - 0.19, - 0.22 ).applyQuaternion( a.xr.head.quaternion );
 			const dir = target.clone().sub( c.eye ).applyAxisAngle( up, - yaw ).sub( grip ).normalize();
 			m.setController( hand, { position: [ grip.x, 1.6 + grip.y, grip.z ], orientation: new Quaternion().setFromUnitVectors( ahead, dir ).toArray() } );
 			await frames( 2 );
@@ -68,6 +69,35 @@ try {
 			const count = m.haptics.length;
 			await tap( hand, 0 );
 			if ( a.xrControls.pointer !== h || m.haptics.length !== count + 1 || m.haptics.at( - 1 ).hand !== hand || m.haptics.at( - 1 ).duration <= 0 ) throw new Error( 'Missing trigger click or haptic pulse at ' + name );
+
+		};
+		// Compare the actual menu canvas with its pixel rectangle in each compositor image.
+		const menuPixels = async () => {
+
+			const menu = a.xrPanels.slots.menu, ctx = new OffscreenCanvas( 96, 62 ).getContext( '2d', { willReadFrequently: true } );
+			const sample = ( image, x, y, w, h ) => {
+
+				ctx.drawImage( image, x, y, w, h, 0, 0, 96, 62 );
+				const data = ctx.getImageData( 0, 0, 96, 62 ).data;
+				const green = Float32Array.from( { length: data.length / 4 }, ( _, i ) => data[ i * 4 + 1 ] );
+				const mean = green.reduce( ( sum, v ) => sum + v, 0 ) / green.length;
+				return green.map( ( v ) => v - mean );
+
+			};
+			const canvas = menu.screen.canvas, reference = sample( canvas, 0, 0, canvas.width, canvas.height );
+			const dot = ( x, y ) => x.reduce( ( sum, value, i ) => sum + value * y[ i ], 0 );
+			const eyes = await m.readEyes( 640 ), scores = {};
+			for ( const v of a.xr.views ) {
+
+				const img = new Image(); img.src = eyes[ v.eye ]; await img.decode();
+				const invRig = c.headQuat.clone().invert(), invEye = v.quaternion.clone().invert(), proj = new Matrix4().fromArray( v.proj );
+				const corner = ( u, t ) => onScreen( menu.key, u, t ).sub( c.eye ).applyQuaternion( invRig ).sub( v.position ).applyQuaternion( invEye ).applyMatrix4( proj );
+				const top = corner( 0, 0 ), bottom = corner( 1, 1 );
+				const seen = sample( img, ( 1 + top.x ) * img.width / 2, ( 1 - top.y ) * img.height / 2, ( bottom.x - top.x ) * img.width / 2, ( top.y - bottom.y ) * img.height / 2 );
+				scores[ v.eye ] = dot( reference, seen ) / Math.sqrt( dot( reference, reference ) * dot( seen, seen ) );
+
+			}
+			return scores;
 
 		};
 		// The starboard aisle and the two real doorways are the walkable route from the helm.
@@ -87,7 +117,7 @@ try {
 			stick( 'left', 0, 0 ); await frames();
 
 		};
-		window.vrTest = { frames, buttons, stick, head, tap, click, onScreen, walkTo };
+		window.vrTest = { frames, buttons, stick, head, tap, click, onScreen, walkTo, menuPixels };
 		buttons( 'right' ); await frames( 2 );
 
 	} );
@@ -95,7 +125,7 @@ try {
 
 	const walk = await page.evaluate( async () => {
 
-		const { frames, stick, tap, head } = vrTest, c = __app.cockpit;
+		const { frames, stick, tap, head, walkTo, onScreen, buttons } = vrTest, a = __app, c = a.cockpit;
 		await tap( 'right', 5 );
 		const start = c.feet.clone(); head( - Math.PI / 2 ); stick( 'left', 0, - 0.65 ); await frames( 6 ); stick( 'left', 0, 0 ); await frames();
 		const dx = c.feet.x - start.x, dz = c.feet.z - start.z;
@@ -105,13 +135,27 @@ try {
 		stick( 'right', - 1, 0 ); await frames( 2 ); const held = c.walkYaw - yaw;
 		stick( 'right', 0, 0 ); await frames(); stick( 'right', - 1, 0 ); await frames(); stick( 'right', 0, 0 );
 		const rearmed = c.walkYaw - yaw;
+		head(); await frames(); await walkTo( - 0.92, - 3.2 );
+		const gaze = onScreen( 'nav', 240 / 254, 52 / 74 ).sub( c.eye ).normalize();
+		head( Math.atan2( - gaze.x, - gaze.z ) - c.walkYaw, Math.asin( gaze.y ) );
+		for ( let i = 0; i < 40 && ( a.xrPanels.target?.key !== 'nav' || ! a.xrPanels.slots.prompt.shown ); i ++ ) await frames();
+		const prompt = a.xrPanels.target?.text, shown = a.xrPanels.slots.prompt.shown;
+		const nav = c.screens.nav, hit = nav.hit;
+		let uses = 0;
+		nav.hit = function ( ...args ) { uses ++; return hit.apply( this, args ); };
+		nav.setScale( 50000, true );
+		try { buttons( 'right', 4 ); await frames( 8 ); buttons( 'right' ); await frames( 2 ); }
+		finally { nav.hit = hit; }
+		const fit = c.walking && nav.rOutT !== 50000;
 		head( 0, Math.PI / 2 ); await frames(); await tap( 'right', 4 ); head(); await frames();
-		return { dx, dz, turned, held, rearmed, walking: c.walking, station: c.station };
+		return { dx, dz, turned, held, rearmed, walking: c.walking, station: c.station, prompt, shown, uses, fit };
 
 	} );
 	assert.ok( walk.dx > 0.02 && Math.abs( walk.dz ) < 0.001 && ! walk.walking && walk.station === 'helm', JSON.stringify( walk ) );
 	assert.ok( Math.abs( walk.turned + Math.PI / 6 ) < 1e-6 && walk.held === walk.turned && Math.abs( walk.rearmed ) < 1e-6, JSON.stringify( walk ) );
+	assert.ok( walk.shown && walk.prompt === 'Use Nav' && walk.uses === 1 && walk.fit, JSON.stringify( walk ) );
 	console.log( 'PASS headset-relative walking, 30-degree snap with re-arm, and A to sit at the helm' );
+	console.log( 'PASS walk up to NAV and hold A on its prompt to fit the plot exactly once' );
 
 	const flight = await page.evaluate( async () => {
 
@@ -157,12 +201,52 @@ try {
 	assert.deepEqual( lounge.hands, [ 'right', 'left', 'right' ] );
 	console.log( 'PASS walk through the bridge and lounge doors, sit on the sofa, and click the offline TV in stereo' );
 
+	const menu = await page.evaluate( async () => {
+
+		const a = __app, c = a.cockpit, p = a.xrPanels, tv = c.screens.tv_screen;
+		const { tap, frames, onScreen, click, menuPixels } = vrTest;
+		await tap( 'right', 5 ); // close the TV search, leaving the pilot seated
+		if ( c.walking || tv.search.focus ) throw new Error( 'TV search still has the seat' );
+		await tap( 'left', 5 );
+		const slot = p.slots.menu;
+		for ( let i = 0; i < 40 && ! slot.shown; i ++ ) await frames();
+		if ( ! p.menuOpen || ! slot.shown ) throw new Error( 'Left Y did not open the visible VR menu' );
+		await frames( 3 );
+		const eyes = await menuPixels(), labels = a.labels;
+		const button = slot.screen.buttons.find( b => b.id === 'labels' ), search = tv.hits.find( b => b.key === 'search' );
+		const labelPoint = onScreen( slot.key, ( button.x + button.w / 2 ) / slot.screen.width, ( button.y + button.h / 2 ) / slot.screen.height );
+		const su = ( search.x + search.w / 2 ) / tv.width, sv = ( search.y + search.h / 2 ) / tv.height;
+		// Put the controller, Labels, and the real TV search field on the same ray.
+		const origin = labelPoint.clone().addScaledVector( labelPoint.clone().sub( onScreen( 'tv_screen', su, sv ) ).normalize(), 0.7 );
+		const back = a.input.back, hit = tv.hit;
+		let backs = 0, tvHits = 0;
+		a.input.back = function () { backs ++; return back.call( this ); };
+		tv.hit = function ( ...args ) { tvHits ++; return hit.apply( this, args ); };
+		try {
+
+			await click( 'right', labelPoint, slot.key, origin );
+			const h = a.xrControls.right, behind = c.pickRay( h.origin.clone().addScaledVector( h.dir, h.hit.t + 0.01 ), h.dir );
+			const overSearch = behind?.name === 'tv_screen' && Math.abs( behind.u - su ) < 1e-4 && Math.abs( behind.v - sv ) < 1e-4;
+			const toggled = p.menuOpen && a.labels === ! labels;
+			await tap( 'right', 5 );
+			const closed = ! p.menuOpen && ! slot.shown && ! c.walking && c.station === 'lounge4' && backs === 0;
+			await tap( 'right', 5 );
+			return { eyes, overSearch, toggled, tvHits, search: tv.search.focus, closed, stood: c.walking && backs === 1 };
+
+		} finally { tv.hit = hit; a.input.back = back; }
+
+	} );
+	assert.ok( menu.eyes.left > 0.35 && menu.eyes.right > 0.35, JSON.stringify( menu.eyes ) );
+	assert.ok( menu.overSearch && menu.toggled && ! menu.tvHits && ! menu.search && menu.closed && menu.stood, JSON.stringify( menu ) );
+	console.log( `PASS Y opens the menu in both eyes (canvas match ${ menu.eyes.left.toFixed( 2 ) } / ${ menu.eyes.right.toFixed( 2 ) }), right trigger toggles Labels over TV Search, and only the second B invokes Back` );
+
 	const ranger = await page.evaluate( async () => {
 
 		const { frames, tap, head, stick, buttons } = vrTest, a = __app;
-		await tap( 'right', 5 ); // close the TV search
 		await a.shipChoice.set( 'ranger' ); await frames( 3 );
 		const c = a.cockpit, attitude = a.ship.quaternion.clone();
+		await tap( 'left', 5 );
+		const yIdle = ! a.xrPanels.menuOpen && ! a.xrPanels.cockpit && ! c.walking;
 		stick( 'left', 0.4, - 0.8 ); stick( 'right', - 0.5, 0.3 ); buttons( 'left', 1 ); await frames( 8 );
 		const flew = a.thrustCmd.afterburner && a.shipControl.engine > 0 && attitude.angleTo( a.ship.quaternion ) > 1e-5;
 		stick( 'left', 0, 0 ); stick( 'right', 0, 0 ); buttons( 'left' ); await frames();
@@ -174,11 +258,11 @@ try {
 		head( 0.8 ); await frames(); await tap( 'right', 3 );
 		const recentered = Math.abs( a.xr.head.quaternion.w ) > 0.99999;
 		head( 0.8, Math.PI / 2 ); await frames(); await tap( 'right', 4 ); await tap( 'right', 0 );
-		return { ship: a.shipChoice.current, flew, walked, snapped, recentered, seated: ! c.walking, lasers: !! a.xrControls.models.parent, pulses: __xrMock.haptics.length };
+		return { ship: a.shipChoice.current, yIdle, flew, walked, snapped, recentered, seated: ! c.walking, lasers: !! a.xrControls.models.parent, pulses: __xrMock.haptics.length };
 
 	} );
-	assert.deepEqual( ranger, { ship: 'ranger', flew: true, walked: true, snapped: true, recentered: true, seated: true, lasers: false, pulses: 3 } );
-	console.log( 'PASS switch to Ranger mid-session, fly, walk, snap, recenter and sit at its helm' );
+	assert.deepEqual( ranger, { ship: 'ranger', yIdle: true, flew: true, walked: true, snapped: true, recentered: true, seated: true, lasers: false, pulses: 4 } );
+	console.log( 'PASS Ranger keeps Y idle, stands on B, flies, walks, snap-turns, recenters and takes its helm' );
 	await page.evaluate( () => __app.xr.exit() );
 	await page.waitForFunction( () => ! __app.xr.active && ! __app.cockpit.xrRig && ! __app.xrControls.models.parent );
 	assert.deepEqual( errors, [] );
