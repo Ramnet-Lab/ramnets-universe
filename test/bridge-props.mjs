@@ -80,7 +80,8 @@ const keepOut = [
 	[ 'helm console', [ - 1.04, - 1.82, 1.04, - 0.46 ] ],
 	[ 'holo browser desk', H( - 5.0, - 4.4, - 1.8, - 1.5 ) ], // ramnets-universe-holo-browser's desk, chair and hologram
 	[ 'corridor', H( - 1.44, 5.86, 1.44, 17.6 ) ],
-	[ 'lounge doorway', H( - 2.2, 9.2, - 1.44, 11.0 ) ], [ 'systems doorway', H( 1.44, 9.2, 2.2, 11.0 ) ],
+	[ 'systems doorway', H( 1.44, 9.2, 2.2, 11.0 ) ],
+	[ 'lounge film screen', H( - 2.2, 7.5, - 1.65, 10.7 ) ], // the floor in front of the wall screen ( src/cockpit/LoungeScreen.js ): the sofa's view of it
 	[ 'engineering doorway', H( - 1.1, 17.5, 1.1, 18.3 ) ],
 	// engineering's own machinery: the reactor at its centre and the conduits running out to the engines across its middle
 	[ 'reactor', H( - 1.9, 18.6, 1.9, 22.4 ) ], [ 'port conduits', H( - 7.43, 19.4, - 1.9, 21.6 ) ], [ 'starboard conduits', H( 1.9, 19.4, 7.43, 21.6 ) ],
@@ -106,8 +107,7 @@ for ( const b of PROP_OBSTACLES ) for ( const [ name, [ x0, z0, x1, z1 ] ] of ke
 
 }
 
-// spinning parts turn inside their footprint: the swept circle stays clear of the bulkhead and inside a walk box ( the gyro sits
-// on the lounge's table, whose box is the cabin's own )
+// spinning parts turn inside their footprint: the swept circle stays clear of the bulkhead and inside a walk box
 for ( const m of [ g.props, g.leds ] ) {
 
 	const p = m.attributes.position.array, s = m.attributes.aSpin.array;
@@ -190,7 +190,7 @@ await import( './ship-corridors.mjs' ); // the tour of every room and the doors,
 	const tour = [ [ 0, 7.5 ], [ 0, 13.0 ], [ - 2.0, 13.0 ], [ - 2.0, 6.9 ], [ - 2.6, 10.1 ], [ - 2.0, 12.7 ], [ - 2.0, 13.0 ], [ 0, 13.0 ], [ 0, 10.1 ], [ 2.6, 10.1 ], [ 2.5, 8.0 ], [ 2.6, 10.1 ], [ 2.6, 11.2 ], [ 2.6, 10.1 ], [ 0, 10.1 ],
 		[ 0, 16 ], [ 0, 18.4 ], [ - 5.4, 18.4 ], [ - 5.4, 19.4 ], [ - 6.8, 20.5 ], [ - 5.4, 21.9 ], [ - 4.5, 22.0 ], [ 0, 22.8 ], [ 4.5, 22.0 ], [ 6.8, 20.5 ], [ 5.4, 19.4 ], [ 5.4, 18.4 ], [ 0, 18.4 ], [ 0, 7.5 ], [ 0, 2.5 ] ];
 	for ( const p of tour ) move( ...p );
-	console.log( 'Room tour past the dressing: lounge ( garden, chart, table ), systems room ( store, rack, instruments ), engineering ( probe, sensor, crates, lockers ), back to the bridge' );
+	console.log( 'Room tour past the dressing: lounge ( garden, chart, film screen ), systems room ( store, rack, instruments ), engineering ( probe, sensor, crates, lockers ), back to the bridge' );
 
 }
 

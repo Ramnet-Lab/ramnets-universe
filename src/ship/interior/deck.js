@@ -255,7 +255,7 @@ const routes = [
 	// The spine and its doorways: the lounge's, straight across the lounge to the quarters door, the systems room's, and the
 	// head's and galley's pair.
 	[ 0, 5.2, 0, 18.1, 0.88 ], [ 0, 13.0, -4.65, 13.0, 0.74 ], [ 0, 10.1, 1.9, 10.1, 0.78 ], [ -3.49, 15.7, 2.62, 15.7, 0.66 ],
-	// The lounge aisle runs forward from that crossing past the seats to the low table.
+	// The lounge aisle runs forward from that crossing along the seats, between them and the film screen.
 	[ -2.8, 13.0, -2.78, 8.6, 0.73 ],
 	[ -4.65, 13.0, -6.1, 12.45, 0.65 ], [ -6.1, 12.45, -7.38, 9.2, 0.87 ],
 	// The vanity, galley vestibule and open arch to the mess.

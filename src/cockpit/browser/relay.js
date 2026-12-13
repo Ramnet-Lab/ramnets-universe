@@ -18,6 +18,11 @@
 //   r.move( x, y ) ( sent once per tick ), r.click( x, y ), r.wheel( x, y, dy ), r.key( e ), r.text( s ), r.nav( text ),
 //   r.back(), r.forward(), r.reload(), r.stop(), r.close(), r.tick( dt ) ( each frame: flushes the pointer, pings, the idle clock )
 //   r.setAudio( on )               the page's sound on or off ( the relay stops sending when off; standby asks for it too while on )
+//   site: 'code' ( GitHub and CyberWatch, the default ) or 'youtube' ( YouTube alone: the crew lounge's screen, LoungeScreen ). The
+//   relay holds each visitor to one session per site, so the bridge's browser and the lounge's screen run side by side. A youtube
+//   link also keeps r.media { time, duration, paused, full } ( the video on a watch page, or null; full: YouTube's full screen ); a
+//   playing video counts as use, so an
+//   untouched film never drops the link to standby
 // onChange( what ): 'frame', 'state' or 'page' ( repaint ). onAudio( ms, seq, opus ): a sound packet ( type 0x02: capture ms since
 // the session started, the newest frame's seq, one 20 ms Opus packet ). onReset(): a new session is opening, or the link let go.
 
@@ -40,9 +45,11 @@ export function relayUrl( search = typeof location !== 'undefined' ? location.se
 }
 
 // what the live browser may open, judged here before the relay judges it again: GitHub and CyberWatch over https ( or a bare host
-// or path on them ), an owner/repo, or words ( a GitHub search ). Returns null when allowed, else the relay's reason word
+// or path on them ), an owner/repo, or words ( a GitHub search ); for site 'youtube', YouTube's own pages ( and youtu.be links ) or
+// words ( a YouTube search ). Returns null when allowed, else the relay's reason word
 const HOSTS = /^(?:[a-z0-9-]+\.)*(?:github\.com|cyberwatch24\.com)$/i;
-export function refuseTarget( text ) {
+const YT_HOSTS = /^(?:(?:www\.)?youtube\.com|youtu\.be)$/i;
+export function refuseTarget( text, site = 'code' ) {
 
 	const s = String( text || '' ).trim();
 	if ( ! s ) return 'bad-url';
@@ -54,7 +61,7 @@ export function refuseTarget( text ) {
 	if ( u.username || u.password ) return 'credentials-in-url';
 	if ( /^\[|^\d+\.\d+\.\d+\.\d+$/.test( u.hostname ) ) return 'ip-literal';
 	if ( u.port && u.port !== '443' ) return 'port';
-	if ( ! HOSTS.test( u.hostname ) ) return 'host';
+	if ( ! ( site === 'youtube' ? YT_HOSTS : HOSTS ).test( u.hostname ) ) return 'host';
 	return null;
 
 }
@@ -64,6 +71,9 @@ export const BLOCK_TEXT = {
 	'ip-literal': 'Addresses by number do not open here', port: 'Only standard web addresses open here', 'credentials-in-url': 'Addresses with a password do not open here',
 	method: 'Posting forms is not available here', download: 'Downloads are not available here', upload: 'Uploads are not available here', 'bad-url': 'That is not an address',
 };
+
+// the same for the lounge's YouTube screen
+export const BLOCK_TEXT_YOUTUBE = { ...BLOCK_TEXT, host: 'Only YouTube plays here', login: 'Signing in is not available: you watch signed out', method: 'Posting forms is not available here' };
 
 const MAX_UNACKED_DECODES = 2;
 const PING_EVERY = 25; // s
@@ -76,9 +86,11 @@ const IDLE_MARGIN = 5; // s before the relay's idle timeout that an untouched ac
 
 export class RelayClient {
 
-	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null, random = Math.random, onAudio = null, onReset = null } = {} ) {
+	constructor( { url = relayUrl(), WebSocket: WS = typeof WebSocket !== 'undefined' ? WebSocket : null, decode = defaultDecode, onChange = null, random = Math.random, onAudio = null, onReset = null, site = 'code' } = {} ) {
 
 		this.url = url;
+		this.site = site === 'youtube' ? 'youtube' : 'code';
+		this.media = null;
 		this.WS = WS;
 		this.decode = decode;
 		this.onChange = onChange;
@@ -107,10 +119,11 @@ export class RelayClient {
 		this._set( 'connecting' );
 		this.error = null; this.endReason = null; this.blocked = null; this.queue = null;
 		this.stale = !! this.frame; // the last picture stays up until the new session's first
-		this.sent = 'active'; this._connT = 0; this.audioInfo = null;
+		this.sent = 'active'; this._connT = 0; this.audioInfo = null; this.media = null;
 		if ( this.onReset ) this.onReset();
 		const gen = ++ this._gen;
 		const q = new URLSearchParams( { w: String( Math.round( w ) ), h: String( Math.round( h ) ) } );
+		if ( this.site !== 'code' ) q.set( 'site', this.site );
 		if ( first ) q.set( 'url', first );
 		let ws;
 		try { ws = new this.WS( this.url + ( this.url.includes( '?' ) ? '&' : '?' ) + q.toString() ); } catch { this._set( 'offline' ); return false; }
@@ -237,12 +250,23 @@ export class RelayClient {
 				if ( this._pendingNav ) { this._send( { t: 'nav', url: this._pendingNav } ); this._pendingNav = null; }
 				break;
 			case 'state':
+				if ( String( m.url || '' ) !== this.page.url ) this.media = null; // another page: the last film's report is not this one's
 				this.page = { url: String( m.url || '' ), title: String( m.title || '' ), loading: !! m.loading, canGoBack: !! m.canGoBack, canGoForward: !! m.canGoForward };
 				this._emit( 'page' ); break;
 			case 'mode': if ( m.mode === 'standby' || m.mode === 'active' ) { this.sent = m.mode; this._syncMode(); } break; // the server's switch ( input ends standby there too )
 			case 'cursor': this.cursor = String( m.cursor || 'default' ); break;
 			case 'blocked': this.blocked = { url: String( m.url || '' ), reason: String( m.reason || 'host' ), at: Date.now() }; this._emit( 'page' ); break;
 			case 'resized': this.w = m.w | 0; this.h = m.h | 0; break;
+			case 'media': {
+
+				const num = ( x ) => Number.isFinite( x ) && x >= 0 ? x : null;
+				const time = num( m.time );
+				this.media = time === null ? null : { time, duration: num( m.duration ), paused: !! m.paused, full: !! m.full, at: Date.now() };
+				if ( this.media && ! this.media.paused ) { this.idleLeft = this.idleS; this._syncMode(); } // a playing film is in use
+				this._emit( 'page' );
+				break;
+
+			}
 			case 'error':
 				this.error = { code: String( m.code || '' ), message: String( m.message || '' ) };
 				if ( m.code === 'busy' ) this._set( 'busy' );
@@ -318,13 +342,14 @@ export class RelayClient {
 	}
 
 	// a key { key, code, shift, ctrl, meta, alt }: a lone character goes as text ( the desk's keys have no physical state ), the rest
-	// as a down and an up
+	// as a down and an up. On a youtube link every key is a down and an up: YouTube's own keys ( k, space, f, j, l, the arrows ) act
+	// on keydown, which text never fires ( the relay still types the character into a focused field )
 	key( e ) {
 
 		if ( ! this.live ) return;
 		this._input();
 		const mods = { shift: !! e.shift, ctrl: !! e.ctrl, alt: !! e.alt, meta: !! e.meta };
-		if ( e.key && e.key.length === 1 && ! e.ctrl && ! e.meta && ! e.alt ) this._send( { t: 'text', text: e.key } );
+		if ( e.key && e.key.length === 1 && ! e.ctrl && ! e.meta && ! e.alt && this.site !== 'youtube' ) this._send( { t: 'text', text: e.key } );
 		else { this._send( { t: 'key', type: 'down', key: e.key, code: e.code, mods } ); this._send( { t: 'key', type: 'up', key: e.key, code: e.code, mods } ); }
 
 	}
@@ -340,7 +365,7 @@ export class RelayClient {
 	// go to what was typed; refused here first ( returns the reason ) as the relay would
 	nav( text ) {
 
-		const why = refuseTarget( text );
+		const why = refuseTarget( text, this.site );
 		if ( why ) { this.blocked = { url: String( text ), reason: why, at: Date.now() }; this._emit( 'page' ); return why; }
 		const url = String( text ).trim().slice( 0, 2000 );
 		if ( this.live ) { this._input(); this._send( { t: 'nav', url } ); } else if ( this.open ) this._pendingNav = url; // sent once ready

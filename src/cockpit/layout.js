@@ -356,6 +356,65 @@ export function browserQuads() {
 
 }
 
+// ---- the crew lounge's film screen ( src/cockpit/LoungeScreen.js builds it ): a wall screen on the lounge's inboard wall ( the
+// corridor partition, its lounge face at hull x -1.56 ), centred on the wall's clear run from the forward bulkhead ( z 5.8 ) to the
+// lounge's door ( z 12.4 ), facing the sofa across the room. It shows the Quantum Link's YouTube session ( the relay's site set
+// 'youtube' ). Hull metres. The canvas is the picture ( the relay's 16 : 9 viewport, scaled ) over a control strip; its height on
+// the wall follows the canvas's aspect.
+export const LOUNGE_SCREEN = {
+	x: - 1.56, z: 9.1, y: 0.5, // the picture's centre on the wall face ( a seated eye's height: hull y 0.5 )
+	w: 3.0, // m across
+	canvas: [ 1280, 768 ], strip: 48, // px: the whole canvas, and the control strip along its bottom
+	page: [ 960, 540 ], // the relay's viewport: YouTube's one-column watch page, the player on top
+	bezel: 0.045, depth: 0.05, // m: the frame round the glass, and how far the glass stands off the wall
+	gain: 0.6, // the glass's brightness ( screenMaterial's gain; the dashboards' 1.35 blooms a film's whites in the dim lounge )
+	room: CABIN_ROOMS.crew, // the lounge: the screen is used, and heard in full, inside it
+	// the sofa's five seats ( src/ship/interior/seating.js ): the seated eye over each seat's pan, leaning back, at hull x
+	eyeX: - 4.05, eyeY: 0.5, baseX: - 3.75, standX: - 2.85,
+	sitR: 1.3, // m: F with the feet within this of a seat's base sits in it ( the nearest: Cockpit._seatBeside )
+	yawLim: 80 * DEG, pitchMin: - 45 * DEG, pitchMax: 35 * DEG,
+};
+export const LOUNGE_KEY = 'tv_screen'; // the cockpit screen's key ( Cockpit.mountHolo, prefix 'tv_' )
+
+// the screen's glass, hull metres: x the glass's plane ( a little off the wall ), y and z the whole canvas's centre ( the picture's
+// sits above it by half the strip ), w and h its size. Its housing is part of the lounge's dressing ( src/ship/BridgeProps.js )
+export function loungeScreenRect() {
+
+	const L = LOUNGE_SCREEN, [ cw, ch ] = L.canvas, h = L.w * ch / cw, ph = L.w * L.page[ 1 ] / L.page[ 0 ];
+	return { x: L.x - L.depth, y: L.y + ph / 2 - h / 2, z: L.z, w: L.w, h };
+
+}
+
+// the screen's quad, eye space ( as the cockpit's screens: hull minus SEAT ), facing the sofa ( -x )
+export function loungeScreenQuad() {
+
+	const r = loungeScreenRect();
+	return {
+		center: new Vector3( r.x, r.y - 0.71, r.z + 3.4 ), // hull to eye: SEAT ( 0, 0.71, -3.4 ) subtracted
+		right: new Vector3( 0, 0, 1 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( - 1, 0, 0 ), w: r.w, h: r.h, // facing starboard, aft is to the right
+	};
+
+}
+
+// the sofa's seats for the cockpit ( Cockpit.addSeat specs, eye space ), keyed 'lounge0' .. 'lounge4' from forward aft
+export function loungeSeats( zs ) {
+
+	const L = LOUNGE_SCREEN, out = {};
+	const eye = ( x, y, z ) => new Vector3( x, y - 0.71, z + 3.4 );
+	zs.forEach( ( z, i ) => {
+
+		const e = eye( L.eyeX, L.eyeY, z );
+		// the head's rest: turned to the picture's centre ( forward is ( -sin yaw, 0, -cos yaw ): facing +x is yaw -90 degrees )
+		const dx = L.x - L.eyeX, dz = L.z - z;
+		const yaw = Math.atan2( - dx, - dz ), pitch = Math.atan2( L.y - L.eyeY, Math.hypot( dx, dz ) );
+		out[ 'lounge' + i ] = { eye: e, yaw, pitch, yawLim: L.yawLim, pitchMin: L.pitchMin, pitchMax: L.pitchMax,
+			base: eye( L.baseX, - 0.95, z ), sitR: L.sitR, nearR: L.sitR, standAt: eye( L.standX, - 0.95, z ), lounge: true };
+
+	} );
+	return out;
+
+}
+
 export function browserSeat() {
 
 	return { eye: browserFrame().at( HOLO_BROWSER.eye.x, HOLO_BROWSER.eye.y, HOLO_BROWSER.eye.z ), yaw: - HOLO_BROWSER.yaw };

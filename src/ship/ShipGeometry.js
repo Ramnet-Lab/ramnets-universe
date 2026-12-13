@@ -513,7 +513,6 @@ export const CABIN_WALK = {
   box(-7.8,17.3,-0.87,17.9),box(0.87,17.3,7.8,17.9),
   box(-7.8,17.3,-7.2,23.6),box(7.2,17.3,7.8,23.6),box(-7.8,23.1,7.8,23.6),
   box(-4.25,7.2,-3.25,12.6),box(3.2,7.2,4.25,11.9),
-  box(-3.53,7.07,-2.17,8.43),
   // the head's fixtures: the shower screen, the vanity, the WC and its screen
   box(-4.6,14.6,-3.3,15.11),box(-4.6,14.8,-3.69,16.7),box(-4.6,16.36,-3.3,17.6),
   // the furniture of the quarters, the mess and engineering ( already grown by the body radius )
@@ -836,14 +835,11 @@ export function buildInteriorGeometry() {
  const rack=MARS.base.clone().add(SEAT), back=rack.clone().addScaledVector(MARS.normal,-MARS.post.back);
  const at=(x,y)=>back.clone().addScaledVector(MARS.right,x).add(V3(0,y,0));
  for(const x of [-MARS.post.x,MARS.post.x])beam(frame,at(x,0),at(x,MARS.h-0.04),MARS.post.r);
- // Port crew lounge: separate leather cushions, low table, cabinetry and reading lamps.
+ // Port crew lounge: separate leather cushions facing the film screen on the inboard wall ( src/cockpit/LoungeScreen.js ).
  frame.bevelBox(V3(-3.85,-0.65,9.95),0.42,0.3,2.3,0.09); // the seats' plinth, ending short of the quarters door's jamb
  // Seats and the aft benches: raked pans and reclined backs ( interior/seating.js ), cognac leather ( 0 ) on composite shells ( 5 ).
  for(const b of SEATING_CUSHIONS) uph(0,b);
  for(const b of SEATING_SHELLS) uph(5,b);
- // the low table stands in front of the forward seats, leaving the lane from the door aft to the quarters door clear
- frame.bevelBox(V3(-2.85,-0.25,7.75),0.45,0.045,0.45,0.08);
- frame.box(V3(-2.85,-0.6,7.75),0.07,0.35,0.07);
  // Starboard systems workbench: layered service drawers and vertical equipment bays.
  for(let i=0;i<3;i++){ // three bays, leaving the room's aft end to the instrument racks
   const z=8.0+i*1.05;

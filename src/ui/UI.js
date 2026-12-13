@@ -287,12 +287,16 @@ export class UI {
 		] : this._science && this._sciKind === 'browser' && v === 'cockpit' ? [
 			[ [ 'Type' ], 'Your keyboard or the desk keys type into the page' ], [ [ 'Click' ], 'Use the page, a tab or a button ( Open: a real tab )' ], [ [ 'Wheel' ], 'Scroll the page' ],
 			[ [ 'Ctrl', 'L' ], 'Address bar' ], [ [ 'Alt', '◀' ], 'Back' ], [ [ 'Ctrl', 'M' ], 'Page sound on / off' ], [ [ 'Enter' ], 'Re-enable: try the Quantum Link now' ], [ [ 'Esc' ], 'Stand up' ],
+		] : this._science && this._sciKind === 'lounge' && v === 'cockpit' ? [
+			[ [ 'Click' ], 'Use YouTube on the screen' ], [ [ 'Wheel' ], 'Scroll the page' ], [ [ 'Type' ], 'Your keyboard types into the page' ],
+			[ [ 'K' ], 'Play / pause' ], [ [ 'F' ], 'Film full screen ( again: back )' ], [ [ 'J', 'L' ], 'Back / ahead 10 s' ],
+			[ [ 'Ctrl', 'L' ], 'Search YouTube' ], [ [ 'Ctrl', 'M' ], 'Sound on / off' ], [ [ 'Drag' ], 'Look around' ], [ [ 'Esc' ], 'Leave full screen, or stand up' ],
 		] : this._science && v === 'cockpit' ? [
 			[ [ 'Drag' ], 'Look around the station' ], [ [ 'Click' ], 'Use a science screen ( click again: zoom in )' ], [ [ 'Wheel' ], 'Zoom the spectrum, image or sky' ], [ [ 'Esc' ], 'Back out of a zoomed screen' ],
 			[ [ 'F' ], 'Stand up' ], [ [ ',', '.' ], 'Time warp ( / auto )' ], [ [ 'M' ], 'Talk to TARS (hold: speak)' ],
 			[ [ 'L' ], 'Labels', 'labels' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : this._walking && v === 'cockpit' ? [
-			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a crew, science or browser desk when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
+			[ [ 'WASD' ], 'Walk' ], [ [ 'Shift' ], 'Run' ], [ [ 'Mouse' ], 'Look' ], [ [ 'E', 'Click' ], 'Use what the dot is on' ], [ [ 'F' ], own ? 'Sit down ( at a desk or on the lounge sofa when beside it )' : 'Sit down' ], own ? [ [ 'Click' ], 'Chart table: its buttons and flight-plan strip; the ship\'s path sets a node' ] : null, own ? [ [ 'Q', 'E' ], 'Turn the chart table' ] : null, own ? [ [ 'Wheel' ], 'Zoom the chart table' ] : null, own ? [ [ 'Z' ], 'Hold: grab the chart ( drag moves, Shift lifts, Alt turns )' ] : null,
 			[ [ 'M' ], 'Talk to TARS (hold: speak)' ], [ [ 'P' ], 'Call TARS ( again: follow, Shift: dock )' ],
 			[ [ 'Esc' ], 'Free the mouse' ], [ [ 'G' ], 'Galaxy chart' ], [ [ 'R' ], 'Reset' ], [ [ 'H' ], hk ], [ [ 'K' ], 'Hide keys' ],
 		] : v === 'explore' ? [
@@ -661,7 +665,8 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 	}
 
 	// seated at the science station: its legend, and the note that the flight controls are off there ( the autopilot flies on )
-	// kind: 'science', or 'browser' at the holo browser's desk ( its keys type there )
+	// kind: 'science', 'browser' at the holo browser's desk ( its keys type there ) or 'lounge' on the crew lounge's sofa ( the
+	// keys go to its film screen )
 	setScience( on, kind = 'science' ) {
 
 		on = !! on;
@@ -670,9 +675,9 @@ ${ branches.length ? `<div class="moons"><span class="lbl">Branches, shown as mo
 		this._sciKind = kind;
 		this.el.dataset.sci = on ? 'on' : 'off';
 		const b = this.el.querySelector( '.scinote b' );
-		if ( b ) b.textContent = kind === 'browser' ? 'Holo browser' : 'Science station';
+		if ( b ) b.textContent = kind === 'browser' ? 'Holo browser' : kind === 'lounge' ? 'Crew lounge' : 'Science station';
 		const k = this.el.querySelector( '.scinote .k kbd' );
-		if ( k ) k.textContent = kind === 'browser' ? 'Esc' : 'F';
+		if ( k ) k.textContent = kind === 'browser' || kind === 'lounge' ? 'Esc' : 'F';
 		this._renderKeys();
 
 	}

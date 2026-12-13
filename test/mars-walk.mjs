@@ -254,8 +254,8 @@ function gap( g, x, z ) {
 
 }
 
-// ---- the aft rooms on his own nav grid ( 0.5 m clearance ): from the corridor into the crew quarters, past the lounge's low table
-// and through the quarters door, and into the mess through the galley vestibule and its archway; and engineering's wings
+// ---- the aft rooms on his own nav grid ( 0.5 m clearance ): from the corridor into the crew quarters, across the lounge and
+// through the quarters door, and into the mess through the galley vestibule and its archway; and engineering's wings
 {
 
 	const m = new MarsBody( { walk: CABIN_WALK, seat: SEAT, layout: MARS, doors: new ShipDoors( SEAT ) } ), nav = m._nav();
