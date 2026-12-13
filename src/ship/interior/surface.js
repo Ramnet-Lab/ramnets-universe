@@ -58,13 +58,17 @@ import { SEAT } from '../ShipGeometry.js';
 //                1 cockpit floor                  dashMaterial vertex colour r = 3
 //   soft         0 lounge cushions, aft bench     cockpit_seat mesh ( cabinMaterial 'seat' ), colour r passed through:
 //                4 chair pad, 5 chair shell, 6 chair metal
-//                the room modules reach these through ctx.uph( variant, box ); for furniture they add:
-//                1 blanket          woven wool throw or duvet, its colour picked per bed from a deep blue / rust / olive set
-//                2 linen            off-white cotton sheets, pillows and mattress ticking, soft creases
-//                3 wood             oak veneer ( walnut in the quarters ): desks, bunk frames, table tops, shelves
-//                7 counter          warm white solid-surface worktop with a fine speckle: galley counters, mess tables
-//                9 vinyl            wipe-clean teal vinyl: mess benches and chair pads
-//                8 quilted insulation wall         'wall' mesh in the crew lounge ( zone 2 )
+//                room furniture uses ctx.uph( variant, box ) or ctx.uphMesh( 11 ) for the curved bean bag:
+//                1 blanket          heathered herringbone wool, end stripes and a sewn hem, in blue, rust or olive
+//                2 linen            warm cotton pillows, sheets and mattress ticking, with seams and tension creases
+//                3 wood             matched oak veneer leaves (walnut in the quarters) along the length of each face
+//                7 counter          honed warm-white mineral composite on the galley worktop
+//                8 quilted wall     tufted diamond-stitched wool on the 'wall' mesh in the crew lounge (zone 2)
+//                9 vinyl            teal embossed vinyl on mess and desk seating, with a welt and polished contact areas
+//               10 rug              bordered wool throw rug in the hull-space RUG rectangle from quarters.js
+//               11 bean bag         golden bouclé with loop yarn blended over the curved sack
+//               12 white plastic    satin moulded console and controller housings
+//               13 black plastic    gloss console core, TV bezel and back, and soundbar
 //                4 cabinetry                      'frame' mesh, |n.y| < 0.7 or a top face, hull y < 1.2, in the quarters, galley or
 //                                                 mess zones and clear of every door portal: the furniture built into the frame
 //                                                 mesh there reads as wood and laminate ( see the finishes below ), not plate

@@ -1,57 +1,12 @@
 // Checks and review shots for the soft and console surface modules: node test/surface-soft.js [outDir]
 // The checks are the page suite test/surface-soft.html ( also: node test/run.mjs surface-soft ), defined in
-// test/surface-soft-checks.mjs: bakes deterministic and seamless, memory, no NaN / Inf, no sparkle at distance, no GPU
-// errors. This runner adds screenshots of every variant at 0.5 m, grazing and far, plus debug views at 0.5 m.
+// test/surface-soft-checks.mjs. It checks the full and phone-size bakes and saves room-distance, close and grazing
+// views, including the rug border, curved bouclé, and the two plastic finishes.
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { deflateSync } from 'node:zlib';
-
-// minimal RGBA8 PNG writer
-function writePNG( path, width, height, rgba ) {
-
-	const crcTable = new Int32Array( 256 ).map( ( _, n ) => {
-
-		let c = n;
-		for ( let k = 0; k < 8; k ++ ) c = c & 1 ? 0xedb88320 ^ ( c >>> 1 ) : c >>> 1;
-		return c;
-
-	} );
-	const crc = ( buf ) => {
-
-		let c = - 1;
-		for ( const b of buf ) c = crcTable[ ( c ^ b ) & 255 ] ^ ( c >>> 8 );
-		return ( c ^ - 1 ) >>> 0;
-
-	};
-	const chunk = ( type, data ) => {
-
-		const out = Buffer.alloc( 12 + data.length );
-		out.writeUInt32BE( data.length, 0 );
-		out.write( type, 4, 'ascii' );
-		data.copy( out, 8 );
-		out.writeUInt32BE( crc( out.subarray( 4, 8 + data.length ) ), 8 + data.length );
-		return out;
-
-	};
-	const raw = Buffer.alloc( ( width * 4 + 1 ) * height );
-	for ( let y = 0; y < height; y ++ ) {
-
-		raw[ y * ( width * 4 + 1 ) ] = 0;
-		Buffer.from( rgba.buffer, rgba.byteOffset + y * width * 4, width * 4 ).copy( raw, y * ( width * 4 + 1 ) + 1 );
-
-	}
-
-	const ihdr = Buffer.alloc( 13 );
-	ihdr.writeUInt32BE( width, 0 );
-	ihdr.writeUInt32BE( height, 4 );
-	ihdr[ 8 ] = 8; ihdr[ 9 ] = 6;
-	writeFileSync( path, Buffer.concat( [ Buffer.from( [ 137, 80, 78, 71, 13, 10, 26, 10 ] ), chunk( 'IHDR', ihdr ), chunk( 'IDAT', deflateSync( raw ) ), chunk( 'IEND', Buffer.alloc( 0 ) ) ] ) );
-
-}
-
 const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '..' );
 const PORT = Number( process.env.TEST_PORT || 5377 );
 const out = process.argv[ 2 ] || '/tmp/surface-soft';
@@ -64,33 +19,52 @@ const ok = ( cond, msg ) => { console.log( `${ cond ? 'ok  ' : 'FAIL' } ${ msg }
 
 try {
 
-	const page = await browser.newPage( { viewport: { width: 1280, height: 800 } } );
-	const pageErrors = [];
-	page.on( 'pageerror', ( e ) => pageErrors.push( e.message ) );
-	page.on( 'console', ( m ) => { if ( m.type() === 'error' ) pageErrors.push( m.text() ); } );
-	// the checks are the page suite of node test/run.mjs surface-soft ( test/surface-soft-checks.mjs )
-	await page.goto( `http://127.0.0.1:${ PORT }/test/surface-soft.html` );
-	await page.waitForFunction( () => window.__result, null, { timeout: 600000 } );
-	const result = await page.evaluate( () => window.__result );
-	for ( const c of result.checks ) ok( c.pass, `${ c.name }${ c.detail ? ': ' + c.detail : '' }` );
-	if ( result.error ) throw new Error( result.error );
-	const { SCENES } = await import( './surface-soft-checks.mjs' );
+	const reports = {};
+	const phoneViews = [ 'soft_lounge', 'quilt_near', 'blanket_near', 'rug_full', 'rug_edge', 'bean_near', 'plastic_white', 'plastic_black',
+		'quarters_bunk', 'quarters_media_front', 'quarters_rug', 'quarters_bean', 'quarters_white' ];
+	for ( const phone of [ false, true ] ) {
 
-	// review shots
-	for ( const [ name, s ] of Object.entries( SCENES ) ) {
+		const ctx = await browser.newContext( { viewport: { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone } );
+		const page = await ctx.newPage();
+		const pageErrors = [];
+		page.on( 'pageerror', e => pageErrors.push( e.message ) );
+		page.on( 'console', m => { if ( m.type() === 'error' ) pageErrors.push( m.text() ); } );
+		await page.goto( `http://127.0.0.1:${ PORT }/test/surface-soft.html` );
+		await page.waitForFunction( () => window.__result, null, { timeout: 600000 } );
+		const result = await page.evaluate( () => window.__result );
+		const scenes = await page.evaluate( async () => ( await import( '/test/surface-soft-checks.mjs' ) ).SCENES );
+		const device = phone ? 'phone' : 'desktop';
+		reports[ device ] = result;
+		for ( const c of result.checks ) ok( c.pass, `${ device } ${ c.name }${ c.detail ? ': ' + c.detail : '' }` );
+		if ( result.error ) throw new Error( result.error );
+		ok( await page.evaluate( () => __harness.half ) === phone, `${ device } bake resolution` );
 
-		for ( const view of name.endsWith( '_near' ) ? [ 'lit', 'normal', 'rough', 'albedo' ] : [ 'lit' ] ) {
+		for ( const [ name, scene ] of Object.entries( scenes ) ) {
 
-			const px = await page.evaluate( async ( q ) => Array.from( await __harness.pixels( q, 1280, 800 ) ), { ...s, view } );
-			writePNG( `${ out }/${ name }${ view === 'lit' ? '' : '_' + view }.png`, 1280, 800, new Uint8Array( px ) );
+			if ( phone && !phoneViews.includes( name ) ) continue;
+			const views = !phone && name.endsWith( '_near' ) ? [ 'lit', 'normal', 'rough', 'albedo' ]
+				: !phone && name.startsWith( 'plastic_' ) ? [ 'lit', 'rough' ] : [ 'lit' ];
+			for ( const view of views ) {
+
+				const png = await page.evaluate( async q => {
+					const canvas = document.createElement( 'canvas' );
+					canvas.width = 1280; canvas.height = 800;
+					const px = await __harness.pixels( q, canvas.width, canvas.height );
+					const img = new ImageData( new Uint8ClampedArray( px.buffer ), canvas.width, canvas.height );
+					canvas.getContext( '2d' ).putImageData( img, 0, 0 );
+					return canvas.toDataURL( 'image/png' ).split( ',' )[ 1 ];
+				}, { ...scene, view } );
+				writeFileSync( `${ out }/${ phone ? 'phone_' : '' }${ name }${ view === 'lit' ? '' : '_' + view }.png`, Buffer.from( png, 'base64' ) );
+
+			}
 
 		}
+		ok( pageErrors.length === 0, `${ device } no page errors ${ pageErrors.slice( 0, 3 ).join( ' | ' ) }` );
+		await ctx.close();
 
 	}
-
 	console.log( `     shots in ${ out }` );
-	ok( pageErrors.length === 0, `no page errors ${ pageErrors.slice( 0, 3 ).join( ' | ' ) }` );
-	writeFileSync( `${ out }/report.json`, JSON.stringify( { result, failed }, null, 1 ) );
+	writeFileSync( `${ out }/report.json`, JSON.stringify( { result: reports.desktop, phone: reports.phone, failed }, null, 1 ) );
 
 } finally {
 

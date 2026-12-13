@@ -1,18 +1,39 @@
 // Stand-alone harness for the soft and console surface modules ( src/ship/interior/soft.js, console.js ).
 // Bakes each module's maps exactly as the surface contract describes, mipmaps them, and ray-marches a lit sample scene at
-// real scale: a wall at z = 0 and a row of rounded boxes 0.5 x 0.35 x 0.4 m in front of it, under a moving point light.
+// real scale: a wall, rounded swatches, a 9 mm rug at its actual dimensions, and a curved bean bag under a moving point light.
 // Plain WebGPU, no engine renderer; the WGSL helpers come from the engine's commonModule so the bake code is identical.
 //
+//   test/surface-harness-soft.html?scene=rug_full (or choose a material view on the page)
 //   test/surface-harness-soft.html?wall=soft:8&objs=soft:0,soft:4,soft:5,soft:6&dist=1.2&yaw=0&pitch=0&t=0.3&view=lit
-//   view: lit | albedo | normal | rough | ao | metal | uv | nan
+//   view: lit | albedo | normal | rough | ao | metal | uv | nan | material | projection | placement | veneer
 //
-// window.__harness: { ready, error, bytes, maps, render( params ), pixels( params ) -> Uint8Array, hashMap( kind, label ) }
+// window.__harness: { ready, error, half, bytes, maps, render( params ), pixels( params ), mapPixels( name ), rebakeEqual( name ) }
 import { commonModule } from '../src/engine/render/wgsl/common.js';
-import soft from '../src/ship/interior/soft.js';
+import soft, { RUG, visitUpholstery } from '../src/ship/interior/soft.js';
+import { buildQuarters } from '../src/ship/interior/quarters.js';
+import { seatingBevel } from '../src/ship/interior/seating.js';
 import consoleSurface from '../src/ship/interior/console.js';
 import { SURF_STRUCTS, SX_HELPERS } from '../src/ship/interior/surface.js';
 
 const MODULES = [ soft, consoleSurface ];
+
+// Take the upper berth and timber from the actual room builder. These placements also exercise
+// the older athwartships bunk and desk when running against the earlier quarters layout.
+const parts = [];
+visitUpholstery( buildQuarters, ( variant, box ) => parts.push( { variant, ...box } ) );
+const upper = parts.filter( b => b.c[ 1 ] > 0.5 );
+export const QUARTERS_FIXTURES = {
+	bunk: upper.find( b => b.variant === 1 && Math.min( b.h[ 0 ], b.h[ 2 ] ) > 0.2 ),
+	cuff: upper.find( b => b.variant === 1 && Math.min( b.h[ 0 ], b.h[ 2 ] ) < 0.1 ),
+	mattress: upper.find( b => b.variant === 2 && b.a === 0 ),
+	pillow: upper.find( b => b.variant === 2 && b.a !== 0 ),
+	media: parts.find( b => b.variant === 3 ),
+	rug: parts.find( b => b.variant === 10 ) ?? { variant: 10, c: [ RUG.x, -0.9455, RUG.z ], h: [ RUG.hx, 0.0045, RUG.hz ], r: 0.003 },
+	bean: { variant: 11, c: [ -8.35, -0.61, 10.3 ], h: [ 0.50, 0.34, 0.46 ], r: 0.22 },
+	white: parts.find( b => b.variant === 12 && b.h[ 1 ] > 0.15 ) ?? { variant: 12, c: [ -4.905, -0.245, 10.333 ], h: [ 0.13, 0.198, 0.008 ], r: 0.004, a: 0.04 },
+	// A cabinet far outside every room exercises the unregistered veneer on its upright face.
+	unregistered: { variant: 3, c: [ -23.2, -4.76, 31.0 ], h: [ 0.23, 0.30, 0.62 ], r: 0.01 },
+};
 
 // commonModule's depth helpers read the engine's frame uniforms; stand in a private dummy so it compiles alone
 const FRAME_STUB = /* wgsl */`
@@ -43,6 +64,7 @@ const mipCount = ( w, h ) => Math.floor( Math.log2( Math.max( w, h ) ) ) + 1;
 
 export async function createHarness( canvas ) {
 
+	const half = matchMedia( '(pointer: coarse)' ).matches && !new URLSearchParams( location.search ).has( 'surfFull' );
 	const adapter = await navigator.gpu.requestAdapter( { powerPreference: 'high-performance' } );
 	const device = await adapter.requestDevice();
 	const errors = [];
@@ -90,8 +112,9 @@ export async function createHarness( canvas ) {
 	const t0 = performance.now();
 	for ( const mod of MODULES ) {
 
-		for ( const m of mod.maps ) {
+		for ( const map of mod.maps ) {
 
+			const m = half ? { ...map, width: Math.max( 64, map.width >> 1 ), height: Math.max( 64, map.height >> 1 ) } : map;
 			const format = fmtOf( m.label );
 			const levels = mipCount( m.width, m.height );
 			const tex = device.createTexture( { label: `${ mod.kind } ${ m.label }`, size: [ m.width, m.height ], format, mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } );
@@ -120,17 +143,36 @@ export async function createHarness( canvas ) {
 	const texDecl = names.map( ( k, i ) => `@group( 0 ) @binding( ${ 2 + i } ) var t_${ k }: texture_2d<f32>;` ).join( '\n' );
 	const MAXOBJ = 8;
 	const sceneCode = COMMON + `
-struct U { eye: vec4f, fwd: vec4f, right: vec4f, up: vec4f, light: vec4f, res: vec4f, wall: vec4f, objs: array<vec4f, ${ MAXOBJ }> }
+struct U { eye: vec4f, fwd: vec4f, right: vec4f, up: vec4f, light: vec4f, res: vec4f, wall: vec4f, objs: array<vec4f, ${ MAXOBJ }>, fixtureCentre: vec4f, fixtureHalf: vec4f }
 @group( 0 ) @binding( 0 ) var<uniform> u: U;
 ` + CONTRACT + texDecl + MODULES.map( ( m ) => m.wgsl ).join( '\n' ) + FS_VERT + /* wgsl */`
 fn rbox( p: vec3f, b: vec3f, r: f32 ) -> f32 { let q = abs( p ) - b + r; return length( max( q, vec3f( 0.0 ) ) ) + min( max( q.x, max( q.y, q.z ) ), 0.0 ) - r; }
-fn objCentre( i: i32, n: i32 ) -> vec3f { return vec3f( ( f32( i ) - 0.5 * f32( n - 1 ) ) * 0.62, 0.0, 0.32 ); }
+fn softObject( i: i32, variant: f32 ) -> bool { return u.objs[ i ].x == 0.0 && u.objs[ i ].y == variant; }
+fn objHalf( i: i32 ) -> vec3f {
+	if ( u.fixtureHalf.x > 0.0 ) { return u.fixtureHalf.xyz; }
+	if ( softObject( i, 10.0 ) ) { return vec3f( ${ RUG.hx.toFixed( 4 ) }, 0.0045, ${ RUG.hz.toFixed( 4 ) } ); }
+	if ( softObject( i, 11.0 ) ) { return vec3f( 0.47, 0.32, 0.44 ); }
+	return vec3f( 0.25, 0.175, 0.2 );
+}
+fn objCentre( i: i32, n: i32 ) -> vec3f {
+	if ( u.fixtureHalf.x > 0.0 ) { return vec3f( 0.0 ); }
+	let x = ( f32( i ) - 0.5 * f32( n - 1 ) ) * 0.62;
+	if ( softObject( i, 10.0 ) ) { return vec3f( x, -0.18, ${ ( RUG.hz + 0.18 ).toFixed( 4 ) } ); }
+	if ( softObject( i, 11.0 ) ) { return vec3f( x, 0.0, 0.65 ); }
+	return vec3f( x, 0.0, 0.32 );
+}
 fn sdf( p: vec3f ) -> vec2f {
-	var d = vec2f( p.z, 0.0 );
+	var d = vec2f( p.z + select( 0.0, u.fixtureHalf.z + 0.18, u.fixtureHalf.x > 0.0 ), 0.0 );
 	let n = i32( u.res.w );
 	for ( var i = 0; i < n; i ++ ) {
-		let r = u.objs[ i ].z;
-		let e = rbox( p - objCentre( i, n ), vec3f( 0.25, 0.175, 0.2 ), r );
+		let h = objHalf( i );
+		let q = soft_turn( p - objCentre( i, n ), vec2f( u.objs[ i ].w, u.fixtureCentre.w ), -1.0 );
+		let r = min( u.objs[ i ].z, 0.9 * min( h.x, min( h.y, h.z ) ) );
+		var e = rbox( q, h, r );
+		if ( softObject( i, 11.0 ) ) {
+			let a = q / h;
+			e = ( length( a + vec3f( 0.0, 0.13 * sin( 2.6 * a.z ) + 0.16 * exp( -4.0 * dot( a.xz, a.xz ) ), 0.0 ) ) - 1.0 ) * 0.25;
+		}
 		if ( e < d.x ) { d = vec2f( e, f32( i + 1 ) ); }
 	}
 	return d;
@@ -177,30 +219,42 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 	let N = normalize( vec3f( sdf( p + vec3f( e, 0.0, 0.0 ) ).x - sdf( p - vec3f( e, 0.0, 0.0 ) ).x, sdf( p + vec3f( 0.0, e, 0.0 ) ).x - sdf( p - vec3f( 0.0, e, 0.0 ) ).x, sdf( p + vec3f( 0.0, 0.0, e ) ).x - sdf( p - vec3f( 0.0, 0.0, e ) ).x ) );
 	// derivatives in uniform control flow, before the per-kind branch ( as core does )
 	let uv = shPlane( p, N );
-	let duvdx = dpdx( uv ); let duvdy = dpdy( uv );
-	let footprint = max( length( dpdx( p ) ), length( dpdy( p ) ) );
+	let px = dpdx( p ); let py = dpdy( p );
+	let tb = shTB( N );
+	let duvdx = vec2f( dot( px, tb[ 0 ] ), dot( px, tb[ 1 ] ) ); let duvdy = vec2f( dot( py, tb[ 0 ] ), dot( py, tb[ 1 ] ) );
+	let footprint = max( length( px ), length( py ) );
 	let curv = length( fwidth( N ) ) / max( footprint, 1e-5 );
 	let idx = i32( hit.y );
 	var kv = u.wall.xy;
 	if ( idx > 0 ) { kv = u.objs[ idx - 1 ].xy; }
-	let tb = shTB( N );
 	var c: SurfCtx;
 	c.p = p + vec3f( 0.0, u.wall.z, 0.0 );
-	c.n = N; c.uv = uv; c.footprint = footprint; c.variant = kv.y; c.room = u.wall.w;
+	c.n = N; c.uv = uv; c.footprint = select( footprint, u.fwd.w, u.fwd.w > 0.0 ); c.variant = kv.y; c.room = u.wall.w; c.zone = u.res.y;
 	c.duvdx = duvdx; c.duvdy = duvdy; c.t = tb[ 0 ]; c.b = tb[ 1 ]; c.hull = c.p + vec3f( 0.0, 0.71, -3.4 ); c.curv = curv;
+	let fixture = u.fixtureHalf.x > 0.0;
+	if ( fixture ) {
+		c.hull = p + u.fixtureCentre.xyz;
+		c.p = c.hull - vec3f( 0.0, 0.71, -3.4 );
+		c.uv = shPlane( c.p, N );
+	}
 	// panel coordinates on the flat faces of the boxes ( as core gives the dash ): metres from a corner, face size, u axis
 	if ( idx > 0 ) {
-		let an = abs( N );
+		let i = idx - 1;
+		c.tilt = vec2f( u.objs[ i ].w, u.fixtureCentre.w );
+		let ln = soft_turn( N, c.tilt, -1.0 );
+		let an = abs( ln );
 		let k = select( select( 2, 1, an.y >= an.z ), 0, an.x >= max( an.y, an.z ) );
-		if ( an[ k ] > 0.999 ) {
-			let hb = vec3f( 0.25, 0.175, 0.2 ) - u.objs[ idx - 1 ].z; // the flat part of the face, inside its rounding
-			let q = p - objCentre( idx - 1, i32( u.res.w ) );
-			let iu = ( k + 1 ) % 3; let iv = ( k + 2 ) % 3;
+		let q = soft_turn( p - objCentre( i, i32( u.res.w ) ), c.tilt, -1.0 );
+		if ( !fixture && softObject( i, 10.0 ) ) { c.hull = q + vec3f( ${ RUG.x.toFixed( 4 ) }, -0.9455, ${ RUG.z.toFixed( 4 ) } ); }
+		if ( !fixture && an[ k ] > 0.999 ) {
+			let h = objHalf( i );
+			let hb = h - min( u.objs[ i ].z, 0.9 * min( h.x, min( h.y, h.z ) ) );
+			let iu = ( k + 1 ) % 3;
 			var ax = array<vec3f, 3>( vec3f( 1.0, 0.0, 0.0 ), vec3f( 0.0, 1.0, 0.0 ), vec3f( 0.0, 0.0, 1.0 ) );
 			let U = ax[ iu ];
-			let Vv = cross( N, U );
+			let Vv = cross( ln, U );
 			c.panel = vec4f( dot( q, U ) + dot( abs( U ), hb ), dot( q, Vv ) + dot( abs( Vv ), hb ), 2.0 * dot( abs( U ), hb ), 2.0 * dot( abs( Vv ), hb ) );
-			c.panelU = U; c.panelV = Vv;
+			c.panelU = soft_turn( U, c.tilt, 1.0 ); c.panelV = soft_turn( Vv, c.tilt, 1.0 );
 		}
 	}
 	var s: Surf;
@@ -244,18 +298,50 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 		o = select( vec3f( 0.0 ), vec3f( 1.0, 0.0, 1.0 ), nan );
 	}
 	if ( mode == 7 ) { return vec4f( o, 1.0 ); }
+	if ( mode == 8 ) { return vec4f( s.albedo, s.rough ); }
+	if ( mode == 10 ) {
+		if ( idx <= 0 ) { return vec4f( 0.0 ); }
+		// A hit must come from SOFT_BOXES. Red also encodes the across-grain axis.
+		// Green is the dye lot, blue is the roll end distance, and alpha is the lengthwise axis.
+		let face = soft_face( c );
+		return vec4f( select( 0.0, 0.5 + 0.5 * abs( face.v.y ), face.known ), f32( face.dye ) * 0.5, face.end * 0.5, abs( face.u.z ) );
+	}
+	if ( mode == 11 ) {
+		// Independently sample the shared grain on a 200 mm leaf of an unregistered upright face.
+		if ( idx <= 0 || abs( N.x ) < 0.999 || kv.y != 3.0 ) { return vec4f( 1, 0, 0, 1 ); }
+		let leaf = floor( c.hull.y * 5.0 + 0.5 );
+		let b = c.hull.y - 0.20 * leaf;
+		if ( abs( b ) > 0.093 ) { return vec4f( 0.0 ); }
+		let expected = sxWood( c.hull.z, b, 1.31 + 0.83 * leaf, 1.0, footprint );
+		return vec4f( length( expected.rgb - s.albedo ), 1.0, 0.0, 1.0 );
+	}
+	if ( mode == 9 ) {
+		// Shade the same point on the sack in the other valid projection at an X/Z transition.
+		// Red measures change in physical normal or albedo; green counts the pixels exercised.
+		if ( kv.x == 0.0 && kv.y == 11.0 && min( abs( N.x ), abs( N.z ) ) > 0.38 ) {
+			var alt = c;
+			alt.t = select( vec3f( 0, 0, 1 ), vec3f( 1, 0, 0 ), c.t.z > 0.5 ); alt.b = vec3f( 0, 1, 0 );
+			alt.uv = vec2f( dot( p, alt.t ), p.y );
+			alt.duvdx = vec2f( dot( px, alt.t ), px.y ); alt.duvdy = vec2f( dot( py, alt.t ), py.y );
+			let sa = surf_soft( alt );
+			let na = normalize( alt.t * sa.nT.x + alt.b * sa.nT.y + N * sa.nT.z );
+			let err = max( length( nW - na ), length( sa.albedo - s.albedo ) );
+			return vec4f( err, 1.0, 0.0, 1.0 );
+		}
+		return vec4f( 0, 0, 0, 1 );
+	}
 	return vec4f( pow( sat3( o ), vec3f( 1.0 / 2.2 ) ), 1.0 );
 }
 `;
 	const sceneModule = device.createShaderModule( { label: 'harness scene', code: sceneCode } );
 	await check( sceneModule, 'harness scene' );
-	const ubo = device.createBuffer( { size: 16 * ( 7 + MAXOBJ ), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
+	const ubo = device.createBuffer( { size: 16 * ( 9 + MAXOBJ ), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST } );
 	const aniso = device.createSampler( { addressModeU: 'repeat', addressModeV: 'repeat', minFilter: 'linear', magFilter: 'linear', mipmapFilter: 'linear', maxAnisotropy: 16 } );
 	const pipes = {};
 	const pipeFor = ( format ) => pipes[ format ] ??= device.createRenderPipeline( { layout: 'auto', vertex: { module: sceneModule, entryPoint: 'vs' }, fragment: { module: sceneModule, entryPoint: 'fs', targets: [ { format } ] } } );
 	const bgFor = ( pipe ) => device.createBindGroup( { layout: pipe.getBindGroupLayout( 0 ), entries: [ { binding: 0, resource: { buffer: ubo } }, { binding: 1, resource: aniso }, ...names.map( ( k, i ) => ( { binding: 2 + i, resource: maps[ k ].tex.createView() } ) ) ] } );
 
-	const VIEWS = { lit: 0, albedo: 1, normal: 2, rough: 3, ao: 4, metal: 5, uv: 6, nan: 7 };
+	const VIEWS = { lit: 0, albedo: 1, normal: 2, rough: 3, ao: 4, metal: 5, uv: 6, nan: 7, material: 8, projection: 9, placement: 10, veneer: 11 };
 	const parseKV = ( s ) => { const [ k, v ] = String( s ).split( ':' ); return [ k === 'console' ? 1 : 0, Number( v ) ]; };
 	function upload( q, width, height ) {
 
@@ -269,21 +355,28 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 		const fwd = norm( sub( tgt, eye ) );
 		const right = norm( cross( fwd, [ 0, 1, 0 ] ) );
 		const up = cross( right, fwd );
+		// A lateral slide keeps its orientation. This also works directly above a textile.
+		if ( q.slide ) for ( let i = 0; i < 3; i ++ ) eye[ i ] += right[ i ] * Number( q.slide );
 		const tanH = Math.tan( Number( q.fov ?? 50 ) * Math.PI / 360 );
 		const time = Number( q.t ?? 0 );
 		const lr = Number( q.lr ?? 0.9 );
 		const light = q.light ? q.light.split( ',' ).map( Number ) : [ Math.cos( time * 2 * Math.PI ) * lr, 0.35 + 0.25 * Math.sin( time * 4.0 ), 0.75 + Math.sin( time * 2 * Math.PI ) * 0.35 ];
-		const objs = ( q.objs ?? 'soft:0,soft:4,soft:5,soft:6' ).split( ',' ).filter( Boolean ).slice( 0, MAXOBJ );
-		const radius = Number( q.radius ?? 0.06 );
-		const f = new Float32Array( 4 * ( 7 + MAXOBJ ) );
+		const fixture = QUARTERS_FIXTURES[ q.fixture ];
+		const objs = fixture ? [ `soft:${ fixture.variant }` ] : ( q.objs ?? 'soft:0,soft:4,soft:5,soft:6' ).split( ',' ).filter( Boolean ).slice( 0, MAXOBJ );
+		const radius = fixture ? seatingBevel( fixture ) : Number( q.radius ?? 0.06 );
+		const f = new Float32Array( 4 * ( 9 + MAXOBJ ) );
 		f.set( [ ...eye, Number( q.exposure ?? 1.6 ) ], 0 );
-		f.set( [ ...fwd, 0 ], 4 );
+		f.set( [ ...fwd, Number( q.footprint ?? 0 ) ], 4 ); // independently probe an analytic fade with the baked mip held fixed
 		f.set( [ ...right.map( ( x ) => x * tanH * width / height ), 0 ], 8 );
 		f.set( [ ...up.map( ( x ) => x * tanH ), 0 ], 12 );
 		f.set( [ ...light, Number( q.power ?? 1.5 ) ], 16 );
-		f.set( [ VIEWS[ q.view ?? 'lit' ] ?? 0, 0, 1, objs.length ], 20 );
+		f.set( [ VIEWS[ q.view ?? 'lit' ] ?? 0, Number( q.zone ?? 0 ), 1, objs.length ], 20 );
 		f.set( [ ...parseKV( q.wall ?? 'soft:8' ), Number( q.floor ?? - 0.66 ), Number( q.room ?? 1 ) ], 24 );
-		objs.forEach( ( o, i ) => f.set( [ ...parseKV( o ), radius, 0 ], 28 + i * 4 ) );
+		objs.forEach( ( o, i ) => f.set( [ ...parseKV( o ), radius, Number( fixture?.a ?? q.tilt ?? 0 ) ], 28 + i * 4 ) );
+		if ( fixture ) {
+			f.set( [ ...fixture.c, fixture.psi ?? 0 ], 28 + MAXOBJ * 4 );
+			f.set( fixture.h, 32 + MAXOBJ * 4 );
+		}
 		f[ 22 ] = 1; // right already carries the aspect
 		device.queue.writeBuffer( ubo, 0, f );
 
@@ -317,7 +410,7 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 	}
 
 	return {
-		device, errors, bytes, bakeMs, maps: names.map( ( k ) => ( { name: k, metres: maps[ k ].m.metres, width: maps[ k ].m.width, format: maps[ k ].format } ) ),
+		device, errors, bytes, bakeMs, half, maps: names.map( ( k ) => ( { name: k, metres: maps[ k ].m.metres, width: maps[ k ].m.width, format: maps[ k ].format } ) ),
 		render( q ) { draw( ctx.getCurrentTexture().createView(), canvasFormat, q, canvas.width, canvas.height ); },
 		async pixels( q, w = 640, h = 400 ) {
 
@@ -338,8 +431,7 @@ fn ggx( N: vec3f, V: vec3f, L: vec3f, rough: f32, F0: vec3f ) -> vec3f {
 		async rebakeEqual( name ) {
 
 			const [ kind, label ] = name.split( /_(.+)/ );
-			const mod = MODULES.find( ( x ) => x.kind === kind );
-			const m = mod.maps.find( ( x ) => x.label === label );
+			const m = maps[ name ].m;
 			const format = fmtOf( label );
 			const tex = device.createTexture( { size: [ m.width, m.height ], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC } );
 			const code = COMMON + m.wgsl + FS_VERT + `@fragment fn fs( in: VO ) -> @location( 0 ) vec4f { return bake_${ kind }_${ label }( in.pos.xy / vec2f( ${ m.width }.0, ${ m.height }.0 ), ${ m.metres.toFixed( 6 ) } ); }`;

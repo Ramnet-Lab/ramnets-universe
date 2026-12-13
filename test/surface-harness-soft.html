@@ -8,16 +8,25 @@
 	html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #9ab; font: 12px system-ui, sans-serif; }
 	canvas { display: block; width: 100vw; height: 100vh; }
 	#info { position: fixed; left: 8px; top: 6px; pointer-events: none; white-space: pre; }
+	select { position: fixed; right: 8px; top: 6px; }
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="info"></div>
+<select id="scene" aria-label="Material view"><option value="">Default swatches</option></select>
 <script type="module">
 // Soft and console harness: query parameters as in test/surface-harness-soft.mjs; anim=1 moves the light.
 import { createHarness } from './surface-harness-soft.mjs';
+import { SCENES } from './surface-soft-checks.mjs';
 const canvas = document.getElementById( 'c' );
-const q = Object.fromEntries( new URLSearchParams( location.search ) );
+const params = new URLSearchParams( location.search );
+const q = { ...SCENES[ params.get( 'scene' ) ], ...Object.fromEntries( params ) };
+const select = document.getElementById( 'scene' );
+for ( const key of Object.keys( SCENES ) ) select.add( new Option( key.replaceAll( '_', ' ' ), key ) );
+select.value = params.get( 'scene' ) || '';
+select.hidden = !!q.clean;
+select.onchange = () => { params.set( 'scene', select.value ); location.search = params; };
 canvas.width = Number( q.w || innerWidth * devicePixelRatio );
 canvas.height = Number( q.h || innerHeight * devicePixelRatio );
 window.__harness = { ready: false };
