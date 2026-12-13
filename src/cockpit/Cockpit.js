@@ -14,10 +14,20 @@ import * as SHIP_GEO from '../ship/ShipGeometry.js';
 import { buildMarsSlab, buildScienceDish, scienceDishPivot } from './CockpitBuild.js';
 import { MarsBody } from '../mars/MarsBody.js';
 import { TarsRig, TARS_GLB } from './TarsRig.js';
+import { RayDrag } from './RayDrag.js';
+import { CabinRay } from './CabinRay.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
+
+export function besideHelm( cockpit ) {
+
+	if ( ! cockpit.walking ) return false;
+	const [ x, , z ] = cockpit._walk.seat;
+	return Math.hypot( cockpit.feet.x - x, cockpit.feet.z - z ) < 1.5;
+
+}
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
 export const ROBOT_NAME = 'TARS'; // the robot as the prompt names him: the one place to rename him
 const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen', tv_screen: 'YouTube' };
@@ -284,6 +294,13 @@ export class Cockpit {
 
 	}
 
+	canSit() {
+
+		if ( ! this.walking ) return false;
+		return this.atScienceSeat || !! this._seatBeside() || !! this.crew.seatNear( this.feet ) || besideHelm( this );
+
+	}
+
 	// the feet are inside the seat's room ( hull metres; a seat without one is reached from anywhere within its radius )
 	_inSeatRoom( s ) {
 
@@ -480,6 +497,7 @@ export class Cockpit {
 
 	zoomTo( name ) {
 
+		if ( this.xrRig ) return;
 		if ( ! name || ! this.quads[ name ] ) {
 
 			if ( this.zoomName !== null ) this.zoomDir = - 1;
@@ -539,6 +557,19 @@ export class Cockpit {
 
 	_updateHead( dt ) {
 
+		if ( this.xrRig ) {
+
+			// WebXR adds the tracked head and each eye to this level, ship-local rig.
+			const seat = this.walking ? null : this._seatPose();
+			if ( seat ) this.eye.copy( seat.eye );
+			else this.eye.set( this.feet.x, this.feet.y + this._walk.eye, this.feet.z );
+			this.headQuat.setFromEuler( _e.set( 0, seat ? seat.yaw : this.walkYaw, 0 ) );
+			this.th = this._seatTh();
+			this.nearM = SEAT_NEAR;
+			return;
+
+		}
+
 		if ( this.walking ) {
 
 			this.headQuat.setFromEuler( _e.set( this.walkPitch, this.walkYaw, 0 ) );
@@ -592,6 +623,7 @@ export class Cockpit {
 		on = !! on && this.active;
 		if ( on === this.walking ) return;
 		const from = this.station;
+		const yaw = this.xrRig ? 0 : this.yaw;
 		if ( ! on ) {
 
 			// 'auto': the science station, a holo kit seat ( addSeat ) or a crew position when standing beside it, else the helm
@@ -611,25 +643,25 @@ export class Cockpit {
 				// up out of a station's chair: a step behind it, facing the desk
 				const p = scienceFrame().at( 0, 0, 0.95 );
 				this.feet.set( p.x, w.seat[ 1 ], p.z );
-				this.walkYaw = this.sci.yaw + this.yaw;
+				this.walkYaw = this.sci.yaw + yaw;
 
 			} else if ( this.seatSpecs[ from ] ) {
 
 				const h = this.seatSpecs[ from ];
 				this.feet.set( h.standAt.x, w.seat[ 1 ], h.standAt.z );
-				this.walkYaw = h.yaw + this.yaw;
+				this.walkYaw = h.yaw + yaw;
 
 			} else if ( from.startsWith( 'crew:' ) ) {
 
 				// up from a crew position: a step back from it ( behind the stool ), facing the desk
 				const c = this.crew.poses[ from.slice( 5 ) ];
 				this.feet.set( c.base.x - c.forward.x * 0.8, w.seat[ 1 ], c.base.z - c.forward.z * 0.8 );
-				this.walkYaw = c.yaw + this.yaw;
+				this.walkYaw = c.yaw + yaw;
 
 			} else {
 
 				this.feet.set( w.seat[ 0 ], w.seat[ 1 ], w.seat[ 2 ] );
-				this.walkYaw = this.yaw;
+				this.walkYaw = yaw;
 
 			}
 
@@ -646,8 +678,12 @@ export class Cockpit {
 	walkStep( dt, fwd, strafe, run, lookX, lookY ) {
 
 		if ( ! this.walking ) return;
-		this.walkYaw -= lookX * WALK_LOOK;
-		this.walkPitch = Math.min( WALK_PITCH, Math.max( - WALK_PITCH, this.walkPitch - lookY * WALK_LOOK ) );
+		if ( ! this.xrRig ) {
+
+			this.walkYaw -= lookX * WALK_LOOK;
+			this.walkPitch = Math.min( WALK_PITCH, Math.max( - WALK_PITCH, this.walkPitch - lookY * WALK_LOOK ) );
+
+		}
 		const v = ( run ? RUN_SPEED : WALK_SPEED ) * Math.min( dt, 0.25 ) / Math.max( 1, Math.hypot( fwd, strafe ) ), sy = Math.sin( this.walkYaw ), cy = Math.cos( this.walkYaw );
 		const dx = ( - sy * fwd + cy * strafe ) * v, dz = ( - cy * fwd - sy * strafe ) * v;
 		const f = this.feet;
@@ -960,13 +996,19 @@ export class Cockpit {
 	// ---- picking ------------------------------------------------------------------------------------
 
 	// ray through the pointer, ship space ( origin = the camera, direction unit )
-	_ray( x, y, w, h ) {
+	_ray( x, y, w, h, origin = _o, dir = _dir ) {
 
 		this.aspect = w / h;
 		this.viewH = h;
 		const th = this.th;
-		_dir.set( ( x / w * 2 - 1 ) * th * this.aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize().applyQuaternion( this.headQuat );
-		_o.copy( this.eye );
+		dir.set( ( x / w * 2 - 1 ) * th * this.aspect, ( 1 - y / h * 2 ) * th, - 1 ).normalize();
+		if ( this.xrRig ) {
+
+			dir.applyQuaternion( this.xrRig.head.quaternion );
+			origin.copy( this.xrRig.head.position ).applyQuaternion( this.headQuat ).add( this.eye );
+
+		} else origin.copy( this.eye );
+		dir.applyQuaternion( this.headQuat );
 
 	}
 
@@ -974,17 +1016,31 @@ export class Cockpit {
 	_pick( x, y, w, h ) {
 
 		this._ray( x, y, w, h );
-		let best = null, bt = 1e9;
+		return this.pickRay( _o, _dir, h );
+
+	}
+
+	wallDistance( origin, dir ) {
+
+		this._rayWalls ||= new CabinRay( this.ship );
+		return this._rayWalls.distance( origin, dir );
+
+	}
+
+	// Both desktop and tracked rays arrive here in ship metres, with a unit direction.
+	pickRay( origin, dir, h = this.viewH, stop = this.xrRig ? this.wallDistance( origin, dir ) : 1e9 ) {
+
+		let best = null, bt = stop;
 		for ( const k of this.keys ) {
 
 			const q = this.quads[ k ];
-			const dn = _dir.dot( q.normal );
+			const dn = dir.dot( q.normal );
 			if ( dn >= - 1e-4 ) continue;
-			const t = _v.copy( q.center ).sub( _o ).dot( q.normal ) / dn;
+			const t = _v.copy( q.center ).sub( origin ).dot( q.normal ) / dn;
 			if ( t <= 0 || t >= bt ) continue;
 			const hg = this.holoGroups.length ? this._holoGroup( k ) : null;
 			if ( hg && hg.pick && ! hg.pick() ) continue;
-			_v.copy( _o ).addScaledVector( _dir, t ).sub( q.center );
+			_v.copy( origin ).addScaledVector( dir, t ).sub( q.center );
 			const lx = _v.dot( q.right ), ly = _v.dot( q.up );
 			if ( Math.abs( lx ) > q.w / 2 || Math.abs( ly ) > q.h / 2 ) continue;
 			bt = t;
@@ -998,14 +1054,14 @@ export class Cockpit {
 		{
 
 			const q = this.quads.mars, q0 = this.marsQuad0 || q;
-			const dn = _dir.dot( q.normal );
+			const dn = dir.dot( q.normal );
 			if ( dn < - 1e-4 ) {
 
-				const t = _v.copy( q.center ).sub( _o ).dot( q.normal ) / dn;
+				const t = _v.copy( q.center ).sub( origin ).dot( q.normal ) / dn;
 				if ( t > 0 && t < bt ) {
 
 					// the body's extent round the screen's centre, measured in the docked pose
-					_v.copy( _o ).addScaledVector( _dir, t ).sub( q.center );
+					_v.copy( origin ).addScaledVector( dir, t ).sub( q.center );
 					const lx = _v.dot( q.right ), ly = _v.dot( q.up ), y0 = MARS.base.y - q0.center.y;
 					if ( Math.abs( lx ) <= MARS.pitch * 2 && ly >= y0 && ly <= y0 + MARS.h ) best = { name: 'mars', u: - 1, v: - 1, t, body: true };
 
@@ -1017,14 +1073,14 @@ export class Cockpit {
 
 		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it, then the main viewer's picture ( the source screen
 		// at the u, v there ) if nearer than any screen: a tab wins over the picture where they overlap
-		const tab = this.viewer.pick( _o, _dir, best ? best.t : 1e9 );
+		const tab = this.viewer.pick( origin, dir, best ? best.t : stop );
 		if ( tab ) return tab;
-		const pic = this.viewer.pickPicture( _o, _dir, best ? best.t : 1e9 );
+		const pic = this.viewer.pickPicture( origin, dir, best ? best.t : stop );
 		if ( pic && ! pic.scrim ) pic.px = this.screens[ pic.name ].width / this.viewer.screen.scale.x * pic.t * 2 * this.th / h / Math.max( 0.3, - pic.dn );
 		// the music bar over the flight screen ( MusicHolo ), if nearer: it stands in front of the window and the hull
-		const near = pic || best, mu = this.music && this.music.pick( x, y, w, h, near ? near.t : 1e9 );
+		const near = pic || best, mu = this.music && this.music.pickRay( origin, dir, near ? near.t : stop );
 		// and the main viewer list over the galaxy screen ( ViewerHolo ), the same way
-		const vl = this.viewerList && this.viewerList.pick( x, y, w, h, ( mu || near ) ? ( mu || near ).t : 1e9 );
+		const vl = this.viewerList && this.viewerList.pickRay( origin, dir, ( mu || near ) ? ( mu || near ).t : stop );
 		return vl || mu || near;
 
 	}
@@ -1061,7 +1117,7 @@ export class Cockpit {
 
 		if ( this.hoverName && this.hoverName !== name ) this.screens[ this.hoverName ].hover( - 1, - 1 );
 		this.hoverName = name;
-		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: direct || ( this.zoomName === name && this.zoomDir > 0 ) } );
+		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: direct || ( !! this.xrRig && ! this.walking ) || ( this.zoomName === name && this.zoomDir > 0 ) } );
 
 	}
 
@@ -1094,9 +1150,60 @@ export class Cockpit {
 
 	pointerDown( x, y, w, h, button = 0 ) {
 
-		if ( ! this.active || button !== 0 ) return { action: null, consumed: false };
+		if ( ! this.active || button !== 0 || this.down?.ray ) return { action: null, consumed: false };
 		this.down = { x, y, px: x, py: y, moved: 0 };
 		return { action: null, consumed: true };
+
+	}
+
+	pointerDownRay( origin, dir, hit = this.pickRay( origin, dir ) ) {
+
+		if ( ! this.active || this.down || ! hit || hit.scrim ) return { action: null, consumed: false };
+		this.touch = false;
+		const result = this.pointerDown( 0, 0, 0, 0 );
+		this.down.ray = new RayDrag( this, origin, dir, hit.t );
+		return result;
+
+	}
+
+	hoverRay( origin, dir, hit = this.pickRay( origin, dir ) ) {
+
+		if ( ! this.active ) return;
+		this._lastMove = null;
+		this.touch = false;
+		this._hoverHit( hit );
+		if ( hit?.name === 'nav' && this.screens.nav.hoverBody ) {
+
+			// The nav marker's popup uses the pixel where the pointer met the plot.
+			_v.copy( origin ).addScaledVector( dir, hit.t ).sub( this.eye ).applyQuaternion( _q.copy( this.headQuat ).invert() );
+			const head = this.xrRig?.head;
+			if ( head ) _v.sub( head.position ).applyQuaternion( _q.copy( head.quaternion ).invert() );
+			const f = this.viewH / ( 2 * this.th * Math.max( 0.001, - _v.z ) );
+			this.hoverXY[ 0 ] = this.viewH * this.aspect / 2 + _v.x * f;
+			this.hoverXY[ 1 ] = this.viewH / 2 - _v.y * f;
+
+		}
+
+	}
+
+	pointerMoveRay( origin, dir, hit = this.pickRay( origin, dir ) ) {
+
+		const d = this.down;
+		if ( d && ! d.ray ) return;
+		if ( d && d.ray.move( origin, dir ) && d.ray.dragged ) this._drag( d.ray.x, d.ray.y, this.viewH );
+		this.hoverRay( origin, dir, hit );
+
+	}
+
+	pointerUpRay( origin, dir, hit = this.pickRay( origin, dir ) ) {
+
+		const d = this.down;
+		if ( ! d?.ray ) return { action: null, consumed: false };
+		this.pointerMoveRay( origin, dir, hit );
+		this.down = null;
+		const result = this._releaseHit( d, hit );
+		result.clicked = !! hit && ! hit.scrim && ! d.ray.dragged;
+		return result;
 
 	}
 
@@ -1106,28 +1213,9 @@ export class Cockpit {
 		const d = this.down;
 		if ( d ) {
 
-			d.moved = Math.max( d.moved, Math.hypot( x - d.x, y - d.y ) );
-			if ( this.zoomName && this.zoomDir > 0 && this.zoomPanMax > 0 && d.moved >= 3 ) {
-
-				// a zoomed screen wider than the view: drag pans along it ( the content follows the finger )
-				const q = this.quads[ this.zoomName ];
-				const mpp = this.zoomD * 2 * this.zoomTh / h;
-				this.zoomPan = Math.min( this.zoomPanMax, Math.max( - this.zoomPanMax, this.zoomPan - ( x - d.px ) * mpp ) );
-				this.zoomPos.copy( q.center ).addScaledVector( q.normal, this.zoomD ).addScaledVector( q.right, this.zoomPan );
-
-			}
-
-			if ( ! this.zoomName && ! this.walking && d.moved >= 3 ) {
-
-				// grab the view: dragging right turns the head left, like a panorama
-				const { yl, p0, p1 } = this._seatPose();
-				this.yawT = Math.min( yl, Math.max( - yl, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
-				this.pitchT = Math.min( p1, Math.max( p0, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
-
-			}
-
+			if ( d.ray ) return { action: null, consumed: false, cursor: '' };
+			this._drag( x, y, h );
 			if ( this.viewer.focus ) this._keepFocus( this._pick( x, y, w, h ) ); // a drag off the picture lets it go too
-			d.px = x; d.py = y;
 			this.cursor = this.zoomName ? 'default' : 'grabbing';
 			return { action: null, consumed: true, cursor: this.cursor };
 
@@ -1145,6 +1233,29 @@ export class Cockpit {
 
 	}
 
+	_drag( x, y, h ) {
+
+		const d = this.down;
+		d.moved = Math.max( d.moved, Math.hypot( x - d.x, y - d.y ) );
+		if ( this.zoomName && this.zoomDir > 0 && this.zoomPanMax > 0 && d.moved >= 3 ) {
+
+			// A zoomed screen wider than the view pans with the drag.
+			const q = this.quads[ this.zoomName ], mpp = this.zoomD * 2 * this.zoomTh / h;
+			this.zoomPan = Math.min( this.zoomPanMax, Math.max( - this.zoomPanMax, this.zoomPan - ( x - d.px ) * mpp ) );
+			this.zoomPos.copy( q.center ).addScaledVector( q.normal, this.zoomD ).addScaledVector( q.right, this.zoomPan );
+
+		}
+		if ( ! this.xrRig && ! d.ray && ! this.zoomName && ! this.walking && d.moved >= 3 ) {
+
+			const { yl, p0, p1 } = this._seatPose();
+			this.yawT = Math.min( yl, Math.max( - yl, this.yawT - ( x - d.px ) * DRAG_RAD_PER_PX ) );
+			this.pitchT = Math.min( p1, Math.max( p0, this.pitchT + ( y - d.py ) * DRAG_RAD_PER_PX ) );
+
+		}
+		d.px = x; d.py = y;
+
+	}
+
 	// the pointer left the view: no screen is hovered
 	pointerLeave() {
 
@@ -1158,16 +1269,22 @@ export class Cockpit {
 	pointerUp( x, y, w, h, button = 0 ) {
 
 		const d = this.down;
+		if ( d?.ray ) return { action: null, consumed: false };
 		this.down = null;
 		if ( ! this.active || ! d || button !== 0 ) return { action: null, consumed: !! d };
-		const hit = this._pick( x, y, w, h );
+		return this._releaseHit( d, this._pick( x, y, w, h ) );
+
+	}
+
+	_releaseHit( d, hit ) {
+
 		this._keepFocus( hit ); // released off the picture ( a drag included ): it is no longer the screen in use
-		if ( d.moved >= CLICK_SLOP ) return { action: null, consumed: true };
+		if ( d.ray ? d.ray.dragged : d.moved >= CLICK_SLOP ) return { action: null, consumed: true };
 
 		if ( ! hit ) {
 
 			// empty: a click on no screen with the view at the seat, which the App passes through the windshield to the planets
-			if ( this.zoomName ) { this.zoomTo( null ); return { action: null, consumed: true }; }
+			if ( ! this.xrRig && this.zoomName ) { this.zoomTo( null ); return { action: null, consumed: true }; }
 			return { action: null, consumed: true, empty: true };
 
 		}
@@ -1191,7 +1308,7 @@ export class Cockpit {
 		if ( ! hit.body ) {
 
 			// a screen's action. One with zoom ( a NAV marker clicked from the seat ) also zooms onto the screen
-			const zoomed = this.zoomName === hit.name && this.zoomDir > 0;
+			const zoomed = ( !! this.xrRig && ! this.walking ) || ( this.zoomName === hit.name && this.zoomDir > 0 );
 			const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
 			if ( action ) {
 
@@ -1203,7 +1320,7 @@ export class Cockpit {
 		}
 
 		if ( hit.name === 'mars' && this.onMarsClick ) this.onMarsClick(); // a tap on Mars: he says something
-		if ( ( this.zoomName !== hit.name || this.zoomDir < 0 ) && ! this.walking ) this.zoomTo( hit.name ); // on foot the eye ignores a zoom, which would only linger
+		if ( ! this.xrRig && ! this.walking && ( this.zoomName !== hit.name || this.zoomDir < 0 ) ) this.zoomTo( hit.name );
 		return { action: null, consumed: true };
 
 	}
@@ -1225,7 +1342,30 @@ export class Cockpit {
 	wheel( x, y, dy, w, h, opts = {} ) {
 
 		if ( ! this.active ) return false;
-		const hit = this._pick( x, y, w, h );
+		return this._wheelHit( this._pick( x, y, w, h ), dy, opts );
+
+	}
+
+	wheelRay( origin, dir, dy, hit = this.pickRay( origin, dir ) ) {
+
+		return this.active && this._wheelHit( hit, dy, {} );
+
+	}
+
+	canScrollHit( hit ) {
+
+		if ( ! hit || hit.body || hit.tab || hit.scrim ) return false;
+		if ( hit.music ) return this.music.screen.open > 0.5;
+		if ( hit.vlist ) return this.viewerList.screen.open > 0.5;
+		if ( hit.name === 'nav' || hit.name === 'worlds' ) return true;
+		// The cockpit screens' wheel handlers take dy. Their no-op stubs take no arguments.
+		const screen = this.screens[ hit.name ];
+		return screen?.scrollable ?? ( screen?.wheel?.length > 0 );
+
+	}
+
+	_wheelHit( hit, dy, opts ) {
+
 		if ( hit && ( hit.tab || hit.scrim ) ) return true; // the scrim carries its source's name: it stops here, before the NAV zoom
 		if ( hit && hit.music ) { this.music.hover( [ hit.u, hit.v ] ); return this.music.wheel( dy ); } // scrolls the open track list; folded, the page has it
 		if ( hit && hit.vlist ) { this.viewerList.hover( [ hit.u, hit.v ] ); return this.viewerList.wheel( dy ); } // the main viewer list, the same

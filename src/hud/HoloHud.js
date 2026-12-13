@@ -222,6 +222,7 @@ export class HoloHud {
 	open( info ) {
 
 		this.info = info;
+		this.navState = null;
 		this.card.innerHTML = this._cardHtml( info );
 		this.card.hidden = false;
 		this.card.classList.remove( 'in' );
@@ -237,6 +238,7 @@ export class HoloHud {
 	close() {
 
 		this.info = null;
+		this.navState = null;
 		this.card.hidden = true;
 		this.card.innerHTML = '';
 
@@ -246,12 +248,32 @@ export class HoloHud {
 
 		const a = e.target.closest( 'a, button' );
 		if ( ! a ) return;
-		if ( a.dataset.act === 'close' ) { e.preventDefault(); this.cb.onClose(); return; }
-		if ( a.dataset.act === 'auto' || a.dataset.act === 'warp' ) { e.preventDefault(); if ( this.cb.onAuto && this.info ) this.cb.onAuto( this.info.name, a.dataset.act === 'warp' ); return; }
-		if ( a.dataset.act === 'jump' ) { e.preventDefault(); if ( this.cb.onJump && this.info ) this.cb.onJump( this.info.name ); return; }
-		if ( a.dataset.act === 'fly' ) { e.preventDefault(); if ( this.cb.onFly && this.info ) this.cb.onFly( this.info.name ); return; }
+		if ( a.dataset.act ) { e.preventDefault(); this.cardAction( a.dataset.act ); return; }
 		const href = a.getAttribute( 'href' );
 		if ( href && href[ 0 ] === '#' ) { e.preventDefault(); this.cb.onNav( href ); }
+
+	}
+
+	cardAction( act, name = this.info?.name ) {
+
+		if ( act === 'close' ) { this.cb.onClose(); return; }
+		if ( ! this.info ) return;
+		if ( act === 'auto' || act === 'warp' ) this.cb.onAuto?.( name, act === 'warp' );
+		if ( act === 'jump' ) this.cb.onJump?.( name );
+		if ( act === 'fly' ) this.cb.onFly?.( name );
+
+	}
+
+	cardLinks( info ) {
+
+		const links = [];
+		for ( const l of info.links || [] ) {
+
+			const href = safeHref( l && l.href );
+			if ( href ) links.push( { href, label: l.label || ( href[ 0 ] === '#' ? 'More' : 'Open' ) } );
+
+		}
+		return links;
 
 	}
 
@@ -284,10 +306,9 @@ ${ br.length ? `<div class="hc-br"><span class="hc-lbl">Branches</span>${ br.map
 
 		}
 
-		const links = ( i.links || [] ).map( ( l ) => {
+		const links = this.cardLinks( i ).map( ( l ) => {
 
-			const h = safeHref( l && l.href );
-			if ( ! h ) return '';
+			const h = l.href;
 			return h[ 0 ] === '#' ? `<a href="${ esc( h ) }" data-nav>${ esc( l.label || 'More' ) }</a>` : `<a href="${ esc( h ) }" target="_blank" rel="noopener">${ esc( l.label || 'Open' ) }${ /[→↗›»]\s*$/.test( l.label || '' ) ? '' : '<span aria-hidden="true"> ↗</span>' }</a>`;
 
 		} ).join( '' );
@@ -312,6 +333,7 @@ ${ links || fly ? `<div class="hc-links">${ links }${ fly }</div>` : '' }`;
 		const key = s ? `${ s.on }|${ s.text || '' }|${ s.hint || '' }` : '';
 		if ( key === this._navKey || this.card.hidden ) return;
 		this._navKey = key;
+		this.navState = s;
 		const auto = this.card.querySelector( '.hc-auto' ), warp = this.card.querySelector( '.hc-warp' ), st = this.card.querySelector( '.hc-nst' );
 		if ( ! auto ) return;
 		const on = s && s.on;

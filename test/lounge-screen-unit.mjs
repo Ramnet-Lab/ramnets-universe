@@ -193,11 +193,26 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	check( 'between attempts: no session open', ! r.open && r.keep );
 	tv.navigate( 'lofi beats' );
 	const ws4 = MockWS.all[ MockWS.all.length - 1 ];
-	check( 'a search made between attempts opens the next link on that search, at once', ws4 !== ws3 && ws4.q.get( 'url' ) === 'https://www.youtube.com/results?search_query=lofi%20beats', ws4.q.get( 'url' ) );
+	check( 'a search made between attempts opens the next link on that search, at once', ws4 !== ws3 && ws4.q.get( 'url' ) === 'https://www.youtube.com/results?search_query=lofi+beats', ws4.q.get( 'url' ) );
 	ws4.end( 1006 );
 	tv.home();
-	const ws5 = MockWS.all[ MockWS.all.length - 1 ];
+	let ws5 = MockWS.all[ MockWS.all.length - 1 ];
 	check( 'Home between attempts opens YouTube\'s home', ws5 !== ws4 && ws5.q.get( 'url' ) === 'https://www.youtube.com/', ws5.q.get( 'url' ) );
+	// an emoji is never cut in half: at the length limit, by Backspace, or in an offline search
+	ws5.end( 1006 );
+	tv.focusSearch();
+	tv.insert( 'a'.repeat( 199 ) + '😀😀' );
+	const t1 = tv.search.text;
+	tv.key( { key: 'Backspace' } );
+	const t2 = tv.search.text;
+	tv.insert( '🚀' ); tv.key( { key: 'ArrowLeft' } ); tv.key( { key: 'Delete' } );
+	const t3 = tv.search.text;
+	check( 'the search box cuts and deletes whole characters ( no half emoji )', Array.from( t1 ).length === 200 && t1.endsWith( '😀' ) && t2 === 'a'.repeat( 199 ) && t3 === 'a'.repeat( 199 ) && ! /[\ud800-\udfff]/.test( t3.slice( - 1 ) ), JSON.stringify( [ t1.slice( - 3 ), t2.slice( - 3 ), t3.slice( - 3 ) ] ) );
+	tv.search.text = 'moon 🌕'; tv.search.caret = tv.search.text.length;
+	tv.key( { key: 'Enter' } );
+	const ws6 = MockWS.all[ MockWS.all.length - 1 ];
+	check( 'an offline search with an emoji opens the next link on it', ws6 !== ws5 && ws6.q.get( 'url' ) === 'https://www.youtube.com/results?search_query=moon+%F0%9F%8C%95', ws6.q.get( 'url' ) );
+	ws5 = ws6; ready( ws5 ); page( ws5, 'https://www.youtube.com/' );
 	// the wheel scrolls where it is, even with no hover yet
 	ready( ws5 ); page( ws5, 'https://www.youtube.com/' );
 	tv.hoverAt = null; ws5.sent.length = 0;
@@ -222,6 +237,7 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	r.hold( { w: 960, h: 540, first: () => tv.firstUrl() } ); r.tick( 0 );
 	let ws = MockWS.all[ 0 ];
 	const fulls = () => ws.of( 'key' ).filter( ( m ) => m.key === 'f' && m.type === 'down' ).length;
+	const R0 = () => r.page.url;
 	ready( ws ); page( ws, X );
 	ws.msg( { t: 'media', time: 1.0, duration: 600, paused: false, full: false } );
 	ws.msg( { t: 'media', time: 3.0, duration: 600, paused: false, full: false } ); // a report from before the press
@@ -248,6 +264,40 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	ready( ws ); page( ws, ws.q.get( 'url' ) );
 	ws.msg( { t: 'media', time: 7.5, duration: 600, paused: false, full: false } );
 	check( 'a film whose full screen was left by hand stays windowed on the next link', fulls() === 0 && ! tv.full, String( fulls() ) );
+	// back into full screen with YouTube's own button: a stale report from before the exit is ignored, the confirmed entry counts
+	tv.fullScreen(); // the strip: in
+	ws.msg( { t: 'media', time: 8.0, duration: 600, paused: false, full: false } ); // from before the press: set aside
+	ws.msg( { t: 'media', time: 9.5, duration: 600, paused: false, full: true } );
+	tv.fullScreen(); // the strip: out
+	ws.msg( { t: 'media', time: 10.0, duration: 600, paused: false, full: true } ); // from before the exit: set aside
+	ws.msg( { t: 'media', time: 11.5, duration: 600, paused: false, full: false } );
+	ws.msg( { t: 'media', time: 13.5, duration: 600, paused: false, full: true } ); // YouTube's own button, back in
+	ws.end( 1006 );
+	for ( let i = 0; i < 40; i ++ ) r.tick( 0.5 ); // a third drop in a row: the retry waits longer
+	ws = MockWS.all[ MockWS.all.length - 1 ];
+	ready( ws ); page( ws, ws.q.get( 'url' ) );
+	ws.msg( { t: 'media', time: 14.0, duration: 600, paused: false, full: false } );
+	check( 'left by hand, then back in with YouTube\'s own button: restored to full screen on the next link', fulls() === 1, String( fulls() ) );
+	ws.msg( { t: 'media', time: 16.0, duration: 600, paused: false, full: true } );
+	// a reload keeps the address: the reloaded film is filled again, and its first windowed report is no manual exit
+	ws.sent.length = 0;
+	tv.reload();
+	ws.msg( { t: 'media', time: 16.5, duration: 600, paused: false, full: true } ); // before the reload took
+	page( ws, ws.q.get( 'url' ) === null ? X : R0( ws ), { loading: true } );
+	page( ws, R0( ws ), { loading: false } );
+	ws.msg( { t: 'media', time: 0.6, duration: 600, paused: false, full: false } );
+	check( 'reloaded ( Reload, Ctrl R ): the film fills the screen again, not taken as left by hand', ws.of( 'reload' ).length === 1 && fulls() === 1 && tv._leftFor === null, `${ fulls() } ${ tv._leftFor }` );
+	ws.msg( { t: 'media', time: 2.0, duration: 600, paused: false, full: true } );
+	// a reload whose load-complete report never comes: the deadline ends the wait, and the playing film is followed again
+	tv.reload();
+	page( ws, R0( ws ), { loading: true } );
+	ws.msg( { t: 'media', time: 2.5, duration: 600, paused: false, full: true } );
+	const now0 = Date.now;
+	Date.now = () => now0() + 9000;
+	ws.msg( { t: 'media', time: 9.0, duration: 600, paused: false, full: true } );
+	page( ws, R0( ws ), { loading: true } );
+	Date.now = now0;
+	check( 'a reload never reported loaded: after the deadline the film\'s resume time is followed again', tv._reload === null && tv.lastFilm && tv.lastFilm.time === 9, JSON.stringify( tv.lastFilm ) );
 	r.release();
 	// with the relay's media command ( caps media-cmd ) the strip's buttons go straight to the player, never as typed keys
 	MockWS.all = [];
@@ -307,6 +357,9 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	L.frame( 0.016 ); ready( MockWS.all[ 0 ] ); L.frame( 0.016 );
 	L.setPaused( true );
 	check( 'the host\'s pause puts the link on standby at once, a release pending', L.relay.mode === 'standby' && MockWS.all[ 0 ].of( 'standby' ).length === 1 && !! L._hideTimer );
+	const T0 = L._hideTimer;
+	L._syncHidden(); L.setPaused( true );
+	check( 'repeated changes while inactive keep the first release timer ( never put off )', L._hideTimer === T0 );
 	L.setPaused( false );
 	L.frame( 0.016 );
 	check( 'unpaused in the lounge: active again', L.relay.mode === 'active' && L.relay.keep );
@@ -333,17 +386,26 @@ const pic = async ( ws, seq = 1 ) => { const b = new Uint8Array( 9 ); b[ 0 ] = 1
 	const pst2 = { target: null, clipboardData: { getData: () => 'lofi' }, prevented: false, preventDefault() { this.prevented = true; } };
 	L._pasted( pst2 );
 	check( 'a paste in the scene goes to the page', pst2.prevented && w2.of( 'text' ).length === 1 );
-	// the real f: full screen tracked at once, so Esc leaves it ( before the next report ) instead of standing up
+	// the real keys go as pressed ( Shift F as F, with Shift ), and nothing is predicted from them ( YouTube's own field may take it )
 	page( w2, 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' );
 	L.screen.autoFull = false;
 	w2.msg( { t: 'media', time: 10, duration: 600, paused: false, full: false } );
 	w2.sent.length = 0;
+	L._keydown( ev( 'F', { code: 'KeyF', shiftKey: true } ) );
+	const kf = w2.of( 'key' );
+	check( 'Shift F goes to the page as F with Shift, and the screen predicts no full screen from it', kf.length === 2 && kf[ 0 ].key === 'F' && kf[ 0 ].mods.shift && ! L.screen.full && ! w2.of( 'media' ).length, JSON.stringify( kf ) );
+	// a modified key from a focused interface button: its own handlers run, and it is taken back out of the ship's keys
+	app.input = { pressed: new Set( [ 'KeyC', 'KeyA' ] ), keys: new Set( [ 'KeyC', 'KeyA' ] ), down( c ) { return this.keys.has( c ); } };
+	L._keyAfter( ev( 'c', { ctrlKey: true, target: button } ) );
+	L._keyAfter( ev( 'a', { ctrlKey: true, code: 'KeyA', target: button } ) );
+	check( 'Ctrl C and a held Ctrl A from a focused button are neither pressed nor held ship keys ( before keyup )', ! app.input.pressed.has( 'KeyC' ) && ! app.input.down( 'KeyC' ) && ! app.input.down( 'KeyA' ) && ! app.input.pressed.has( 'KeyA' ) );
+	// f then Esc before the next report: the f went to the page ( full screen, or YouTube's search field ), so the Esc goes there too
+	w2.sent.length = 0;
 	L._keydown( ev( 'f' ) );
-	w2.msg( { t: 'media', time: 11, duration: 600, paused: false, full: false } ); // from before the press
-	const e1 = ev( 'Escape' ); L._keydown( e1 );
-	const fs = w2.of( 'key' ).filter( ( m ) => m.key === 'f' && m.type === 'down' ).length;
-	check( 'f then Esc before the report: Esc leaves full screen, still seated', fs === 2 && ! cockpit.walking && app.stood === 0, `${ fs } ${ app.stood }` );
-	w2.msg( { t: 'media', time: 12, duration: 600, paused: false, full: true } ); // from before the Esc
+	L._keydown( ev( 'Escape' ) );
+	const fe = w2.of( 'key' ).filter( ( m ) => m.type === 'down' ).map( ( m ) => m.key );
+	check( 'f then Esc before a report: both go to the page, still seated', fe.join() === 'f,Escape' && ! cockpit.walking && app.stood === 0, `${ fe } ${ app.stood }` );
+	w2.msg( { t: 'media', time: 12, duration: 600, paused: false, full: false } );
 	const esc = ev( 'Escape' ); L._keydown( esc );
 	check( 'Esc stands up', app.stood === 1 && cockpit.walking );
 	// the sound: full from the sofa, a whisper through the walls

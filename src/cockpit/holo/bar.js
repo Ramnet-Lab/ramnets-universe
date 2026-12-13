@@ -136,14 +136,21 @@ export class HoloBar {
 	// the bar ( or the open list ) under the pointer at css px x, y, nearer than tMax: { ...tag, u, v, t } or null
 	pick( x, y, w, h, tMax ) {
 
-		const c = this.c, q = this.quad;
-		if ( ! this.ok || ! c.active ) return null;
+		const c = this.c;
 		_d.set( ( x / w * 2 - 1 ) * c.th * ( w / h ), ( 1 - y / h * 2 ) * c.th, - 1 ).normalize().applyQuaternion( c.headQuat );
-		const dn = _d.dot( q.normal );
+		return this.pickRay( c.eye, _d, tMax );
+
+	}
+
+	pickRay( origin, dir, tMax ) {
+
+		const q = this.quad;
+		if ( ! this.ok || ! this.c.active ) return null;
+		const dn = dir.dot( q.normal );
 		if ( dn >= - 1e-4 ) return null;
-		const t = _v.copy( q.center ).sub( c.eye ).dot( q.normal ) / dn;
+		const t = _v.copy( q.center ).sub( origin ).dot( q.normal ) / dn;
 		if ( t <= 0 || t >= tMax ) return null;
-		_v.copy( c.eye ).addScaledVector( _d, t ).sub( q.center );
+		_v.copy( origin ).addScaledVector( dir, t ).sub( q.center );
 		const u = _v.dot( q.right ) / q.w + 0.5, v = 0.5 - _v.dot( q.up ) / q.h;
 		const s = this.screen, cy = v * s.height;
 		if ( u < 0 || u > 1 || v < 0 || v > 1 ) return null;
@@ -195,7 +202,7 @@ export class HoloBar {
 		const s = this.screen;
 
 		// on foot the walker moves the view under a still pointer ( or the centre dot E aims with ): is the pane still under either?
-		if ( c.walking && this.hovered && typeof window !== 'undefined' ) {
+		if ( c.walking && this.hovered && ! c.xrRig && typeof window !== 'undefined' ) {
 
 			const W = window.innerWidth, H = window.innerHeight, xy = this.app.input && this.app.input.locked ? null : this.app._hoverXY; // locked, the dot alone
 			if ( ! this.pick( W / 2, H / 2, W, H, 1e9 ) && ! ( xy && this.pick( xy[ 0 ], xy[ 1 ], W, H, 1e9 ) ) ) this.hover( null );
