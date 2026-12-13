@@ -50,9 +50,28 @@ In the cockpit you can talk with Mars, typed or spoken, and everything runs in y
 
 Nothing is downloaded on a visit. His voice (about 90 MB) loads with his first spoken reply, as when you click him. The language model loads on the first question the ship's numbers cannot answer, once, and the browser keeps it: SmolLM2-360M-Instruct (about 390 MB), on the GPU through WebGPU, or on the CPU where WebGPU is missing (much slower there). The first push-to-talk also loads Whisper base.en (about 80 MB) for speech to text; the browser asks for the microphone then, and only then. His screen shows "warming up" with a percentage while a model loads. If a model cannot load he says so and stays text only. Add `?marsllm=smol-wasm` to the address to force the CPU.
 
+## VR
+
+Ramnets Universe also runs in a VR headset, through WebXR and its WebGPU binding. It works in Meta Quest Browser 156 or later with WebGPU in WebXR turned on, and in Chrome or Edge on Windows with a PC VR headset once chrome://flags/#webxr-webgpu-binding is on. It does not work in Firefox, in Safari or on macOS. With a headset connected, the Engage page shows a VR headset option under the ships: tick it, then Engage. Without the Engage page, open the app with `?vr=1` and press Enter VR. If the view asks, one click on its Enter VR button starts the session. The HUD floats on a panel in front of your seat. The picture starts at low quality on Quest and at medium on a PC, and the VR menu changes it. A keyboard still works alongside the controllers.
+
+| Controller | What it does |
+| --- | --- |
+| Left stick | On foot, walk the way your head faces; press it to toggle run. At the helm, throttle (forward and back) and roll (left and right) |
+| Right stick | On foot, snap turn 30°, or scroll the screen your right laser is on when it is within reach. At the helm, pitch and yaw like a flight stick: forward pushes the nose down. Press it to recenter |
+| Grip | At the helm, the left grip is the afterburner. At the chart table, hold either grip and move that hand to pan the hologram; the right stick turns it |
+| Trigger | Click or drag what the laser points at: the cockpit screens, the chart table and the lounge TV. Lasers stop at walls |
+| A | Interact: sit down, stand up beside a seat, or use the walk-up prompt |
+| B | Close the VR menu; otherwise go back or stand up, as Esc does |
+| X (hold) | Talk to Mars |
+| Y | Open or close the VR menu where you are looking: Resume, Recenter, quality (Low, Medium, High), planet labels, the controls, and Exit VR |
+
+In a seat that does not fly, such as the science station or the lounge sofa, either stick scrolls the screen its hand's laser is on. The walk-up prompts, autopilot and warp buttons, project cards, flight status and Mars's captions appear on panels in the cockpit, where the lasers can use them. A project link opens in a new browser tab where the browser allows it; otherwise the card shows its address, to open after VR.
+
+VR covers the Asterline in full. In the Ranger, VR draws the cabin and flies, and the sticks, the grip, A, B, X and recenter work, but its screens do not take the lasers and it has no VR menu yet. Leave with the headset's own button. The explore and chase views have no VR panels either.
+
 ## Requirements
 
-A browser with WebGPU, such as a recent Chrome or Edge on desktop. Without WebGPU the page shows a plain list of every project instead of the simulation.
+A browser with WebGPU, such as a recent Chrome or Edge on desktop. Without WebGPU the page shows a plain list of every project instead of the simulation. VR needs a headset and one of the browsers listed under VR.
 
 ## Run locally
 
