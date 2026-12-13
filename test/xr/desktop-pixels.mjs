@@ -12,7 +12,9 @@ import sharp from 'sharp';
 
 const root = resolve( dirname( fileURLToPath( import.meta.url ) ), '../..' );
 const PORT = Number( process.env.TEST_PORT || 5233 );
-const out = process.argv[ 2 ] || '/tmp/vr-desktop';
+const out = resolve( process.argv[ 2 ] || '/tmp/vr-desktop' );
+// the baseline would be overwritten by the run it is compared with
+if ( process.env.BASE && resolve( process.env.BASE ) === out ) { console.error( 'BASE is the output directory: give another outDir' ); process.exit( 2 ); }
 mkdirSync( out, { recursive: true } );
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
 await server.listen();

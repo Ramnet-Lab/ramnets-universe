@@ -11,14 +11,15 @@
 //
 // Options, set before the app loads: window.__xrMockOptions = { headset: true, binding: true, requireActivation: true,
 //   frameRate: 72, eye: [ 2064, 2208 ] ( the recommended eye size at scale 1 ), layout: 'array' | 'shared' ( one wide texture, the
-//   eyes side by side in viewports ), format: 'rgba8unorm' }
+//   eyes side by side in viewports ), format: 'rgba8unorm', xrAdapter: true ( false: requestAdapter( { xrCompatible } ) gives null ) }
 // The test hook, window.__xrMock:
 //   setHead( [ x, y, z ], [ qx, qy, qz, qw ] )     the head in the world ( metres; local-floor's origin is the floor under the start )
 //   setController( 'left' | 'right', { position, orientation, buttons: [ { pressed, touched, value } ], axes: [ x, y, x, y ] } )
-//   setVisibility( 'visible' | 'visible-blurred' | 'hidden' ), endSession(), deviceChange()
+//   setVisibility( 'visible' | 'visible-blurred' | 'hidden' ), setTracking( on ), endSession(), deviceChange()
 //   frames                 XR animation frames run;  draws: { frames, both, left, right } frames where each eye's layer was drawn
 //   readEyes( maxWidth )   Promise of { width, height, left, right }: each eye's pixels as a PNG data URL ( scaled to maxWidth )
 //   haptics                [ { hand, intensity, duration } ] every pulse
+//   staleWrites            writes into a layer not in the session's render state ( shown by no compositor ); layer._writes per layer
 //   session, layer, lastViews   the live objects, for checks
 ( () => {
 
@@ -65,7 +66,7 @@
 		head: { p: [ 0, 1.6, 0 ], q: [ 0, 0, 0, 1 ] },
 		ctrl: { left: { p: [ - 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] }, right: { p: [ 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] } },
 	};
-	const hook = window.__xrMock = { frames: 0, draws: { frames: 0, both: 0, left: 0, right: 0 }, haptics: [], session: null, layer: null, lastViews: null, options: O };
+	const hook = window.__xrMock = { frames: 0, draws: { frames: 0, both: 0, left: 0, right: 0 }, haptics: [], staleWrites: 0, session: null, layer: null, lastViews: null, options: O };
 
 	// ---------------------------------------------------------------- transforms and spaces
 	class XRRigidTransform {
@@ -147,6 +148,7 @@
 		getViewerPose( space ) {
 
 			this._check();
+			if ( S.lost ) return null; // tracking lost
 			const base = invert( space._originFn() );
 			const head = compose( base, S.head );
 			const views = [ [ 'left', - IPD / 2 ], [ 'right', IPD / 2 ] ].map( ( [ eye, x ], i ) => new XRView( eye, compose( head, { p: [ x, 0, 0 ], q: [ 0, 0, 0, 1 ] } ), i ) );
@@ -347,6 +349,7 @@
 		const ra = GPU.prototype.requestAdapter;
 		GPU.prototype.requestAdapter = async function ( o = {} ) {
 
+			if ( o.xrCompatible && O.xrAdapter === false ) return null; // a GPU with no XR compatible adapter
 			const a = await ra.call( this, o );
 			if ( a && o.xrCompatible ) compat.add( a );
 			return a;
@@ -365,21 +368,32 @@
 
 	// which eye's layer each render pass and copy writes ( draws ), through views made from the layer's texture
 	const drawn = { left: false, right: false };
-	const tagged = new WeakMap(); // GPUTextureView -> eye
+	const tagged = new WeakMap(); // GPUTextureView -> { eye, layer }
+	const texLayer = new WeakMap(); // a layer's GPUTexture -> the layer
+	// a write into a layer: counted on the layer, and as stale when the layer is not ( yet ) in the session's render state: the
+	// compositor would not show it ( updateRenderState applies at the next frame )
+	const noteWrite = ( layer ) => {
+
+		layer._writes ++;
+		const s = hook.session;
+		if ( s && ! s.renderState.layers.includes( layer ) ) hook.staleWrites ++;
+
+	};
 	if ( window.GPUCommandEncoder ) {
 
 		const brp = GPUCommandEncoder.prototype.beginRenderPass;
 		GPUCommandEncoder.prototype.beginRenderPass = function ( desc ) {
 
-			for ( const a of desc?.colorAttachments || [] ) { const e = a && tagged.get( a.view ); if ( e ) drawn[ e ] = true; }
+			for ( const a of desc?.colorAttachments || [] ) { const t = a && tagged.get( a.view ); if ( t ) { noteWrite( t.layer ); if ( t.eye !== 'shared' ) drawn[ t.eye ] = true; } }
 			return brp.call( this, desc );
 
 		};
 		const ctt = GPUCommandEncoder.prototype.copyTextureToTexture;
 		GPUCommandEncoder.prototype.copyTextureToTexture = function ( src, dst, size ) {
 
-			const L = hook.layer;
-			if ( L && dst.texture === L._tex ) for ( const v of L._views ) if ( ( dst.origin?.z || 0 ) === v.layer && ( dst.origin?.x || 0 ) === v.viewport.x ) drawn[ v.eye ] = true;
+			const L = texLayer.get( dst.texture );
+			if ( L ) noteWrite( L );
+			if ( L ) for ( const v of L._views ) if ( ( dst.origin?.z || 0 ) === v.layer && ( dst.origin?.x || 0 ) === v.viewport.x ) drawn[ v.eye ] = true;
 			return ctt.call( this, src, dst, size );
 
 		};
@@ -404,6 +418,8 @@
 			this._tex = device.createTexture( { label: 'xr mock layer', size: [ w, this.textureHeight, this.textureArrayLength ], format: init.colorFormat,
 				usage: ( init.textureUsage ?? GPUTextureUsage.RENDER_ATTACHMENT ) | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, dimension: '2d' } );
 			this._device = device;
+			this._writes = 0;
+			texLayer.set( this._tex, this );
 			const W = this.textureWidth, H = this.textureHeight;
 			this._views = [ 'left', 'right' ].map( ( eye, i ) => ( { eye, layer: O.layout === 'shared' ? 0 : i, viewport: { x: O.layout === 'shared' ? i * W : 0, y: 0, width: W, height: H } } ) );
 			// views of the texture made for an eye's layer count as that eye's draws
@@ -412,7 +428,7 @@
 
 				const v = cv( d );
 				const L = d.baseArrayLayer || 0;
-				if ( O.layout === 'shared' ) tagged.set( v, 'shared' ); else { const e = views.find( ( x ) => x.layer === L ); if ( e && ( d.arrayLayerCount ?? 1 ) === 1 ) tagged.set( v, e.eye ); }
+				if ( O.layout === 'shared' ) tagged.set( v, { eye: 'shared', layer: this } ); else { const e = views.find( ( x ) => x.layer === L ); if ( e && ( d.arrayLayerCount ?? 1 ) === 1 ) tagged.set( v, { eye: e.eye, layer: this } ); }
 				return v;
 
 			};
@@ -466,7 +482,7 @@
 		const brp = GPUCommandEncoder.prototype.beginRenderPass;
 		GPUCommandEncoder.prototype.beginRenderPass = function ( desc ) {
 
-			for ( const a of desc?.colorAttachments || [] ) if ( a && tagged.get( a.view ) === 'shared' ) { drawn.left = drawn.right = true; }
+			for ( const a of desc?.colorAttachments || [] ) if ( a && tagged.get( a.view )?.eye === 'shared' ) { drawn.left = drawn.right = true; }
 			return brp.call( this, desc );
 
 		};
@@ -476,9 +492,17 @@
 	Object.defineProperty( navigator, 'xr', { value: xr, configurable: true } );
 	Object.assign( window, { XRRigidTransform, XRSpace, XRReferenceSpace, XRPose, XRView, XRViewerPose, XRFrame, XRInputSource, XRSession, XRRenderState, XRProjectionLayer } );
 	if ( O.binding ) window.XRGPUBinding = XRGPUBinding;
+	else if ( 'XRGPUBinding' in window ) {
+
+		// a browser with a native binding: hidden too, so the unsupported path is what runs
+		try { delete window.XRGPUBinding; } catch { /* not configurable */ }
+		if ( 'XRGPUBinding' in window ) Object.defineProperty( window, 'XRGPUBinding', { value: undefined, configurable: true, writable: true } );
+
+	}
 
 	// ---------------------------------------------------------------- the test hook
 	hook.setHead = ( p, q = [ 0, 0, 0, 1 ] ) => { S.head = { p: p.slice(), q: qnorm( q.slice() ) }; };
+	hook.setTracking = ( on ) => { S.lost = ! on; }; // off: getViewerPose answers null, as when the headset loses tracking
 	hook.setController = ( hand, o = {} ) => {
 
 		const c = S.ctrl[ hand ];
@@ -503,7 +527,7 @@
 	// each eye's pixels as a PNG data URL, scaled to maxWidth ( the layer's format: bgra is swapped back )
 	hook.readEyes = async ( maxWidth = 512 ) => {
 
-		const L = hook.layer;
+		const L = ( hook.session && hook.session.renderState.layers[ 0 ] ) || hook.layer; // what the compositor shows
 		if ( ! L ) return null;
 		const dev = L._device, W = L.textureWidth, H = L.textureHeight, bpr = Math.ceil( W * 4 / 256 ) * 256;
 		const out = { width: W, height: H, format: L.format };
