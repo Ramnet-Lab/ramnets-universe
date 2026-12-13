@@ -1,6 +1,6 @@
 // node test/vr-panels-unit.mjs
 import assert from 'node:assert/strict';
-import { Vector3, Quaternion } from '../src/engine/math/index.js';
+import { Euler, Vector3, Quaternion } from '../src/engine/math/index.js';
 import { Float32BufferAttribute } from '../src/engine/geometry/BufferAttribute.js';
 import { XRPanels } from '../src/xr/XRPanels.js';
 
@@ -26,7 +26,9 @@ class FakeXR extends EventTarget {
 }
 
 const c = {
-	keys: [], quads: {}, meshes: {}, tex: {}, last: {}, screens: {}, holoGroups: [], ship: { parts: {} },
+	keys: [], quads: {}, meshes: {}, tex: {}, last: {}, screens: {}, holoGroups: [],
+	ship: { parts: {}, addInterior( name, mesh ) { this.parts[ name ] = mesh; return mesh; } },
+	pointerLeave() { if ( ! this.down && this.hoverName ) { this.screens[ this.hoverName ].hover( - 1, - 1 ); this.hoverName = null; } },
 	eye: new Vector3( 3, 1.6, 4 ), headQuat: new Quaternion(), feet: new Vector3(), _walk: { seat: [ 0, 0, 0 ] },
 	mountHolo( prefix, screens, quads, material, hooks ) {
 
@@ -43,9 +45,9 @@ const c = {
 const overlay = { items: [], add( item ) { this.items.push( item ); } };
 const xr = new FakeXR(), actions = [];
 const a = {
-	mode: 'cockpit', cockpit: c, xr, labels: false, nav: { map: { active: false } }, post: { screens: overlay },
+	mode: 'cockpit', cockpit: c, shipChoice: { current: 'asterline' }, xr, labels: false, nav: { map: { active: false } }, post: { screens: overlay },
 	ui: { root: { toggleAttribute: noop, removeAttribute: noop }, prompt: {}, mode: 'ship' },
-	holo: { cardLinks: ( i ) => i.links || [], cardAction: ( id ) => actions.push( id ) },
+	holo: { cb: { onNav: ( hash ) => actions.push( hash ) }, cardLinks: ( i ) => i.links || [], cardAction: ( id ) => actions.push( id ) },
 	setLabels( v ) { this.labels = v; actions.push( 'setLabels' ); },
 	setWalking( v ) { c.walking = v; }, _interactTarget() { return this.dot; },
 	_interact() { assert.equal( c.holoGroups[ 0 ].pick(), false ); actions.push( 'interact' ); }, _holoWanted: () => true,
@@ -66,8 +68,15 @@ const click = ( kind, id ) => {
 	assert.ok( g.pick() ); g.act( hit );
 
 };
-assert.equal( p.toggleMenu(), true ); tick();
+xr.head.quaternion.setFromEuler( new Euler( - 1, 0.5, 0.2, 'YXZ' ) );
+assert.equal( p.toggleMenu(), true );
 const menu = p.slots.menu;
+menu.group.on = false; c.last[ menu.key ] = 123;
+p.frame( 1 / 60 );
+assert.ok( menu.group.on && menu.wanted && ! menu.shown && ! menu.mesh.visible && ! menu.group.pick() );
+assert.equal( c.last[ menu.key ], - 1 );
+menu.screen.draw(); assert.ok( menu.shown && menu.mesh.visible && menu.group.pick() );
+assert.ok( menu.quad.up.distanceTo( new Vector3( 0, 1, 0 ) ) < 1e-9 );
 const eye = c.eye.clone().add( xr.head.position );
 assert.ok( Math.abs( menu.quad.center.distanceTo( eye ) - 1 ) < 0.02 );
 const anchored = menu.quad.center.clone(), right = menu.quad.right.clone();
@@ -82,7 +91,10 @@ for ( const b of menu.screen.buttons ) {
 }
 c.eye.x += 0.3; xr.head.quaternion.setFromAxisAngle( new Vector3( 0, 1, 0 ), 0.7 ); tick();
 assert.deepEqual( menu.quad.center, anchored ); assert.deepEqual( menu.quad.right, right );
-click( 'menu', 'recenter' ); assert.ok( xr.recentered );
+xr.frame = {}; click( 'menu', 'recenter' ); assert.ok( xr.recentered );
+tick(); assert.deepEqual( menu.quad.center, anchored ); // still the XR frame that requested recentering
+xr.frame = {}; xr.head.position.set( 0, 0, 0 ); xr.head.quaternion.identity(); tick();
+assert.ok( menu.quad.center.distanceTo( c.eye.clone().add( new Vector3( 0, 0.12, - 1 ) ) ) < 1e-9 );
 for ( const quality of [ 'low', 'high', 'medium' ] ) { click( 'menu', quality ); assert.equal( xr.quality, quality ); }
 click( 'menu', 'labels' ); assert.equal( a.labels, true ); assert.equal( actions.pop(), 'setLabels' );
 click( 'menu', 'controls' ); tick(); assert.equal( p.controls, true );
@@ -113,11 +125,31 @@ click( 'status', 'return' ); assert.equal( actions.pop(), 'returned' );
 a._prologue = {}; a.skipPrologue = () => { a._prologue = null; actions.push( 'skipped' ); };
 click( 'status', 'skip' ); assert.equal( actions.pop(), 'skipped' );
 
-a.holo.info = { name: 'Project', desc: 'A sailing log', links: [ { label: 'Source', href: 'https://example.test/' } ], nav: { warp: true } };
+const longUrl = 'https://example.test/' + 'w'.repeat( 480 );
+a.holo.info = { name: 'Project', desc: 'A sailing log', links: [ { label: 'Source', href: longUrl }, { label: 'Projects', href: '#projects' } ], nav: { warp: true } };
+xr.head.quaternion.setFromEuler( new Euler( - 0.9, 0.1, 0.4, 'YXZ' ) );
 a.holo.navState = { on: null, hint: 'Pick an orbit first' }; tick();
 assert.ok( p.slots.card.shown && p.slots.nav.shown );
 assert.ok( p.slots.card.quad.center.clone().sub( p.slots.nav.quad.center ).dot( p.slots.card.quad.up ) > ( p.slots.card.quad.h + p.slots.nav.quad.h ) / 2 );
-assert.ok( p.slots.card.screen.ctx.words.includes( 'Links open in the browser outside VR.' ) );
+const card = p.slots.card.screen;
+assert.ok( p.slots.card.quad.up.distanceTo( new Vector3( 0, 1, 0 ) ) < 1e-9 );
+assert.ok( card.ctx.words.includes( 'External links may open outside VR.' ) );
+const attempted = [];
+globalThis.window = { open: ( url ) => { attempted.push( url ); return null; } };
+click( 'card', 'link:1' ); assert.equal( actions.pop(), '#projects' ); assert.deepEqual( attempted, [] );
+click( 'card', 'link:0' ); assert.deepEqual( attempted, [ longUrl ] );
+let address = '';
+for ( let page = 0; ; page ++ ) {
+
+	card.ctx.words.length = 0; tick();
+	assert.ok( card.ctx.words.includes( 'Open this link after leaving VR' ) );
+	address += card.ctx.words.filter( ( s ) => s.startsWith( 'https://' ) || /^w+$/.test( s ) ).join( '' );
+	if ( page === card.pages - 1 ) break;
+	click( 'card', 'next' );
+
+}
+assert.equal( address, longUrl );
+click( 'card', 'linkBack' ); assert.equal( p.linkAddress, '' );
 assert.ok( p.slots.nav.screen.ctx.words.includes( 'Pick an orbit first' ) );
 click( 'nav', 'warp' ); assert.equal( actions.pop(), 'warp' );
 a.holo.navState = { on: 'auto', text: 'Flying the transfer' }; tick();
@@ -126,9 +158,16 @@ click( 'nav', 'auto' ); assert.equal( actions.pop(), 'auto' );
 a.holo.info = { name: 'Restricted', classified: true, desc: 'secret', stack: [ 'secret' ] }; tick();
 assert.ok( ! p.slots.nav.shown && ! p.slots.card.screen.ctx.words.includes( 'secret' ) );
 a.holo.info = null; tick(); assert.equal( p.slots.card.shown, false );
-p.toggleMenu(); click( 'menu', 'exit' );
+const cachedItems = [ ...overlay.items ];
+p.toggleMenu(); c.down = {}; c.hoverName = menu.key; click( 'menu', 'exit' );
 assert.ok( xr.exited ); assert.equal( p.active, false ); assert.equal( c.keys.length, 0 );
+assert.equal( c.down, null ); assert.equal( c.hoverName, null );
 assert.equal( c.holoGroups.length, 0 ); assert.equal( overlay.items.length, 0 );
 xr.active = true; xr.dispatchEvent( new Event( 'start' ) ); assert.equal( c.keys.length, 5 );
+assert.equal( p.slots.menu, menu );
+assert.ok( cachedItems.every( ( it, j ) => it === overlay.items[ j ] ) );
+a.mode = 'chase'; a.ui.onPanelView(); assert.equal( c.keys.length, 0 ); assert.equal( p.toggleMenu(), false );
+a.mode = 'cockpit'; a.ui.onPanelView(); assert.equal( p.slots.menu, menu );
+a.shipChoice.current = 'ranger'; a.ui.onPanelView(); assert.equal( p.cockpit, null ); assert.equal( c.keys.length, 0 );
 xr.exit();
 console.log( 'PASS panel sizes, room anchor, lazy head tracking, prompt labels, nav, cards, status, menu actions and session cleanup' );

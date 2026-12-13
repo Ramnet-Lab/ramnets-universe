@@ -128,6 +128,7 @@ export class PanelScreen extends Screen {
 			case 'status': this.status(); break;
 
 		}
+		this.onPaint();
 
 	}
 
@@ -161,7 +162,7 @@ export class PanelScreen extends Screen {
 
 		};
 		row( 'Trigger', 'Either laser clicks. Hold to drag.', 111 );
-		row( 'Stick', 'Scroll the screen under that hand’s laser.', 145 );
+		row( 'Other seats', 'Aim at a scrollable screen. Use that hand’s stick.', 145 );
 		this.label( 'The last hand used controls the pointer.', PAD + 176, 176, 21, K.dim );
 		row( 'A', 'Interact / sit', 217, PAD, 375 ); row( 'Y', 'Toggle menu', 217, 413, 360 );
 		row( 'B', 'Leave full screen, close card or stand up', 252 );
@@ -173,10 +174,12 @@ export class PanelScreen extends Screen {
 		this.label( 'At the helm', 413, 349, 29, K.accent, 360, SANS( 29, 600 ) );
 		this.label( 'L stick   Walk where you look', PAD, 389, 24, K.text, 369 );
 		this.label( 'L stick press   Toggle run', PAD, 427, 24, K.text, 369 );
-		this.label( 'R stick   Snap turn 30°', PAD, 465, 24, K.text, 369 );
+		this.label( 'R stick   Snap turn 30°', PAD, 459, 24, K.text, 369 );
+		this.label( 'R stick   Scroll a screen in reach', PAD, 491, 24, K.text, 369 );
 		this.label( 'L stick   Throttle ↕  /  roll ↔', 413, 389, 24 );
 		this.label( 'R stick   Pitch / yaw · push to dive', 413, 427, 24 );
 		this.label( 'L grip    Hold for afterburner', 413, 465, 24 );
+		this.label( 'Both sticks always fly.', 413, 495, 21, K.dim );
 
 	}
 
@@ -189,6 +192,23 @@ export class PanelScreen extends Screen {
 		this.label( i.sub || '', PAD, 119, 22, K.dim, w );
 		this.rule( 142 );
 		const c = this.ctx;
+		if ( p.linkAddress ) {
+
+			this.label( 'Open this link after leaving VR', PAD, 174, 28, K.bright );
+			c.font = MONO( 21 );
+			const count = Math.max( 1, Math.floor( w / c.measureText( 'M' ).width ) );
+			this.pages = Math.ceil( p.linkAddress.length / ( count * 3 ) );
+			for ( let j = 0; j < 3; j ++ ) {
+
+				const at = ( this.page * 3 + j ) * count;
+				this.label( p.linkAddress.slice( at, at + count ), PAD, 211 + 27 * j, 21, K.accent, w, MONO( 21 ) );
+
+			}
+			this.button( 'linkBack', 'Back to project', PAD, 292, w, 52 );
+			this.pageButtons();
+			return;
+
+		}
 		c.font = SANS( 25 );
 		const body = lines( c, i.classified ? 'Classified' : i.desc || 'No description.', w );
 		if ( ! i.classified ) {
@@ -205,7 +225,7 @@ export class PanelScreen extends Screen {
 		const s = i.science;
 		if ( s ) body.push( ...lines( c, `Orbit  ${ s.r.toFixed( 1 ) } M     Speed  ${ s.v.toFixed( 2 ) } c     Clock  ${ s.clock.toFixed( 3 ) }`, w ) );
 		for ( const d of i.dest || [] ) body.push( ...lines( c, [ d.label, d.value, d.unit ].filter( ( v ) => v != null ).join( '  ' ), w ) );
-		const actions = p.links.map( ( l, n ) => [ 'link:' + n, l.label + ' ↗' ] );
+		const actions = p.links.map( ( l, n ) => [ 'link:' + n, l.href[ 0 ] === '#' ? l.label : l.label + ' ↗' ] );
 		if ( i.jump ) actions.push( [ 'jump', 'Jump now' ] );
 		if ( i.fly ) actions.push( [ 'fly', 'Fly to' ] );
 		this.pages = Math.max( 1, Math.ceil( body.length / 4 ), Math.ceil( actions.length / 3 ) );
@@ -215,14 +235,17 @@ export class PanelScreen extends Screen {
 		const first = Math.max( 0, Math.min( this.page, Math.ceil( actions.length / 3 ) - 1 ) * 3 );
 		const group = actions.slice( first, first + 3 ), bw = ( w - ( group.length - 1 ) * 12 ) / Math.max( 1, group.length );
 		group.forEach( ( [ id, label ], j ) => this.button( id, label, PAD + j * ( bw + 12 ), 292, bw, 52 ) );
-		if ( p.links.length ) this.label( 'Links open in the browser outside VR.', PAD, 371, 22, K.dim, 470 );
-		if ( this.pages > 1 ) {
+		if ( p.links.some( ( l ) => l.href[ 0 ] !== '#' ) ) this.label( 'External links may open outside VR.', PAD, 371, 22, K.dim, 470 );
+		this.pageButtons();
 
-			if ( this.page ) this.button( 'previous', '‹', 569, 352, 56, 40 );
-			this.label( ( this.page + 1 ) + '/' + this.pages, 635, 372, 18, K.text, 70, MONO( 18 ) );
-			if ( this.page + 1 < this.pages ) this.button( 'next', '›', 716, 352, 56, 40 );
+	}
 
-		}
+	pageButtons() {
+
+		if ( this.pages <= 1 ) return;
+		if ( this.page ) this.button( 'previous', '‹', 569, 352, 56, 40 );
+		this.label( ( this.page + 1 ) + '/' + this.pages, 635, 372, 18, K.text, 70, MONO( 18 ) );
+		if ( this.page + 1 < this.pages ) this.button( 'next', '›', 716, 352, 56, 40 );
 
 	}
 

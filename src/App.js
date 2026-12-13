@@ -2042,7 +2042,7 @@ export class App {
 	// per walking frame: the prompt follows the target, and E uses it
 	_interactFrame() {
 
-		this.ui.setInteract( this.xrPanels?.active ? this.xrPanels.readPrompt() : this._interactTarget() );
+		this.ui.setInteract( this.xrPanels?.cockpit ? this.xrPanels.readPrompt() : this._interactTarget() );
 		if ( this.input.hit( 'KeyE' ) ) this._interact();
 
 	}

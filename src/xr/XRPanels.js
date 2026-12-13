@@ -1,7 +1,8 @@
-import { Vector3, Quaternion } from '../engine/math/index.js';
+import { Euler, Vector3, Quaternion } from '../engine/math/index.js';
 import { PanelScreen, PANELS } from './panels/PanelScreen.js';
 
 const _point = new Vector3(), _offset = new Vector3();
+const _up = new Vector3( 0, 1, 0 ), _angles = new Euler( 0, 0, 0, 'YXZ' );
 const pose = () => ( { position: new Vector3(), quaternion: new Quaternion() } );
 const SIT = { key: 'seat', text: 'Sit down', seat: true };
 
@@ -42,6 +43,7 @@ export class XRPanels {
 		this.menuOpen = false;
 		this.controls = false;
 		this.cockpit = null;
+		this.cache = new WeakMap();
 		this.slots = {};
 		this.links = [];
 		this.debugQuality = 'medium';
@@ -50,10 +52,10 @@ export class XRPanels {
 		if ( debug ) {
 
 			// The debug flag alone opens the cockpit. Keyboard Y and B stand in for the controller buttons.
-			if ( app.mode !== 'cockpit' ) app.setMode( 'cockpit' );
+			if ( app.shipChoice.current === 'asterline' && app.mode !== 'cockpit' ) app.setMode( 'cockpit' );
 			window.addEventListener( 'keydown', ( e ) => {
 
-				if ( app.xr?.active || e.altKey || e.ctrlKey || e.metaKey || e.target?.closest?.( 'input, textarea, select, [contenteditable=true]' ) ) return;
+				if ( ! this.cockpit || app.xr?.active || e.altKey || e.ctrlKey || e.metaKey || e.target?.closest?.( 'input, textarea, select, [contenteditable=true]' ) ) return;
 				if ( e.code !== 'KeyY' && ! ( e.code === 'KeyB' && this.menuOpen ) ) return;
 				e.preventDefault(); e.stopImmediatePropagation();
 				if ( ! e.repeat ) { if ( e.code === 'KeyY' ) this.toggleMenu(); else this.closeMenu(); }
@@ -89,36 +91,59 @@ export class XRPanels {
 
 	mount() {
 
-		const a = this.app, c = a.mode === 'cockpit' && a.cockpit;
+		const a = this.app, c = a.mode === 'cockpit' && a.shipChoice.current === 'asterline' ? a.cockpit : null;
 		if ( this.cockpit === c ) return;
 		this.unmount();
 		if ( ! c ) return;
 		this.cockpit = c;
+		const cached = this.cache.get( c );
+		if ( cached ) {
+
+			this.slots = cached;
+			for ( const { key, group, screen, quad, mesh, texture, overlay } of Object.values( cached ) ) {
+
+				c.keys.push( key ); c.holoGroups.push( group );
+				c.quads[ key ] = quad; c.screens[ key ] = screen; c.meshes[ key ] = mesh; c.tex[ key ] = texture; c.last[ key ] = - 1;
+				c.ship.addInterior( 'cockpit_screen_' + key, mesh ).visible = false;
+				a.post.screens.items.push( overlay );
+
+			}
+
+		} else this.build( c );
+		a.ui.root.toggleAttribute( 'data-xr-panels', true );
+		this.following = false;
+
+	}
+
+	// Allocate textures, overlay pipelines and their uniform blocks once per cockpit.
+	build( c ) {
+
+		const overlay = this.app.post.screens;
 		for ( const [ kind, [ w, h, metres ] ] of Object.entries( PANELS ) ) {
 
 			const prefix = 'xr_' + kind + '_', key = prefix + 'pad'; // pads do not get a main viewer tab
 			const quad = { center: new Vector3(), right: new Vector3( 1, 0, 0 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( 0, 0, 1 ), w: metres, h: metres * h / w };
 			const screen = new PanelScreen( kind, this );
 			const slot = { key, quad, screen, shown: false, rotation: new Quaternion() };
-			const keys = c.mountHolo( prefix, { pad: screen }, { [ key ]: quad }, null, {
-				near: () => kind === 'prompt' || slot.shown,
+			c.mountHolo( prefix, { pad: screen }, { [ key ]: quad }, null, {
+				near: () => kind === 'prompt' || slot.wanted,
 				pick: () => slot.shown && ( kind !== 'status' || !! this.statusAction ) && ( kind !== 'prompt' || ( ! this.target?.loading && ! this.throughPrompt ) ),
 				act: ( id ) => this.act( id ),
 			} );
-			if ( ! keys.length ) { this.unmount(); return; }
+			slot.group = c.holoGroups.find( ( g ) => g.prefix === prefix );
 			slot.mesh = c.meshes[ key ];
 			slot.mesh.material.set( 'gain', 0.38 ); // keep the dark panel and its type clear through the ship's bloom
 			slot.mesh.visible = false;
 			this.slots[ kind ] = slot;
-			a.post.screens.add( { mesh: slot.mesh, quad, texture: c.tex[ key ] } );
+			slot.texture = c.tex[ key ];
+			overlay.add( { mesh: slot.mesh, quad, texture: slot.texture } );
+			slot.overlay = overlay.items.at( - 1 );
+			screen.onPaint = () => { slot.mesh.visible = slot.shown = !! slot.wanted; };
 
 		}
 		// The first screen updates after the rig pose and before any screen uploads or either eye draws.
 		this.slots.prompt.screen.update = ( dt ) => this.frame( dt );
-		a.ui.root.toggleAttribute( 'data-xr-panels', true );
-		this.following = false;
-		this.anchorMenu = this.menuOpen;
-		this.info = null;
+		this.cache.set( c, this.slots );
 
 	}
 
@@ -126,15 +151,18 @@ export class XRPanels {
 
 		const c = this.cockpit, a = this.app;
 		if ( ! c ) return;
-		for ( const { key, mesh } of Object.values( this.slots ) ) {
+		// Release a held pointer before its hovered screen leaves the picker's tables.
+		c.down = null;
+		c.pointerLeave();
+		for ( const slot of Object.values( this.slots ) ) {
 
-			if ( c.hoverName === key ) c.pointerLeave();
-			remove( c.holoGroups, c.holoGroups.find( ( g ) => key === g.prefix + 'pad' ) );
+			const { key, mesh, screen, group, overlay } = slot;
+			slot.wanted = slot.shown = mesh.visible = false;
+			screen.changed();
+			remove( c.holoGroups, group );
 			remove( c.keys, key );
-			const items = a.post.screens.items;
-			remove( items, items.find( ( i ) => i.mesh === mesh ) );
+			remove( a.post.screens.items, overlay );
 			mesh.parent.remove( mesh );
-			mesh.geometry.dispose(); mesh.material.dispose(); c.tex[ key ].destroy();
 			delete c.ship.parts[ 'cockpit_screen_' + key ];
 			for ( const table of [ c.meshes, c.quads, c.screens, c.tex, c.last ] ) delete table[ key ];
 
@@ -142,6 +170,8 @@ export class XRPanels {
 		a.ui.root.removeAttribute( 'data-xr-panels' );
 		this.cockpit = null; this.slots = {};
 		this.target = this.info = null;
+		this.menuOpen = this.controls = this.anchorMenu = false;
+		this.recenterFrame = null; this.linkAddress = '';
 
 	}
 
@@ -159,13 +189,20 @@ export class XRPanels {
 
 	}
 
+	readAnchor( out ) {
+
+		this.readHead( out );
+		out.quaternion.setFromAxisAngle( _up, _angles.setFromQuaternion( out.quaternion ).y );
+
+	}
+
 	toggleMenu() {
 
 		if ( this.menuOpen ) return this.closeMenu();
 		if ( ! this.active || ! this.slots.menu ) return false;
 		this.menuOpen = true;
 		this.controls = false;
-		this.readHead( this.menuAnchor ); this.anchorMenu = false;
+		this.readAnchor( this.menuAnchor ); this.anchorMenu = false;
 		this.slots.menu.screen.changed();
 		return true;
 
@@ -175,6 +212,7 @@ export class XRPanels {
 
 		if ( ! this.menuOpen ) return false;
 		this.menuOpen = this.controls = false;
+		this.anchorMenu = false; this.recenterFrame = null;
 		this.slots.menu?.screen.changed();
 		return true;
 
@@ -209,7 +247,17 @@ export class XRPanels {
 	show( kind, on, anchor, y, distance ) {
 
 		const slot = this.slots[ kind ];
-		slot.mesh.visible = slot.shown = !! on;
+		on = !! on;
+		if ( on && ! slot.wanted ) {
+
+			// Cockpit sampled near() before our frame. Paint and upload the new picture before exposing it.
+			slot.group.on = true;
+			this.cockpit.last[ slot.key ] = - 1;
+			slot.screen.changed();
+
+		}
+		slot.wanted = on;
+		slot.mesh.visible = slot.shown = on && slot.shown;
 		if ( on ) place( slot, anchor, y, distance );
 		else slot.quad.center.copy( this.cockpit.eye ); // a hidden quad must not reserve its old rectangle for planet labels
 
@@ -222,12 +270,18 @@ export class XRPanels {
 		const mix = this.following ? 1 - Math.exp( - 7 * dt ) : 1;
 		this.lazy.position.lerp( this.head.position, mix ); this.lazy.quaternion.slerp( this.head.quaternion, mix );
 		this.following = true;
-		if ( this.anchorMenu ) { this.readHead( this.menuAnchor ); this.anchorMenu = false; }
+		if ( this.anchorMenu && ( ! this.recenterFrame || a.xr.frame !== this.recenterFrame ) ) {
+
+			this.readAnchor( this.menuAnchor );
+			this.anchorMenu = false; this.recenterFrame = null;
+
+		}
 		const info = a.holo.info;
 		if ( info !== this.info ) {
 
-			if ( info && ( ! this.info || this.info.name !== info.name ) ) this.readHead( this.cardAnchor );
+			if ( info && ( ! this.info || this.info.name !== info.name ) ) this.readAnchor( this.cardAnchor );
 			this.info = info;
+			this.linkAddress = '';
 			this.links = info ? a.holo.cardLinks( info ) : [];
 			slots.card.screen.page = 0;
 			slots.card.screen.changed(); slots.nav.screen.changed();
@@ -305,7 +359,7 @@ export class XRPanels {
 			switch ( id ) {
 
 				case 'resume': this.closeMenu(); break;
-				case 'recenter': xr?.recenter(); break;
+				case 'recenter': xr?.recenter(); this.recenterFrame = xr?.frame; this.anchorMenu = true; break;
 				case 'low': case 'medium': case 'high': if ( xr ) xr.quality = id; else this.debugQuality = id; break;
 				case 'labels': a.setLabels( ! a.labels ); break;
 				case 'controls': case 'back': this.controls = id === 'controls'; this.slots.menu.screen.changed(); break;
@@ -320,14 +374,20 @@ export class XRPanels {
 		if ( id === 'return' && a.ui.mode === 'lost' ) { a.ui._return(); return; }
 		if ( id === 'skip' && a._prologue ) { a.skipPrologue(); return; }
 		if ( ! this.info || a.holo.info !== this.info ) return;
-		if ( id === 'previous' || id === 'next' ) this.slots.card.screen.turn( id === 'next' ? 1 : - 1 );
+		const card = this.slots.card.screen;
+		if ( id === 'previous' || id === 'next' ) card.turn( id === 'next' ? 1 : - 1 );
+		else if ( id === 'linkBack' ) { this.linkAddress = ''; card.page = 0; card.changed(); }
 		else if ( id.startsWith( 'link:' ) ) {
 
 			const l = this.links[ Number( id.slice( 5 ) ) ];
-			if ( l ) {
+			if ( ! l ) return;
+			if ( l.href[ 0 ] === '#' ) { a.holo.cb.onNav( l.href ); return; }
+			if ( /^https?:\/\//i.test( l.href ) && URL.canParse( l.href ) ) {
 
-				const base = window.parent !== window && document.referrer ? document.referrer : location.href;
-				if ( URL.canParse( l.href, base ) ) window.open( new URL( l.href, base ).href, '_blank', 'noopener,noreferrer' );
+				// With the noopener feature even a successful open returns null. Sever the opener before navigation.
+				const tab = window.open( l.href, '_blank' );
+				if ( tab ) tab.opener = null;
+				else { this.linkAddress = new URL( l.href ).href; card.page = 0; card.changed(); }
 
 			}
 

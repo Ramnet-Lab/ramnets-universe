@@ -124,7 +124,7 @@ async function check( name ) {
 		await page.evaluate( () => {
 
 			const a = __app;
-			a.setProjects( [ { repo: 'quest-hud', name: 'Quest HUD', status: 'Active', desc: 'A heads-up display for quest planning, with route overlays and a voice log.', stack: [ 'TypeScript', 'WebXR' ], links: [ { label: 'Project data', href: location.origin + '/data/home.json?vr-panel-link' } ] } ] );
+			a.setProjects( [ { repo: 'quest-hud', name: 'Quest HUD', status: 'Active', desc: 'A heads-up display for quest planning, with route overlays and a voice log.', stack: [ 'TypeScript', 'WebXR' ], links: [ { label: 'Project data', href: location.origin + '/data/home.json?vr-panel-link' }, { label: 'Projects', href: '#projects' } ] } ] );
 			a.selectByName( 'quest-hud', true, { centre: false } );
 
 		} );
@@ -136,6 +136,12 @@ async function check( name ) {
 		assert.ok( outside && outside !== page );
 		assert.equal( await outside.evaluate( () => window.opener === null ), true );
 		await outside.close(); await page.bringToFront();
+		await click( 'card', 'link:1' );
+		await wait( () => location.hash === '#projects' );
+		await page.evaluate( () => { window.open = () => null; } );
+		await click( 'card', 'link:0' );
+		await wait( () => __app.xrPanels.linkAddress === location.origin + '/data/home.json?vr-panel-link' );
+		await shot( 'link' ); await click( 'card', 'linkBack' );
 		await click( 'card', 'next' ); await wait( () => __app.xrPanels.slots.card.screen.page === 1 );
 		await click( 'card', 'previous' );
 		await click( 'nav', 'auto' );
@@ -177,10 +183,48 @@ async function check( name ) {
 
 		}
 		await wait( () => ! __app.xrPanels.slots.prompt.shown );
+		// The action the GALAXY screen emits opens the chart over the current cockpit.
+		await page.evaluate( () => __app._cockpitAction( __app.cockpit.screens.galaxy.hit( 0.12, 0.96 ) ) );
+		await wait( () => __app.ui.mode === 'galaxy' );
+		await page.evaluate( () => __app.ui.chart.$q.focus() );
+		await page.keyboard.press( 'Escape' ); await wait( () => document.activeElement !== __app.ui.chart.$q && __app.ui.mode === 'galaxy' );
+		await page.keyboard.press( 'Escape' ); await wait( () => __app.ui.mode === 'ship' && __app.mode === 'cockpit' );
+		await page.evaluate( () => __app.cockpit.zoomTo( 'nav' ) ); await wait( () => __app.cockpit.zoomed );
+		await page.keyboard.press( 'Escape' ); await wait( () => __app.cockpit.zoomName === null );
+		await page.evaluate( () => __app.nav.toggleMap() ); await wait( () => __app.nav.map.active );
+		await page.keyboard.press( 'Escape' ); await wait( () => ! __app.nav.map.active && __app.mode === 'cockpit' );
+		await page.evaluate( () => __app._cockpitAction( { type: 'marsTalk' } ) ); await wait( () => __app.marsChat.box.isOpen );
+		await page.keyboard.press( 'Escape' ); await wait( () => ! __app.marsChat.box.isOpen );
+
+		await page.keyboard.press( 'y' ); await wait( () => __app.xrPanels.slots.menu.shown );
+		await page.mouse.move( ...await point( 'menu', 'controls' ) ); await page.mouse.down();
+		assert.ok( await page.evaluate( () => {
+
+			const a = __app, c = a.cockpit, slot = a.xrPanels.slots.menu;
+			const held = !! c.down && c.hoverName === slot.key;
+			a.setMode( 'chase' );
+			const clear = ! c.down && ! c.hoverName && ! a.xrPanels.cockpit && ! slot.mesh.visible && ! c.keys.includes( slot.key );
+			a.setMode( 'cockpit' );
+			return held && clear && a.xrPanels.slots.menu === slot && a.post.screens.items.filter( ( item ) => item === slot.overlay ).length === 1;
+
+		} ), 'held pointer releases and the same overlay returns' );
+		await page.mouse.up();
+		await page.evaluate( () => __app.shipChoice.set( 'ranger' ) );
+		assert.ok( await page.evaluate( () => {
+
+			const a = __app, c = a.cockpit, q = c.quads.nav;
+			if ( a.shipChoice.current !== 'ranger' || a.xrPanels.cockpit || a.ui.root.hasAttribute( 'data-xr-panels' ) ) return false;
+			c.setWalking( true ); a.ui.setWalking( true );
+			c.feet.copy( q.center ).addScaledVector( q.normal, 0.6 ); c.feet.y -= c._walk.eye;
+			c.walkYaw = Math.atan2( q.normal.x, q.normal.z ); c.walkPitch = Math.asin( - q.normal.y ); c._updateHead( 0 );
+			const t = a._interactTarget(); a._interactFrame();
+			return !! t && a.ui.prompt.target?.key === t.key && ! a.ui.prompt.el.hidden && a.ui.prompt.el.dataset.show === 'on';
+
+		} ), 'Ranger debug mode keeps its desktop walk-up prompt' );
 		await page.evaluate( async () => { __app.engine.stop(); const { GPU } = await import( '/src/engine/gpu/GPU.js' ); await GPU.queue.onSubmittedWorkDone(); } );
 		await page.close();
 		assert.deepEqual( errors, [] );
-		console.log( `PASS ${ name } prompt, card, link, nav and warp, menu settings, Controls, Resume, Y and B` );
+		console.log( `PASS ${ name } panels, hash and browser links, blocked link address, cached screens, Ranger prompt, and Escape from chart, zoom, map and MARS` );
 
 	} finally { await browser.close(); }
 
