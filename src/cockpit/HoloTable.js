@@ -1706,12 +1706,13 @@ export class HoloTable {
 
 	}
 
-	pickRay( ck, origin, dir ) {
+	pickRay( ck, origin, dir, stop = ck?.xrRig ? ck.wallDistance( origin, dir ) : Infinity ) {
 
 		if ( ! ck || this._openingNow ) return null;
 		_to.copy( origin ).sub( CENTRE ).applyQuaternion( FRAME_I );
 		_td.copy( dir ).applyQuaternion( FRAME_I );
-		return this._pickRay( ck, false );
+		const hit = this._pickRay( ck, false );
+		return hit && hit.t < stop ? hit : null;
 
 	}
 
@@ -1870,7 +1871,7 @@ export class HoloTable {
 
 	_pressHit( hit, x, y, free, button ) {
 
-		if ( ! hit || ( button === 2 && ( hit.kind === 'button' || hit.kind === 'bill' ) ) ) return false;
+		if ( ! hit || this.down?.ray || ( button === 2 && ( hit.kind === 'button' || hit.kind === 'bill' ) ) ) return false;
 		this.down = { x, y, px: x, py: y, moved: 0, free, hit, button };
 		this._grabT = performance.now() / 1000;
 		this.idle = 0;
@@ -1896,9 +1897,8 @@ export class HoloTable {
 		const d = this.down, drag = d?.ray || this.gripDrag;
 		if ( ! drag ) return;
 		const x = drag.x, y = drag.y;
-		if ( ! drag.move( origin, dir ) ) { if ( d ) d.moved = Infinity; return; }
-		if ( d ) d.moved = Math.max( d.moved, Math.hypot( drag.x, drag.y ) );
-		if ( this.holding() && ( ! d || d.moved >= 3 ) && ( x !== drag.x || y !== drag.y ) ) this.grab( ck, drag.x - x, drag.y - y, {}, ck.viewH );
+		if ( ! drag.move( origin, dir ) ) return;
+		if ( this.holding() && ( ! d || drag.dragged ) && ( x !== drag.x || y !== drag.y ) ) this.grab( ck, drag.x - x, drag.y - y, {}, ck.viewH );
 
 	}
 
@@ -1908,7 +1908,7 @@ export class HoloTable {
 		if ( ! d?.ray ) return { consumed: false, action: null };
 		this.pointerMoveRay( ck, origin, dir, hit, false );
 		const result = this._releaseHit( hit, app.world, app );
-		result.clicked = !! hit && d.moved < 5;
+		result.clicked = !! hit && ! d.ray.dragged;
 		return result;
 
 	}
@@ -1928,6 +1928,7 @@ export class HoloTable {
 		this.down = null;
 		if ( ! d ) return { consumed: false, action: null };
 		if ( d.hit.kind === 'button' && d.hit.id === 'grab' ) { this.fired.push( 'grab' ); return { consumed: true, action: null }; } // a hold, not a click
+		if ( d.ray?.dragged ) return { consumed: true, action: null };
 		if ( ( d.moved >= 5 || d.button === 2 ) && d.hit.kind !== 'button' && d.hit.kind !== 'bill' ) return { consumed: true, action: null };
 		if ( ! hit ) return { consumed: true, action: null };
 		if ( hit.kind === 'button' ) return { consumed: true, action: this.press( hit.id, app, hit.side ) };

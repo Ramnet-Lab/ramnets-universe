@@ -28,7 +28,7 @@ import { MarsVoice } from './audio/MarsVoice.js';
 import { MarsChat } from './mars/MarsChat.js';
 import { ChatBox } from './mars/ChatBox.js';
 import { MarsSound } from './mars/MarsSound.js';
-import { Cockpit } from './cockpit/Cockpit.js';
+import { besideHelm, Cockpit } from './cockpit/Cockpit.js';
 import { CLEAR_KEY } from './cockpit/MainViewer.js';
 import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
@@ -2033,7 +2033,9 @@ export class App {
 		const c = this.cockpit;
 		if ( this.mode !== 'cockpit' || ! c || ! c.walking || this.ui.mode !== 'ship' || this.nav.map.active ) return null;
 		if ( this.holoTable && this.holoTable.distance( c ) < 2 ) return null;
-		return c.interactTarget( window.innerWidth, window.innerHeight );
+		const w = window.innerWidth, h = window.innerHeight;
+		if ( c.xrRig && this.shipChoice.current === 'ranger' ) return this.xrControls.rangerGaze( 'interactTarget', w, h );
+		return c.interactTarget( w, h );
 
 	}
 
@@ -2043,13 +2045,15 @@ export class App {
 		const t = this._interactTarget();
 		if ( ! t ) {
 
-			if ( sit && this.cockpit?.canSit?.() ) this.setWalking( false );
+			const c = this.cockpit;
+			if ( sit && c && ( c.canSit ? c.canSit() : besideHelm( c ) ) ) this.setWalking( false );
 			return;
 
 		}
 		if ( t.loading ) return;
-		const W = window.innerWidth, H = window.innerHeight;
-		this._cockpitResult( this.cockpit.interact( W, H ), W / 2, H / 2, false );
+		const c = this.cockpit, W = window.innerWidth, H = window.innerHeight;
+		const result = c.xrRig && this.shipChoice.current === 'ranger' ? this.xrControls.rangerGaze( 'interact', W, H ) : c.interact( W, H );
+		this._cockpitResult( result, W / 2, H / 2, false );
 
 	}
 
@@ -2327,7 +2331,9 @@ export class App {
 
 		const c = this.cockpit;
 		if ( ! c || this.mode !== 'cockpit' ) return;
+		const risingInRanger = on && ! c.walking && c.xrRig && this.shipChoice.current === 'ranger';
 		c.setWalking( on, station );
+		if ( risingInRanger ) c.walkYaw = 0; // stand facing the helm, independent of the desktop camera's last pan
 		if ( c.walking && ! this.xr?.active ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
 		this.input.consumeLook();
 		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience || this.atBrowser || this.atLounge, this.atBrowser ? 'browser' : this.atLounge ? 'lounge' : 'science' ); }

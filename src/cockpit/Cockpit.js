@@ -15,10 +15,19 @@ import { buildMarsSlab, buildScienceDish, scienceDishPivot } from './CockpitBuil
 import { MarsBody } from '../mars/MarsBody.js';
 import { TarsRig, TARS_GLB } from './TarsRig.js';
 import { RayDrag } from './RayDrag.js';
+import { CabinRay } from './CabinRay.js';
 
 const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
+
+export function besideHelm( cockpit ) {
+
+	if ( ! cockpit.walking ) return false;
+	const [ x, , z ] = cockpit._walk.seat;
+	return Math.hypot( cockpit.feet.x - x, cockpit.feet.z - z ) < 1.5;
+
+}
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
 export const ROBOT_NAME = 'TARS'; // the robot as the prompt names him: the one place to rename him
 const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen', tv_screen: 'YouTube' };
@@ -275,8 +284,7 @@ export class Cockpit {
 	canSit() {
 
 		if ( ! this.walking ) return false;
-		const [ x, , z ] = this._walk.seat;
-		return this.atScienceSeat || !! this._seatBeside() || !! this.crew.seatNear( this.feet ) || Math.hypot( this.feet.x - x, this.feet.z - z ) < 1.5;
+		return this.atScienceSeat || !! this._seatBeside() || !! this.crew.seatNear( this.feet ) || besideHelm( this );
 
 	}
 
@@ -476,6 +484,7 @@ export class Cockpit {
 
 	zoomTo( name ) {
 
+		if ( this.xrRig ) return;
 		if ( ! name || ! this.quads[ name ] ) {
 
 			if ( this.zoomName !== null ) this.zoomDir = - 1;
@@ -984,10 +993,17 @@ export class Cockpit {
 
 	}
 
-	// Both desktop and tracked rays arrive here in ship metres, with a unit direction.
-	pickRay( origin, dir, h = this.viewH ) {
+	wallDistance( origin, dir ) {
 
-		let best = null, bt = 1e9;
+		this._rayWalls ||= new CabinRay( this.ship );
+		return this._rayWalls.distance( origin, dir );
+
+	}
+
+	// Both desktop and tracked rays arrive here in ship metres, with a unit direction.
+	pickRay( origin, dir, h = this.viewH, stop = this.xrRig ? this.wallDistance( origin, dir ) : 1e9 ) {
+
+		let best = null, bt = stop;
 		for ( const k of this.keys ) {
 
 			const q = this.quads[ k ];
@@ -1030,14 +1046,14 @@ export class Cockpit {
 
 		// a screen's PASS TO MAIN VIEWER tab ( or the helm's CLEAR ) in front of it, then the main viewer's picture ( the source screen
 		// at the u, v there ) if nearer than any screen: a tab wins over the picture where they overlap
-		const tab = this.viewer.pick( origin, dir, best ? best.t : 1e9 );
+		const tab = this.viewer.pick( origin, dir, best ? best.t : stop );
 		if ( tab ) return tab;
-		const pic = this.viewer.pickPicture( origin, dir, best ? best.t : 1e9 );
+		const pic = this.viewer.pickPicture( origin, dir, best ? best.t : stop );
 		if ( pic && ! pic.scrim ) pic.px = this.screens[ pic.name ].width / this.viewer.screen.scale.x * pic.t * 2 * this.th / h / Math.max( 0.3, - pic.dn );
 		// the music bar over the flight screen ( MusicHolo ), if nearer: it stands in front of the window and the hull
-		const near = pic || best, mu = this.music && this.music.pickRay( origin, dir, near ? near.t : 1e9 );
+		const near = pic || best, mu = this.music && this.music.pickRay( origin, dir, near ? near.t : stop );
 		// and the main viewer list over the galaxy screen ( ViewerHolo ), the same way
-		const vl = this.viewerList && this.viewerList.pickRay( origin, dir, ( mu || near ) ? ( mu || near ).t : 1e9 );
+		const vl = this.viewerList && this.viewerList.pickRay( origin, dir, ( mu || near ) ? ( mu || near ).t : stop );
 		return vl || mu || near;
 
 	}
@@ -1074,7 +1090,7 @@ export class Cockpit {
 
 		if ( this.hoverName && this.hoverName !== name ) this.screens[ this.hoverName ].hover( - 1, - 1 );
 		this.hoverName = name;
-		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: direct || ( this.zoomName === name && this.zoomDir > 0 ) } );
+		if ( name ) this.screens[ name ].hover( u, v, { px, touch: this.touch, zoomed: direct || ( !! this.xrRig && ! this.walking ) || ( this.zoomName === name && this.zoomDir > 0 ) } );
 
 	}
 
@@ -1107,7 +1123,7 @@ export class Cockpit {
 
 	pointerDown( x, y, w, h, button = 0 ) {
 
-		if ( ! this.active || button !== 0 ) return { action: null, consumed: false };
+		if ( ! this.active || button !== 0 || this.down?.ray ) return { action: null, consumed: false };
 		this.down = { x, y, px: x, py: y, moved: 0 };
 		return { action: null, consumed: true };
 
@@ -1115,7 +1131,7 @@ export class Cockpit {
 
 	pointerDownRay( origin, dir, hit = this.pickRay( origin, dir ) ) {
 
-		if ( ! this.active || ! hit || hit.scrim ) return { action: null, consumed: false };
+		if ( ! this.active || this.down || ! hit || hit.scrim ) return { action: null, consumed: false };
 		this.touch = false;
 		const result = this.pointerDown( 0, 0, 0, 0 );
 		this.down.ray = new RayDrag( this, origin, dir, hit.t );
@@ -1147,12 +1163,7 @@ export class Cockpit {
 
 		const d = this.down;
 		if ( d && ! d.ray ) return;
-		if ( d ) {
-
-			if ( d.ray.move( origin, dir ) ) this._drag( d.ray.x, d.ray.y, this.viewH );
-			else d.moved = Infinity;
-
-		}
+		if ( d && d.ray.move( origin, dir ) && d.ray.dragged ) this._drag( d.ray.x, d.ray.y, this.viewH );
 		this.hoverRay( origin, dir, hit );
 
 	}
@@ -1164,7 +1175,7 @@ export class Cockpit {
 		this.pointerMoveRay( origin, dir, hit );
 		this.down = null;
 		const result = this._releaseHit( d, hit );
-		result.clicked = !! hit && ! hit.scrim && d.moved < CLICK_SLOP;
+		result.clicked = !! hit && ! hit.scrim && ! d.ray.dragged;
 		return result;
 
 	}
@@ -1241,12 +1252,12 @@ export class Cockpit {
 	_releaseHit( d, hit ) {
 
 		this._keepFocus( hit ); // released off the picture ( a drag included ): it is no longer the screen in use
-		if ( d.moved >= CLICK_SLOP ) return { action: null, consumed: true };
+		if ( d.ray ? d.ray.dragged : d.moved >= CLICK_SLOP ) return { action: null, consumed: true };
 
 		if ( ! hit ) {
 
 			// empty: a click on no screen with the view at the seat, which the App passes through the windshield to the planets
-			if ( this.zoomName ) { this.zoomTo( null ); return { action: null, consumed: true }; }
+			if ( ! this.xrRig && this.zoomName ) { this.zoomTo( null ); return { action: null, consumed: true }; }
 			return { action: null, consumed: true, empty: true };
 
 		}
@@ -1270,7 +1281,7 @@ export class Cockpit {
 		if ( ! hit.body ) {
 
 			// a screen's action. One with zoom ( a NAV marker clicked from the seat ) also zooms onto the screen
-			const zoomed = this.zoomName === hit.name && this.zoomDir > 0;
+			const zoomed = ( !! this.xrRig && ! this.walking ) || ( this.zoomName === hit.name && this.zoomDir > 0 );
 			const action = this.screens[ hit.name ].hit( hit.u, hit.v, { px: hit.px, touch: this.touch, zoomed } );
 			if ( action ) {
 
@@ -1282,7 +1293,7 @@ export class Cockpit {
 		}
 
 		if ( hit.name === 'mars' && this.onMarsClick ) this.onMarsClick(); // a tap on Mars: he says something
-		if ( ( this.zoomName !== hit.name || this.zoomDir < 0 ) && ! this.walking ) this.zoomTo( hit.name ); // on foot the eye ignores a zoom, which would only linger
+		if ( ! this.xrRig && ! this.walking && ( this.zoomName !== hit.name || this.zoomDir < 0 ) ) this.zoomTo( hit.name );
 		return { action: null, consumed: true };
 
 	}
@@ -1311,6 +1322,18 @@ export class Cockpit {
 	wheelRay( origin, dir, dy, hit = this.pickRay( origin, dir ) ) {
 
 		return this.active && this._wheelHit( hit, dy, {} );
+
+	}
+
+	canScrollHit( hit ) {
+
+		if ( ! hit || hit.body || hit.tab || hit.scrim ) return false;
+		if ( hit.music ) return this.music.screen.open > 0.5;
+		if ( hit.vlist ) return this.viewerList.screen.open > 0.5;
+		if ( hit.name === 'nav' || hit.name === 'worlds' ) return true;
+		// The cockpit screens' wheel handlers take dy. Their no-op stubs take no arguments.
+		const screen = this.screens[ hit.name ];
+		return screen?.scrollable ?? ( screen?.wheel?.length > 0 );
 
 	}
 
