@@ -141,15 +141,21 @@ try {
 	const result = await page.evaluate( async () => {
 
 		const { XRControls } = await import( '/src/xr/XRControls.js' );
-		const a = __app, c = a.cockpit, ht = a.holoTable, saved = a.xr;
+		const a = __app, c = a.cockpit, ht = a.holoTable, saved = a.xr, savedControls = a.xrControls;
 		const make = ( handedness ) => ( { handedness, targetRaySpace: {}, gamepad: {
 			mapping: 'xr-standard', axes: [ 0, 0, 0, 0 ], buttons: Array.from( { length: 6 }, () => ( { pressed: false } ) ) } } );
 		const l = make( 'left' ), r = make( 'right' );
 		const xr = a.xr = Object.assign( new EventTarget(), { active: true, refSpace: {}, frame: { getPose: ( space ) => space.pose || null },
 			head: { position: c.eye.clone().set( 0, 0, 0 ), quaternion: c.headQuat.clone().identity() }, inputSources: () => [ l, r ],
 			poseToWorld( pose, origin, dir ) { origin.copy( pose.origin ); dir.copy( pose.dir ); return true; } } );
-		const vr = new XRControls( a ), frame = () => vr.update( 1 / 72 );
+		const vr = a.xrControls = new XRControls( a ), frame = () => vr.update( 1 / 72 );
 		const tap = ( hand, button ) => { hand.gamepad.buttons[ button ].pressed = true; frame(); hand.gamepad.buttons[ button ].pressed = false; frame(); };
+		const point = ( hand, q, u, v, origin = c.eye.clone() ) => {
+
+			const dir = q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h ).sub( origin ).normalize();
+			hand.targetRaySpace.pose = { origin, dir }; frame();
+
+		};
 		try {
 
 			// The TV search still has focus from the ray click. Escape closes it before standing.
@@ -162,7 +168,30 @@ try {
 			tap( r, 4 );
 			const sat = ! c.walking && c.station.startsWith( 'lounge' );
 
+			const sofas = [];
+			for ( let i = 0; i < 5; i ++ ) {
+
+				c.setWalking( true ); c.setWalking( false, 'lounge' + i );
+				for ( const u of [ 0.05, 0.95 ] ) {
+
+					point( r, c.quads.tv_screen, u, 0.5 );
+					sofas.push( vr.right.canScroll && vr.right.hit?.name === 'tv_screen' && vr.right.hit.t <= 5 );
+
+				}
+
+			}
 			c.setWalking( true ); c.setWalking( false, 'helm' ); xr.head.quaternion.identity();
+			const nav = c.screens.nav, nq = c.quads.nav;
+			nav.setScale( 50000 ); point( r, nq, 240 / 254, 52 / 74 ); tap( r, 0 );
+			const direct = vr.right.hit?.name === 'nav' && nav.rOutT !== 50000 && c.zoomName === null && ! c.escape();
+			// Just behind the bridge bulkhead the same pick would reach the NAV glass without the wall.
+			const { SEAT } = await import( '/src/ship/ShipGeometry.js' );
+			const aft = c.eye.clone().set( 2.1, 0.4, 6.5 ).sub( SEAT );
+			point( r, nq, 0.5, 0.5, aft );
+			const raw = c.pickRay( aft, r.targetRaySpace.pose.dir, c.viewH, Infinity );
+			r.gamepad.buttons[ 0 ].pressed = true; frame();
+			const wall = raw?.t > vr.right.wall && ! vr.right.hit && ! c.down && ! c.hoverName && vr.right.wall < 1 && Math.abs( vr.right.model.beam.scale.y - vr.right.wall ) < 1e-6;
+			r.gamepad.buttons[ 0 ].pressed = false; frame(); r.targetRaySpace.pose = null;
 			a.throttleLevel = 0.4; l.gamepad.axes[ 3 ] = - 0.58; frame();
 			a._throttleFrame( 1 / 72, true, false, vr.flight ); const analog = a.thrustCmd.throttle;
 			a.input.keys.add( 'KeyS' ); a._throttleFrame( 1 / 72, true, false, vr.flight ); const combined = a.thrustCmd.throttle;
@@ -187,16 +216,32 @@ try {
 			r.gamepad.buttons[ 1 ].pressed = false; frame();
 			const yaw = ht.view.yaw, body = c.walkYaw;
 			r.gamepad.axes[ 2 ] = 0.85; frame();
-			return { closedSearch, stood, sat, analog, combined, chat, panned, turned: ht.view.yaw > yaw && c.walkYaw === body };
+			const turned = ht.view.yaw > yaw && c.walkYaw === body;
 
-		} finally { xr.dispatchEvent( new Event( 'end' ) ); a.xr = saved; }
+			await a.shipChoice.set( 'ranger' ); frame();
+			const rc = a.cockpit;
+			l.gamepad.axes[ 3 ] = - 1; l.gamepad.buttons[ 1 ].pressed = true; r.gamepad.axes[ 2 ] = 0; frame();
+			const rangerFlight = a.shipChoice.current === 'ranger' && vr.flight?.throttle === 1 && vr.flight.afterburner && ! vr.models.parent;
+			tap( r, 5 ); const start = rc.feet.clone();
+			rc.walkStep( 0.1, vr.forward, vr.strafe, false, 0, 0 ); rc._updateHead( 0 ); vr.afterMove();
+			const rangerWalk = rc.walking && rc.feet.distanceTo( start ) > 0.05;
+			l.gamepad.axes[ 3 ] = 0; r.gamepad.axes[ 2 ] = - 1; frame();
+			const rangerSnap = Math.abs( rc.walkYaw - Math.PI / 6 ) < 1e-6;
+			xr.head.quaternion.setFromAxisAngle( rc.eye.clone().set( 1, 0, 0 ), Math.PI / 2 );
+			tap( r, 4 ); const rangerSeat = ! rc.walking;
+			return { closedSearch, stood, sat, sofas, direct, wall, analog, combined, chat, panned, turned, rangerFlight, rangerWalk, rangerSnap, rangerSeat };
+
+		} finally { xr.dispatchEvent( new Event( 'end' ) ); a.xr = saved; a.xrControls = savedControls; }
 
 	} );
 	assert.ok( result.closedSearch && result.stood && result.sat, JSON.stringify( result ) );
 	assert.ok( Math.abs( result.analog - 0.2 ) < 1e-8 && Math.abs( result.combined + 0.2 ) < 1e-8 );
 	assert.deepEqual( result.chat, [ true, false, true, false ] );
 	assert.ok( result.panned && result.turned, JSON.stringify( result ) );
-	console.log( 'PASS lounge Escape and seat actions, shared MARS key handler, mixed analog and keyboard throttle, chart grip and turn' );
+	assert.ok( result.direct && result.wall && result.sofas.every( Boolean ), JSON.stringify( result ) );
+	assert.ok( result.rangerFlight && result.rangerWalk && result.rangerSnap && result.rangerSeat, JSON.stringify( result ) );
+	console.log( 'PASS direct VR NAV action, bulkhead occlusion, TV reach from all five seats, lounge Escape and seat, MARS, mixed throttle and chart grip/turn' );
+	console.log( 'PASS real Ranger flight, afterburner, standing, walking, snap and taking the helm' );
 	assert.deepEqual( errors, [] );
 
 } finally {
