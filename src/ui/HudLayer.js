@@ -17,6 +17,7 @@ import { formatClock } from './format.js';
 import { TagLayer, TAG_WGSL } from './TagLayer.js';
 import { LinePass } from '../nav/LinePass.js';
 import { NavBall } from '../nav/NavBall.js';
+import { Vector4 } from '../engine/math/index.js';
 
 const INK = [ 246, 243, 236 ];
 const DANGER = [ 255, 74, 61 ];
@@ -123,6 +124,26 @@ fn fragment( in: FSIn ) -> vec4f {
 }
 `;
 
+// VR ( src/xr ): the HUD as a panel 2.5 m in front of the rig. PANEL_SHADER renders the layers into the panel's own target, as light to add
+// and the shade to darken by ( alpha ); the nav lines are drawn over it with the same over blend as on screen. VR_SHADER lays it over
+// each eye's resolved image: the eye pixel's ray ( rig space, metres ) meets the panel's plane, z = -D in front of the rig.
+const PANEL_SHADER = SHADER.replace( /\tlet hdr = [^\n]*\n/, '' ).replace( /\treturn vec4f\( hdr\.rgb[^\n]*\n/, '\treturn vec4f( add, shade * hud.shadeAmt );\n' );
+const VR_SHADER = /* wgsl */`
+fn fragment( in: FSIn ) -> vec4f {
+	let hdr = textureSampleLevel( hudIn, smpLinearClamp, in.uv, 0.0 );
+	let ndc = vec3f( in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0, 1.0 );
+	let d = vec3f( dot( vr.m0.xyz, ndc ), dot( vr.m1.xyz, ndc ), dot( vr.m2.xyz, ndc ) );
+	if ( d.z > -1e-5 ) { return hdr; }
+	let t = ( - vr.o.w - vr.o.z ) / d.z;
+	if ( t <= 0.0 ) { return hdr; }
+	let P = vr.o.xyz + d * t;
+	let puv = vec2f( ( P.x - vr.c.x ) / vr.c.z * 0.5 + 0.5, 0.5 - ( P.y - vr.c.y ) / vr.c.w * 0.5 );
+	if ( any( puv < vec2f( 0.0 ) ) || any( puv > vec2f( 1.0 ) ) ) { return hdr; }
+	let p = textureSampleLevel( hudPanel, smpLinearClamp, puv, 0.0 );
+	return vec4f( hdr.rgb * ( 1.0 - p.a ) + p.rgb, hdr.a );
+}
+`;
+
 export class HudLayer {
 
 	// exposure: the post chain's adapted-exposure buffer; the ink is scaled by its inverse so it stays readable when a bright disk pulls the exposure down
@@ -212,6 +233,7 @@ export class HudLayer {
 
 	resize( width, height, dpr = this.dpr ) {
 
+		if ( this.panel && ! this._panelSizing ) { this._desk = [ width, height, dpr ]; return; } // VR: the panel keeps its size, the window's is applied after
 		this.width = width; this.height = height; this.dpr = dpr;
 		const pw = Math.max( 1, Math.round( width * dpr ) ), ph = Math.max( 1, Math.round( height * dpr ) );
 		this._setCanvasSize( pw, ph );
@@ -862,6 +884,86 @@ export class HudLayer {
 		const text = f === 'free' ? 'Main engine can escape' : f === 'afterburner' ? 'Escape needs afterburner (Shift)' : 'Past the point of no return';
 		const col = f === 'none' ? DANGER : f === 'afterburner' ? AMBER : INK;
 		rec.text( [ { s: text, font: `400 ${ 15 * s }px 'Michroma', sans-serif`, col: rgba( col, f === 'free' ? 0.8 : 1 ), ls: 1.8 * s } ], x, y + 10 * s, 'center' );
+
+	}
+
+	// ------------------------------------------------------------------ VR panel
+
+	// VR: the layers are drawn at the panel's size ( CSS px, dpr ) until exitPanel restores the window's
+	enterPanel( width, height, dpr ) {
+
+		if ( ! this.panel ) this._desk = [ this.width, this.height, this.dpr ];
+		this.panel = true;
+		this._panelSizing = true;
+		this.resize( width, height, dpr );
+		this._panelSizing = false;
+		const pw = Math.max( 1, Math.round( width * dpr ) ), ph = Math.max( 1, Math.round( height * dpr ) );
+		if ( ! this.panelTarget ) {
+
+			this.panelTarget = new RenderTarget( pw, ph, { colors: [ 'rgba16float' ], label: 'hud panel' } );
+			this.vrTarget = new RenderTarget( 1, 1, { colors: [ 'rgba16float' ], label: 'hud vr composite' } );
+			this.vrUniforms = new UniformBlock( 'HudVR', { m0: [ 'vec4f', new Vector4() ], m1: [ 'vec4f', new Vector4() ], m2: [ 'vec4f', new Vector4() ], o: [ 'vec4f', new Vector4() ], c: [ 'vec4f', new Vector4() ] }, { label: 'hud vr' } );
+			const b = this.pass._opts.bindings;
+			this.panelPass = new FullscreenPass( {
+				label: 'hud panel', colorFormats: [ 'rgba16float' ], code: PANEL_SHADER,
+				bindings: { hud: b.hud, hudLight: b.hudLight, hudShade: b.hudShade, hudExp: b.hudExp, tagData: b.tagData, tagInk: b.tagInk, tagShade: b.tagShade },
+			} );
+			this._vin = { ...this._in, _v: null, version: 0 };
+			this.vrPass = new FullscreenPass( {
+				label: 'hud vr composite', colorFormats: [ 'rgba16float' ], code: VR_SHADER,
+				bindings: { vr: { uniform: this.vrUniforms }, hudIn: { texture: this._vin }, hudPanel: { texture: () => this.panelTarget.texture } },
+			} );
+
+		} else this.panelTarget.setSize( pw, ph );
+
+	}
+
+	exitPanel() {
+
+		if ( ! this.panel ) return;
+		this.panel = false;
+		const [ w, h, dpr ] = this._desk;
+		this.resize( w, h, dpr );
+
+	}
+
+	// once a frame in VR: the layers and the nav lines into the panel. False when there is nothing to show
+	renderPanel( encoder ) {
+
+		const nav = this.navLines.count > 0 || this.navMarks.count > 0 || this.navBall.visible;
+		const tags = this.tagLayer.count > 0 || nav;
+		this._panelOn = tags || ( this._drawn && ! ( this.hidden && ! this._drawnHidden ) );
+		if ( ! this._panelOn ) return false;
+		this.panelPass.render( { colorViews: [ this.panelTarget.texture ], clear: [ 0, 0, 0, 0 ], encoder } );
+		if ( nav ) {
+
+			const rp = encoder.beginRenderPass( { label: 'nav panel', colorAttachments: [ { view: this.panelTarget.texture.view( { dimension: '2d', mipLevelCount: 1 } ), loadOp: 'load', storeOp: 'store' } ] } );
+			this.navLines.draw( rp );
+			this.navBall.draw( rp );
+			this.navMarks.draw( rp );
+			rp.end();
+
+		}
+
+		return true;
+
+	}
+
+	// per eye in VR: the panel over the eye's resolved image. rows: the eye's pixel ndc -> ray direction in rig space ( 3 x [ x, y, z ] ),
+	// origin: the eye in rig space, D: the panel's distance, centre and half size: [ cx, cy, hx, hy ] ( metres ). Returns the view to read
+	compositeVR( encoder, hdrView, width, height, rows, origin, D, rect ) {
+
+		if ( ! this._panelOn ) return hdrView;
+		const U = this.vrUniforms.fields;
+		U.m0.value.set( rows[ 0 ], rows[ 1 ], rows[ 2 ], 0 );
+		U.m1.value.set( rows[ 3 ], rows[ 4 ], rows[ 5 ], 0 );
+		U.m2.value.set( rows[ 6 ], rows[ 7 ], rows[ 8 ], 0 );
+		U.o.value.set( origin.x, origin.y, origin.z, D );
+		U.c.value.set( rect[ 0 ], rect[ 1 ], rect[ 2 ], rect[ 3 ] );
+		if ( this.vrTarget.width !== width || this.vrTarget.height !== height ) this.vrTarget.setSize( width, height );
+		if ( this._vin._v !== hdrView ) { this._vin._v = hdrView; this._vin.version ++; }
+		this.vrPass.render( { colorViews: [ this.vrTarget.texture ], encoder } );
+		return this.vrTarget.texture.view();
 
 	}
 

@@ -1,4 +1,4 @@
-// Helm frame cost with the lounge's film screen aboard: node test/lounge-helm-perf.mjs   ( TEST_PORT, VW, VH, SECS )
+// Helm frame cost with the lounge's film screen aboard: node test/lounge-helm-perf.mjs   ( TEST_PORT, VW, VH, SECS, BLOCKS, CHROME )
 //   Seated at the helm, the lounge's screen behind the eye: the smoothed GPU time ( app.gpuMs ), the median frame interval, and how
 //   often the crisp-screen overlay drew the screen, in alternating blocks of SECS seconds with its overlay item as the code decides
 //   ( code ) and taken out ( off ), BLOCKS of each, so load drift hits both. code matching off: the helm pays nothing for the screen.
@@ -10,13 +10,13 @@ const root = fileURLToPath( new URL( '..', import.meta.url ) );
 const PORT = Number( process.env.TEST_PORT || 5216 ), VW = Number( process.env.VW || 1600 ), VH = Number( process.env.VH || 900 ), SECS = Number( process.env.SECS || 4 ), BLOCKS = Number( process.env.BLOCKS || 6 );
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
 await server.listen();
-const browser = await puppeteer.launch( { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: [ '--enable-unsafe-webgpu' ], defaultViewport: { width: VW, height: VH } } );
+const browser = await puppeteer.launch( { executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: [ '--enable-unsafe-webgpu' ], defaultViewport: { width: VW, height: VH } } );
 try {
 
 	const page = await browser.newPage();
-	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&relay=off&noAudio&fps`, { waitUntil: 'load', timeout: 120000 } );
+	await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&scale=1&relay=off&noAudio&fps`, { waitUntil: 'load', timeout: 120000 } );
 	await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.loungeScreen && window.__app.engine.frame > 60, { timeout: 180000, polling: 500 } );
-	await page.evaluate( () => __app.setHolo( false ) );
+	await page.evaluate( () => { __app.adaptive = false; __app.setHolo( false ); } ); // a fixed render scale: adaptive quality never changes the work between blocks
 	// one block: SECS seconds of frames, with the screen's overlay item drawn as the code decides ( 'code' ) or out of it ( 'off' )
 	const block = ( mode ) => page.evaluate( async ( [ secs, mode ] ) => {
 
