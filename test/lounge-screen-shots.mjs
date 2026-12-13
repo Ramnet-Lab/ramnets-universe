@@ -110,6 +110,28 @@ try {
 		await shoot( 'sofa_film' );
 
 	}
+	// Ctrl C while seated, through the page's real listeners ( the lounge's capture listener, then the ship's Input ): from the scene
+	// and from a focused interface button it copies but never becomes the ship's C ( which would cycle the camera out of the cockpit )
+	const ctrlC = await page.evaluate( () => {
+
+		const a = __app, out = {};
+		for ( const [ name, el ] of [ [ 'scene', a.engine.canvas ], [ 'button', document.querySelector( '.ru-ui button' ) ] ] ) {
+
+			if ( ! el ) { out[ name ] = 'none'; continue; }
+			if ( name === 'button' ) el.focus();
+			a.input.pressed.delete( 'KeyC' );
+			el.dispatchEvent( new KeyboardEvent( 'keydown', { key: 'c', code: 'KeyC', ctrlKey: true, bubbles: true, cancelable: true } ) );
+			out[ name ] = a.input.pressed.has( 'KeyC' ) ? 'ship key' : 'kept out';
+			el.dispatchEvent( new KeyboardEvent( 'keyup', { key: 'c', code: 'KeyC', ctrlKey: true, bubbles: true } ) );
+			if ( name === 'button' ) el.blur();
+
+		}
+		return out;
+
+	} );
+	await page.keyboard.down( 'Control' ); await page.keyboard.press( 'c' ); await page.keyboard.up( 'Control' );
+	await settle( 600 );
+	pass( ctrlC.scene === 'kept out' && ctrlC.button === 'kept out' && await page.evaluate( () => __app.mode === 'cockpit' && ! __app.cockpit.walking ), 'Ctrl C while seated ( from the scene, and from a focused button ) is never the ship\'s C', JSON.stringify( ctrlC ) );
 	// stand up ( Esc ) and walk out into the corridor behind the screen's wall, looking at the wall: no prompt through it
 	await page.keyboard.press( 'Escape' );
 	await settle( 800 );
@@ -122,13 +144,15 @@ try {
 		pass( st === n && a < 2, `F beside ${ n } sits there, the head resting on the picture's centre`, `${ st } ${ a.toFixed( 2 ) } deg` );
 		await shoot( 'seat_' + n );
 		await page.keyboard.press( 'Escape' );
-		await settle( 800 );
+		// stood up before the next move ( a slow browser's late Esc would otherwise stand up after it, back in the lounge )
+		await page.waitForFunction( () => __app.cockpit.walking, { timeout: 10000, polling: 100 } ).catch( () => {} );
+		await settle( 300 );
 
 	}
 	await stand( [ - 0.5, 9.1 ], [ - 2.6, 0.45, 9.1 ] );
 	await settle( 1500 );
-	const through = await page.evaluate( () => { const c = __app.cockpit; return c.interactTarget( innerWidth, innerHeight ); } );
-	pass( ! through || through.key !== 'tv_screen', 'from the corridor the screen is not picked through its wall', JSON.stringify( through ) );
+	const through = await page.evaluate( () => { const c = __app.cockpit; return { t: c.interactTarget( innerWidth, innerHeight ), walking: c.walking, station: c.station, eye: [ c.eye.x, c.eye.y + 0.71, c.eye.z - 3.4 ].map( ( v ) => + v.toFixed( 2 ) ), feet: [ c.feet.x, c.feet.z - 3.4 ].map( ( v ) => + v.toFixed( 2 ) ) }; } );
+	pass( ! through.t || through.t.key !== 'tv_screen', 'from the corridor the screen is not picked through its wall', JSON.stringify( through ) );
 	await stand( [ - 2.6, 9.1 ], [ - 1.6, 0.45, 9.1 ] );
 	await settle( 1500 );
 	const close = await page.evaluate( () => { const c = __app.cockpit; return c.interactTarget( innerWidth, innerHeight ); } );

@@ -25,8 +25,14 @@ export const START = 'https://www.youtube.com/results?search_query=space+4k';
 // a watch page's film id, or null
 const filmId = ( u ) => { const m = /^https:\/\/(?:www\.)?youtube\.com\/watch\?(?:.*&)?v=([\w-]{6,20})/.exec( u || '' ); return m ? m[ 1 ] : null; };
 // what was typed as an address to open with: a YouTube address as it is, words as a YouTube search ( as the relay reads them )
-const typedUrl = ( s ) => /^https?:\/\//i.test( s ) ? s : /^[^\s/]+\.[a-z]{2,}(?:[/:?#]|$)/i.test( s ) ? 'https://' + s : 'https://www.youtube.com/results?search_query=' + encodeURIComponent( s );
+const typedUrl = ( s ) => /^https?:\/\//i.test( s ) ? s : /^[^\s/]+\.[a-z]{2,}(?:[/:?#]|$)/i.test( s ) ? 'https://' + s : 'https://www.youtube.com/results?' + new URLSearchParams( { search_query: s } );
 const FULL_WAIT = 4000; // ms a full screen press is assumed done before a report confirms it ( the relay reports every 2 s )
+const RELOAD_WAIT = 8000; // ms a reload's reports are set aside at most, when the page never says it loaded
+const MAX_TEXT = 200; // the search box's length, in characters ( code points: an emoji is never cut in half )
+// the code units of the character before or at a caret ( a surrogate pair is two )
+const before = ( t, i ) => i >= 2 && /[\udc00-\udfff]/.test( t[ i - 1 ] ) && /[\ud800-\udbff]/.test( t[ i - 2 ] ) ? 2 : i >= 1 ? 1 : 0;
+const at = ( t, i ) => i + 1 < t.length && /[\ud800-\udbff]/.test( t[ i ] ) && /[\udc00-\udfff]/.test( t[ i + 1 ] ) ? 2 : i < t.length ? 1 : 0;
+const cut = ( t, n ) => Array.from( t ).slice( 0, n ).join( '' );
 const C = {
 	ground: '#030405', strip: '#0c0e11', box: 'rgba(255,255,255,0.07)', boxHi: 'rgba(255,255,255,0.18)', on: 'rgba(255,255,255,0.13)',
 	rule: 'rgba(255,255,255,0.16)', text: '#e9ebee', dim: '#8d939c', faint: '#5a6068', accent: '#ff4e45', amber: '#ffb54a', focus: '#7fb8ff',
@@ -49,6 +55,7 @@ export class TvScreen extends Screen {
 		this._pendFull = null; // { full, at }: a full screen press not yet confirmed by the relay's report
 		this._pageUrl = null; // the page the full screen state above belongs to
 		this._wasFull = false; // the last report's full screen
+		this._reload = null; // { at, loading, done, media }: a reload under way; its reports are set aside until the page has loaded again
 		this.lastFilm = null; // { url, time }: the film last reported on a watch page, so a new link picks it up where it was
 		this.hoverKey = null;
 		this.hoverAt = null;
@@ -85,15 +92,32 @@ export class TvScreen extends Screen {
 			// a new page ( another film, a reload such as YouTube's &themeRefresh, a new link ): its film may fill the screen again
 			if ( R.page.url !== this._pageUrl ) { this._pageUrl = R.page.url; this._fullFor = null; this._pendFull = null; this._wasFull = false; }
 			this.lastUrl = R.page.url;
+			// a reload keeps the address: its film's state starts over once the page has loaded again and a fresh report comes
+			const rl = this._reload;
+			if ( rl ) {
+
+				// every report until the page has loaded again is the old one's; the first after that is fresh
+				if ( R.page.loading ) rl.loading = true;
+				if ( rl.done ) { if ( R.media !== rl.media ) this._reload = null; }
+				else { rl.media = R.media; if ( ! R.page.loading && ( rl.loading || Date.now() - rl.at > RELOAD_WAIT ) ) rl.done = true; }
+				if ( this._reload ) return void ( this.dirty = true );
+
+			}
 			const m = R.media, id = filmId( R.page.url );
 			if ( m ) {
 
 				this.lastFilm = { url: R.page.url, time: m.time };
 				const p = this._pendFull;
 				if ( p && ( m.full === p.full || Date.now() - p.at > FULL_WAIT ) ) this._pendFull = null; // confirmed, or it never took
-				// left on the page itself ( YouTube's own button or f ): that film stays left
-				if ( this._wasFull && ! m.full && ! this._pendFull && id ) this._leftFor = id;
-				this._wasFull = !! m.full;
+				// a report while a press is pending is from before it: nothing is learned from it
+				if ( ! this._pendFull ) {
+
+					// left on the page itself ( YouTube's own button ): that film stays left; back in by hand: it may be restored again
+					if ( id && this._wasFull && ! m.full ) this._leftFor = id;
+					if ( id && m.full && this._leftFor === id ) this._leftFor = null;
+					this._wasFull = !! m.full;
+
+				}
 
 			}
 			this._autoFull();
@@ -129,7 +153,13 @@ export class TvScreen extends Screen {
 
 	back() { this.relay.back(); }
 	forward() { this.relay.forward(); }
-	reload() { if ( this.relay.open ) this.relay.reload(); else this.enable(); }
+	reload() {
+
+		const R = this.relay;
+		if ( R.live ) { this._reload = { at: Date.now(), loading: false, media: R.media }; this._fullFor = null; this._pendFull = null; this._wasFull = false; }
+		if ( R.open ) R.reload(); else this.enable();
+
+	}
 	home() { this.navigate( HOME ); }
 
 	// the player's own controls: through the relay's media command where it has one ( straight at the player, whatever has the page's
@@ -211,8 +241,8 @@ export class TvScreen extends Screen {
 		if ( mod && ( k === 'r' || k === 'R' ) ) { this.reload(); return true; }
 		if ( ! s.focus ) {
 
-			// f: the player's full screen, tracked as the strip's button is ( Esc then knows the state before the next report )
-			if ( this.relay.live && this.relay.media && ! mod && ! e.alt && ( k === 'f' || k === 'F' ) ) { this.fullScreen(); return true; }
+			// every key goes as pressed ( case and Shift kept ): the page decides what it does, so nothing is predicted from it ( an f
+			// may fill the screen, or go into YouTube's own search field )
 			if ( this.relay.live ) { this.relay.key( e ); return true; } // the page has the keys ( YouTube's: k, space, f, j, l ... )
 			if ( k === 'Enter' && this.canEnable ) { this.enable(); return true; }
 			if ( k.length === 1 && ! mod ) { this.focusSearch(); } else return false;
@@ -226,13 +256,14 @@ export class TvScreen extends Screen {
 		if ( k === 'Backspace' || k === 'Delete' ) {
 
 			if ( s.all ) { s.text = ''; s.caret = 0; s.all = false; return true; }
-			if ( k === 'Backspace' && s.caret > 0 ) { s.text = s.text.slice( 0, s.caret - 1 ) + s.text.slice( s.caret ); s.caret --; }
-			if ( k === 'Delete' ) s.text = s.text.slice( 0, s.caret ) + s.text.slice( s.caret + 1 );
+			// a whole character, never half a surrogate pair
+			if ( k === 'Backspace' && s.caret > 0 ) { const n = before( s.text, s.caret ); s.text = s.text.slice( 0, s.caret - n ) + s.text.slice( s.caret ); s.caret -= n; }
+			if ( k === 'Delete' ) s.text = s.text.slice( 0, s.caret ) + s.text.slice( s.caret + at( s.text, s.caret ) );
 			return true;
 
 		}
-		if ( k === 'ArrowLeft' ) { s.caret = s.all ? 0 : Math.max( 0, s.caret - 1 ); s.all = false; return true; }
-		if ( k === 'ArrowRight' ) { s.caret = s.all ? s.text.length : Math.min( s.text.length, s.caret + 1 ); s.all = false; return true; }
+		if ( k === 'ArrowLeft' ) { s.caret = s.all ? 0 : s.caret - before( s.text, s.caret ); s.all = false; return true; }
+		if ( k === 'ArrowRight' ) { s.caret = s.all ? s.text.length : s.caret + at( s.text, s.caret ); s.all = false; return true; }
 		if ( k === 'Home' ) { s.caret = 0; s.all = false; return true; }
 		if ( k === 'End' ) { s.caret = s.text.length; s.all = false; return true; }
 		if ( k.length === 1 ) { this.insert( k ); return true; }
@@ -251,12 +282,14 @@ export class TvScreen extends Screen {
 	insert( t ) {
 
 		const s = this.search;
-		t = String( t ).replace( /[\u0000-\u001f\u007f]/g, '' ).slice( 0, 200 );
+		t = cut( String( t ).replace( /[\u0000-\u001f\u007f]/g, '' ), MAX_TEXT );
 		if ( ! t ) return;
 		if ( ! s.focus ) this.focusSearch();
 		if ( s.all ) { s.text = ''; s.caret = 0; s.all = false; }
-		s.text = ( s.text.slice( 0, s.caret ) + t + s.text.slice( s.caret ) ).slice( 0, 200 );
-		s.caret = Math.min( s.text.length, s.caret + t.length );
+		// at most MAX_TEXT characters: what goes past the end is cut by whole characters
+		const head = cut( s.text.slice( 0, s.caret ) + t, MAX_TEXT );
+		s.text = cut( head + s.text.slice( s.caret ), MAX_TEXT );
+		s.caret = head.length;
 		this.dirty = true;
 
 	}

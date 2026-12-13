@@ -75,11 +75,13 @@ export class LoungeScreen {
 			this._onHide = () => { this._gone = true; this.relay.release(); };
 			this._onShow = () => { this._gone = false; };
 			this._onKey = ( e ) => this._keydown( e );
+			this._onKeyLate = ( e ) => this._keyAfter( e );
 			this._onPaste = ( e ) => this._pasted( e );
 			document.addEventListener( 'visibilitychange', this._onVis );
 			window.addEventListener( 'pagehide', this._onHide );
 			window.addEventListener( 'pageshow', this._onShow );
 			window.addEventListener( 'keydown', this._onKey, true );
+			window.addEventListener( 'keydown', this._onKeyLate ); // after the ship's Input ( added before this ), in the bubble
 			window.addEventListener( 'paste', this._onPaste, true );
 
 		}
@@ -95,11 +97,14 @@ export class LoungeScreen {
 
 	}
 
-	// the tab hidden or the host's pause: standby, and the link let go after HIDE_S ( nothing runs frame() meanwhile )
+	// the tab hidden or the host's pause: standby, and the link let go after HIDE_S ( nothing runs frame() meanwhile ). The timer starts
+	// on the change to inactive only, and stops only once every reason has cleared ( repeated changes never hold the link )
 	_syncHidden() {
 
-		clearTimeout( this._hideTimer );
 		const off = this._paused || ( typeof document !== 'undefined' && document.hidden );
+		if ( off === !! this._off ) return;
+		this._off = off;
+		clearTimeout( this._hideTimer ); this._hideTimer = null;
 		if ( off ) { this.relay.setMode( 'standby' ); this._hideTimer = setTimeout( () => { this._hidden = true; this.relay.release(); }, HIDE_S * 1000 ); }
 		else this._hidden = false;
 
@@ -175,6 +180,16 @@ export class LoungeScreen {
 
 	}
 
+	// a modified key that reached the ship's Input from a focused interface button ( its own handlers ran, so it is not stopped
+	// before them ): taken back out of the ship's keys while seated, so Ctrl C never acts as C
+	_keyAfter( e ) {
+
+		if ( ! this.seated || ! ( e.ctrlKey || e.metaKey || e.altKey ) ) return;
+		const inp = this.app.input;
+		if ( inp && inp.pressed ) inp.pressed.delete( e.code );
+
+	}
+
 	key( e ) {
 
 		if ( e.key === 'Escape' && ! this.screen.search.focus ) {
@@ -207,7 +222,7 @@ export class LoungeScreen {
 
 			document.removeEventListener( 'visibilitychange', this._onVis );
 			window.removeEventListener( 'pagehide', this._onHide ); window.removeEventListener( 'pageshow', this._onShow );
-			window.removeEventListener( 'keydown', this._onKey, true ); window.removeEventListener( 'paste', this._onPaste, true );
+			window.removeEventListener( 'keydown', this._onKey, true ); window.removeEventListener( 'keydown', this._onKeyLate ); window.removeEventListener( 'paste', this._onPaste, true );
 
 		}
 
