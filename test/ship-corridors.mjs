@@ -21,13 +21,15 @@ const move=(x,z)=>{
 // From the seat the route rounds the cartography table by the starboard aisle ( the table's walk box spans |x| < 1.62, so the old
 // straight leg up x = -1.3 ran into it ); the port side beside the seat belongs to the holo browser desk.
 const ROUND_TABLE=[[-1.3,-1.5],[1.9,-1.5],[1.9,1.4]];
-// Every room through its real door: the lounge, then round the low table's inboard lane and aft of it to the crew quarters;
-// the systems room; the head and the galley vestibule across the corridor, and through the vestibule's archway into the mess; then
-// engineering, round its centre ( the reactor's place ) and out to both wings.
-const QUARTERS_VIA=[[-2.6,10.1],[-2.6,12.9],[-3.9,13.1],[-5.4,13.0]];
+// Every room through its real door: the lounge through its door across from the quarters door, forward up its inboard lane past
+// the low table and back, then straight across to the crew quarters; the systems room; the head and the galley vestibule across
+// the corridor, and through the vestibule's archway into the mess; then engineering, round its centre ( the reactor's place ) and
+// out to both wings.
+const LOUNGE=[[0,13.0],[-2.0,13.0],[-2.0,6.9],[-2.0,12.6]];
+const QUARTERS_VIA=[[-3.9,13.0],[-5.4,13.0]];
 const MESS_VIA=[[0,15.7],[3.0,15.7],[3.5,13.2],[4.6,13.2],[5.4,13.1]];
 const tour=[...ROUND_TABLE,[0,2],[0,7.5],[0,10.1],
- ...QUARTERS_VIA,[-7.5,10.0],[-8.7,8.7],[-6.0,12.4],...QUARTERS_VIA.slice().reverse(),[0,10.1],
+ ...LOUNGE,...QUARTERS_VIA,[-7.5,10.0],[-8.7,8.7],[-6.0,12.4],...QUARTERS_VIA.slice().reverse(),[-2.0,13.0],[0,13.0],[0,10.1],
  [2.6,10.1],[0,10.1],
  [0,15.7],[-3.0,15.7],[-2.9,16.9],[0,15.7],
  ...MESS_VIA,[7.5,10.0],[9.5,8.0],[6.0,12.4],...MESS_VIA.slice().reverse(),

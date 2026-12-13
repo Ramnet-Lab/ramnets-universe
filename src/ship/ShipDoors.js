@@ -1,7 +1,9 @@
 // Door locations are hull-local metres. Both leaf animation and collision use this definition.
 export const DOORS = [
  { name: 'BRIDGE', x: 0, z: 5.8, axis: 'z', width: 2.2 },
- { name: 'CREW', x: -1.5, z: 10.1, axis: 'x', width: 1.8 },
+ // The lounge's door stands straight across the lounge from the quarters door, so the lounge's inboard wall, opposite its seats,
+ // runs clear from the forward bulkhead to z 12.4 ( room for a screen centred on it ).
+ { name: 'CREW', x: -1.5, z: 13.0, axis: 'x', width: 1.2 },
  { name: 'SYSTEMS', x: 1.5, z: 10.1, axis: 'x', width: 1.8 },
  { name: 'ENGINEERING', x: 0, z: 17.6, axis: 'z', width: 2.2 },
  // The aft rooms. New doors are appended so the first four keep their indices ( the door shader and the engineering screen read them in order ).

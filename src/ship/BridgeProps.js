@@ -468,11 +468,11 @@ export function buildBridgeProps() {
 
 	} );
 
-	// survey chart, on the lounge's aft wall facing the door and the sofa: a backlit chart of branching star lanes in a steel frame
-	// under a lamp hood
-	relocate( V( 3.8, F, BW ), V( - 2.75, F, 13.74 ), 0, () => {
+	// survey chart, on the lounge's aft wall facing the sofa: a backlit chart of branching star lanes in a steel frame under a lamp
+	// hood, centred between the lounge's two doors ( the corridor's and the quarters', straight across from each other )
+	relocate( V( 3.8, F, BW ), V( - 3.05, F, 13.74 ), 0, () => {
 
-		const xc = 3.8, hw = 1.1; // narrow enough to leave the quarters door its corner
+		const xc = 3.8, hw = 0.82; // narrow enough to leave each door its corner ( test/bridge-props.mjs keeps both doorways clear )
 		const cw = hw - 0.05, ch = cw * 0.4, cy = F + 1.52; // the chart's own 5 : 2
 		paint( GRAPHITE ); m.box( V( xc, cy, BW - 0.03 ), cw + 0.06, ch + 0.06, 0.03 );
 		paint( STEEL, 2 );

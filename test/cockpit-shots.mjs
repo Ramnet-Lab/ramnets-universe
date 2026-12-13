@@ -159,7 +159,7 @@ try {
             for(const view of [
                 {name:'door_open',path:[[0,4.5]],yaw:Math.PI},
                 {name:'corridor',path:[[0,7.5]],yaw:Math.PI},
-                {name:'crew_room',path:[[0,10.1],[-2.5,10.1]],yaw:Math.PI/2},
+                {name:'crew_room',path:[[0,13.0],[-2.5,13.0],[-2.5,10.1]],yaw:Math.PI/2},
                 {name:'systems_room',path:[[0,10.1],[2.5,10.1]],yaw:-Math.PI/2},
                 {name:'ghz_rack',path:[[2.7,8]],yaw:-Math.PI/2},
                 {name:'engineering',path:[[2.5,10.1],[0,10.1],[0,16],[0,19]],yaw:-Math.PI/2},

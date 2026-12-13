@@ -252,10 +252,11 @@ ${ reliefBake( 'stone' ) }
 // Walk widths and pivots in hull metres. The quarters path stops in the open circulation space.
 // Each segment contributes to the fore/aft and athwartship wear in proportion to its direction.
 const routes = [
-	// The spine and its paired doorways.
-	[ 0, 5.2, 0, 18.1, 0.88 ], [ -2.78, 10.12, 1.9, 10.1, 0.78 ], [ -3.49, 15.7, 2.62, 15.7, 0.66 ],
-	// The lounge aisle turns through the quarters door.
-	[ -2.78, 8.6, -2.81, 12.65, 0.73 ], [ -2.81, 12.65, -4.65, 13.0, 0.66 ],
+	// The spine and its doorways: the lounge's, straight across the lounge to the quarters door, the systems room's, and the
+	// head's and galley's pair.
+	[ 0, 5.2, 0, 18.1, 0.88 ], [ 0, 13.0, -4.65, 13.0, 0.74 ], [ 0, 10.1, 1.9, 10.1, 0.78 ], [ -3.49, 15.7, 2.62, 15.7, 0.66 ],
+	// The lounge aisle runs forward from that crossing past the seats to the low table.
+	[ -2.8, 13.0, -2.78, 8.6, 0.73 ],
 	[ -4.65, 13.0, -6.1, 12.45, 0.65 ], [ -6.1, 12.45, -7.38, 9.2, 0.87 ],
 	// The vanity, galley vestibule and open arch to the mess.
 	[ -3.48, 14.68, -3.48, 16.52, 0.64 ], [ 2.62, 15.7, 3.30, 14.75, 0.76 ], [ 3.30, 14.75, 4.63, 13.17, 0.70 ],
@@ -331,7 +332,8 @@ fn deck_walkD( h: vec2f ) -> f32 {
 	d = min( d, deck_segD( h, vec2f( -1.3, -3.2 ), vec2f( -1.12, -1.0 ) ) );
 	d = min( d, deck_segD( h, vec2f( -1.12, 2.0 ), vec2f( 1.12, 2.0 ) ) );
 	d = min( d, deck_segD( h, vec2f( 0.0, 2.0 ), vec2f( 0.0, 22.6 ) ) );
-	d = min( d, deck_segD( h, vec2f( -2.6, 10.1 ), vec2f( 2.6, 10.1 ) ) );
+	d = min( d, deck_segD( h, vec2f( -2.6, 13.0 ), vec2f( 0.0, 13.0 ) ) );
+	d = min( d, deck_segD( h, vec2f( 0.0, 10.1 ), vec2f( 2.6, 10.1 ) ) );
 	d = min( d, deck_segD( h, vec2f( -1.8, 19.2 ), vec2f( 1.8, 19.2 ) ) );
 	d = min( d, deck_segD( h, vec2f( -2.2, 22.4 ), vec2f( 2.2, 22.4 ) ) );
 	return d;

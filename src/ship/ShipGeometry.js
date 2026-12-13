@@ -10,6 +10,8 @@ import { buildDoors } from './interior/doors.js';
 import { QUARTERS, buildQuarters } from './interior/quarters.js';
 import { MESS, buildMess } from './interior/mess.js';
 import { ENGINEERING, buildEngineering } from './interior/engineering.js';
+// the corridor's door into the side room on each hand: the crew lounge to port ( sx -1 ), the systems room to starboard
+const sideDoor=sx=>DOORS.find(d=>d.name===(sx<0?'CREW':'SYSTEMS'));
 
 // Asterline 07: a circular observation saucer with tangent engine bodies and an inhabited aft spine.
 // Hull coordinates are metres, forward -Z. Only the group transform enters world space, through
@@ -498,8 +500,9 @@ export const CABIN_WALK = {
   box(-1.04,-5.22,1.03,-3.86), box(-0.65,-3.92,0.65,-2.37),
   marsBox(), tableBox(),
   box(-13,5.48,-0.87,6.12),box(0.87,5.48,13,6.12),
-  // Corridor partitions, with openings into the two side rooms ( z 10.1 ) and the head and galley ( z 15.7 ).
-  ...[-1,1].flatMap(sx=>[box(sx*1.5-0.3,6.12,sx*1.5+0.3,9.43),box(sx*1.5-0.3,10.77,sx*1.5+0.3,15.23),box(sx*1.5-0.3,16.17,sx*1.5+0.3,17.3)]),
+  // Corridor partitions, with openings into the two side rooms ( the lounge's at z 13.0, the systems room's at z 10.1: sideDoor )
+  // and the head and galley ( z 15.7 ).
+  ...[-1,1].flatMap(sx=>{const d=sideDoor(sx);return [box(sx*1.5-0.3,6.12,sx*1.5+0.3,d.z-d.width/2+0.23),box(sx*1.5-0.3,d.z+d.width/2-0.23,sx*1.5+0.3,15.23),box(sx*1.5-0.3,16.17,sx*1.5+0.3,17.3)];}),
   // The spine's side walls at x = +-4.6: the quarters door to port ( z 13.0 ), the open archway into the mess to starboard
   // ( z 12.55..13.82, forward of where the rim slants down over the mess ). Their inner faces meet the furniture boxes at 4.25.
   box(-4.9,6.1,-4.25,12.63),box(-4.9,13.37,-4.25,17.9),
@@ -793,7 +796,8 @@ export function buildInteriorGeometry() {
  roofWall('x',-4.6,5.8,17.6,[[12.4,13.6,1.42]]);
  roofWall('x',4.6,5.8,17.6,[[12.55,13.82,1.36]]);
  for(const sx of [-1,1]){
-  partition('x',sx*1.5,5.8,9.2);partition('x',sx*1.5,11,15.0);partition('x',sx*1.5,16.4,17.6);
+  const side=sideDoor(sx);
+  partition('x',sx*1.5,5.8,side.z-side.width/2);partition('x',sx*1.5,side.z+side.width/2,15.0);partition('x',sx*1.5,16.4,17.6);
   partition('z',sx<0?13.8:12.45,sx<0?-4.6:1.5,sx<0?-1.5:4.6);
   // engineering's outboard walls, clear of the engine bodies
   wall.box(V3(sx*7.5,0.3,20.5),0.07,1.25,2.97);
@@ -819,8 +823,10 @@ export function buildInteriorGeometry() {
    if(ex>tb.min[0]&&ex<tb.max[0]&&ez+0.105>tb.min[2]&&ez-0.105<tb.max[2]) continue;
    lamps.box(V3(sx*1.12,CAB.floor+0.003,z),0.014,0.002,0.21);
   }
-  // ribs along the corridor, clear of its doorways ( z 9.2..11, 15.0..16.4 )
+  // ribs along the corridor, clear of its doorways ( the side room's, and the head's or galley's at 15.0..16.4 )
+  const side=sideDoor(sx);
   for(const z of [6.7,8.9,11.1,13.3,14.7]){
+   if(Math.abs(z-side.z)<side.width/2+0.1)continue;
    ribs.bevelBox(V3(sx*1.4,0.15,z),0.035,1.04,0.035,0.02); // vertex colour r = 2: structural frame ( src/ship/interior/surface.js )
    ribs.box(V3(sx*1.39,-0.7,z),0.018,0.05,0.5);
   }
