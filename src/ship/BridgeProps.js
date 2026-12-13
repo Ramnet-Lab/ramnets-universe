@@ -3,14 +3,14 @@ import { Material } from '../engine/render/Material.js';
 import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
-import { CABIN_PRACTICALS } from '../cockpit/layout.js';
+import { CABIN_PRACTICALS, LOUNGE_SCREEN, loungeScreenRect } from '../cockpit/layout.js';
 import { SEAT, CABIN_WALK, CAB } from './ShipGeometry.js';
 import { cabinMaterial, PROP_SPIN_VERT } from './ShipMaterials.js';
 import { TV_PICTURE } from './interior/quarters.js';
 
 // Bridge dressing for the Asterline 07: the survey lab along the port half of the aft bulkhead ( specimen store, hydroponic
 // shelf, instrument racks ), the cartography bay to starboard ( survey chart wall over a map chest, a probe on a turntable,
-// survey kit crates ), cable trays over both, low lockers under the side sills, an orrery and a gyro, and the ship's livery.
+// survey kit crates ), cable trays over both, low lockers under the side sills, an orrery, and the ship's livery.
 // Everything is authored in hull metres ( floor y -0.95, the aft bulkhead's face at z 5.74 ) and handed over in the eye frame.
 //
 // Four static meshes, four draws:
@@ -380,7 +380,7 @@ export function buildBridgeProps() {
 
 	} );
 
-	// ---- the crew lounge ( port, aft of the bridge ): the sample garden, the survey chart, a gyro on the low table
+	// ---- the crew lounge ( port, aft of the bridge ): the sample garden and the survey chart ( its film screen: src/cockpit/LoungeScreen.js )
 	// hydroponic shelf, on the lounge's forward wall facing aft: a steel frame with three trays of plants under magenta grow bars
 	relocate( V( - 5.85, F, BW ), V( - 3.0, F, 5.86 ), Math.PI, () => {
 
@@ -486,15 +486,18 @@ export function buildBridgeProps() {
 
 	} );
 
-	// a gyro on the lounge's low table: a stand and three gimbal rings turning at different rates
+	// the film screen's housing, on the lounge's inboard wall facing the sofa: a slim graphite case from the wall to just behind the
+	// glass, and a bezel a step proud of the glass round it, with a small power lamp ( the glass and its picture: src/cockpit/LoungeScreen.js )
 	{
 
-		const gx = - 2.85, gz = 7.75, base = F + 0.745, gy = base + 0.21;
-		paint( GRAPHITE ); m.cyl( V( gx, base + 0.02, gz ), 0.1, 0.08, 0.04, 14 ); paint( STEEL ); m.cyl( V( gx, base + 0.07, gz ), 0.012, 0.012, 0.06, 6 );
-		paint( BRASS ); spin( gx, gz, 0.6 ); m.torus( V( gx, gy, gz ), 0.13, 0.008, 28, 5, 'z' );
-		spin( gx, gz, - 1.1, 1 ); m.torus( V( gx, gy, gz ), 0.105, 0.007, 24, 5, 'x' );
-		paint( STEEL ); spin( gx, gz, 3.2 ); m.cyl( V( gx, gy, gz ), 0.07, 0.07, 0.02, 16 ); m.cyl( V( gx, gy, gz ), 0.006, 0.006, 0.2, 6 );
-		spin( 0, 0, 0 );
+		const S = loungeScreenRect(), b = LOUNGE_SCREEN.bezel, back = LOUNGE_SCREEN.x - 0.002, front = S.x + 0.006, lip = S.x - 0.006;
+		const hz = S.w / 2 + b, hy = S.h / 2 + b, TV_N = V( - 1, 0, 0 ), TV_R = V( 0, 0, 1 );
+		paint( GRAPHITE );
+		m.bevel( V( ( back + front ) / 2, S.y, S.z ), ( back - front ) / 2, hy, hz, 0.008 );
+		const bx = ( front + lip ) / 2, bh = ( front - lip ) / 2;
+		for ( const sy of [ - 1, 1 ] ) m.box( V( bx, S.y + sy * ( S.h / 2 + b / 2 ), S.z ), bh, b / 2, hz );
+		for ( const sz of [ - 1, 1 ] ) m.box( V( bx, S.y, S.z + sz * ( S.w / 2 + b / 2 ) ), bh, S.h / 2, b / 2 );
+		lamp( V( lip - 0.0005, S.y - S.h / 2 - b / 2, S.z + S.w / 2 - 0.06 ), 0.004, 0.004, [ 0.3, 0.36, 0.5 ], TV_N, TV_R );
 
 	}
 

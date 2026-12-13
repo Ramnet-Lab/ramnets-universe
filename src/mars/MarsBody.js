@@ -44,7 +44,7 @@ export const SPOTS = {
 	browser: { at: [ - 2.6, - 1.8 ], look: [ - 3.35, - 2.85 ], say: 'the holo browser' },
 	chart: { at: [ 1.9, - 0.1 ], look: [ 0, - 0.1 ], say: 'the chart table' },
 	orrery: { at: [ - 4.2, 3.4 ], look: [ - 4.2, 2.0 ], say: 'the orrery' },
-	lounge: { at: [ - 2.9, 9.9 ], look: [ - 4.2, 9.9 ], say: 'the crew lounge' },
+	lounge: { at: [ - 2.35, 6.95 ], look: [ - 1.5, 9.1 ], say: 'the crew lounge' }, // by the garden, out of the sofa's view of the film screen
 	systems: { at: [ 2.5, 8.0 ], look: [ 3.4, 8.0 ], say: 'the systems room' },
 	// the aft rooms: the quarters and the mess fill the saucer's aft quadrants, engineering the aft spine ( he stands inside its door,
 	// clear of the reactor at the room's centre )

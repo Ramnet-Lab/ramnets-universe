@@ -33,6 +33,7 @@ import { CockpitFeed } from './cockpit/CockpitFeed.js';
 import { CabinLights, PHONE_MAX, DESKTOP_MAX as CABIN_LIGHTS_MAX } from './cockpit/CabinLights.js';
 import { HoloTable } from './cockpit/HoloTable.js';
 import { HoloBrowser } from './cockpit/HoloBrowser.js';
+import { LoungeScreen } from './cockpit/LoungeScreen.js';
 import { MusicHolo } from './cockpit/MusicHolo.js';
 import { ViewerHolo } from './cockpit/ViewerHolo.js';
 import { ScienceStandby } from './cockpit/ScienceStandby.js';
@@ -750,6 +751,8 @@ export class App {
 		this.cockpit.setActive( this.mode === 'cockpit' );
 		this._holoTableInit();
 		this.holoBrowser = new HoloBrowser( this ); // the port desk's browser hologram ( its canvases drawn by the hologram overlay )
+		this.loungeScreen = new LoungeScreen( this ); // the crew lounge's film screen: YouTube through the relay
+		for ( const k of Object.keys( this.cockpit.meshes ).filter( ( k ) => k.startsWith( 'tv_' ) ) ) this.post.screens.add( { mesh: this.cockpit.meshes[ k ], quad: this.cockpit.quads[ k ], texture: this.cockpit.tex[ k ] } ); // crisp, and no temporal smear on a film
 		this.cockpit.viewer.setApp( this ); // the main viewer's picture, beams and tabs, drawn by the hologram overlay
 		this.cockpit.onMarsClick = () => { if ( this.mode === 'cockpit' ) this.marsVoice.click(); };
 
@@ -2309,7 +2312,7 @@ export class App {
 		c.setWalking( on, station );
 		if ( c.walking ) this.input.requestLock(); else if ( document.pointerLockElement ) document.exitPointerLock();
 		this.input.consumeLook();
-		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' ); }
+		if ( this.ui ) { this.ui.setWalking( c.walking ); this.ui.setScience( this.atScience || this.atBrowser || this.atLounge, this.atBrowser ? 'browser' : this.atLounge ? 'lounge' : 'science' ); }
 		if ( this.atScience ) this._ensureScience();
 
 	}
@@ -2328,6 +2331,14 @@ export class App {
 
 		const c = this.cockpit;
 		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && c.station === 'browser';
+
+	}
+
+	// on the crew lounge's sofa ( LoungeScreen: its keys go to the film screen )
+	get atLounge() {
+
+		const c = this.cockpit;
+		return this.mode === 'cockpit' && !! c && c.active && ! c.walking && /^lounge\d$/.test( c.station ) && !! c.seatSpecs[ c.station ];
 
 	}
 
@@ -2384,7 +2395,7 @@ export class App {
 		if ( this.science && near !== this._sciActive ) this.science.setActive( near );
 		this._sciActive = near;
 		if ( this.science && near && this.science.frame ) this.science.frame( dt );
-		if ( this.ui ) this.ui.setScience( this.atScience || this.atBrowser, this.atBrowser ? 'browser' : 'science' );
+		if ( this.ui ) this.ui.setScience( this.atScience || this.atBrowser || this.atLounge, this.atBrowser ? 'browser' : this.atLounge ? 'lounge' : 'science' );
 
 	}
 
@@ -2482,7 +2493,7 @@ export class App {
 		this.ui.setZoom( this.mode === 'cockpit' && this.cockpit.zoomName !== null ); // the legend fades off a zoomed screen
 		this._zoomPost();
 		this.shipChoice.frame( dt );
-		if ( this.mode !== 'cockpit' ) this.holoBrowser?.away( dt ); // the holo browser's link is let go a while after the visitor leaves
+		if ( this.mode !== 'cockpit' ) { this.holoBrowser?.away( dt ); this.loungeScreen?.away( dt ); } // their links are let go a while after the visitor leaves
 		if ( shipMode ) {
 
 			if ( this.mode === 'cockpit' ) {
@@ -2501,6 +2512,7 @@ export class App {
 				this._cockpitFeed( dt );
 				this._scienceFrame( dt );
 				this.holoBrowser?.frame( dt );
+				this.loungeScreen?.frame( dt );
 				this.cockpit.update( dt ); // before the camera: it reads the head pose
 				if ( this.cockpit.walking ) this._interactFrame(); // after the update: the prompt picks from the pose this frame renders
 				this._holoTableFrame( dt );

@@ -50,10 +50,12 @@ function seat( { x0, fwd, z, hz, pan, back, shell } ) {
 export const SEATING_CUSHIONS = [], SEATING_SHELLS = [];
 const add = ( s ) => { SEATING_CUSHIONS.push( ...s.cushions ); SEATING_SHELLS.push( ...s.shells ); };
 
-// Port crew lounge: five separate seats facing +x across the room, their backs leaning on the quilted bulkhead ( inner
-// face x = -4.43 ). Pan raked 4 degrees, back 104 degrees from the pan ( 18 from vertical ).
-for ( let i = 0; i < 5; i ++ ) add( seat( {
-	x0: - 4.2, fwd: 1, z: 8.05 + i * 0.94, hz: 0.43,
+// Port crew lounge: five separate seats facing +x across the room toward its film screen ( LOUNGE_SCREEN, src/cockpit/layout.js ),
+// their backs leaning on the quilted bulkhead ( inner face x = -4.43 ). Pan raked 4 degrees, back 104 degrees from the pan ( 18 from
+// vertical ). LOUNGE_SEAT_Z: each seat's centre along the room, hull z ( the cockpit's seats there, loungeSeats )
+export const LOUNGE_SEAT_Z = [ 0, 1, 2, 3, 4 ].map( ( i ) => 8.05 + i * 0.94 );
+for ( const z of LOUNGE_SEAT_Z ) add( seat( {
+	x0: - 4.2, fwd: 1, z, hz: 0.43,
 	pan: { f: 0, y: - 0.42, hd: 0.45, hh: 0.10, rake: 4 * DEG, r: 0.06 },
 	back: { f: 0.18, y: - 0.24, ht: 0.09, hh: 0.38, tilt: 18 * DEG, r: 0.07 },
 } ) );

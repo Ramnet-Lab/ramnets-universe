@@ -61,8 +61,9 @@ const OPEN_T = 0.9, CLOSE_T = 0.45; // s
 const TAB_W = 512, TAB_H = 128, ROWS = [ [ 'MAIN VIEWER', 0 ], [ 'MAIN VIEWER', 1 ], [ 'ON VIEWER', 2 ], [ 'CLEAR VIEWER', 0 ], [ 'CLEAR VIEWER', 1 ] ];
 const LABEL_W = 1024, LABEL_H = 72;
 
-// a cockpit screen that can go on the main viewer: every pane on the bridge, not the desk pads and keyboards, nor Mars
-export const passable = ( k ) => ! /(^|_)(pad|keys)$/.test( k ) && k !== 'mars';
+// a cockpit screen that can go on the main viewer: every pane on the bridge, not the desk pads and keyboards, nor Mars, nor the crew
+// lounge's film screen ( it plays in its own room only )
+export const passable = ( k ) => ! /(^|_)(pad|keys)$/.test( k ) && k !== 'mars' && ! k.startsWith( 'tv_' );
 
 // the source's caption, e.g. COMMS · SIGNAL FEED
 const HELM = { worlds: 'HELM · WORLDS', nav: 'HELM · NAV PLOT', flight: 'HELM · FLIGHT', galaxy: 'HELM · GALAXY CHART', clocks: 'HELM · CLOCKS', ghz: 'SYSTEMS BAY · GHZ RACK', web_pane: 'HOLO BROWSER' };

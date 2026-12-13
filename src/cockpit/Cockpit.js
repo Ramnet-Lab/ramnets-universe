@@ -20,13 +20,13 @@ const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
 export const ROBOT_NAME = 'TARS'; // the robot as the prompt names him: the one place to rename him
-const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen' };
+const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen', tv_screen: 'YouTube' };
 const screenName = ( k ) => SCREEN_NAMES[ k ] || ( ( n ) => n.charAt( 0 ).toUpperCase() + n.slice( 1 ) )( k.replace( /^(sci|crew|holo)_/, '' ).replace( /_/g, ' ' ) );
 const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
-const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted )
+const UPLOAD_EVERY = 1 / 15; // s, per screen ( a screen uploads only when it repainted; one with uploadEvery sets its own, the lounge's film )
 const UPLOAD_EVERY_ZOOMED = 1 / 30; // the screen being read
 const UPLOADS_PER_FRAME = 1; // screens repainted and uploaded per frame, besides the zoomed one and first pictures ( Cockpit.update )
 
@@ -255,23 +255,30 @@ export class Cockpit {
 
 	}
 
-	// the registered seat the feet stand beside ( within its sitR ), or null
+	// the registered seat the feet stand beside ( within its sitR ), the nearest ( the lounge's sofa has five side by side ), or null
 	_seatBeside() {
 
 		if ( ! this.walking ) return null;
-		for ( const n in this.seatSpecs ) { const s = this.seatSpecs[ n ]; if ( Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z ) < s.sitR ) return n; }
-		return null;
+		let best = null, bd = Infinity;
+		for ( const n in this.seatSpecs ) {
+
+			const s = this.seatSpecs[ n ], d = Math.hypot( this.feet.x - s.base.x, this.feet.z - s.base.z );
+			if ( d < s.sitR && d < bd ) { best = n; bd = d; }
+
+		}
+		return best;
 
 	}
 
 	// a station's canvases as cockpit screens 'prefix' + name on quads[ prefix + name ], each with the material matFn( key, texture )
 	// gives. near(): while false their screens neither update nor repaint ( after a first picture ). act( action, key ): what a click
-	// on one of them returned, called inside the click's own event. A click, wheel or hover on them never reaches the App's actions.
-	// Returns the keys added. Once per prefix.
-	mountHolo( prefix, screens, quads, matFn, { near = () => true, act = null } = {} ) {
+	// on one of them returned, called inside the click's own event. pick(): while false the pointer passes them by ( a screen seen
+	// only inside its own room is never picked through that room's walls ). A click, wheel or hover on them never reaches the App's
+	// actions. Returns the keys added. Once per prefix.
+	mountHolo( prefix, screens, quads, matFn, { near = () => true, act = null, pick = null } = {} ) {
 
 		if ( this.holoGroups.some( ( g ) => g.prefix === prefix ) ) return [];
-		this.holoGroups.push( { prefix, near, act } );
+		this.holoGroups.push( { prefix, near, act, pick } );
 		const added = [];
 		for ( const n of Object.keys( screens ) ) {
 
@@ -696,7 +703,7 @@ export class Cockpit {
 			if ( hg && ! hg.on && ! fed && this.last[ k ] >= 0 ) continue; // the holo kit's stations' too ( after a first picture )
 			if ( k.startsWith( 'crew_' ) && ! fed && ! this.crew.isNear( k.slice( 5 ) ) && this.last[ k ] >= 0 ) continue; // and so do the crew positions' ( after a first picture )
 			s.update( dt );
-			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : UPLOAD_EVERY;
+			const gap = k === this.zoomName ? UPLOAD_EVERY_ZOOMED : s.uploadEvery || UPLOAD_EVERY;
 			if ( this.time - this.last[ k ] < gap && this.last[ k ] >= 0 ) continue;
 			due.push( k );
 
@@ -938,6 +945,8 @@ export class Cockpit {
 			if ( dn >= - 1e-4 ) continue;
 			const t = _v.copy( q.center ).sub( _o ).dot( q.normal ) / dn;
 			if ( t <= 0 || t >= bt ) continue;
+			const hg = this.holoGroups.length ? this._holoGroup( k ) : null;
+			if ( hg && hg.pick && ! hg.pick() ) continue;
 			_v.copy( _o ).addScaledVector( _dir, t ).sub( q.center );
 			const lx = _v.dot( q.right ), ly = _v.dot( q.up );
 			if ( Math.abs( lx ) > q.w / 2 || Math.abs( ly ) > q.h / 2 ) continue;
