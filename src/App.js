@@ -1932,6 +1932,7 @@ export class App {
 
 	_bindPointer( canvas ) {
 
+		this.xr.addEventListener( 'start', () => this.input.focusScene() );
 		this._holoTableBind( canvas ); // first: a press, drag or wheel on the cartography table stops here
 
 		// chase: a click on a planet's ring picks it, anywhere else takes the pointer for steering
