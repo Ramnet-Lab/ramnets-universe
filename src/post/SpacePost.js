@@ -169,6 +169,14 @@ export class SpacePost {
 		// headless / tests: a Texture to draw into instead of the canvas, and its size
 		this.outputTexture = null;
 		this.outputSize = null;
+		// VR ( src/xr ): the eye's texture view drawn into in place of the canvas, and its format when not outputFormat; vr: no
+		// motion blur; meter: false skips the auto exposure's metering this frame ( all but the last eye: both eyes use one exposure )
+		this.outputView = null;
+		this.outputViewFormat = null;
+		this.vr = false;
+		this.meter = true;
+		this.afterSpatial = null;
+		this._formats = new Map(); // other output formats -> their final pass
 		this.outputFormat = GPU.context ? GPU.format : 'rgba8unorm';
 
 		this.uniforms = new UniformBlock( 'PostParams', {
@@ -820,20 +828,31 @@ fn fragment( in: FSIn ) -> vec4f {
 			this.aa.render( this.aaMode, t.history[ dst ].textures[ 0 ] );
 			t._cur = dst;
 			t._needsRestart = true;
+			if ( this.afterSpatial ) this.afterSpatial(); // VR: the HUD panel goes over the resolved image here ( src/xr/XRRender.js )
 
 		}
 
 		// the shutter is a time, the velocity target is motion per frame: scale by shutter / frame time ( the smoothed dt, capped )
 		// none in the cabin ( seated or walking: a head turn smeared the lettering and the cabin edges ); outside it is the film look
-		this.motionBlur.shutter.value = this.cabinView ? 0 : MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
+		this.motionBlur.shutter.value = this.cabinView || this.vr ? 0 : MathUtils.clamp( SHUTTER_S / Math.max( FrameUniforms.fields.dt.value, 1e-4 ), 0.08, 0.6 );
 		this.motionBlur.compute( this._outW, this._outH );
 		this.holo.render( this._outW, this._outH );
 		for ( const [ pass ] of this._bloomPasses ) pass.render();
-		const out = this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView();
-		this._finalPass.render( { colorViews: [ out ], clear: CLR } );
-		this.screens.render( out, this._outW, this._outH );
+		const out = this.outputView || ( this.outputTexture ? this.outputTexture.view( { dimension: '2d', mipLevelCount: 1 } ) : GPU.context.getCurrentTexture().createView() );
+		const fmt = this.outputView && this.outputViewFormat !== this.outputFormat ? this.outputViewFormat : null;
+		( fmt ? this._formats.get( fmt ) : this._finalPass ).render( { colorViews: [ out ], clear: CLR } );
+		this.screens.render( out, this._outW, this._outH, fmt );
 		// meter this frame's image; the result is used from the next frame on
-		this.meterKernel.dispatch( [ 1, 1, 1 ] );
+		if ( this.meter ) this.meterKernel.dispatch( [ 1, 1, 1 ] );
+
+	}
+
+	// another output format ( a VR headset's, when not the canvas' ): the passes that write the output get a pipeline for it too
+	prepareFormat( format ) {
+
+		if ( format === this.outputFormat || this._formats.has( format ) ) return;
+		this._formats.set( format, this._finalPass.withFormats( [ format ] ) );
+		this.screens.addFormat( format );
 
 	}
 

@@ -51,6 +51,8 @@ import * as K from './physics/kerrCPU.js';
 import { circularClockRate, zamoOrbitalSpeed } from './physics/orbits.js';
 import { centerOf, isHoleLogin } from './data/seed.js';
 import { driveLevelFor, warpFor, stepLevel, WARP_LEVELS } from './flight/orbit/warp.js';
+import { XRManager } from './xr/XR.js';
+import { xrAdapterOptions } from './xr/detect.js';
 
 // GPU frame time the adaptive quality aims for (ms). It only changes the tracer's step budget ( see buildLadder ); it is calm:
 // a 2 s window median over 1.3 x target jumps at once to the rung that should fit ( 2 s apart at most ); between 1 x and 1.3 x it takes
@@ -267,6 +269,7 @@ export class App {
 		// the gravitational anomalies ( this system's wormholes, the galaxy's black holes ): the galaxy chart's tab, the WORLDS screen's
 		// ANOMALIES tab and the holo chart table read them here. See anomaliesList
 		this.anomalies = { list: () => this.anomaliesList(), jump: ( login ) => this.anomalyJump( login ), target: ( name ) => this.anomalyTarget( name ), canJump: ( login ) => this.canJump( login ) };
+		this.xr = new XRManager( this ); // VR ( src/xr ): always there, headset or not
 
 	}
 
@@ -275,7 +278,7 @@ export class App {
 		const qs = new URLSearchParams( location.search );
 		const dataLoading = Promise.all( [ homeData(), galaxyData() ] ); // network, overlaps the GPU setup below
 		const engine = this.engine = new Engine( this.container );
-		await engine.init();
+		await engine.init( await xrAdapterOptions() ); // XR compatible only with a headset and the WebXR/WebGPU binding
 		// black-screen guard: the canvas stays hidden behind a dark loading state until the pipelines have compiled and a few
 		// frames have been presented ( see _revealWhenReady ), so a first present before shader compile is never seen
 		this._bootEl = this._bootCover( engine.canvas );
@@ -381,6 +384,7 @@ export class App {
 		window.__flight = this.flight;
 		window.__orbit = this.orbit;
 		window.__resetFlight = () => this.onReturn();
+		this.xr.init();
 		engine.clock.reset();
 		engine.start( ( dt ) => this._frame( dt ) );
 		if ( EMBED ) this._bindHost();
@@ -413,6 +417,7 @@ export class App {
 
 			}
 			else if ( d.type === 'ramnet:skip' ) this.skipPrologue();
+			else if ( d.type === 'ramnet:vr' && d.enter === true ) this.xr.hostEnter(); // the Engage click with VR on: at once, while its activation lasts
 			// a station picked on the site: centred and carded in any view. One that arrives while paused is applied now and the view
 			// turns onto it once the frames run again
 			else if ( d.type === 'ramnet:select' && typeof d.repo === 'string' && this.world.login === HOME && ! this._prologue && ! this._travel ) this.selectByName( d.repo, true );
@@ -2529,11 +2534,6 @@ export class App {
 		// far out in the opening the disk's 1 / d^2 would leave the hull black: light it as if nearer, from the same direction
 		applyDiskLight( this.world.isPrologue ? _tmp.copy( this.ship.position ).setLength( PROLOGUE_HULL_R ) : this.ship.position );
 
-		this.post.cabinView = shipMode && this.ship.view === 'cockpit';
-		this.post.beginFrame();
-		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
-		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
-		const s = this.post.internalSize( this._v );
 		// in ship modes the outside universe runs at the distant observer's clock: it speeds up as the ship sinks
 		// ... and time warp runs all of it faster: the ship's integration, the planets and the clocks
 		const warpNow = shipMode && ! this._travel && ! this._prologue ? this.flight.warpNow : this.warp;
@@ -2544,6 +2544,21 @@ export class App {
 			else this.timeM += dt * warpNow * ( shipMode ? TIME_RATE * this.flight.dtdtau : FREE_TIME_RATE );
 
 		}
+		if ( this.xr.active ) {
+
+			// VR: both eyes from the rig ( the camera set above ) x the headset's pose, each in its own submit ( src/xr/XRRender.js )
+			this.xr.render( dt, shipMode, warpNow );
+			this.input.endFrame();
+			this._trackGpu( rawDt );
+			return;
+
+		}
+
+		this.post.cabinView = shipMode && this.ship.view === 'cockpit';
+		this.post.beginFrame();
+		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
+		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
+		const s = this.post.internalSize( this._v );
 		this.world.update( dt, this.timeM );
 		// in the cockpit the cabin's opaque surfaces go first and the tracer skips the pixels they cover ( ShipRenderer.renderOpaque )
 		// ( not on a frame where the probe the cabin's materials reflect swaps in a new picture: they would show the old one )
@@ -2692,6 +2707,7 @@ export class App {
 		a.dt = dt; a.bodies = this.world.bodies; a.camera = cam; a.selected = this.selected; a.hover = this.hoverId;
 		a.width = window.innerWidth; a.height = window.innerHeight; a.internal[ 0 ] = internal.x; a.internal[ 1 ] = internal.y;
 		a.lens = this.lens || a.lens;
+		if ( this.xr.active ) { a.width = this.hud.width; a.height = this.hud.height; a.avoid = []; return this.tagPass.update( a ); } // VR: on the HUD panel, no page around it
 		const panels = this._panelRects();
 		const map = this.nav && this.nav.map.active;
 		a.avoid = map ? panels : this.mode === 'cockpit' ? panels.concat( this._cockpitRects() ) : this.mode === 'chase' ? panels.concat( HudLayer.shipAvoid( a.width, a.height ) ) : panels;
@@ -2740,8 +2756,9 @@ export class App {
 
 		const sel = this.selected;
 		const b = this.world.bodies[ sel ];
-		if ( sel < 0 || ! b || this.ui.hidden || this.tags.some( ( t ) => t.index === sel ) || ! this._free ) return null;
-		const W = window.innerWidth, H = window.innerHeight, f = this._free;
+		const vr = this.xr.active; // VR: on the HUD panel, its own free gap ( no page panels around it )
+		if ( sel < 0 || ! b || this.ui.hidden || this.tags.some( ( t ) => t.index === sel ) || ! ( vr || this._free ) ) return null;
+		const W = vr ? this.hud.width : window.innerWidth, H = vr ? this.hud.height : window.innerHeight, f = vr ? this.xr.panelFree : this._free;
 		const cam = this.camera;
 		const v = _tmp.copy( b.position ).applyMatrix4( cam.matrixWorldInverse );
 		const front = v.z < 0;
@@ -2809,8 +2826,9 @@ export class App {
 
 				const n = q.project( cam );
 				fpm = this._fpm;
-				fpm.x = ( n.x * 0.5 + 0.5 ) * window.innerWidth;
-				fpm.y = ( 0.5 - n.y * 0.5 ) * window.innerHeight;
+				const vr = this.xr.active; // VR: the HUD panel's size
+				fpm.x = ( n.x * 0.5 + 0.5 ) * ( vr ? this.hud.width : window.innerWidth );
+				fpm.y = ( 0.5 - n.y * 0.5 ) * ( vr ? this.hud.height : window.innerHeight );
 
 			}
 
@@ -3315,10 +3333,11 @@ export class App {
 	// GPU_WINDOW samples, and let _onGpuTime judge the medians over seconds.
 	_trackGpu( dt ) {
 
-		if ( ! this._gpuPending && this.engine.frame % GPU_SAMPLE_EVERY === 0 ) {
+		// VR: timed from the first eye's submit, and only a frame that drew an eye ( none while tracking is lost )
+		if ( ! this._gpuPending && this.engine.frame % GPU_SAMPLE_EVERY === 0 && ! ( this.xr.active && ! this.xr.submitT0 ) ) {
 
 			this._gpuPending = true;
-			this._gpuStart = performance.now();
+			this._gpuStart = this.xr.active ? this.xr.submitT0 : performance.now();
 			GPU.queue.onSubmittedWorkDone().then( this._onGpuDone );
 
 		}
@@ -3348,6 +3367,7 @@ export class App {
 
 		this.gpuMs = ms;
 		const now = performance.now();
+		if ( this.xr.active ) { if ( this.adaptive ) this.xr.adapt( ms, now ); return; } // VR has its own budget and ladder ( src/xr/XR.js )
 		if ( ! this.adaptive || ! ( now >= this._judgeAt ) ) return;
 		if ( ! this._winStart ) this._winStart = now;
 		this._winMeds.push( ms );
