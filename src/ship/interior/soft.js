@@ -65,7 +65,7 @@ for ( const [ variant, parts ] of pieces ) {
 
 		const axis = new Vector3( Math.cos( part.psi ), 0, - Math.sin( part.psi ) );
 		const centre = new Vector3( ...part.c ).applyAxisAngle( axis, -part.a ).toArray();
-		boxes.push( `soft_Box( ${ vec( centre ) }, ${ f( seatingBevel( part ) ) }, ${ vec( part.h ) }, ${ vec( [ part.a, part.psi ] ) }, ${ variant === 1 && rolls.length ? bedIndex( part ) : -1 } )` );
+		boxes.push( `soft_Box( ${ vec( centre ) }, ${ vec( part.h ) }, ${ vec( [ part.a, part.psi ] ) }, ${ f( seatingBevel( part ) ) }, ${ variant === 1 && rolls.length ? bedIndex( part ) : -1 } )` );
 
 	}
 	if ( parts.length ) ranges.push( `case ${ variant }: { span = vec2i( ${ start }, ${ boxes.length } ); }` );
@@ -73,7 +73,9 @@ for ( const [ variant, parts ] of pieces ) {
 }
 
 const PARTS = /* wgsl */`
-struct soft_Box { centre: vec3f, bevel: f32, h: vec3f, tilt: vec2f, bed: i32 }
+// No vec3f here is followed by a scalar: that scalar would sit in the vec3's padding, Firefox's Metal backend then packs
+// the vec3, and a constant array of packed vectors needs a global constructor, which Metal rejects ( the pipeline fails ).
+struct soft_Box { centre: vec3f, h: vec3f, tilt: vec2f, bevel: f32, bed: i32 }
 const SOFT_BOXES = array<soft_Box, ${ boxes.length }>( ${ boxes.join( ',\n' ) } );
 const SOFT_ROLLS = array<vec4f, ${ rolls.length || 1 }>( ${ rolls.join( ', ' ) || 'vec4f( 0.0 )' } );
 fn soft_turn( v: vec3f, t: vec2f, s: f32 ) -> vec3f {
