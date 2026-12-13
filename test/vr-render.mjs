@@ -18,7 +18,8 @@ const out = process.argv[ 2 ] || '/tmp/vr-render';
 mkdirSync( out, { recursive: true } );
 // LAYOUT=shared: the fake headset puts both eyes side by side in one texture ( viewports ), as some runtimes do
 const mockSrc = readFileSync( resolve( root, 'test/xr/xr-mock.js' ), 'utf8' );
-const mock = ( process.env.LAYOUT ? `window.__xrMockOptions = { layout: '${ process.env.LAYOUT }' };` : '' ) + mockSrc;
+const withMock = ( options = {} ) => `window.__xrMockOptions = ${ JSON.stringify( { layout: process.env.LAYOUT || 'array', ...options } ) };` + mockSrc;
+const mock = withMock();
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );
 await server.listen();
 const browser = await puppeteer.launch( { executablePath: process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true,
@@ -142,7 +143,8 @@ try {
 
 		const page = await browser.newPage();
 		watch( page );
-		await page.evaluateOnNewDocument( mock );
+		await page.setUserAgent( 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.8103.38 Safari/537.36' );
+		await page.evaluateOnNewDocument( withMock( { frameRate: 80 } ) );
 		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&scale=1&noAudio&vr=1`, { waitUntil: 'load', timeout: 120000 } );
 		await page.waitForFunction( () => window.__app && window.__app.revealed && window.__app.cockpit && window.__app.engine.frame > 40, { timeout: 180000, polling: 500 } );
 		await page.evaluate( PIN );
@@ -160,6 +162,8 @@ try {
 		await page.click( '#vr-enter' );
 		await page.waitForFunction( () => __app.xr.active && __xrMock.frames > 30, { timeout: 60000, polling: 200 } ).catch( () => {} );
 		pass( events && await page.evaluate( () => __app.xr.active && __xrEv.includes( 'start' ) ), 'one click on Enter VR starts the session ( start event )' );
+		pass( await page.evaluate( () => __app.xr.quality === 'medium' && __app.xr.frameMs() === 1000 / 80 &&
+			__xrMock.session._rateRequests.length === 0 ), 'desktop Chrome starts on medium and keeps the headset’s 80 Hz rate' );
 		pass( await page.evaluate( () => document.querySelector( '#vr-enter' ).textContent.includes( 'Exit VR' ) ), 'the button reads Exit VR while in VR' );
 
 		// both eyes, every frame
@@ -168,7 +172,7 @@ try {
 		await page.waitForFunction( ( f ) => __xrMock.draws.frames - f >= 60, { timeout: 120000, polling: 100 }, d0.frames ).catch( () => {} );
 		const d1 = await page.evaluate( () => ( { ...__xrMock.draws, engine: __app.engine.frame } ) );
 		const nf = d1.frames - d0.frames, nb = d1.both - d0.both;
-		pass( nf >= 60 && nb === nf, 'both eyes drawn in every XR frame', `${ nb } of ${ nf } frames` );
+		pass( nf >= 60 && nb === nf, 'both eye viewports receive a full copy every XR frame', `${ nb } of ${ nf } frames` );
 		const es = await page.evaluate( () => ( { size: __app.xr.eyeSize(), vp: __xrMock.layer._views[ 0 ].viewport } ) );
 		pass( es.size[ 0 ] === es.vp.width && es.size[ 1 ] === es.vp.height, 'eyeSize() is one eye\'s viewport', `${ es.size.join( 'x' ) }` );
 		pass( Math.abs( ( d1.engine - d0.engine ) - nf ) <= 1, 'the headset drives the frames ( the window loop is off )', `${ d1.engine - d0.engine } app frames, ${ nf } XR frames` );
@@ -471,6 +475,7 @@ try {
 		const pj = await page.evaluate( () => { const c = __app.camera, e = c.projectionMatrix.elements; return { fov: c.fov, aspect: c.aspect, e8: e[ 8 ], e9: e[ 9 ], e0: e[ 0 ], e5: e[ 5 ] }; } );
 		pass( Math.abs( pj.fov - 62 ) < 1e-6 && Math.abs( pj.aspect - 1000 / 700 ) < 1e-6 && pj.e8 === 0 && pj.e9 === 0 && Math.abs( pj.e0 * pj.aspect - pj.e5 ) < 1e-9, 'after a view switch and a resize in VR, the exit restores the chase view\'s projection for the window', JSON.stringify( pj ) );
 		await page.setViewport( { width: 1280, height: 800 } );
+		pass( await page.evaluate( () => __xrMock.layerRenderPasses === 0 ), 'no render pass targets a projection layer' );
 		await page.close();
 
 	}
@@ -613,13 +618,17 @@ document.getElementById( 'go' ).onclick = () => { const send = () => f.contentWi
 
 		const page = await browser.newPage();
 		watch( page );
-		await page.evaluateOnNewDocument( 'window.__xrMockOptions = { unequal: true };' + mockSrc );
+		await page.setUserAgent( 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/157.0.0.22.15.1116689667 Chrome/157.0.8103.38 VR Safari/537.36' );
+		await page.evaluateOnNewDocument( withMock( { unequal: true, frameRate: 90 } ) );
 		await page.goto( `http://127.0.0.1:${ PORT }/?prologue=0&mode=cockpit&scale=1&noAudio&vr=1&ao=0`, { waitUntil: 'load', timeout: 120000 } );
 		await page.waitForFunction( () => window.__app && window.__app.revealed && __app.engine.frame > 30, { timeout: 180000, polling: 500 } );
 		await page.evaluate( TRAP );
 		const built = await page.evaluate( () => !! __app.post._aoBuilt );
+		pass( await page.evaluate( () => __app.xr.frameMs() === 1000 / 72 ), 'Quest 3 uses a 72 Hz budget before the session reports a rate' );
 		await page.click( '#vr-enter' );
 		await page.waitForFunction( () => __app.xr.active && __xrMock.frames > 20, { timeout: 120000, polling: 200 } ).catch( () => {} );
+		pass( await page.evaluate( () => __app.xr.quality === 'low' && __app.xr.frameMs() === 1000 / 72 &&
+			__xrMock.session._rateRequests.join() === '72' ), 'Quest 3 starts on low and requests 72 Hz from a 90 Hz session' );
 		const ue = await page.evaluate( async () => {
 
 			const p = __app.post, c = p.color, rz = c.resize;

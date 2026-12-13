@@ -18,7 +18,7 @@ export const VR_QUALITY = {
 	medium: { layerScale: 0.75, traceScale: 0.6, steps: 300, aa: 'smaa', ao: false },
 	high: { layerScale: 0.9, traceScale: 0.8, steps: 450, aa: 'smaa', ao: true },
 };
-const ANDROID = typeof navigator !== 'undefined' && /Android/i.test( navigator.userAgent || '' );
+const STANDALONE = typeof navigator !== 'undefined' && /Android|OculusBrowser|Quest|Pico|Wolvic/i.test( navigator.userAgent || '' );
 const EMBED = typeof location !== 'undefined' && new URLSearchParams( location.search ).get( 'embed' ) === '1' && window.parent !== window;
 const _v = new Vector3(), _q = new Quaternion(), _q2 = new Quaternion(), _pq = new Quaternion(), _f = new Vector3();
 const _Y = new Vector3( 0, 1, 0 );
@@ -50,7 +50,7 @@ export class XRManager {
 		this.views = []; // this frame's eyes: { eye, proj ( Float32Array ), position, quaternion ( rig frame, metres ) }
 		this.metresToWorld = SHIP_SCALE; // world units per metre: the ship's scale, everywhere
 		this.panelFree = PANEL_FREE; // the HUD panel's free gap ( App._chevron )
-		this._quality = ANDROID ? 'low' : 'medium';
+		this._quality = STANDALONE ? 'low' : 'medium';
 		this._qualityDirty = false;
 		this._listeners = { start: new Set(), end: new Set() };
 		this._entering = false;
@@ -200,11 +200,11 @@ export class XRManager {
 
 	}
 
-	// the frame budget: the session's frame rate, else 72 Hz on Android ( Quest ) and 90 Hz elsewhere ( PC VR )
+	// the frame budget follows the session's rate, with a headset-specific fallback
 	frameMs() {
 
 		const fr = this.session && this.session.frameRate;
-		return 1000 / ( fr > 0 ? fr : ANDROID ? 72 : 90 );
+		return 1000 / ( fr > 0 ? fr : STANDALONE ? 72 : 90 );
 
 	}
 
@@ -316,6 +316,7 @@ export class XRManager {
 		this._onVis = () => this._visibility();
 		session.addEventListener( 'end', this._onEnd );
 		session.addEventListener( 'visibilitychange', this._onVis );
+		if ( STANDALONE && session.supportedFrameRates?.includes( 72 ) ) session.updateTargetFrameRate?.( 72 ).catch( () => {} );
 		// the eyes' format may differ from the canvas': its pipelines compile now, before the first frame
 		this.app.post.prepareFormat( this.format );
 		await GPU.pipelinesReady();
@@ -334,8 +335,7 @@ export class XRManager {
 	_makeLayer() {
 
 		const q = VR_QUALITY[ this._quality ];
-		// COPY_DST: an eye whose viewport is a part of a shared texture is drawn apart and copied in ( XRRender.js ). The render state
-		// changes at the next frame: until the new layer is in it, the eyes keep drawing into the one the compositor shows
+		// Each eye is copied into its viewport. Keep using the old layer until the next frame applies the new render state.
 		this._pendingLayer = this._binding.createProjectionLayer( { colorFormat: this.format, scaleFactor: q.layerScale, textureUsage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST } );
 		this.session.updateRenderState( { layers: [ this._pendingLayer ] } );
 
@@ -452,15 +452,15 @@ export class XRManager {
 
 	}
 
-	// the eye's sub image this frame: its texture view, size and viewport
+	// the copy destination for this eye
 	subImage( v ) {
 
 		if ( ! this._layer ) return null;
 		const s = this._binding.getViewSubImage( this._layer, v.view );
 		const d = s.getViewDescriptor();
-		const t = s.colorTexture, vp = s.viewport;
+		const vp = s.viewport;
 		if ( v === this.views[ 0 ] ) this._eyeViewport = vp;
-		return { view: t.createView( d ), texture: t, layer: d.baseArrayLayer || 0, width: t.width, height: t.height, viewport: vp, full: vp.x === 0 && vp.y === 0 && vp.width === t.width && vp.height === t.height };
+		return { texture: s.colorTexture, layer: d.baseArrayLayer || 0, viewport: vp };
 
 	}
 
