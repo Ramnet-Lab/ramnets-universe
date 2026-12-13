@@ -25,10 +25,12 @@ export const GPU = {
 	samplers: null,
 	_submitHooks: [],
 
-	async init( { canvas = null, requiredLimits = {}, headless = false } = {} ) {
+	// xrCompatible: the adapter can drive a WebXR session ( the WebXR/WebGPU binding ); asked only when a headset and the binding are there
+	async init( { canvas = null, requiredLimits = {}, headless = false, xrCompatible = false } = {} ) {
 
 		if ( ! navigator.gpu ) throw new Error( 'WebGPU is not available in this browser.' );
-		const adapter = await navigator.gpu.requestAdapter( { powerPreference: 'high-performance' } );
+		const adapter = await navigator.gpu.requestAdapter( xrCompatible ? { powerPreference: 'high-performance', xrCompatible: true } : { powerPreference: 'high-performance' } );
+		this.xrCompatible = xrCompatible;
 		if ( ! adapter ) throw new Error( 'No WebGPU adapter found.' );
 		this.adapter = adapter;
 

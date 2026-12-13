@@ -33,8 +33,10 @@ struct FSIn { @builtin( position ) pos: vec4f, @location( 0 ) uv: vec2f };
 
 export class FullscreenPass {
 
-	constructor( { label = 'fullscreen', modules = [], bindings = {}, code, colorFormats = [ 'rgba16float' ], blend = 'none', defines = {}, depthFormat = null, depthCompare = 'always', depthWrite = false, depth = 0, writeMasks = null, blends = null } ) {
+	constructor( opts ) {
 
+		const { label = 'fullscreen', modules = [], bindings = {}, code, colorFormats = [ 'rgba16float' ], blend = 'none', defines = {}, depthFormat = null, depthCompare = 'always', depthWrite = false, depth = 0, writeMasks = null, blends = null } = opts;
+		this._opts = opts;
 		this.label = label;
 		this.colorFormats = colorFormats;
 		const main = code.includes( '@fragment' ) ? code : `${ code }\n@fragment fn fs( in: FSIn ) -> @location( 0 ) vec4f { return fragment( in ); }\n`;
@@ -71,6 +73,13 @@ export class FullscreenPass {
 		rp.setBindGroup( 0, group0ForBlock( frameBlock, 'render' ).getBindGroup() );
 		rp.setBindGroup( 1, this.bindings.getBindGroup() );
 		rp.draw( 3 );
+
+	}
+
+	// the same pass for other colour formats ( the VR headset's, beside the canvas' ): same shader and bindings, its own pipeline
+	withFormats( colorFormats ) {
+
+		return new FullscreenPass( { ...this._opts, colorFormats } );
 
 	}
 

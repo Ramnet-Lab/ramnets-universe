@@ -127,6 +127,9 @@ export class Cockpit {
 		this.yawT = 0; this.pitchT = 0; this.yaw = 0; this.pitch = 0;
 		this.eye = COCKPIT_EYE.clone(); // camera position, ship space metres ( the seat, or the zoom pose )
 		this.headQuat = new Quaternion(); // camera orientation relative to the ship
+		// VR ( src/xr ): the eye being drawn, or null. { eye ( ship metres ), quat ( relative to the ship ), rig ( the seat's level
+		// facing ), l, r, t, b ( the view's tangents left, right, up, down ) }. The view-shape functions below follow it
+		this.eyeView = null;
 		this.walking = false; // on foot in the cabin ( F ): the eye follows feet + eye height, the mouse turns the head
 		this.feet = new Vector3();
 		this.walkYaw = 0; this.walkPitch = 0;
@@ -518,7 +521,19 @@ export class Cockpit {
 	// the camera's vertical fov ( degrees ) for this frame: the seat's, narrowing toward the zoom's as the eye comes in
 	fov() {
 
+		const v = this.eyeView;
+		if ( v ) return 2 * Math.atan( ( v.t + v.b ) / 2 ) / DEG;
 		return 2 * Math.atan( this.th ) / DEG;
+
+	}
+
+	// a camera-space point to CSS px on a w x h view: the symmetric view of this fov, or the VR eye's asymmetric one
+	_toPx( x, y, z, w, h, fov, out, k ) {
+
+		const v = this.eyeView;
+		if ( v ) { out[ k ] = w * ( x / - z + v.l ) / ( v.l + v.r ); out[ k + 1 ] = h * ( v.t - y / - z ) / ( v.t + v.b ); return; }
+		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
+		out[ k ] = w / 2 + x / - z * f; out[ k + 1 ] = h / 2 - y / - z * f;
 
 	}
 
@@ -767,8 +782,8 @@ export class Cockpit {
 	windowPolygon( w, h, fov, out = [] ) {
 
 		const wins = this._glassLoops || ( this._glassLoops = SHIP_GEO.cockpitWindows().concat( SHIP_GEO.cockpitSkylights() ) );
-		const f = ( h / 2 ) / Math.tan( fov * DEG / 2 );
-		_q.copy( this.headQuat ).invert();
+		const ev = this.eyeView, eye = ev ? ev.eye : this.eye;
+		_q.copy( ev ? ev.quat : this.headQuat ).invert();
 		let n = 0;
 		for ( const win of wins ) {
 
@@ -777,7 +792,7 @@ export class Cockpit {
 			const cap = 3 * 32 * win.pts.length; // each of the five clips at most doubles the vertex count
 			if ( ! this._winA || this._winA.length < cap ) { this._winA = new Float64Array( cap ); this._winB = new Float64Array( cap ); }
 			let poly = this._winA, next = this._winB, m = 0;
-			for ( const p of win.pts ) { _v.copy( p ).sub( this.eye ).applyQuaternion( _q ); poly[ m ++ ] = _v.x; poly[ m ++ ] = _v.y; poly[ m ++ ] = _v.z; }
+			for ( const p of win.pts ) { _v.copy( p ).sub( eye ).applyQuaternion( _q ); poly[ m ++ ] = _v.x; poly[ m ++ ] = _v.y; poly[ m ++ ] = _v.z; }
 			const loop = out[ n ] || ( out[ n ] = [] );
 			// clip to a guard-band frustum: z = -Z_CUT and four side planes at GUARD times the view's half extent. The curved
 			// skylights reach behind the eye, and a loop cut only at the near plane projects to coordinates far off the page,
@@ -803,7 +818,7 @@ export class Cockpit {
 			}
 
 			let c = 0;
-			for ( let k = 0; k < m; k += 3 ) { loop[ c ++ ] = w / 2 + poly[ k ] / - poly[ k + 2 ] * f; loop[ c ++ ] = h / 2 - poly[ k + 1 ] / - poly[ k + 2 ] * f; }
+			for ( let k = 0; k < m; k += 3 ) { this._toPx( poly[ k ], poly[ k + 1 ], poly[ k + 2 ], w, h, fov, loop, c ); c += 2; }
 			if ( loop.length !== c ) loop.length = c;
 
 			if ( loop.length < 6 ) continue;
@@ -823,6 +838,8 @@ export class Cockpit {
 	// windowPolygon's clip planes in camera space ( n . p >= d keeps ): the near cut and the guard band's four sides
 	_clipPlanes( w, h, fov ) {
 
+		const ev = this.eyeView;
+		if ( ev ) return [ [ 0, 0, - 1, Z_CUT ], [ - 1, 0, - ev.r * GUARD, 0 ], [ 1, 0, - ev.l * GUARD, 0 ], [ 0, - 1, - ev.t * GUARD, 0 ], [ 0, 1, - ev.b * GUARD, 0 ] ];
 		const ty = Math.tan( fov * DEG / 2 ) * GUARD, tx = ty * w / h;
 		const c = this._planes;
 		if ( c && c.w === w && c.h === h && c.fov === fov ) return c.list;
@@ -858,13 +875,15 @@ export class Cockpit {
 	glassBand( w, h, fov ) {
 
 		const front = SHIP_GEO.cockpitWindows().find( ( x ) => x.name === 'front' );
-		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th;
-		_q.setFromEuler( _e.set( cockpitView( w / h ).pitch, 0, 0 ) ).invert();
+		const ev = this.eyeView; // VR: the seat's level facing from this eye
+		if ( ev ) _q.copy( ev.rig ).invert(); else _q.setFromEuler( _e.set( cockpitView( w / h ).pitch, 0, 0 ) ).invert();
+		const px = this._px2 || ( this._px2 = [ 0, 0 ] );
 		let x0 = Infinity, y0 = Infinity, x1 = - Infinity, y1 = - Infinity;
 		for ( const p of front.pts ) {
 
-			_v.copy( p ).sub( COCKPIT_EYE ).applyQuaternion( _q );
-			const x = w / 2 + _v.x / - _v.z * f, y = h / 2 - _v.y / - _v.z * f;
+			_v.copy( p ).sub( ev ? ev.eye : COCKPIT_EYE ).applyQuaternion( _q );
+			this._toPx( _v.x, _v.y, _v.z, w, h, fov, px, 0 );
+			const x = px[ 0 ], y = px[ 1 ];
 			x0 = Math.min( x0, x ); x1 = Math.max( x1, x ); y0 = Math.min( y0, y ); y1 = Math.max( y1, y );
 
 		}
@@ -879,22 +898,28 @@ export class Cockpit {
 	// eye. Fixed in the craft: the card stays on the glass while the head turns or the pilot walks.
 	glassQuad( x, y, wPx, hPx, w, h, fov, out = [] ) {
 
-		const th = Math.tan( fov * DEG / 2 ), f = ( h / 2 ) / th, a = w / h;
+		const th = Math.tan( fov * DEG / 2 ), a = w / h;
 		const front = SHIP_GEO.cockpitWindows().find( ( q ) => q.name === 'front' );
 		const normal = front.normal;
-		const planeDistance = _v.copy( front.pts[ 0 ] ).sub( COCKPIT_EYE ).dot( normal );
-		_q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
-		_q2.copy( this.headQuat ).invert();
+		const ev = this.eyeView; // VR: the rect is laid out on this eye's view with the seat's level facing, then seen with the head's
+		const from = ev ? ev.eye : COCKPIT_EYE;
+		const planeDistance = _v.copy( front.pts[ 0 ] ).sub( from ).dot( normal );
+		if ( ev ) _q.copy( ev.rig ); else _q.setFromEuler( _e.set( cockpitView( a ).pitch, 0, 0 ) ); // the seat, looking ahead
+		_q2.copy( ev ? ev.quat : this.headQuat ).invert();
+		const eye = ev ? ev.eye : this.eye;
+		const pt = this._px2 || ( this._px2 = [ 0, 0 ] );
 		out.length = 0;
 		for ( let k = 0; k < 4; k ++ ) {
 
 			const px = k === 1 || k === 2 ? x + wPx : x, py = k >= 2 ? y + hPx : y;
-			_dir.set( ( px / w * 2 - 1 ) * th * a, ( 1 - py / h * 2 ) * th, - 1 ).applyQuaternion( _q );
+			if ( ev ) _dir.set( - ev.l + px / w * ( ev.l + ev.r ), ev.t - py / h * ( ev.t + ev.b ), - 1 ).applyQuaternion( _q );
+			else _dir.set( ( px / w * 2 - 1 ) * th * a, ( 1 - py / h * 2 ) * th, - 1 ).applyQuaternion( _q );
 			const denominator = _dir.dot( normal );
 			if ( Math.abs( denominator ) < 1e-6 || planeDistance / denominator <= 0 ) return null;
-			_v.copy( _dir ).multiplyScalar( planeDistance / denominator ).add( COCKPIT_EYE ).sub( this.eye ).applyQuaternion( _q2 );
+			_v.copy( _dir ).multiplyScalar( planeDistance / denominator ).add( from ).sub( eye ).applyQuaternion( _q2 );
 			if ( _v.z > - 0.05 ) return null;
-			out.push( w / 2 + _v.x / - _v.z * f, h / 2 - _v.y / - _v.z * f );
+			this._toPx( _v.x, _v.y, _v.z, w, h, fov, pt, 0 );
+			out.push( pt[ 0 ], pt[ 1 ] );
 
 		}
 
@@ -907,11 +932,13 @@ export class Cockpit {
 
 		const q = this.quads[ name ];
 		if ( ! q ) return null;
-		const f = ( h / 2 ) / this.th;
-		_q.copy( this.headQuat ).invert();
-		_v.copy( q.center ).sub( this.eye ).applyQuaternion( _q );
+		const ev = this.eyeView;
+		_q.copy( ev ? ev.quat : this.headQuat ).invert();
+		_v.copy( q.center ).sub( ev ? ev.eye : this.eye ).applyQuaternion( _q );
 		if ( _v.z > - 1e-3 ) return null;
-		const x = w / 2 + _v.x / - _v.z * f, y = h / 2 - _v.y / - _v.z * f;
+		const pt = this._px2 || ( this._px2 = [ 0, 0 ] );
+		this._toPx( _v.x, _v.y, _v.z, w, h, this.fov(), pt, 0 );
+		const x = pt[ 0 ], y = pt[ 1 ];
 		return x >= 0 && x <= w && y >= 0 && y <= h ? [ x, y ] : null;
 
 	}

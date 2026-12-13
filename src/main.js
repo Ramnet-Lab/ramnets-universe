@@ -1,4 +1,6 @@
 // Boot: WebGPU present and ?nogpu=1 absent -> the App ( imported only then ); otherwise the static project list.
+import { xrAdapterOptions } from './xr/detect.js';
+
 const root = document.getElementById( 'app' );
 
 async function fallback() {
@@ -33,7 +35,8 @@ async function boot() {
 
 		try {
 
-			adapter = await navigator.gpu.requestAdapter();
+			// a VR headset with the WebXR/WebGPU binding: the adapter must be XR compatible ( src/xr ); otherwise as before
+			adapter = await navigator.gpu.requestAdapter( await xrAdapterOptions() );
 
 		} catch {
 
