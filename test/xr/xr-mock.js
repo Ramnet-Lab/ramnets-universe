@@ -11,11 +11,14 @@
 //
 // Options, set before the app loads: window.__xrMockOptions = { headset: true, binding: true, requireActivation: true,
 //   frameRate: 72, eye: [ 2064, 2208 ] ( the recommended eye size at scale 1 ), layout: 'array' | 'shared' ( one wide texture, the
-//   eyes side by side in viewports ), format: 'rgba8unorm', xrAdapter: true ( false: requestAdapter( { xrCompatible } ) gives null ) }
+//   eyes side by side in viewports ), format: 'rgba8unorm', xrAdapter: true ( false: requestAdapter( { xrCompatible } ) gives null ),
+//   deny: false ( true: requestSession refuses with NotAllowedError even after a click ), unequal: false ( true: the right eye's viewport
+//   is 90 % of the left's, as a runtime may give ) }
 // The test hook, window.__xrMock:
 //   setHead( [ x, y, z ], [ qx, qy, qz, qw ] )     the head in the world ( metres; local-floor's origin is the floor under the start )
 //   setController( 'left' | 'right', { position, orientation, buttons: [ { pressed, touched, value } ], axes: [ x, y, x, y ] } )
-//   setVisibility( 'visible' | 'visible-blurred' | 'hidden' ), setTracking( on ), endSession(), deviceChange()
+//   setVisibility( 'visible' | 'visible-blurred' | 'hidden' ), setTracking( on ), resetSpace() ( the system's recentre ), endSession(),
+//   deviceChange()
 //   frames                 XR animation frames run;  draws: { frames, both, left, right } frames where each eye's layer was drawn
 //   readEyes( maxWidth )   Promise of { width, height, left, right }: each eye's pixels as a PNG data URL ( scaled to maxWidth )
 //   haptics                [ { hand, intensity, duration } ] every pulse
@@ -64,6 +67,8 @@
 	// ---------------------------------------------------------------- the world state
 	const S = {
 		head: { p: [ 0, 1.6, 0 ], q: [ 0, 0, 0, 1 ] },
+		native: { p: [ 0, 0, 0 ], q: [ 0, 0, 0, 1 ] }, // the tracking origin on the floor ( moved by a reset: the system's recentre )
+		spaces: [], // the base reference spaces, for their reset events
 		ctrl: { left: { p: [ - 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] }, right: { p: [ 0.2, 1.3, - 0.35 ], q: [ 0, 0, 0, 1 ], buttons: [], axes: [ 0, 0, 0, 0 ] } },
 	};
 	const hook = window.__xrMock = { frames: 0, draws: { frames: 0, both: 0, left: 0, right: 0 }, haptics: [], staleWrites: 0, session: null, layer: null, lastViews: null, options: O };
@@ -233,13 +238,16 @@
 
 			if ( this._ended ) throw domErr( 'InvalidStateError', 'requestReferenceSpace: the session has ended' );
 			let origin;
-			if ( type === 'local-floor' ) origin = () => ( { p: [ 0, 0, 0 ], q: [ 0, 0, 0, 1 ] } );
-			else if ( type === 'local' ) { const o = { p: S.head.p.slice(), q: yawOf( S.head.q ) }; origin = () => o; }
+			let local = null;
+			if ( type === 'local-floor' ) origin = () => S.native;
+			else if ( type === 'local' ) { local = { p: S.head.p.slice(), q: yawOf( S.head.q ) }; origin = () => local; }
 			else if ( type === 'viewer' ) origin = () => S.head;
 			else throw domErr( 'NotSupportedError', `reference space ${ type } is not supported` );
 			if ( type === 'local-floor' && ! this.enabledFeatures.includes( 'local-floor' ) ) throw domErr( 'NotSupportedError', 'local-floor was not requested' );
 			const s = new XRReferenceSpace( this, origin );
 			s._type = type;
+			s._local = local;
+			if ( type !== 'viewer' ) S.spaces.push( s );
 			return s;
 
 		}
@@ -327,6 +335,7 @@
 				if ( ! O.headset ) throw domErr( 'NotSupportedError', 'no XR device' );
 				// an immersive session needs transient user activation ( a click in this document, or one in a same-origin ancestor )
 				if ( O.requireActivation && ! ( navigator.userActivation && navigator.userActivation.isActive ) ) throw domErr( 'SecurityError', 'requestSession needs user activation' );
+				if ( O.deny ) throw domErr( 'NotAllowedError', 'the user denied the VR permission' );
 				if ( current ) throw domErr( 'InvalidStateError', 'an immersive session is already running' );
 
 			}
@@ -406,22 +415,23 @@
 
 			this._session = session;
 			const scale = Math.min( Math.max( init.scaleFactor ?? 1, 0.2 ), 1 );
-			this.textureWidth = Math.round( O.eye[ 0 ] * scale );
-			this.textureHeight = Math.round( O.eye[ 1 ] * scale );
+			const W = Math.round( O.eye[ 0 ] * scale ), H = Math.round( O.eye[ 1 ] * scale );
+			this.textureWidth = O.layout === 'shared' ? W * 2 : W; // the backing texture's: both eyes side by side when shared
+			this.textureHeight = H;
 			this.textureArrayLength = O.layout === 'shared' ? 1 : 2;
 			this.ignoreDepthValues = true;
 			this.fixedFoveation = null;
 			this.deltaPose = null;
 			this.format = init.colorFormat;
-			const w = O.layout === 'shared' ? this.textureWidth * 2 : this.textureWidth;
+			const w = this.textureWidth;
 			// the compositor reads it: COPY_SRC is the mock's own, for readEyes
 			this._tex = device.createTexture( { label: 'xr mock layer', size: [ w, this.textureHeight, this.textureArrayLength ], format: init.colorFormat,
 				usage: ( init.textureUsage ?? GPUTextureUsage.RENDER_ATTACHMENT ) | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC, dimension: '2d' } );
 			this._device = device;
 			this._writes = 0;
 			texLayer.set( this._tex, this );
-			const W = this.textureWidth, H = this.textureHeight;
-			this._views = [ 'left', 'right' ].map( ( eye, i ) => ( { eye, layer: O.layout === 'shared' ? 0 : i, viewport: { x: O.layout === 'shared' ? i * W : 0, y: 0, width: W, height: H } } ) );
+			const k = ( i ) => i === 1 && O.unequal ? 0.9 : 1; // unequal: the right eye smaller
+			this._views = [ 'left', 'right' ].map( ( eye, i ) => ( { eye, layer: O.layout === 'shared' ? 0 : i, viewport: { x: O.layout === 'shared' ? i * W : 0, y: 0, width: Math.round( W * k( i ) ), height: Math.round( H * k( i ) ) } } ) );
 			// views of the texture made for an eye's layer count as that eye's draws
 			const tex = this._tex, views = this._views, cv = tex.createView.bind( tex );
 			tex.createView = ( d = {} ) => {
@@ -503,6 +513,21 @@
 	// ---------------------------------------------------------------- the test hook
 	hook.setHead = ( p, q = [ 0, 0, 0, 1 ] ) => { S.head = { p: p.slice(), q: qnorm( q.slice() ) }; };
 	hook.setTracking = ( on ) => { S.lost = ! on; }; // off: getViewerPose answers null, as when the headset loses tracking
+	// the system's recentre ( Quest: hold the Oculus button ): the tracking origin moves under the head, facing its way, and each base
+	// reference space fires 'reset' ( with the transform from the new origin to the old )
+	hook.resetSpace = () => {
+
+		const old = S.native, yaw = yawOf( S.head.q );
+		S.native = { p: [ S.head.p[ 0 ], 0, S.head.p[ 2 ] ], q: yaw };
+		const t = compose( invert( S.native ), old );
+		for ( const sp of S.spaces ) {
+
+			if ( sp._local ) { sp._local.p = S.head.p.slice(); sp._local.q = yaw; }
+			sp.dispatchEvent( Object.assign( new Event( 'reset' ), { referenceSpace: sp, transform: new XRRigidTransform( { x: t.p[ 0 ], y: t.p[ 1 ], z: t.p[ 2 ] }, { x: t.q[ 0 ], y: t.q[ 1 ], z: t.q[ 2 ], w: t.q[ 3 ] } ) } ) );
+
+		}
+
+	};
 	hook.setController = ( hand, o = {} ) => {
 
 		const c = S.ctrl[ hand ];
@@ -529,29 +554,37 @@
 
 		const L = ( hook.session && hook.session.renderState.layers[ 0 ] ) || hook.layer; // what the compositor shows
 		if ( ! L ) return null;
-		const dev = L._device, W = L.textureWidth, H = L.textureHeight, bpr = Math.ceil( W * 4 / 256 ) * 256;
+		// each eye's viewport ( the left eye's size is the answer's: a smaller right eye is scaled by the same factor )
+		const dev = L._device, W = L._views[ 0 ].viewport.width, H = L._views[ 0 ].viewport.height;
 		const out = { width: W, height: H, format: L.format };
 		// both eyes copied in one submit: the same frame
-		const enc = dev.createCommandEncoder(), bufs = L._views.map( () => dev.createBuffer( { size: bpr * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ } ) );
-		L._views.forEach( ( v, i ) => enc.copyTextureToBuffer( { texture: L._tex, origin: { x: v.viewport.x, y: 0, z: v.layer } }, { buffer: bufs[ i ], bytesPerRow: bpr }, [ W, H, 1 ] ) );
+		const enc = dev.createCommandEncoder(), bufs = L._views.map( ( v ) => {
+
+			const w = v.viewport.width, h = v.viewport.height, bpr = Math.ceil( w * 4 / 256 ) * 256;
+			const buf = dev.createBuffer( { size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ } );
+			enc.copyTextureToBuffer( { texture: L._tex, origin: { x: v.viewport.x, y: v.viewport.y, z: v.layer } }, { buffer: buf, bytesPerRow: bpr }, [ w, h, 1 ] );
+			return { buf, w, h, bpr };
+
+		} );
 		dev.queue.submit( [ enc.finish() ] );
-		await Promise.all( bufs.map( ( b ) => b.mapAsync( GPUMapMode.READ ) ) );
-		for ( const [ i, v ] of L._views.entries() ) {
+		await Promise.all( bufs.map( ( b ) => b.buf.mapAsync( GPUMapMode.READ ) ) );
+		const s = Math.min( 1, maxWidth / W );
+		for ( const [ n, v ] of L._views.entries() ) {
 
-			const buf = bufs[ i ];
-			const src = new Uint8Array( buf.getMappedRange() ), px = new Uint8ClampedArray( W * H * 4 );
+			const { buf, w, h, bpr } = bufs[ n ];
+			const src = new Uint8Array( buf.getMappedRange() ), px = new Uint8ClampedArray( w * h * 4 );
 			const bgra = L.format === 'bgra8unorm';
-			for ( let y = 0; y < H; y ++ ) for ( let x = 0; x < W; x ++ ) {
+			for ( let y = 0; y < h; y ++ ) for ( let x = 0; x < w; x ++ ) {
 
-				const i = y * bpr + x * 4, o = ( y * W + x ) * 4;
+				const i = y * bpr + x * 4, o = ( y * w + x ) * 4;
 				px[ o ] = src[ bgra ? i + 2 : i ]; px[ o + 1 ] = src[ i + 1 ]; px[ o + 2 ] = src[ bgra ? i : i + 2 ]; px[ o + 3 ] = 255;
 
 			}
 
 			buf.unmap(); buf.destroy();
-			const full = new OffscreenCanvas( W, H );
-			full.getContext( '2d' ).putImageData( new ImageData( px, W, H ), 0, 0 );
-			const s = Math.min( 1, maxWidth / W ), c = new OffscreenCanvas( Math.round( W * s ), Math.round( H * s ) );
+			const full = new OffscreenCanvas( w, h );
+			full.getContext( '2d' ).putImageData( new ImageData( px, w, h ), 0, 0 );
+			const c = new OffscreenCanvas( Math.round( w * s ), Math.round( h * s ) );
 			c.getContext( '2d' ).drawImage( full, 0, 0, c.width, c.height );
 			const blob = await c.convertToBlob( { type: 'image/png' } );
 			out[ v.eye ] = await new Promise( ( r ) => { const fr = new FileReader(); fr.onload = () => r( fr.result ); fr.readAsDataURL( blob ); } );

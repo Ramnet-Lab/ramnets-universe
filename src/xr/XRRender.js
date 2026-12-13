@@ -88,12 +88,13 @@ export function restoreDesktop( app, xr ) {
 	post.meter = true;
 	post.outputView = null;
 	post.outputViewFormat = null;
+	post.outputViewSize = null;
 	post.outputSize = null;
 	post.afterSpatial = null;
 	post._hasPrev = false; // the previous camera was an eye
 	post.aaMode = d.aa;
 	post.aoEnabled = d.ao;
-	if ( post.gtao && d.gtaoTemporal !== undefined ) post.gtao.useTemporalFiltering = d.gtaoTemporal;
+	if ( post.gtao ) post.gtao.useTemporalFiltering = d.gtaoTemporal ?? true; // one built during VR: the desktop's, temporal
 	post.setScale( d.scale );
 	post.setTraceScale( d.traceScale );
 	app.trace.maxStepsRest = d.rest;
@@ -160,7 +161,7 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 	if ( ! views.length || ! xr._layer ) { GPU.submit(); return; } // no pose this frame ( tracking lost ): the headset shows the last one
 	xr.rigWorld( _rigP, _rigQ );
 	const fov0 = cam.fov, aspect0 = cam.aspect; // the view mode's own, given back at the end
-	const ck = app.mode === 'cockpit' && app.cockpit && app.cockpit.active ? app.cockpit : null;
+	const ck = xr.rigShip( _v, _q ) ? app.cockpit : null; // aboard in the cockpit view, the orbital map closed
 	const rigShip = ck ? xr.rigShip( new Vector3(), xr._rigShipQ || ( xr._rigShipQ = new Quaternion() ) ) && xr._rigShipQ : null;
 
 	// the HUD's view: from the rig, level, symmetric
@@ -180,6 +181,11 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 	app._hudFrame( dt, shipMode, _hudIn.set( Math.round( PANEL.w * PANEL.dpr ), Math.round( PANEL.h * PANEL.dpr ) ) );
 	app.hud.renderPanel( GPU.getEncoder() );
 	const ph = PANEL.D * Math.tan( PANEL.vfov * DEG / 2 ), rect = [ 0, 0, ph * PANEL.w / PANEL.h, ph ];
+	const subs = views.map( ( v ) => xr.subImage( v ) );
+	let sw = 0, sh = 0;
+	for ( const s of subs ) { sw = Math.max( sw, s.viewport.width ); sh = Math.max( sh, s.viewport.height ); }
+	let size = xr._postSize;
+	if ( ! size || size.width !== sw || size.height !== sh ) size = xr._postSize = { width: sw, height: sh };
 
 	for ( let i = 0; i < views.length; i ++ ) {
 
@@ -201,9 +207,12 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 
 		}
 
-		const sub = xr.subImage( v );
+		const sub = subs[ i ];
 		const vp = sub.viewport;
-		post.outputSize = { width: vp.width, height: vp.height };
+		// the post chain's targets keep one size, the largest eye's: eyes of different sizes would rebuild them every eye. The final
+		// pass scales into the eye's own view
+		post.outputSize = size;
+		post.outputViewSize = vp;
 		post.outputViewFormat = xr.format;
 		post.outputView = sub.full ? sub.view : scratch( xr, vp.width, vp.height ).createView();
 		// the auto exposure meters the last eye, after both are drawn: both use the exposure metered last frame
@@ -219,7 +228,6 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 		post.renderTrace( app.trace, { covered } );
 		if ( i === 0 ) app._envProbeFrame( dt, shipMode, warpNow );
 		app.shipRenderer.render( cam, s.x, s.y );
-		if ( post.gtao && post.gtao.useTemporalFiltering ) { xr._desk.gtaoTemporal = true; post.gtao.useTemporalFiltering = false; } // built after VR began
 		post.render();
 		post.endFrame();
 		if ( ! sub.full ) {

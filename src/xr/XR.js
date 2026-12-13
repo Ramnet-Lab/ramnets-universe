@@ -193,6 +193,8 @@ export class XRManager {
 	// the per-eye texture size of this session's layer
 	eyeSize() {
 
+		const vp = this._eyeViewport; // the first eye's sub image ( a shared texture holds both eyes side by side )
+		if ( vp ) return [ vp.width, vp.height ];
 		const L = this._layer;
 		return L ? [ L.textureWidth, L.textureHeight ] : [ 0, 0 ];
 
@@ -245,6 +247,8 @@ export class XRManager {
 		}
 
 		this._entering = true;
+		// a refusal with a click to start from is the user's or the browser's ( permission ), not a missing click
+		const ua = navigator.userActivation, activated = ua ? ua.isActive : false;
 		this.button.shown && this.button.set( 'busy' );
 		let session;
 		try {
@@ -254,7 +258,7 @@ export class XRManager {
 		} catch ( e ) {
 
 			this._entering = false;
-			if ( e && ( e.name === 'SecurityError' || e.name === 'NotAllowedError' ) ) {
+			if ( e && ( e.name === 'SecurityError' || e.name === 'NotAllowedError' ) && ! activated ) {
 
 				// no click to start it from: the view shows its own button, one click enters
 				this._clickWanted = true;
@@ -304,6 +308,9 @@ export class XRManager {
 		this._baseSpace = space;
 		this.refSpace = space;
 		this._needRecenter = true;
+		// the headset's own recentre ( Quest: hold the Oculus button ) moves the tracking origin: recentre on it at the next pose
+		this._onReset = () => { this._needRecenter = true; };
+		space.addEventListener( 'reset', this._onReset );
 		this._makeLayer();
 		this._onEnd = () => this._ended( session );
 		this._onVis = () => this._visibility();
@@ -357,11 +364,12 @@ export class XRManager {
 
 		const app = this.app, s = this.session;
 		if ( s ) { s.removeEventListener( 'end', this._onEnd ); s.removeEventListener( 'visibilitychange', this._onVis ); }
+		if ( this._baseSpace && this._onReset ) this._baseSpace.removeEventListener( 'reset', this._onReset );
 		const was = this.active;
 		this.active = false;
 		this.session = null;
 		this.refSpace = this._baseSpace = null;
-		this._binding = this._layer = this._pendingLayer = null;
+		this._binding = this._layer = this._pendingLayer = this._eyeViewport = null;
 		this.frame = null;
 		this.views.length = 0;
 		this.head.position.set( 0, 0, 0 );
@@ -451,6 +459,7 @@ export class XRManager {
 		const s = this._binding.getViewSubImage( this._layer, v.view );
 		const d = s.getViewDescriptor();
 		const t = s.colorTexture, vp = s.viewport;
+		if ( v === this.views[ 0 ] ) this._eyeViewport = vp;
 		return { view: t.createView( d ), texture: t, layer: d.baseArrayLayer || 0, width: t.width, height: t.height, viewport: vp, full: vp.x === 0 && vp.y === 0 && vp.width === t.width && vp.height === t.height };
 
 	}
@@ -464,11 +473,13 @@ export class XRManager {
 
 	// ---------------------------------------------------------------- the rig
 
-	// the rig in the cockpit's own space ( ship metres, the space Cockpit._ray picks in ) while aboard in the cockpit view, else null
+	// the rig in the cockpit's own space ( ship metres, the space Cockpit._ray picks in ) while aboard in the cockpit view ( the map
+	// closed ), else null
 	rigShip( outPos, outQuat ) {
 
 		const app = this.app, c = app.cockpit;
-		if ( app.mode !== 'cockpit' || ! c || ! c.active ) return null;
+		// the orbital map opened from the cockpit draws the map's view ( rigWorld ): picking goes there too
+		if ( app.mode !== 'cockpit' || ! c || ! c.active || ( app.nav && app.nav.map && app.nav.map.active ) ) return null;
 		outPos.copy( c.eye );
 		levelYaw( c.headQuat, outQuat );
 		return true;
