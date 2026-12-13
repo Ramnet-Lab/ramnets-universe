@@ -1,5 +1,11 @@
 const TOUCH_LOOK = 1.2; // a one-finger drag turns the view this many times the pixels a mouse drag would
 
+function isTextField( el ) {
+
+	return el && ( ( el.tagName === 'INPUT' && el.type !== 'range' ) || el.tagName === 'TEXTAREA' || el.isContentEditable );
+
+}
+
 // Keyboard / mouse / touch input with pointer lock support. Touch and pen come in as pointer events: one finger drags the look like
 // a left-mouse drag, two fingers pinch ( dolly: positive = spread = forward ) and slide ( pan ).
 export class Input {
@@ -127,11 +133,18 @@ export class Input {
 
 	}
 
-	// Escape has several owners, including the focused field and the seated desk's capture
-	// listener. Deliver the controller's Back through the same DOM path and frame key state.
+	// Enter VR can leave the launch button focused. Give the scene its keys unless someone is typing.
+	focusScene() {
+
+		const el = document.activeElement;
+		if ( el && ! isTextField( el ) ) el.blur?.();
+
+	}
+
+	// A text field keeps Escape. Otherwise bubble it from the canvas so the seated desk gets first use.
 	back() {
 
-		const target = document.activeElement || this.dom;
+		const el = document.activeElement, target = isTextField( el ) ? el : this.dom;
 		for ( const type of [ 'keydown', 'keyup' ] ) target.dispatchEvent( new KeyboardEvent( type, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true } ) );
 
 	}

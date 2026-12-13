@@ -42,7 +42,7 @@ const target = new EventTarget();
 for ( const type of [ 'keydown', 'keyup' ] ) target.addEventListener( type, ( e ) => actions.push( type + ' ' + e.code ) );
 globalThis.document = { activeElement: target };
 globalThis.KeyboardEvent = class extends Event { constructor( type, options ) { super( type, options ); this.code = options.code; } };
-const input = { enabled: true, back: Input.prototype.back, down: () => false, consumeLook: () => ( { x: 0, y: 0 } ) };
+const input = { dom: target, enabled: true, back: Input.prototype.back, down: () => false, consumeLook: () => ( { x: 0, y: 0 } ) };
 const xr = Object.assign( new EventTarget(), { active: true, frame: { getPose( space, ref ) { assert.equal( ref, xr.refSpace ); return space; } }, refSpace: {},
 	head: { position: new Vector3(), quaternion: new Quaternion() }, sources: [ l, r ], inputSources() { return this.sources; },
 	poseToWorld( pose, o, dir, q ) { o.copy( pose.position ); dir.set( 0, 0, - 1 ).applyQuaternion( pose.quaternion ); q?.copy( pose.quaternion ); return true; },
@@ -196,3 +196,24 @@ doors.open[ 0 ] = 0.4; assert.ok( range( 0.01 ) > 4 && range( 0.8 ) < 0.8 );
 doors.open[ 0 ] = 1; assert.ok( range( 0.8 ) > 4 && range( 1.5 ) < 0.8 );
 assert.ok( cabin.distance( new Vector3( bridge.x, 1.38, bridge.z - 0.8 ).sub( SEAT ), aft ) < 0.8 );
 console.log( 'PASS authored bridge wall and closed, partly open and open door leaves clip the ray' );
+
+// Entry and Back must agree on which fields keep the keyboard, even if another button gets focus mid-session.
+for ( const [ tagName, type, editable, keepsFocus ] of [
+	[ 'BUTTON', 'button', false, false ], [ 'INPUT', 'range', false, false ], [ 'SELECT', '', false, false ],
+	[ 'INPUT', 'text', false, true ], [ 'TEXTAREA', '', false, true ], [ 'DIV', '', true, true ],
+] ) {
+
+	const field = Object.assign( new EventTarget(), { tagName, type, isContentEditable: editable, blur() { document.activeElement = null; } } );
+	const received = [];
+	for ( const kind of [ 'keydown', 'keyup' ] ) field.addEventListener( kind, e => received.push( e.type + ' ' + e.code ) );
+	document.activeElement = field;
+	Input.prototype.focusScene.call( input );
+	assert.equal( document.activeElement, keepsFocus ? field : null, tagName + ' ' + type );
+	document.activeElement = field; actions.length = 0;
+	input.back();
+	const escape = [ 'keydown Escape', 'keyup Escape' ];
+	assert.deepEqual( received, keepsFocus ? escape : [] );
+	assert.deepEqual( actions, keepsFocus ? [] : escape );
+
+}
+console.log( 'PASS VR entry releases buttons and ranges, and Back goes to the canvas or the focused text editor' );
