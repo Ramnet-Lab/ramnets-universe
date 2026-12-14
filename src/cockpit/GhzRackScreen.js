@@ -959,6 +959,7 @@ export class GhzRackScreen extends Screen {
 		ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
 		const thumb = kind === 'server' ? this.img( ref.thumb, ref.thumbLocal ) : kind === 'plugin' ? this.img( ref.icon, ref.iconLocal ) : null;
 		const name = ref.name, sub = kind === 'server' ? ref.host : ref.repo.replace( /^https:\/\//, '' );
+		const repoOnly = kind === 'server' && !! ref.repo && ref.url === ref.repo; // a repo with no site of its own: one GitHub button, not two
 		if ( kind === 'server' ) {
 
 			const tw = w - 2 * pad, th = Math.round( tw * 0.3 );
@@ -979,7 +980,7 @@ export class GhzRackScreen extends Screen {
 
 		}
 		this._glowText( ctx, name, x + pad, cy, DOTO( 44 ), this.c.LCD1 );
-		ctx.font = VT( 24 ); ctx.fillStyle = this.k( '#8fb8e8' ); ctx.fillText( sub + ( kind === 'server' ? '   ·   ' + ( ref.group === 'game' ? 'GAME' : 'LIVE SITE' ) : '   ·   ' + this.opt.pluginKind ), x + pad, cy + 32 );
+		ctx.font = VT( 24 ); ctx.fillStyle = this.k( '#8fb8e8' ); ctx.fillText( sub + ( kind === 'server' ? '   ·   ' + ( ref.group === 'game' ? 'GAME' : repoOnly ? 'REPOSITORY' : 'LIVE SITE' ) : '   ·   ' + this.opt.pluginKind ), x + pad, cy + 32 );
 		cy += 74;
 		ctx.font = VT( 30 );
 		for ( const l of wrap( ctx, ref.desc, w - 2 * pad, 3 ) ) { this._glowText( ctx, l, x + pad, cy, VT( 30 ), this.c.LCD1, this.c.GLOW, 3 ); cy += 30; }
@@ -1028,7 +1029,7 @@ export class GhzRackScreen extends Screen {
 		}
 		ctx.restore();
 		// buttons along the bottom
-		const links = kind === 'server' ? [ [ ref.go + ' ↗', ref.url, true ], ref.repo ? [ 'Source on GitHub ↗', ref.repo, false ] : null ] : [ [ 'Open on GitHub ↗', ref.repo, true ] ];
+		const links = kind === 'server' ? [ [ ref.go + ' ↗', ref.url, true ], ref.repo && ! repoOnly ? [ 'Source on GitHub ↗', ref.repo, false ] : null ] : [ [ 'Open on GitHub ↗', ref.repo, true ] ];
 		let bx = x + pad;
 		ctx.font = ARC( 20, 700 );
 		for ( const l of links.filter( Boolean ) ) {

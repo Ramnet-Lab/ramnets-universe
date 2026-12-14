@@ -169,10 +169,23 @@ async function run() {
 		const rr = press();
 		check( 'ramnet: a click opens the unit\'s panel, the view does not zoom', rn.panel && rn.panel.key === key && c.zoomName === null && rr.action && rr.action.type === 'ramnet', `${ rn.panel && rn.panel.key } zoom ${ c.zoomName } ${ rr.action && rr.action.type }` );
 		await wait( 150 );
-		check( 'ramnet: the panel links the repo', rn.buttons.some( ( b ) => b.kind === 'link' && b.url === rn.data.servers[ 0 ].url ), rn.buttons.map( ( b ) => b.url ).join( ' ' ) );
+		const s0 = rn.data.servers[ 0 ], urls0 = rn.buttons.filter( ( b ) => b.kind === 'link' ).map( ( b ) => b.url );
+		check( 'ramnet: the panel links the repo, once when it has no site of its own', urls0.includes( s0.repo ) && urls0.length === ( s0.url === s0.repo ? 1 : 2 ) && new Set( urls0 ).size === urls0.length, urls0.join( ' ' ) );
 		await aim( 'close', 0.6, rn, rq );
 		press();
 		check( 'ramnet: Close shuts its panel', rn.panel === null, String( rn.panel ) );
+		// a repo with a site of its own: the site and its source, two buttons
+		const real = rn.data;
+		rn.setData( { ...real, servers: [ { ...real.servers[ 0 ], id: 'site', url: 'https://example.test/', host: 'example.test', go: 'Open example.test' }, ...real.servers.slice( 1 ) ] } );
+		await wait( 100 );
+		await aim( 'srv:site', 0.8, rn, rq );
+		press();
+		await wait( 150 );
+		const urls1 = rn.buttons.filter( ( b ) => b.kind === 'link' ).map( ( b ) => b.url );
+		check( 'ramnet: a repo with its own site links both', rn.panel && urls1.join( ' ' ) === 'https://example.test/ ' + real.servers[ 0 ].repo, urls1.join( ' ' ) );
+		await aim( 'close', 0.6, rn, rq );
+		press();
+		rn.setData( real );
 
 	}
 

@@ -47,6 +47,7 @@ try {
 	await look( [ x - 1.0, floor, Q.ghz[ 2 ] - 1.3 ], [ x, y + 0.1, zm ] ); await shot( 'both_angle' );
 	await look( [ x - 1.3, floor, Q.ramnet[ 2 ] ], [ x, y + 0.1, Q.ramnet[ 2 ] ] ); await shot( 'ramnet_face' );
 	// a unit hovered, then opened
+	await page.evaluate( () => __app.cockpit.screens.ramnet.loading ); // the live read settled: no data swap closes the panel mid-shot
 	const key = await page.evaluate( () => 'srv:' + __app.cockpit.screens.ramnet.data.servers[ 0 ].id );
 	const uv = await page.evaluate( ( k ) => __app.cockpit.screens.ramnet.uvOf( k ), key );
 	const p = [ x, y + ( 0.5 - uv[ 1 ] ) * 2.12, Q.ramnet[ 2 ] + ( uv[ 0 ] - 0.5 ) * 0.9 ];
@@ -55,8 +56,10 @@ try {
 	await shot( 'ramnet_hover' );
 	console.log( 'hovered', await page.evaluate( () => __app.cockpit.screens.ramnet.hoverKey ) );
 	await page.evaluate( () => { const c = __app.cockpit, w = innerWidth, h = innerHeight; c.pointerDown( w / 2, h / 2, w, h ); const r = c.pointerUp( w / 2, h / 2, w, h ); __app._cockpitAction( r.action ); } );
+	const panel = await page.evaluate( () => __app.cockpit.screens.ramnet.panel?.key );
+	if ( panel !== key ) throw new Error( `the unit's panel did not open: ${ panel }` );
 	await look( [ x - 1.3, floor, Q.ramnet[ 2 ] ], [ x, y + 0.25, Q.ramnet[ 2 ] ] ); await shot( 'ramnet_detail' );
-	console.log( 'panel', await page.evaluate( () => __app.cockpit.screens.ramnet.panel?.key ) );
+	console.log( 'panel', panel );
 	for ( const k of [ 'ghz', 'ramnet' ] ) {
 
 		await page.evaluate( ( k ) => { const s = __app.cockpit.screens[ k ]; s.panel = null; s.hoverKey = null; s.hovered = null; s.dirty = true; s.draw(); }, k );
