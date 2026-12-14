@@ -3,10 +3,11 @@ import { Texture } from '../engine/gpu/Texture.js';
 import { GPU } from '../engine/gpu/GPU.js';
 import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { createScreens } from './screens/index.js';
-import { MARS, DEG, cockpitView, ghzRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS } from './layout.js';
+import { MARS, DEG, cockpitView, ghzRackQuad, ramnetRackQuad, SCIENCE_STATION, SCIENCE_KEYS, scienceFrame, scienceSeat, STATIONS } from './layout.js';
 import { CrewStations } from './Stations.js';
 import { MainViewer } from './MainViewer.js';
 import { GhzRackScreen } from './GhzRackScreen.js';
+import { loadRamnetRack, loadRamnetSnapshot, RAMNET_URL } from './RamnetRackData.js';
 import { screenMaterial } from './CockpitMaterials.js';
 import { sampleScreen } from './CabinLights.js';
 import { COCKPIT_EYE } from '../ship/ShipGeometry.js';
@@ -17,7 +18,7 @@ import { TarsRig, TARS_GLB } from './TarsRig.js';
 import { RayDrag } from './RayDrag.js';
 import { CabinRay } from './CabinRay.js';
 
-const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz' ];
+const SCREEN_KEYS = [ 'worlds', 'nav', 'flight', 'galaxy', 'clocks', 'mars', 'ghz', 'ramnet' ];
 const SCI_NEAR = 3.5; // m: inside this ( on foot ) or seated there, the science station's screens run ( App reads scienceNear )
 const INTERACT_REACH = 2.6; // m: on foot, the walk-up prompt names a screen or Mars this close along the centre ray
 
@@ -30,9 +31,9 @@ export function besideHelm( cockpit ) {
 }
 // the prompt's name for a screen: the bridge's own, else the key's last word ( sci_spectrum: Spectrum, crew_comms_a: Comms a )
 export const ROBOT_NAME = 'TARS'; // the robot as the prompt names him: the one place to rename him
-const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', mars: ROBOT_NAME + '\'s screen', tv_screen: 'YouTube' };
+const SCREEN_NAMES = { worlds: 'Worlds', nav: 'Nav', flight: 'Flight', galaxy: 'Galaxy', clocks: 'Clocks', ghz: 'the rack', ramnet: 'RAMNET-01', mars: ROBOT_NAME + '\'s screen', tv_screen: 'YouTube' };
 const screenName = ( k ) => SCREEN_NAMES[ k ] || ( ( n ) => n.charAt( 0 ).toUpperCase() + n.slice( 1 ) )( k.replace( /^(sci|crew|holo)_/, '' ).replace( /_/g, ' ' ) );
-const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft )
+const GHZ_NEAR = 4.5; // m: inside this the walker's rack blinks its LEDs ( ghzgod's rack, aft; RAMNET-01 beside it )
 const YAW_LIM = 100 * DEG, PITCH_MIN = - 60 * DEG, PITCH_MAX = 50 * DEG;
 const DRAG_RAD_PER_PX = 0.0034; // 0.2 degrees per pixel
 const CLICK_SLOP = 5; // px
@@ -132,7 +133,13 @@ export class Cockpit {
 		this.camera = camera;
 		this.screens = screens || createScreens();
 		this.screens.ghz = new GhzRackScreen(); // ghzgod's rack in the aft systems bay: a canvas quad like the screens
-		this.quads = { ...ship.cockpitQuads, ghz: ghzRackQuad( SHIP_GEO.SEAT ) };
+		// and the owner's own beside it, RAMNET-01: the same screen in the site's orange, his repos as servers, his forks as plugins
+		this.screens.ramnet = new GhzRackScreen( {
+			accent: '#ff9a3c', load: loadRamnetRack, loadSnapshot: loadRamnetSnapshot, rack: 'RAMNET-01', hit: 'ramnet',
+			owner: 'RAMNET’S RACK', after: new URL( RAMNET_URL ).host, nasTitle: 'My Forks', pluginKind: 'FORK', pluginTip: 'tools', allPlugins: true,
+			since: 'on GitHub', upstreamTitle: 'Upstream contributions',
+		} );
+		this.quads = { ...ship.cockpitQuads, ghz: ghzRackQuad( SHIP_GEO.SEAT ), ramnet: ramnetRackQuad( SHIP_GEO.SEAT ) };
 		this.keys = []; // the screens with a texture and a mesh: SCREEN_KEYS, then the science station's once mounted
 		this.active = false;
 		// which seat the pilot sits in while not walking: 'helm' ( flies the ship ) or 'science' ( the station abeam to starboard:
@@ -667,6 +674,7 @@ export class Cockpit {
 
 			this.walkPitch = 0;
 			this.screens.ghz.wake(); // the first stand-up reads ghzgod's page for his rack
+			this.screens.ramnet.wake(); // and the owner's for RAMNET-01
 
 		} else { this.yaw = this.yawT = 0; this.pitch = this.pitchT = 0; }
 
@@ -979,13 +987,20 @@ export class Cockpit {
 
 	}
 
-	// ghzgod's rack: blinks only with the walker near, and on foot the centre dot's hover follows the walk ( no mouse move needed )
+	// the racks ( ghzgod's, RAMNET-01 ): each blinks only with the walker near, and on foot the centre dot's hover follows the walk
+	// ( no mouse move needed )
 	_ghzFrame() {
 
-		const g = this.screens.ghz;
-		g.near = this.walking && this.eye.distanceTo( this.quads.ghz.center ) < GHZ_NEAR;
+		let near = false;
+		for ( const k of [ 'ghz', 'ramnet' ] ) {
+
+			const g = this.screens[ k ];
+			g.near = this.walking && this.eye.distanceTo( this.quads[ k ].center ) < GHZ_NEAR;
+			near ||= g.near;
+
+		}
 		const m = this._lastMove;
-		if ( this.walking && g.near && m && ! this.down ) {
+		if ( this.walking && near && m && ! this.down ) {
 
 			this._hoverHit( this._pick( m[ 0 ], m[ 1 ], m[ 2 ], m[ 3 ] ) );
 

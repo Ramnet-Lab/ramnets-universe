@@ -29,14 +29,15 @@ import { getRenderOrigin } from '../engine/render/Frame.js';
 import { Matrix4, Vector3, Vector4 } from '../engine/math/index.js';
 import { CABIN_LIGHTS, SEAT, DISC, cockpitWindows } from '../ship/ShipGeometry.js';
 import { DOORS } from '../ship/ShipDoors.js';
-import { screenQuads, ghzRackQuad, scienceQuads, scienceBar, scienceFrame, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
+import { screenQuads, ghzRackQuad, ramnetRackQuad, scienceQuads, scienceBar, scienceFrame, DASH_DROP, CABIN_ROOMS, CABIN_ROOM_Y, CABIN_PRACTICALS } from './layout.js';
 
 export const MAX = 32; // uniform array size and ?lights= ceiling
 export const DESKTOP_MAX = 16;
 export const SPEC_MAX = 8; // lights with a specular highlight, the strongest first
 export const PHONE_MAX = 8;
-// the screens in the order of Cockpit SCREEN_KEYS, then the science station's: their index in the screen colour buffer
-export const SCREEN_INDEX = { worlds: 0, nav: 1, flight: 2, galaxy: 3, clocks: 4, mars: 5, ghz: 6, sci_spectrum: 7, sci_eoir: 8, sci_radio: 9, sci_target: 10 };
+// the screens in the order of Cockpit SCREEN_KEYS, then the science station's, then RAMNET-01's rack: their index in the screen
+// colour buffer
+export const SCREEN_INDEX = { worlds: 0, nav: 1, flight: 2, galaxy: 3, clocks: 4, mars: 5, ghz: 6, sci_spectrum: 7, sci_eoir: 8, sci_radio: 9, sci_target: 10, ramnet: 11 };
 const SCREEN_WORDS = 12; // rgba8 words in the colour buffer: SCREEN_INDEX's count rounded up to whole vec4u
 
 const v4 = () => Array.from( { length: MAX }, () => new Vector4() );
@@ -275,7 +276,7 @@ export function cabinLightList() {
 	for ( const P of CABIN_PRACTICALS ) {
 
 		const mx = ( P.a[ 0 ] + P.b[ 0 ] ) / 2, mz = ( P.a[ 2 ] + P.b[ 2 ] ) / 2;
-		add( { kind: P.led ? 'led' : 'practical', a: toEye( P.a ), b: toEye( P.b ), col: P.col, k: P.k, soft: P.soft, range: P.range, n: P.n, oneSided: 1, size: 0.01, box: roomBox( mx, mz ) } );
+		add( { kind: P.led ? 'led' : 'practical', led: P.led, a: toEye( P.a ), b: toEye( P.b ), col: P.col, k: P.k, soft: P.soft, range: P.range, n: P.n, oneSided: 1, size: 0.01, box: roomBox( mx, mz ) } );
 
 	}
 
@@ -294,6 +295,7 @@ export function cabinLightList() {
 	const quads = screenQuads();
 	for ( const [ name, q ] of Object.entries( quads ) ) if ( name !== 'mars' ) q.center.y -= DASH_DROP;
 	quads.ghz = ghzRackQuad( SEAT );
+	quads.ramnet = ramnetRackQuad( SEAT );
 	Object.assign( quads, scienceQuads() ); // the science station's holograms: light, not lit panels, so a weaker throw ( sci below )
 	delete quads.sci_pad; // the pad's light lies on the desk: the glass carries its glow
 	for ( const [ name, q ] of Object.entries( quads ) ) {
@@ -301,10 +303,10 @@ export function cabinLightList() {
 		const half = q.w * 0.35;
 		const a = q.center.clone().addScaledVector( q.right, - half ).addScaledVector( q.normal, 0.02 ), b = q.center.clone().addScaledVector( q.right, half ).addScaledVector( q.normal, 0.02 );
 		const area = q.w * q.h;
-		const hull = q.center.clone().add( SEAT ), sci = name.startsWith( 'sci_' );
+		const hull = q.center.clone().add( SEAT ), sci = name.startsWith( 'sci_' ), rack = name === 'ghz' || name === 'ramnet';
 		add( {
-			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( name === 'ghz' ? 4 : sci ? 4 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
-			range: name === 'ghz' ? 3.5 : sci ? 2.2 : 2.6, n: q.normal.toArray(), oneSided: 1, size: q.h / 2, box: name === 'ghz' || sci ? roomBox( hull.x, hull.z ) : roomBox( 0, 0 ),
+			kind: 'screen', screen: SCREEN_INDEX[ name ], a: a.toArray(), b: b.toArray(), col: [ 1, 1, 1 ], k: area * ( rack ? 4 : sci ? 4 : 40 ), soft: q.h * q.h * 0.25 + 0.01,
+			range: rack ? 3.5 : sci ? 2.2 : 2.6, n: q.normal.toArray(), oneSided: 1, size: q.h / 2, box: rack || sci ? roomBox( hull.x, hull.z ) : roomBox( 0, 0 ),
 		} );
 
 	}
@@ -335,7 +337,8 @@ export class CabinLights {
 
 	}
 
-	// ship: the Ship ( its group maps the eye frame to the world ); camera: the view camera; on: the interior is shown
+	// ship: the Ship ( its group maps the eye frame to the world ); camera: the view camera; on: the interior is shown;
+	// ledsOn: which racks blink ( { ghz, ramnet }; a boolean for all )
 	update( dt, { ship, camera, on = true, doors = null, ledsOn = false } ) {
 
 		this.time += dt;
@@ -388,7 +391,7 @@ export class CabinLights {
 			const fade = sCut > 0 ? smooth( L.score, sCut, sCut * 1.6 ) : 1;
 			let k = L.k * fade * this.boost;
 			if ( L.kind === 'door' && doors ) k *= 0.55 + 0.45 * ( doors.open[ L.door ] || 0 );
-			if ( L.kind === 'led' ) k *= ledsOn ? 0.6 + 0.4 * Math.sin( this.time * 7.3 ) * Math.sin( this.time * 3.1 + 1.3 ) : 0.25;
+			if ( L.kind === 'led' ) k *= ( typeof ledsOn === 'object' && ledsOn ? ledsOn[ L.led ] : ledsOn ) ? 0.6 + 0.4 * Math.sin( this.time * 7.3 ) * Math.sin( this.time * 3.1 + 1.3 ) : 0.25;
 			pa[ i ].set( L.a[ 0 ], L.a[ 1 ], L.a[ 2 ], L.range * L.range );
 			pb[ i ].set( L.b[ 0 ], L.b[ 1 ], L.b[ 2 ], L.soft );
 			col[ i ].set( L.col[ 0 ] * k, L.col[ 1 ] * k, L.col[ 2 ] * k, this.noTint ? - 1 : L.screen ?? - 1 );

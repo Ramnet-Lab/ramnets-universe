@@ -24,6 +24,7 @@ const ROOMS = [
 	{ walk: true, feet: [ 1.9, - 1.66, 20.6 ], target: [ 5.0, - 0.6, 16.6 ] },
 	{ walk: true, feet: [ 5.4, - 1.66, 17.3 ], target: [ 9.0, - 0.6, 11.0 ] },
 	{ walk: true, feet: [ 0, - 1.66, 21.4 ], target: [ 0, - 0.7, 26.6 ] },
+	{ walk: true, feet: [ 2.3, - 1.66, 11.9 ], target: [ 3.3, - 0.4, 11.9 ] }, // the systems bay's two racks, GHZ-01 and RAMNET-01
 ];
 
 const server = await createServer( { root, logLevel: 'error', server: { host: '127.0.0.1', port: PORT, strictPort: true, hmr: false } } );

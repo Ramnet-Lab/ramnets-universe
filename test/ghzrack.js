@@ -105,7 +105,7 @@ async function run() {
 	check( 'app: one sled per plugin, his nameplate', g.regions.filter( ( r ) => r.kind === 'plugin' ).length === 4 && g.regions.some( ( r ) => r.kind === 'profile' && r.url === 'https://github.com/ghzgod' ), g.regions.map( ( r ) => r.kind ).join( ',' ) );
 
 	// stand in front of the rack and put the centre dot on a unit
-	const aim = async ( key, dist = 0.8 ) => {
+	const aim = async ( key, dist = 0.8, g = c.screens.ghz, q = c.quads.ghz ) => {
 
 		const [ u, v ] = g.uvOf( key );
 		const p = q.center.clone().addScaledVector( q.right, ( u - 0.5 ) * q.w ).addScaledVector( q.up, ( 0.5 - v ) * q.h );
@@ -150,6 +150,31 @@ async function run() {
 	press();
 	await wait( 150 );
 	check( 'app: a plugin opens its panel with its repo', g.panel && g.panel.kind === 'plugin' && g.buttons.some( ( b ) => b.url === 'https://github.com/ghzgod/signal-notification-unraid' ), g.buttons.map( ( b ) => b.url ).join( ' ' ) );
+
+	// RAMNET-01: the owner's rack in the next bay aft, the same screen in his orange
+	{
+
+		const rn = c.screens.ramnet, rq = c.quads.ramnet;
+		check( 'ramnet: its quad faces the aisle on bay 1\'s cabinet, beside his', rq && rq.normal.x === - 1 && Math.abs( rq.center.z - 3.4 - 9.05 ) < 1e-6 && Math.abs( rq.center.x - q.center.x ) < 1e-9
+			&& Math.abs( rq.center.y - q.center.y ) < 1e-9 && rq.center.z - q.center.z > rq.w + 0.05 && c.meshes.ramnet, rq && rq.center.toArray().map( ( v ) => v.toFixed( 3 ) ).join( ', ' ) );
+		check( 'ramnet: his rack keeps its blue, this one the site\'s orange', g.c.ACC === '#6aa2e2' && g.k( '#8fb8e8' ) === '#8fb8e8' && rn.c.ACC === '#ff9a3c' && rn.c.LCD1 !== g.c.LCD1, `${ g.c.ACC } ${ rn.c.ACC } ${ rn.c.LCD1 }` );
+		await until( () => rn.data, 20000 );
+		check( 'ramnet: the stand-up woke it with its data', rn.awake && rn.data && rn.data.profile.rack === 'RAMNET-01' && rn.data.servers.length > 0, `awake ${ rn.awake } ${ rn.data && rn.data.source }` );
+		const units = rn.regions.filter( ( x ) => x.kind === 'server' ), sleds = rn.regions.filter( ( x ) => x.kind === 'plugin' );
+		check( 'ramnet: a unit per repo, a sled per fork', units.length === Math.min( 7, rn.data.servers.length ) && sleds.length === Math.min( 4, rn.data.plugins.length ), `${ units.length } units, ${ sleds.length } sleds` );
+		const key = 'srv:' + rn.data.servers[ 0 ].id;
+		await aim( key, 0.8, rn, rq );
+		check( 'ramnet: the centre dot hovers a unit', rn.hoverKey === key && c.hoverName === 'ramnet', `${ c.hoverName } ${ rn.hoverKey }` );
+		check( 'ramnet: near it its LEDs blink', rn.near, String( rn.near ) );
+		const rr = press();
+		check( 'ramnet: a click opens the unit\'s panel, the view does not zoom', rn.panel && rn.panel.key === key && c.zoomName === null && rr.action && rr.action.type === 'ramnet', `${ rn.panel && rn.panel.key } zoom ${ c.zoomName } ${ rr.action && rr.action.type }` );
+		await wait( 150 );
+		check( 'ramnet: the panel links the repo', rn.buttons.some( ( b ) => b.kind === 'link' && b.url === rn.data.servers[ 0 ].url ), rn.buttons.map( ( b ) => b.url ).join( ' ' ) );
+		await aim( 'close', 0.6, rn, rq );
+		press();
+		check( 'ramnet: Close shuts its panel', rn.panel === null, String( rn.panel ) );
+
+	}
 
 	// cost: the rack's paints while it blinks, per rendered frame
 	{

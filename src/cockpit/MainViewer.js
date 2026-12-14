@@ -66,7 +66,7 @@ const LABEL_W = 1024, LABEL_H = 72;
 export const passable = ( k ) => ! /(^|_)(pad|keys)$/.test( k ) && k !== 'mars' && ! k.startsWith( 'tv_' );
 
 // the source's caption, e.g. COMMS · SIGNAL FEED
-const HELM = { worlds: 'HELM · WORLDS', nav: 'HELM · NAV PLOT', flight: 'HELM · FLIGHT', galaxy: 'HELM · GALAXY CHART', clocks: 'HELM · CLOCKS', ghz: 'SYSTEMS BAY · GHZ RACK', web_pane: 'HOLO BROWSER' };
+const HELM = { worlds: 'HELM · WORLDS', nav: 'HELM · NAV PLOT', flight: 'HELM · FLIGHT', galaxy: 'HELM · GALAXY CHART', clocks: 'HELM · CLOCKS', ghz: 'SYSTEMS BAY · GHZ RACK', ramnet: 'SYSTEMS BAY · RAMNET RACK', web_pane: 'HOLO BROWSER' };
 const SCI = { spectrum: 'SPECTRUM', eoir: 'EO / IR', radio: 'RADIO TELESCOPE', target: 'TARGET' };
 const PANE = { feed: 'SIGNAL FEED', channels: 'CHANNELS', scope: 'SCOPE', main: 'MAIN', bus: 'POWER BUS', route: 'ROUTE', log: 'MISSION LOG', scan: 'SCAN', target: 'TARGET', anomalies: 'ANOMALIES', dossier: 'DOSSIER', stacks: 'STACKS', lineage: 'LINEAGE' };
 export function caption( k ) {

@@ -3,7 +3,7 @@ import {
  mergeGeometries, Vector2, Vector3, Quaternion,
 } from '../engine/index.js';
 import { buildCockpitGeometry } from '../cockpit/CockpitBuild.js';
-import { MARS, HOLO_TABLE, GHZ_RACK, SCIENCE_STATION, scienceFrame, scienceArc } from '../cockpit/layout.js';
+import { MARS, HOLO_TABLE, GHZ_RACK, RAMNET_RACK, SCIENCE_STATION, scienceFrame, scienceArc } from '../cockpit/layout.js';
 import { DOORS } from './ShipDoors.js';
 import { SEATING_CUSHIONS, SEATING_SHELLS } from './interior/seating.js';
 import { buildDoors } from './interior/doors.js';
@@ -841,10 +841,10 @@ export function buildInteriorGeometry() {
  for(const b of SEATING_CUSHIONS) uph(0,b);
  for(const b of SEATING_SHELLS) uph(5,b);
  // Starboard systems workbench: layered service drawers and vertical equipment bays.
- for(let i=0;i<3;i++){ // three bays, leaving the room's aft end to the instrument racks
+ for(let i=0;i<3;i++){ // three bays, leaving the room's aft end to the instrument racks; the first two are cabinets
   const z=8.0+i*1.05;
-  if(i===0) {
-   const R=GHZ_RACK, yc=R.y0+R.h/2;
+  if(i<2) { // ghzgod's rack, then RAMNET-01: a cabinet each, framing its face
+   const R=i?RAMNET_RACK:GHZ_RACK, yc=R.y0+R.h/2;
    frame.box(V3(R.x+0.32,yc,R.z),0.31,R.h/2,0.48);
    for(const sz of [-1,1]) frame.box(V3(R.x-0.012,yc,R.z+sz*(R.w/2+0.016)),0.014,R.h/2+0.02,0.016);
    for(const y of [R.y0-0.012,R.y0+R.h+0.012]) frame.box(V3(R.x-0.012,y,R.z),0.014,0.012,R.w/2+0.032);
