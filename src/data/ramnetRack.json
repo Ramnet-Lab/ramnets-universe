@@ -1,0 +1,260 @@
+{
+	"source": "snapshot",
+	"fetched": 1796694474705,
+	"profile": {
+		"name": "R-lab",
+		"github": "https://github.com/Ramnet-Lab",
+		"slogan": "Projects orbiting a black hole.",
+		"avatar": "https://avatars.githubusercontent.com/u/5345292?v=4",
+		"rack": "RAMNET-01",
+		"page": "https://ramnet-lab.github.io/",
+		"apps": 15,
+		"sites": 0,
+		"games": 0,
+		"stars": 3,
+		"contributions": null
+	},
+	"servers": [
+		{
+			"id": "ramnet-lab.github.io",
+			"name": "ramnet-lab.github.io",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/ramnet-lab.github.io",
+			"repo": "https://github.com/Ramnet-Lab/ramnet-lab.github.io",
+			"go": "View on GitHub",
+			"desc": "Portfolio: projects orbiting a black hole",
+			"highlights": [
+				"Written in HTML, Python",
+				"1 branch",
+				"Updated Dec 2026"
+			],
+			"stack": {
+				"Languages": [
+					"HTML",
+					"Python",
+					"Shell"
+				]
+			},
+			"built": [
+				"HTML",
+				"Python"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "quest-hud",
+			"name": "quest-hud",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/quest-hud",
+			"repo": "https://github.com/Ramnet-Lab/quest-hud",
+			"go": "View on GitHub",
+			"desc": "Mixed-reality tactical HUD for Meta Quest 3 (C++/OpenXR): TAK/CoT spotting, drone and radar feeds",
+			"highlights": [
+				"Written in C++, Python",
+				"1 branch",
+				"Updated Dec 2026"
+			],
+			"stack": {
+				"Languages": [
+					"C++",
+					"Python",
+					"Kotlin"
+				]
+			},
+			"built": [
+				"C++",
+				"Python"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "vllmforge",
+			"name": "vLLMForge",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/vLLMForge",
+			"repo": "https://github.com/Ramnet-Lab/vLLMForge",
+			"go": "View on GitHub",
+			"desc": "Orchestrate, tune and ablate LLMs across one machine or a cluster: vLLM serving, HuggingFace pulls, Unsloth QLoRA and Heretic abliteration under one memory budget.",
+			"highlights": [
+				"Written in Python, JavaScript",
+				"3 branches",
+				"Updated Nov 2026"
+			],
+			"stack": {
+				"Languages": [
+					"Python",
+					"JavaScript",
+					"Shell"
+				]
+			},
+			"built": [
+				"Python",
+				"JavaScript"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "network-status",
+			"name": "network-status",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/network-status",
+			"repo": "https://github.com/Ramnet-Lab/network-status",
+			"go": "View on GitHub",
+			"desc": "",
+			"highlights": [
+				"Written in Python, HTML",
+				"1 branch",
+				"Updated Nov 2026"
+			],
+			"stack": {
+				"Languages": [
+					"Python",
+					"HTML",
+					"Shell"
+				]
+			},
+			"built": [
+				"Python",
+				"HTML"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "privatei",
+			"name": "PrivateI",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/PrivateI",
+			"repo": "https://github.com/Ramnet-Lab/PrivateI",
+			"go": "View on GitHub",
+			"desc": "",
+			"highlights": [
+				"Written in Python, HTML",
+				"1 branch",
+				"Updated Sep 2026"
+			],
+			"stack": {
+				"Languages": [
+					"Python",
+					"HTML",
+					"JavaScript"
+				]
+			},
+			"built": [
+				"Python",
+				"HTML"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "kcx",
+			"name": "KCX",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/KCX",
+			"repo": "https://github.com/Ramnet-Lab/KCX",
+			"go": "View on GitHub",
+			"desc": "Player-driven commodities exchange for Star Citizen, market terminal + player order board. Unofficial fan project.",
+			"highlights": [
+				"Written in TypeScript, JavaScript",
+				"3 branches",
+				"Updated Aug 2026"
+			],
+			"stack": {
+				"Languages": [
+					"TypeScript",
+					"JavaScript",
+					"Shell"
+				]
+			},
+			"built": [
+				"TypeScript",
+				"JavaScript"
+			],
+			"arch": [],
+			"thumb": null
+		},
+		{
+			"id": "claim-jumper",
+			"name": "claim-jumper",
+			"group": "site",
+			"host": "github.com",
+			"url": "https://github.com/Ramnet-Lab/claim-jumper",
+			"repo": "https://github.com/Ramnet-Lab/claim-jumper",
+			"go": "View on GitHub",
+			"desc": "Nevada gold & mineral prospecting map, geology, geophysics, Sentinel-2 alteration, BLM claims/land status, USGS MRDS, TWI wetness. MapLibre + Flask, single Docker container, no API keys.",
+			"highlights": [
+				"Written in TypeScript, Python",
+				"1 branch",
+				"Updated Jun 2026"
+			],
+			"stack": {
+				"Languages": [
+					"TypeScript",
+					"Python",
+					"CSS"
+				]
+			},
+			"built": [
+				"TypeScript",
+				"Python"
+			],
+			"arch": [],
+			"thumb": null
+		}
+	],
+	"plugins": [
+		{
+			"name": "ghostwriter",
+			"repo": "https://github.com/Ramnet-Lab/ghostwriter",
+			"desc": "Ghostwriter is a local, private, feature-rich speech-to-text app for macOS, Windows and Linux. Hold a shortcut, speak, and your words are typed into any app. Your voice never leaves your computer. Includes Ghost Edit cleanup, a custom dictionary, searchable history and file transcription.",
+			"stars": 0,
+			"downloads": 0,
+			"lang": "",
+			"icon": null,
+			"app": false
+		},
+		{
+			"name": "rust-anything",
+			"repo": "https://github.com/Ramnet-Lab/rust-anything",
+			"desc": "Rewrite your whole app in Rust, one piece at a time, checked against the original's recorded behavior at every step. CLIs, HTTP servers and libraries in TypeScript, Python, C, Go, Ruby and Java.",
+			"stars": 0,
+			"downloads": 0,
+			"lang": "",
+			"icon": null,
+			"app": false
+		},
+		{
+			"name": "rea",
+			"repo": "https://github.com/Ramnet-Lab/rea",
+			"desc": "Reverse engineer anything with agents, from app behavior down to native binaries.",
+			"stars": 0,
+			"downloads": 0,
+			"lang": "",
+			"icon": null,
+			"app": false
+		},
+		{
+			"name": "craft-anything",
+			"repo": "https://github.com/Ramnet-Lab/craft-anything",
+			"desc": "Craft Anything: understand how any software works, and craft your own.",
+			"stars": 0,
+			"downloads": 0,
+			"lang": "",
+			"icon": null,
+			"app": false
+		}
+	],
+	"upstream": [],
+	"status": {},
+	"checkedAt": null
+}
