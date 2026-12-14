@@ -7,9 +7,24 @@ const LIVE_PATH = 'users/Ramnet-Lab/repos?per_page=100&type=owner&sort=pushed';
 const CACHE_KEY = 'ramnet-rack-v1';
 const CACHE_MS = 30 * 60 * 1000;
 
+function parseHomepage( h ) {
+
+	if ( ! h ) return null;
+	let url;
+	try { url = new URL( h ); } catch {
+
+		try { url = new URL( 'https://' + h ); } catch { return null; }
+
+	}
+	// Chrome accepts spaces in a hostname and encodes them as %20.
+	if ( url.hostname.includes( '%20' ) ) return null;
+	return url.protocol === 'https:' || url.protocol === 'http:' ? url : null;
+
+}
+
 function server( r ) {
 
-	const host = r.homepage ? new URL( r.homepage ).host : 'github.com';
+	const host = r.homepage?.host || 'github.com';
 	const built = r.languages.slice( 0, 2 );
 	const highlights = [];
 	if ( built.length ) highlights.push( 'Written in ' + built.join( ', ' ) );
@@ -17,7 +32,7 @@ function server( r ) {
 	if ( r.pushed ) highlights.push( 'Updated ' + new Date( r.pushed ).toLocaleDateString( 'en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' } ) );
 
 	return {
-		id: r.name.toLowerCase(), name: r.name, group: 'site', host, url: r.homepage || r.url, repo: r.url,
+		id: r.name.toLowerCase(), name: r.name, group: 'site', host, url: r.homepage?.href || r.url, repo: r.url,
 		go: r.homepage ? 'Open ' + host : 'View on GitHub', desc: r.description || '', highlights,
 		stack: { Languages: r.languages }, built, arch: [], thumb: null,
 	};
@@ -27,7 +42,7 @@ function server( r ) {
 function rackData( account, repos ) {
 
 	const sorted = [ ...repos ].sort( ( a, b ) => new Date( b.pushed ) - new Date( a.pushed ) );
-	const own = sorted.filter( ( r ) => ! r.fork );
+	const own = sorted.filter( ( r ) => ! r.fork ).map( ( r ) => ( { ...r, homepage: parseHomepage( r.homepage ) } ) );
 	const forks = sorted.filter( ( r ) => r.fork );
 	// The rack's network monitor always displays one server.
 	if ( ! own.length ) throw new Error( 'No projects for the Ramnet rack' );

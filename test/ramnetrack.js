@@ -53,13 +53,16 @@ async function run() {
 		};
 
 	} );
+	repos[ 10 ].homepage = 'example.com/docs';
+	repos[ 9 ].homepage = 'bad[host';
+	repos[ 7 ].homepage = 'not a valid host';
 	home.repos.push( { name: 'Repo13', languages: [ 'Rust', 'C', 'C++' ], branches: [ 'main', 'next' ] } );
 	calls.length = 0;
 	const fetchFn = fixture( () => Response.json( repos ) );
 	const live = await loadRamnetRack( { fetchFn, storage } );
 	check( 'live: home data and one request through the relay', live.source === 'live' && calls.length === 2 && calls.includes( './data/home.json' )
 		&& calls.includes( GH_RELAY + 'users/Ramnet-Lab/repos?per_page=100&type=owner&sort=pushed' ), calls.join( ', ' ) );
-	check( 'live: totals include hidden projects and exclude forks', live.profile.apps === 10 && live.profile.sites === 2 && live.profile.stars === 20, JSON.stringify( live.profile ) );
+	check( 'live: totals include hidden projects and exclude forks and invalid sites', live.profile.apps === 10 && live.profile.sites === 3 && live.profile.stars === 20, JSON.stringify( live.profile ) );
 	check( 'live: newest seven non-forks only', names( live.servers ) === 'Repo14, Repo13, Repo11, Repo10, Repo8, Repo7, Repo5', names( live.servers ) );
 	check( 'live: newest four forks only', names( live.plugins ) === 'Fork15, Fork12, Fork9, Fork6' && live.plugins[ 0 ].stars === 100
 		&& live.plugins[ 0 ].lang === 'Rust' && live.plugins[ 0 ].repo === repos[ 14 ].html_url, names( live.plugins ) );
@@ -69,6 +72,12 @@ async function run() {
 	const saved = live.servers[ 1 ];
 	check( 'live: home supplies branches and languages', saved.highlights.includes( '2 branches' ) && saved.built.join() === 'Rust,C'
 		&& saved.stack.Languages.join() === 'Rust,C,C++', saved.highlights.join( ', ' ) );
+	const bare = live.servers[ 2 ], invalid = live.servers[ 3 ];
+	check( 'live: a schemeless homepage opens with HTTPS', bare.host === 'example.com' && bare.url === 'https://example.com/docs'
+		&& bare.go === 'Open example.com' && bare.repo === repos[ 10 ].html_url, bare.url );
+	check( 'live: an invalid homepage opens the repository', invalid.host === 'github.com' && invalid.url === repos[ 9 ].html_url
+		&& invalid.go === 'View on GitHub', invalid.url );
+	check( 'live: a hostname with spaces opens the repository', live.servers[ 4 ].url === repos[ 7 ].html_url, live.servers[ 4 ].url );
 
 	const again = await loadRamnetRack( { fetchFn, storage } );
 	check( 'cache: no further requests', again.source === 'cache' && again.fetched === live.fetched && calls.length === 2, again.source + ', fetches ' + calls.length );
