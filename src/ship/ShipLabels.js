@@ -5,8 +5,8 @@ import { generateMipmaps } from '../engine/gpu/Mipmaps.js';
 import { SEAT } from './ShipGeometry.js';
 import { DOORS } from './ShipDoors.js';
 
-// Rows of the markings atlas: seventeen 60 px rows in the 1024 px square.
-const ROW = 60;
+// Rows of the markings atlas: eighteen 56 px rows in the 1024 px square.
+const ROW = 56;
 // Original ship markings, baked once. One small atlas and one merged mesh per view; no per-frame
 // canvas work or external image assets. All points stay in hull/eye metres until engine upload.
 // Each door's label row, and which face carries the label and the deck's KEEP CLEAR: +1 or -1 along the door's normal
@@ -18,10 +18,10 @@ export function shipLabelTexture() {
 	const canvas = document.createElement( 'canvas' );
 	canvas.width = 1024; canvas.height = 1024;
 	const c = canvas.getContext( '2d' );
-	const names = [ 'ASTERLINE  /  07', '01  /  OBSERVATION', '02  /  CREW COMMON', '03  /  SYSTEMS', '05  /  CREW QUARTERS', 'SURVEY LAUNCH  /  A07', 'AFT DECK / ACCESS', '04  /  ENGINEERING', 'GHZ-01  /  PROJECT ARCHIVE', 'KEEP CLEAR  /  AUTO DOOR', 'SERVICE  /  07-A', '06  /  MESS  /  GALLEY', '02  /  QUIET HOURS', '04  /  POWER DISTRIBUTION', 'RETURN TO BRIDGE', 'CAUTION  /  HOT EXHAUST', '07  /  HEAD' ];
+	const names = [ 'ASTERLINE  /  07', '01  /  OBSERVATION', '02  /  CREW COMMON', '03  /  SYSTEMS', '05  /  CREW QUARTERS', 'SURVEY LAUNCH  /  A07', 'AFT DECK / ACCESS', '04  /  ENGINEERING', 'GHZ-01  /  PROJECT ARCHIVE', 'KEEP CLEAR  /  AUTO DOOR', 'SERVICE  /  07-A', '06  /  MESS  /  GALLEY', '02  /  QUIET HOURS', '04  /  POWER DISTRIBUTION', 'RETURN TO BRIDGE', 'CAUTION  /  HOT EXHAUST', '07  /  HEAD', 'RAMNET-01  /  MY PROJECTS' ];
 	c.textBaseline = 'middle'; c.textAlign = 'center';
 	for ( let i = 0; i < names.length; i ++ ) {
-		c.fillStyle = i === 0 || i === 5 ? '#d9dedb' : '#82adb7';
+		c.fillStyle = i === 0 || i === 5 ? '#d9dedb' : i === 17 ? '#ff9a3c' : '#82adb7'; // RAMNET-01's sign in the site's orange
 		c.font = '500 37px monospace'; c.fillText( names[ i ], 512, i * ROW + ROW / 2 );
 		c.fillStyle = '#b96d38'; c.fillRect( 30, i * ROW + ROW / 2 - 2, 62, 4 ); c.fillRect( 932, i * ROW + ROW / 2 - 2, 62, 4 );
 	}
@@ -59,6 +59,7 @@ export function shipLabelGeometry( interior ) {
 		add( 11, [ 4.52, 1.45, 13.18 ], [ 0, 0, 1 ], [ 0, 1, 0 ], 1.05 );
 		add( 11, [ 4.68, 1.5, 13.18 ], [ 0, 0, -1 ], [ 0, 1, 0 ], 1.2 );
 		add(8,[3.31,1.40,8.0],[0,0,1],[0,1,0],1.1);
+		add(17,[3.31,1.40,9.05],[0,0,1],[0,1,0],1.1); // over RAMNET-01, the next cabinet aft
 		add(12,[-4.68,1.62,13.0],[0,0,1],[0,1,0],1.5); // over the quarters door, on the quarters' side
 		add(13,[4.6,1.25,17.68],[1,0,0],[0,1,0],1.4); // on engineering's forward bulkhead, starboard of the door
 		add(14,[0,-0.954,15.2],[-1,0,0],[0,0,1],1.5);

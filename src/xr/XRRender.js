@@ -225,7 +225,7 @@ export function renderStereo( app, xr, dt, shipMode, warpNow ) {
 
 		post.cabinView = shipMode && app.ship.view === 'cockpit';
 		post.beginFrame();
-		if ( app.cabinLights ) app.cabinLights.update( i ? 0 : dt, { ship: app.ship, camera: cam, on: app.ship.view === 'cockpit', doors: app.ship.doors, ledsOn: app.cockpit.screens.ghz.near } );
+		if ( app.cabinLights ) app.cabinLights.update( i ? 0 : dt, { ship: app.ship, camera: cam, on: app.ship.view === 'cockpit', doors: app.ship.doors, ledsOn: { ghz: app.cockpit.screens.ghz.near, ramnet: app.cockpit.screens.ramnet.near } } );
 		const s = post.internalSize( app._v );
 		const covered = post.cabinView && ! post.decoupled && ! ( app.envProbe && app.envProbe.swapsThisFrame( app._probeForce().force ) ) &&
 			app.shipRenderer.renderOpaque( cam, s.x, s.y );

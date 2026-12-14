@@ -125,7 +125,7 @@ async function run() {
 		const ob = CABIN_WALK.obstacles, mine = ob.slice( - 2 ), hit = ( a, b ) => a.min[ 0 ] < b.max[ 0 ] && a.max[ 0 ] > b.min[ 0 ] && a.min[ 2 ] < b.max[ 2 ] && a.max[ 2 ] > b.min[ 2 ];
 		check( 'layout: the station\'s walk boxes keep off the helm, Mars and the chart table', mine.every( ( m ) => ! [ 0, 1, 2, 3 ].some( ( i ) => hit( m, ob[ i ] ) ) ), mine.map( ( b ) => [ b.min[ 0 ], b.min[ 2 ], b.max[ 0 ], b.max[ 2 ] ].map( ( x ) => x.toFixed( 2 ) ).join( ' ' ) ).join( ' | ' ) );
 		const L = cabinLightList();
-		const scr = L.filter( ( l ) => l.kind === 'screen' && l.screen >= SCREEN_INDEX.sci_spectrum );
+		const scr = L.filter( ( l ) => l.kind === 'screen' && l.screen >= SCREEN_INDEX.sci_spectrum && l.screen <= SCREEN_INDEX.sci_target );
 		const task = L.find( ( l ) => l.kind === 'practical' && Math.abs( l.mid[ 0 ] - seat.eye.x ) < 1.2 && Math.abs( l.mid[ 2 ] - seat.eye.z ) < 1.2 );
 		check( 'layout: the cabin lights carry the panes and the strip ( not the pad ) and the projectors\' glow', scr.length === 4 && task, `${ scr.length } screens, task ${ !! task }, ${ L.length } lights` );
 

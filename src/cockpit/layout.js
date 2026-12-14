@@ -100,15 +100,18 @@ MARS.pitch = MARS.slab + MARS.gap;
 // ghzgod's rack: the face of the forward cabinet in the starboard systems bay ( ShipGeometry ), in hull metres, facing the aisle
 // ( -X ). It is not one of the six console screens ( screenQuads ): the cockpit adds it as its own canvas quad ( GhzRackScreen ).
 export const GHZ_RACK = { x: 3.327, z: 8.0, y0: - 0.80, w: 0.90, h: 2.12 };
-export function ghzRackQuad( seat ) {
+// the owner's own rack, RAMNET-01: the same cabinet in the next bay aft, on the same wall ( the same screen, his orange )
+export const RAMNET_RACK = { ...GHZ_RACK, z: 9.05 };
+export function ghzRackQuad( seat, R = GHZ_RACK ) {
 
-	const R = GHZ_RACK;
 	return {
 		center: new Vector3( R.x - seat.x, R.y0 + R.h / 2 - seat.y, R.z - seat.z ),
 		right: new Vector3( 0, 0, 1 ), up: new Vector3( 0, 1, 0 ), normal: new Vector3( - 1, 0, 0 ), w: R.w, h: R.h,
 	};
 
 }
+
+export function ramnetRackQuad( seat ) { return ghzRackQuad( seat, RAMNET_RACK ); }
 
 export function screenQuads() {
 
@@ -181,10 +184,12 @@ const AISLE = [ [ - 6.4, 5.6 ], [ 5.9, 17.5 ] ];
 const AMBER = [ 1.0, 0.44, 0.055 ];
 export const CABIN_PRACTICALS = [
 	...AISLE.flatMap( ( [ z0, z1 ] ) => [ - 1, 1 ].map( ( sx ) => ( { a: [ sx * 1.12, - 0.94, z0 ], b: [ sx * 1.12, - 0.94, z1 ], col: AMBER, k: 0.22, n: [ 0, 1, 0 ], soft: 0.08, range: 1.8 } ) ) ),
-	// the systems workbench's row
-	{ a: [ 3.33, 0.02, 9.05 ], b: [ 3.33, 0.02, 11.15 ], col: AMBER, k: 0.25, n: [ - 1, 0, 0 ], soft: 0.06, range: 2.0 },
+	// the systems workbench's row ( its last bay: the two forward bays are the racks )
+	{ a: [ 3.33, 0.02, 10.1 ], b: [ 3.33, 0.02, 11.15 ], col: AMBER, k: 0.25, n: [ - 1, 0, 0 ], soft: 0.06, range: 2.0 },
 	// ghzgod's rack: the status LEDs above its face blink green while the walker is near ( Cockpit GHZ_NEAR )
-	{ a: [ 3.30, 1.36, 7.7 ], b: [ 3.30, 1.36, 8.3 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: true },
+	{ a: [ 3.30, 1.36, 7.7 ], b: [ 3.30, 1.36, 8.3 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: 'ghz' },
+	// and RAMNET-01's, beside it
+	{ a: [ 3.30, 1.36, 8.75 ], b: [ 3.30, 1.36, 9.35 ], col: [ 0.25, 1.0, 0.45 ], k: 0.35, n: [ - 1, 0, 0 ], soft: 0.04, range: 2.2, led: 'ramnet' },
 ];
 
 // ---- the science station: a second seat on the bridge's starboard side, abeam of the helm ( src/science/ScienceDeck.js paints its

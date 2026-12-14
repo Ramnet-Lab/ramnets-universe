@@ -2588,7 +2588,7 @@ export class App {
 		this.post.cabinView = shipMode && this.ship.view === 'cockpit';
 		this.post.beginFrame();
 		// after the render origin is set for this frame: the lights' eye-frame transform is composed relative to it
-		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: this.cockpit.screens.ghz.near } );
+		if ( this.cabinLights ) this.cabinLights.update( dt, { ship: this.ship, camera: this.camera, on: this.ship.view === 'cockpit', doors: this.ship.doors, ledsOn: { ghz: this.cockpit.screens.ghz.near, ramnet: this.cockpit.screens.ramnet.near } } );
 		const s = this.post.internalSize( this._v );
 		this.world.update( dt, this.timeM );
 		// in the cockpit the cabin's opaque surfaces go first and the tracer skips the pixels they cover ( ShipRenderer.renderOpaque )
